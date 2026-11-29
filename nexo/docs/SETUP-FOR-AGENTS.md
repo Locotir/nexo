@@ -67,6 +67,27 @@ opens the browser (`--flow codex-browser`, answered on `localhost:1455`, or the
 next free port of 1455 and 1457). On a machine without a browser use
 `--flow codex-device`: it prints an address and a code instead.
 
+### Antigravity
+
+Install the official Antigravity CLI and ensure `agy` is on `PATH`. No API key
+is needed for Google login:
+
+```sh
+nexo antigravity login                    # interactive agy acp --login; Google handles browser/code
+nexo antigravity models                   # models available to the signed-in account
+cd /path/to/project                      # explicitly choose the project working directory
+nexo antigravity prompt --model gemini-4-neon 'Explain this project'
+```
+
+The prompt runs the external Antigravity ACP agent via `agy acp --sandbox`, not
+RACE or a nexo session; Antigravity tools and settings still apply. Permission
+requests are declined, but this does **not** guarantee read-only operation.
+Nexo rejects its own permission and sandbox flags for this command. Managed
+Nexo installations cannot use it. If `agy` fails to connect, check it directly
+in your terminal; Nexo does not forward proxy settings or show `agy` logs.
+Model availability depends on the account. This integration is separate from the
+Gemini API provider. See the [official ACP documentation](https://antigravity.google/docs/ide/extensions/acp).
+
 ### Stored keys
 
 ```sh

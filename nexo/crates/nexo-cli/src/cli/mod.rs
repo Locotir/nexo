@@ -161,6 +161,19 @@ mod tests {
         assert!(config.audit.enabled);
     }
 
+    #[tokio::test]
+    async fn antigravity_rejects_unsupported_permission_options() {
+        let dir = tempfile::tempdir().unwrap();
+        for flags in [&["--permission-mode", "read-only"][..], &["--sandbox", "read-only"], &["--yolo"]] {
+            let args = Args::try_parse_from(
+                ["nexo"].into_iter().chain(flags.iter().copied()).chain(["antigravity", "models"]),
+            )
+            .unwrap();
+            let error = run_in(args, dir.path().into()).await.unwrap_err();
+            assert!(error.to_string().contains("cannot enforce nexo permission or sandbox options"), "{error:#}");
+        }
+    }
+
     #[test]
     fn trace_is_held_back_for_the_request_libraries() {
         for spec in ["trace", "info,tungstenite=trace", "TRACE", "warn,rustls=5", "nexo=trace"] {

@@ -3,6 +3,12 @@
 use super::*;
 
 pub(super) async fn run_in(args: Args, cwd: PathBuf) -> anyhow::Result<i32> {
+    if let Some(Cmd::Antigravity(what)) = &args.cmd {
+        if args.permission_mode.is_some() || args.yolo || args.sandbox.is_some() {
+            anyhow::bail!("Antigravity uses agy permissions and cannot enforce nexo permission or sandbox options.");
+        }
+        return crate::antigravity::run(&cwd, what).await;
+    }
     // before any request: the providers read the variable once, and the sub-agents and team members this
     // session starts inherit it
     if let Some(dir) = &args.wire {
@@ -209,7 +215,7 @@ pub(super) async fn run_in(args: Args, cwd: PathBuf) -> anyhow::Result<i32> {
         Some(Cmd::ChromeSetup(_)) => return Ok(0),
         Some(Cmd::Re(_)) => return Ok(0),
         Some(Cmd::Api(_)) => return Ok(0),
-        Some(Cmd::Team { .. }) => return Ok(0),
+        Some(Cmd::Team { .. } | Cmd::Antigravity(_)) => return Ok(0),
     }
 
     if args.prompt.is_none() && args.headless.any() {

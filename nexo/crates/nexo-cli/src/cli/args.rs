@@ -297,6 +297,8 @@ pub enum Cmd {
     Api(crate::api_cmd::ApiArgs),
     /// Run as an Agent Client Protocol server on stdin and stdout, for Zed, JetBrains and Neovim (see https://github.com/Locotir/nexo/blob/main/nexo/docs/ACP.md).
     Acp,
+    /// Use the external Antigravity agent with your Google login (requires the official agy CLI).
+    Antigravity(crate::antigravity::Args),
     /// Lanes that run on their own in the background (`<config dir>/team.toml`): start, status, stop, pause, hold, open.
     Team {
         #[command(subcommand)]

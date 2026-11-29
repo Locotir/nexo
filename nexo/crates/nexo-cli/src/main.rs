@@ -4,6 +4,7 @@
 
 mod account;
 mod acp;
+mod antigravity;
 mod api_browser;
 mod api_call;
 mod api_check;
