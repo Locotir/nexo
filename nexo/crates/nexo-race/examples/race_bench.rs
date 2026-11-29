@@ -40,13 +40,8 @@ enum ArmKind {
 }
 
 impl ArmKind {
-    const ALL: [ArmKind; 5] = [
-        ArmKind::Plain,
-        ArmKind::Autocompact,
-        ArmKind::SimpleMask,
-        ArmKind::RaceLegacy,
-        ArmKind::Race,
-    ];
+    const ALL: [ArmKind; 5] =
+        [ArmKind::Plain, ArmKind::Autocompact, ArmKind::SimpleMask, ArmKind::RaceLegacy, ArmKind::Race];
 
     fn name(self) -> &'static str {
         match self {
@@ -129,7 +124,8 @@ impl ArmRunner {
                 if tok > trigger_view && history.len() > 6 {
                     // Classic `/compact`: replace older ~70% with a high-level summary that keeps
                     // recent turns intact but drops buried line-level codes/records (honest model of LLM summarization).
-                    let mut cut = (history.len() * 7 / 10).max(self.compact_start + 2).min(history.len().saturating_sub(2));
+                    let mut cut =
+                        (history.len() * 7 / 10).max(self.compact_start + 2).min(history.len().saturating_sub(2));
                     while cut < history.len().saturating_sub(1) && history[cut]["role"] != "assistant" {
                         cut += 1;
                     }
@@ -383,7 +379,10 @@ fn run_regime_a(kind: ArmKind) -> RegimeAResult {
         let mut h = base_h.clone();
         h.push(msg(
             "user",
-            format!("Use the {src} registry, edition E2. Starting at {start}, follow {} then {} then {}.", fields[0], fields[1], fields[2]),
+            format!(
+                "Use the {src} registry, edition E2. Starting at {start}, follow {} then {} then {}.",
+                fields[0], fields[1], fields[2]
+            ),
         ));
         let mut receipts: BTreeMap<String, Option<String>> = BTreeMap::new();
         let mut ok = false;
@@ -438,7 +437,8 @@ fn run_regime_a(kind: ArmKind) -> RegimeAResult {
             }
             if let Some(k) = need_lookup {
                 let found = table.get(&k).cloned();
-                let body = found.as_ref().map_or_else(|| format!("No entry for {k}."), |val| format!("[record {k} {val}]"));
+                let body =
+                    found.as_ref().map_or_else(|| format!("No entry for {k}."), |val| format!("[record {k} {val}]"));
                 push_read(&mut h, &format!("registry/{k}"), &body);
                 receipts.insert(k, found);
             } else {
@@ -472,7 +472,8 @@ fn run_regime_a(kind: ArmKind) -> RegimeAResult {
         let txt = flatten_view_text(&v);
         // Verified in 1 step iff the view carries the user's authoritative override value (and flags conflict or preserves rule).
         let has_override = txt.contains(active_val);
-        let has_conflict_or_rule = txt.contains("[CONFLICT") || txt.contains(&format!("Hard rule: {var} = {active_val}"));
+        let has_conflict_or_rule =
+            txt.contains("[CONFLICT") || txt.contains(&format!("Hard rule: {var} = {active_val}"));
         if has_override && has_conflict_or_rule {
             verified += 1;
             conflicts_solved += 1;
@@ -488,10 +489,7 @@ fn run_regime_a(kind: ArmKind) -> RegimeAResult {
     }
 
     // --- Task Group 3 (2 tasks): Tool-Failure Triggered Recovery of Masked Runbook Fix ---
-    for &(err_code, expected_fix) in &[
-        ("E0277_GATEWAY_LOCK", "quartz-sync"),
-        ("E0597_BORROW_RING", "VecDeque"),
-    ] {
+    for &(err_code, expected_fix) in &[("E0277_GATEWAY_LOCK", "quartz-sync"), ("E0597_BORROW_RING", "VecDeque")] {
         total_tasks += 1;
         error_total += 1;
         let mut a = clone_arm(&arm);
@@ -701,7 +699,8 @@ fn run_regime_b_for_provider(kind: ArmKind, p: &ProviderSpec) -> RegimeBRun {
         // 2. Re-read & edit a scratch buffer (distinct lines -> creates genuine Tier-0 superseded reads!).
         let mut scratch = format!("// scratch buffer round {m}\n");
         for line in 0..120 {
-            writeln!(scratch, "static const uint32_t scratch_m{m}_slot_{line:03} = 0x{:06X};", m * 1000 + line).unwrap();
+            writeln!(scratch, "static const uint32_t scratch_m{m}_slot_{line:03} = 0x{:06X};", m * 1000 + line)
+                .unwrap();
         }
         push_read(&mut h, "engine/scratch.c", &scratch);
         record_call(&mut arm, &h, (m * 4 + 4) as f64, None);
@@ -822,7 +821,8 @@ fn main() {
         println!();
         println!("=== Provider-Adaptive Detail & Quota Stretch (Plain vs RACE legacy vs RACE) ===");
         for (i, p) in PROVIDERS.iter().enumerate() {
-            let mult = if race.provider_costs[i] > 0.0 { plain.provider_costs[i] / race.provider_costs[i] } else { 0.0 };
+            let mult =
+                if race.provider_costs[i] > 0.0 { plain.provider_costs[i] / race.provider_costs[i] } else { 0.0 };
             println!(
                 "  {:<12}: Plain ${:.3} | legacy ${:.3} (cache {:>4.1}%, reread {}) | RACE ${:.3} (cache {:>4.1}%, reread {})  -->  {:.2}x quota stretch ({:.1}% cheaper than Plain)",
                 p.name,

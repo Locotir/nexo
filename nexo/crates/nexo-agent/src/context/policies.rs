@@ -446,11 +446,8 @@ impl BuiltIn {
             }
         }
         self.views += 1;
-        let verified = if !replay && !was_compacted && same == prev_len && prev_len == self.cur.covered() {
-            prev_len
-        } else {
-            0
-        };
+        let verified =
+            if !replay && !was_compacted && same == prev_len && prev_len == self.cur.covered() { prev_len } else { 0 };
         let r = match self.cur.view_with_prefix(system_tokens, &self.values, verified, now) {
             Ok(r) => r,
             Err(e) => anyhow::bail!("the built-in curator failed: {e}"),
@@ -479,13 +476,7 @@ impl BuiltIn {
             }
             _ => None,
         };
-        Ok(View {
-            messages,
-            tokens: r.tokens.max(0) as u64,
-            note,
-            memory,
-            trailing_ephemeral: r.tail_blocks,
-        })
+        Ok(View { messages, tokens: r.tokens.max(0) as u64, note, memory, trailing_ephemeral: r.tail_blocks })
     }
 }
 

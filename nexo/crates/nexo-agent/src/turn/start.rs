@@ -1272,13 +1272,8 @@ mod provenance_regressions {
             content: vec![Part::text("x")],
             is_error: false,
         }]);
-        let mut view = View {
-            messages: vec![result],
-            tokens: 0,
-            note: None,
-            memory: Some(memory()),
-            trailing_ephemeral: 0,
-        };
+        let mut view =
+            View { messages: vec![result], tokens: 0, note: None, memory: Some(memory()), trailing_ephemeral: 0 };
         assert!(!mend_view(&mut view).is_empty());
         assert!(view.memory.is_none());
     }

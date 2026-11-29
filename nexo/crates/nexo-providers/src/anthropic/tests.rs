@@ -741,11 +741,7 @@ fn multiple_trailing_ephemeral_blocks_place_cache_breakpoint_before_all_of_them(
             Message::assistant("reply"),
             Message::new(
                 Role::User,
-                vec![
-                    Part::text("real user prompt"),
-                    Part::text("Standing: port 8443"),
-                    Part::text("todo: run tests"),
-                ],
+                vec![Part::text("real user prompt"), Part::text("Standing: port 8443"), Part::text("todo: run tests")],
             ),
         ],
     );

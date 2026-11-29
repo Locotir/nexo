@@ -344,10 +344,7 @@ fn multi_turn_tool_result_records_survive_topic_change_when_grounded_by_query() 
     for i in (0..h.len()).filter(|&i| h[i]["role"] == "user") {
         c.view(HEAD, &h[..=i], i as f64).unwrap();
     }
-    h.push(msg(
-        "user",
-        "Use the museum registry, edition E2. Starting at Lark, follow carrier then depot then bay.",
-    ));
+    h.push(msg("user", "Use the museum registry, edition E2. Starting at Lark, follow carrier then depot then bay."));
     let reply = c.view(HEAD, &h, 999.0).unwrap();
     let rows = records(&reply);
     for needle in [

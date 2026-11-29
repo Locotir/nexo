@@ -124,10 +124,7 @@ pub fn uses_legacy_spec(spec: &str) -> bool {
         if matches!(k, "recall" | "directives" | "ratio") {
             return false;
         }
-        crate::params::D_SPEC
-            .split(';')
-            .filter_map(|p| p.split_once('=').map(|(pk, _)| pk.trim()))
-            .any(|pk| pk == k)
+        crate::params::D_SPEC.split(';').filter_map(|p| p.split_once('=').map(|(pk, _)| pk.trim())).any(|pk| pk == k)
     })
 }
 
@@ -580,14 +577,7 @@ impl V2Engine {
                                 let recall_target = (name == "recall").then(|| parse_recall_target(input)).flatten();
                                 self.pending_calls.insert(
                                     id.to_string(),
-                                    CallInfo {
-                                        tool: name.to_string(),
-                                        kind,
-                                        path,
-                                        command,
-                                        partial,
-                                        recall_target,
-                                    },
+                                    CallInfo { tool: name.to_string(), kind, path, command, partial, recall_target },
                                 );
                             }
                         }
@@ -628,8 +618,7 @@ impl V2Engine {
                     if kind == Kind::Write {
                         if let Some(p) = path.as_deref() {
                             let low = tool.to_ascii_lowercase();
-                            let is_patch =
-                                low.contains("edit") || low.contains("patch") || low.contains("replace");
+                            let is_patch = low.contains("edit") || low.contains("patch") || low.contains("replace");
                             if is_error || is_patch {
                                 self.state.files.record_edit(p, mi);
                             } else {
@@ -811,11 +800,11 @@ impl V2Engine {
         self.last_msg_tokens.clear();
         self.last_msg_tokens.resize(msgs.len(), 0);
         let mut view_tokens = 0i64;
-        for mi in 0..msgs.len() {
+        for (mi, msg) in msgs.iter().enumerate() {
             if mi > 0 && mi < self.planner.evicted_until {
                 continue;
             }
-            let mut m = msgs[mi].clone();
+            let mut m = msg.clone();
             if mi > 0 {
                 if let Some(arr) = m.get_mut("content").and_then(Value::as_array_mut) {
                     for (bi, b) in arr.iter_mut().enumerate() {
@@ -841,7 +830,8 @@ impl V2Engine {
         let mut tail_blocks = 0usize;
         if self.cfg.mode == Mode::Auto && view.last().is_some_and(|m| get_str(m, "role") == "user") {
             // Reserve ~48 tokens for section headings & JSON wrapper overhead so tail never exceeds budget.
-            let headroom = if self.budget > 0 { (self.budget - view_tokens - 48).max(0) } else { self.cfg.evidence_tokens };
+            let headroom =
+                if self.budget > 0 { (self.budget - view_tokens - 48).max(0) } else { self.cfg.evidence_tokens };
             let available = self.cfg.evidence_tokens.min(headroom);
             let mut sections: Vec<String> = Vec::new();
             let mut ev_count = 0usize;
@@ -913,14 +903,12 @@ impl V2Engine {
         } else if self.cfg.mode == Mode::Auto && !self.carried_base.is_empty() {
             // Even when a post-compaction view ends on an assistant message, keep carried user
             // rules visible on the last user message (typically the compaction summary).
-            let headroom = if self.budget > 0 { (self.budget - view_tokens - 48).max(0) } else { self.cfg.evidence_tokens };
+            let headroom =
+                if self.budget > 0 { (self.budget - view_tokens - 48).max(0) } else { self.cfg.evidence_tokens };
             let cap = (self.cfg.evidence_tokens * 30 / 100).min(headroom);
             let carried_lines = self.state.ledger.render_carried(cap);
             if !carried_lines.is_empty() {
-                let block = format!(
-                    "Active constraints carried from before compaction:\n{}",
-                    carried_lines.join("\n")
-                );
+                let block = format!("Active constraints carried from before compaction:\n{}", carried_lines.join("\n"));
                 let block_tok = est_str(&block) + 8;
                 if self.budget == 0 || view_tokens + block_tok <= self.budget {
                     if let Some(user_msg) = view.iter_mut().rev().find(|m| get_str(m, "role") == "user") {

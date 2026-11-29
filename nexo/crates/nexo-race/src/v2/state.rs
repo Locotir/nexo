@@ -176,9 +176,8 @@ pub(crate) struct EntityStateLedger {
 static KV_ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]{1,40})\s*(?:=|:)\s*([^\s;#][^\n]{0,120})").unwrap()
 });
-static PORT_FACT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b([a-z0-9_-]{2,24}\s+)?port\b[^0-9]{0,20}(\d{2,5})\b").unwrap()
-});
+static PORT_FACT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b([a-z0-9_-]{2,24}\s+)?port\b[^0-9]{0,20}(\d{2,5})\b").unwrap());
 static OVERRIDE_CUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\b(?:never|always|hard rule|must not|don['’]?t|do not|instead of|rather than|not\s+\d+|decision:|rule:|finding:|correction:|nunca|siempre|no uses?|usa siempre|en vez de)\b",
@@ -379,11 +378,8 @@ impl EntityStateLedger {
             .filter(|e| e.superseded_by.is_none())
             .filter_map(|e| {
                 let is_conflict = e.conflict_with.is_some();
-                let match_count = if query_keys.is_empty() {
-                    0
-                } else {
-                    e.keys.iter().filter(|k| query_keys.contains(k)).count()
-                };
+                let match_count =
+                    if query_keys.is_empty() { 0 } else { e.keys.iter().filter(|k| query_keys.contains(k)).count() };
                 let matches_query = match e.authority {
                     Authority::User => match_count >= 1,
                     Authority::Tool | Authority::Assistant => match_count >= 2,
@@ -428,13 +424,7 @@ impl EntityStateLedger {
             } else if e.carried {
                 format!("- [carried before compaction, {}] {}", e.authority.label(), e.value)
             } else if let Some(old) = e.supersedes {
-                format!(
-                    "- [m{:05}, {}, supersedes m{:05}] {}",
-                    e.msg + 1,
-                    e.authority.label(),
-                    old + 1,
-                    e.value,
-                )
+                format!("- [m{:05}, {}, supersedes m{:05}] {}", e.msg + 1, e.authority.label(), old + 1, e.value,)
             } else {
                 format!("- [m{:05}, {}] {}", e.msg + 1, e.authority.label(), e.value)
             };
@@ -535,7 +525,11 @@ pub(crate) fn looks_like_failure(kind: Kind, is_error: bool, body: &str) -> bool
         return true;
     }
     if matches!(kind, Kind::Exec | Kind::Write) {
-        let sample = if body.len() > 8192 { &body[..body.floor_char_boundary(8192)] } else { body };
+        let mut cut = body.len().min(8192);
+        while !body.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let sample = &body[..cut];
         return EXIT_NONZERO.is_match(sample) || ERROR_MARKS.is_match(sample);
     }
     false
@@ -566,6 +560,7 @@ fn call_signature(tool: &str, path: Option<&str>, command: Option<&str>) -> Stri
 }
 
 impl FailureGuard {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn observe(
         &mut self,
         turn: usize,

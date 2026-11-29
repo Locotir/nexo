@@ -55,11 +55,8 @@ fn all_text(view: &[Value]) -> String {
 fn assert_s2_pairing(view: &[Value]) {
     for (i, m) in view.iter().enumerate() {
         let Some(arr) = m["content"].as_array() else { continue };
-        let res_ids: Vec<&str> = arr
-            .iter()
-            .filter(|b| b["type"] == "tool_result")
-            .filter_map(|b| b["tool_use_id"].as_str())
-            .collect();
+        let res_ids: Vec<&str> =
+            arr.iter().filter(|b| b["type"] == "tool_result").filter_map(|b| b["tool_use_id"].as_str()).collect();
         if res_ids.is_empty() {
             continue;
         }
@@ -160,7 +157,10 @@ fn prefix_stable_between_epochs_and_m0_never_mutated() {
         h.push(msg("assistant", format!("Analyzed file_{t}.rs.")));
     }
 
-    assert!(stable_calls >= 8, "expected majority prefix-stable calls, got stable={stable_calls}, epochs={epoch_calls}");
+    assert!(
+        stable_calls >= 8,
+        "expected majority prefix-stable calls, got stable={stable_calls}, epochs={epoch_calls}"
+    );
     assert!(epoch_calls >= 1, "expected at least one masking epoch under 12k window");
 }
 
@@ -173,7 +173,12 @@ fn s2_and_s3_hold_under_emergency_eviction() {
     let mut h = vec![m0.clone()];
     for t in 0..24 {
         if t > 0 {
-            h.push(msg("user", format!("Turn {t}: detailed user prompt with enough prose to accumulate tokens steadily across many turns.")));
+            h.push(msg(
+                "user",
+                format!(
+                    "Turn {t}: detailed user prompt with enough prose to accumulate tokens steadily across many turns."
+                ),
+            ));
         }
         push_read(&mut h, &format!("id_{t}"), &format!("src/mod_{t}.rs"), &"const DATA: u64 = 42;\n".repeat(40));
         h.push(msg(
@@ -204,10 +209,15 @@ fn large_window_cheap_cache_refuses_premature_cut_and_defends_long_tier() {
         if t > 0 {
             h.push(msg("user", format!("Inspect subsystem {t}.")));
         }
-        let chunk = format!("// subsystem_{t}.c\n{}", format!("int func_{t}_line(int x) {{ return x + {t}; }}\n").repeat(220));
+        let chunk =
+            format!("// subsystem_{t}.c\n{}", format!("int func_{t}_line(int x) {{ return x + {t}; }}\n").repeat(220));
         push_read(&mut h, &format!("d_{t}"), &format!("doom/sub_{t}.c"), &chunk);
         let r = cur.view(2_000, &h, t as f64).unwrap();
-        assert_eq!(r.stats.get("epochs").copied().unwrap_or(0), 0, "must NOT prematurely rewrite prefix at ~55k with 2% cache");
+        assert_eq!(
+            r.stats.get("epochs").copied().unwrap_or(0),
+            0,
+            "must NOT prematurely rewrite prefix at ~55k with 2% cache"
+        );
         h.push(msg("assistant", format!("Documented subsystem {t}.")));
     }
 
@@ -216,7 +226,8 @@ fn large_window_cheap_cache_refuses_premature_cut_and_defends_long_tier() {
     let mut peak = 0i64;
     for t in 18..90 {
         h.push(msg("user", format!("Inspect subsystem {t}.")));
-        let chunk = format!("// subsystem_{t}.c\n{}", format!("int func_{t}_line(int x) {{ return x + {t}; }}\n").repeat(240));
+        let chunk =
+            format!("// subsystem_{t}.c\n{}", format!("int func_{t}_line(int x) {{ return x + {t}; }}\n").repeat(240));
         push_read(&mut h, &format!("d_{t}"), &format!("doom/sub_{t}.c"), &chunk);
         let r = cur.view(2_000, &h, t as f64).unwrap();
         peak = peak.max(r.tokens + 2_000);
@@ -266,10 +277,7 @@ fn persistent_step2_evidence_and_tool_failure_trigger() {
     h.push(msg("user", "Check museum E2 Lark carrier and run the gateway build."));
     let step1 = cur.view(1_000, &h, 30.0).unwrap();
     assert_eq!(step1.tail_blocks, 1);
-    assert!(
-        all_text(&step1.view).contains("museum E2 Lark carrier Zephyr"),
-        "Step 1 must retrieve masked record"
-    );
+    assert!(all_text(&step1.view).contains("museum E2 Lark carrier Zephyr"), "Step 1 must retrieve masked record");
 
     // Turn 11, Step 2 (tool_result in SAME turn): cargo build FAILS with E0277_GATEWAY_LOCK!
     // Must: (a) KEEP Step 1's museum E2 Lark evidence (no v1 step-2 amnesia!),
@@ -335,7 +343,9 @@ fn lossless_birth_squeeze_reduces_repeated_exec_logs_without_cache_break() {
     let mut cur = Race::new("birth_squeeze=1").unwrap();
     cur.window(100_000);
     let mut h = vec![msg("user", "Run test suite.")];
-    let noisy_log = (0..120).map(|i| format!("Compiling crate-dep-{i:03} v0.1.0 (/workspace/deps/dep_{i:03})\n")).collect::<String>()
+    let noisy_log = (0..120)
+        .map(|i| format!("Compiling crate-dep-{i:03} v0.1.0 (/workspace/deps/dep_{i:03})\n"))
+        .collect::<String>()
         + "test result: ok. 120 passed; 0 failed\n";
     push_bash(&mut h, "b1", "cargo test", &noisy_log, false);
     let r = cur.view(1_000, &h, 1.0).unwrap();
@@ -357,7 +367,12 @@ fn snapshot_save_and_restore_roundtrip_is_exact() {
         if t > 0 {
             h.push(msg("user", format!("Check module {t}.")));
         }
-        push_read(&mut h, &format!("r_{t}"), &format!("src/m_{t}.rs"), &format!("pub const V_{t}: i32 = {t};\n").repeat(120));
+        push_read(
+            &mut h,
+            &format!("r_{t}"),
+            &format!("src/m_{t}.rs"),
+            &format!("pub const V_{t}: i32 = {t};\n").repeat(120),
+        );
         cur.view(1_000, &h, t as f64).unwrap();
         if t == 2 {
             push_edit(&mut h, "e_2", "src/m_0.rs");

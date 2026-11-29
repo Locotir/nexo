@@ -102,13 +102,7 @@ pub(crate) fn resolve_call_meta(history: &[Value], msg: usize, block: usize) -> 
         return None;
     }
     let (kind, path, _) = classify(get_str(call, "name"), call.get("input"));
-    Some(CallMeta {
-        call_msg: prev_idx,
-        call_block: bi,
-        call_id: id.to_string(),
-        path,
-        is_read: kind == Kind::Read,
-    })
+    Some(CallMeta { call_msg: prev_idx, call_block: bi, call_id: id.to_string(), path, is_read: kind == Kind::Read })
 }
 
 /// Persistent turn-scoped retrieval engine & evidence set.
@@ -273,6 +267,7 @@ impl TurnEvidence {
     ///   using strict provenance + pinpoint topic-change grounding.
     /// - On subsequent tool rounds of the SAME turn (`is_tool_step`), retains `pinned` (filtering out
     ///   anything that became visible verbatim again) so evidence never suffers step-2 amnesia!
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn render(
         &mut self,
         history: &[Value],
@@ -300,7 +295,7 @@ impl TurnEvidence {
             let picks = index.relation_pick(
                 |p| {
                     let mut words = Vec::new();
-                    if let Some(line) = Self::original_line_with(&index, history, units, p) {
+                    if let Some(line) = Self::original_line_with(index, history, units, p) {
                         keys(line, &mut words);
                     }
                     words
@@ -317,8 +312,8 @@ impl TurnEvidence {
                     let prose = u.kind != UnitKind::ToolResult && u.tokens <= PROSE_TOKENS;
                     // A single ultra-rare request identifier (df <= 4 and holding a digit, e.g.
                     // `saffron7`) is as pinpoint as a joint multi-key match.
-                    let grounded = u.kind == UnitKind::ToolResult
-                        && (index.grounded_in_query(p) || index.ultra_rare_id_hit(p, 4));
+                    let grounded =
+                        u.kind == UnitKind::ToolResult && (index.grounded_in_query(p) || index.ultra_rare_id_hit(p, 4));
                     prose || grounded || u.turn == turn
                 },
             );

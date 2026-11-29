@@ -6,9 +6,8 @@
 //! 2. `m0` (the opening user message) is NEVER mutated.
 //! 3. Below the emergency ceiling, user/assistant prose and thinking blocks are NEVER deleted;
 //!    only eligible `tool_result` bodies are replaced with short addressable `[curator] ` stubs.
-//! 4. Voluntary cuts use a dry-run exact cost + step-risk inequality:
-//!       S_keep >= gamma * (C_rewrite + C_risk)
-//!    accounting for `cache_read`, `cache_write` (5m/1h), `LongTier` (>200k cliff), real landing
+//! 4. Voluntary cuts use a dry-run exact cost + step-risk inequality,
+//!    `S_keep >= gamma * (C_rewrite + C_risk)`, accounting for `cache_read`, `cache_write` (5m/1h), `LongTier` (>200k cliff), real landing
 //!    size `L`, and the step cost of a mistaken eviction (`r * L + alpha_out * avg_out_step`).
 //! 5. Emergency turn eviction (only when masking all eligible tool results still exceeds budget)
 //!    enforces S2 (call/result pairing) and S3 (assistant-boundary total accounting) by construction.
@@ -116,21 +115,9 @@ struct Candidate {
 }
 
 fn format_stub(meta: &ToolResultMeta, reason: &str, has_recall: bool) -> MaskStub {
-    let target = meta
-        .path
-        .as_deref()
-        .map(|p| format!("{} {}", meta.tool, p))
-        .unwrap_or_else(|| meta.tool.clone());
-    let recall_hint = if has_recall {
-        format!("; recall m{:05}", meta.msg + 1)
-    } else {
-        String::new()
-    };
-    let text = format!(
-        "[curator] m{:05} ({target}, ~{}t, {reason}{recall_hint})",
-        meta.msg + 1,
-        meta.raw_tokens,
-    );
+    let target = meta.path.as_deref().map(|p| format!("{} {}", meta.tool, p)).unwrap_or_else(|| meta.tool.clone());
+    let recall_hint = if has_recall { format!("; recall m{:05}", meta.msg + 1) } else { String::new() };
+    let text = format!("[curator] m{:05} ({target}, ~{}t, {reason}{recall_hint})", meta.msg + 1, meta.raw_tokens,);
     let tokens = est_str(&text) + 4;
     MaskStub { text, tokens }
 }
@@ -174,21 +161,15 @@ impl MaskPlanner {
                 }
             }
         }
-        let view_tokens: i64 = (0..history.len())
-            .filter(|&mi| mi == 0 || mi >= self.evicted_until)
-            .map(|mi| cur_sizes[mi])
-            .sum();
+        let view_tokens: i64 =
+            (0..history.len()).filter(|&mi| mi == 0 || mi >= self.evicted_until).map(|mi| cur_sizes[mi]).sum();
         let total = head_tokens + view_tokens;
 
         if self.last_landed == 0 {
             self.last_landed = total;
         }
 
-        let hard_ceiling = if window > 0 {
-            ((window as f64) * cfg.ceiling_frac.clamp(0.5, 0.98)) as i64
-        } else {
-            0
-        };
+        let hard_ceiling = if window > 0 { ((window as f64) * cfg.ceiling_frac.clamp(0.5, 0.98)) as i64 } else { 0 };
         let tier_cliff = pricing.long_above;
         let over_budget = budget > 0 && view_tokens > budget;
         let over_hard = hard_ceiling > 0 && total > hard_ceiling;
@@ -228,10 +209,8 @@ impl MaskPlanner {
             let age_turns = current_turn.saturating_sub(r.turn);
             let age_results = total_results.saturating_sub(1).saturating_sub(r_idx);
             let is_recent = age_turns < cfg.protect_turns && age_results < recent_results;
-            let read_status = r
-                .path
-                .as_deref()
-                .map_or(ReadStatus::Current, |p| files.status_of(p, r.msg, r.block, r.partial));
+            let read_status =
+                r.path.as_deref().map_or(ReadStatus::Current, |p| files.status_of(p, r.msg, r.block, r.partial));
             let is_dup = r.body_hash != 0 && latest_hash.get(&r.body_hash).is_some_and(|&pos| pos != (r.msg, r.block));
 
             let (tier, p_reuse, reason) = match read_status {
@@ -412,10 +391,8 @@ impl MaskPlanner {
         if let Some(fc) = first_changed {
             outcome.ran = true;
             outcome.first_changed = Some(fc);
-            let miss: i64 = (fc..history.len())
-                .filter(|&mi| mi == 0 || mi >= self.evicted_until)
-                .map(|mi| cur_sizes[mi])
-                .sum();
+            let miss: i64 =
+                (fc..history.len()).filter(|&mi| mi == 0 || mi >= self.evicted_until).map(|mi| cur_sizes[mi]).sum();
             outcome.predicted_miss_tokens = miss.max(0);
             self.last_landed = head_tokens + post_view;
             self.epochs_applied += 1;

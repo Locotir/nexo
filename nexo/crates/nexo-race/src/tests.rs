@@ -41,7 +41,9 @@ fn the_tally_splits_by_kind_and_shows_how_much_one_reply_holds() {
 fn the_map_kept_between_requests_is_the_map_made_from_nothing() {
     let (mut back, mut removed, mut cut, mut rewritten, mut apart) = (0, 0, 0, 0, 0);
     let names = ["standing_rc", "topics", "synthetic-g2-t40-s3", "synthetic-g3-t8-s1", "bench-marathon-D"];
-    for (spec, name) in ["engine=legacy", "epoch=0", "apart=0;epoch=0"].iter().flat_map(|s| names.iter().map(move |n| (*s, *n))) {
+    for (spec, name) in
+        ["engine=legacy", "epoch=0", "apart=0;epoch=0"].iter().flat_map(|s| names.iter().map(move |n| (*s, *n)))
+    {
         let path = format!("{}/tests/fixtures/{name}.jsonl", env!("CARGO_MANIFEST_DIR"));
         let mut cur = Race::new(spec).unwrap();
         let mut msgs: Vec<Value> = Vec::new();
