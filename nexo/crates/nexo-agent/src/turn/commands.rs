@@ -4,8 +4,8 @@ use super::*;
 
 /// The recorded conversation, as the interface would have seen it live:
 /// every message, the calls with their outputs, and the session's usage.
-pub(super) fn replay_history(events: &EventTx, session: &Session, tools: &ToolSet) {
-    emit(events, AgentEvent::HistoryReplay { total: session.messages().len() });
+pub(super) fn replay_history(events: &EventTx, session: &Session, tools: &ToolSet, history_tokens: u64) {
+    emit(events, AgentEvent::HistoryReplay { total: session.messages().len(), history_tokens: Some(history_tokens) });
     for (index, m) in session.messages().iter().enumerate() {
         emit(events, AgentEvent::History { index, message: m.clone() });
         if m.role == Role::Assistant {
@@ -156,7 +156,7 @@ pub(super) async fn resume_session(state: &Shared, id: &str) {
             drop(st);
             restore_model(state, false).await;
             let mut st = state.lock().await;
-            replay_history(&st.events, &st.session, &st.tools);
+            replay_history(&st.events, &st.session, &st.tools, st.history.tokens());
             close_open_calls(&mut st);
             if !st.history.is_empty() {
                 super::saved_state::load(&mut st);
@@ -183,7 +183,7 @@ pub(super) async fn fork_session(state: &Shared, index: Option<usize>) {
     match st.session.fork(keep) {
         Ok(s) => {
             install_session(&mut st, s);
-            replay_history(&st.events, &st.session, &st.tools);
+            replay_history(&st.events, &st.session, &st.tools, st.history.tokens());
             close_open_calls(&mut st);
             if !st.history.is_empty() {
                 view_now(&mut st, 0).await;
@@ -465,7 +465,7 @@ pub(super) async fn rewind(state: &Shared, index: usize) {
         emit(&st.events, e);
     }
     mail_sync(&st);
-    replay_history(&st.events, &st.session, &st.tools);
+    replay_history(&st.events, &st.session, &st.tools, st.history.tokens());
     if !st.history.is_empty() {
         view_now(&mut st, 0).await;
         // a view shown, not sent: the next request finds no cache of it

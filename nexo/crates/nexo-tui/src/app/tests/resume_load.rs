@@ -33,6 +33,20 @@ fn replay(n: usize) -> (App, mpsc::UnboundedReceiver<AgentCommand>) {
     (a, rx)
 }
 
+#[test]
+fn the_cover_shows_the_session_count_before_race_finishes() {
+    let (mut app, _) = bare();
+    app.handle_agent(AgentEvent::HistoryCleared);
+    app.handle_agent(AgentEvent::HistoryReplay { total: 1, history_tokens: Some(11_270_000) });
+    app.handle_agent(AgentEvent::History { index: 0, message: Message::user("first") });
+    let mut term = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    draw_frame(&mut term, &mut app).unwrap();
+    let text = rows_of(term.backend().buffer()).join("\n");
+    assert!(app.context.is_none());
+    assert!(text.contains("Loading session"));
+    assert!(text.contains("session 11.27M tok"), "{text}");
+}
+
 /// What one draw of the cover costs, summed over the draws a load makes. The old path spent
 /// 587-967 ms in a single draw of 4000 messages; the cover must stay far under that.
 #[test]
@@ -161,7 +175,7 @@ fn grouped_tool_results_keep_the_height_the_cover_counted() {
     let (mut a, _rx) = bare();
     a.opts.group_tools = true;
     a.handle_agent(AgentEvent::HistoryCleared);
-    a.handle_agent(AgentEvent::HistoryReplay { total: 3 });
+    a.handle_agent(AgentEvent::HistoryReplay { total: 3, history_tokens: None });
     a.handle_agent(AgentEvent::History { index: 0, message: Message::user("look around") });
     a.handle_agent(AgentEvent::History {
         index: 1,
@@ -255,7 +269,7 @@ fn mid_session_replay_finishes_before_context_rebuild() {
 fn announced_resume_total_tracks_laid_out_messages_and_clears() {
     let (mut a, _rx) = bare();
     a.handle_agent(AgentEvent::HistoryCleared);
-    a.handle_agent(AgentEvent::HistoryReplay { total: 20 });
+    a.handle_agent(AgentEvent::HistoryReplay { total: 20, history_tokens: None });
     a.handle_agent(AgentEvent::History { index: 0, message: Message::user("first") });
     for _ in 0..8 {
         a.tick_frame(false);

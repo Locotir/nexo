@@ -111,6 +111,9 @@ fn the_memory_figure_spins_while_the_curator_counts_a_loaded_session() {
     assert!(before.contains("session ⠋ counting…"), "{before}");
     a.spinner += 2;
     assert_ne!(texts(&a), before, "the frame advances with the beat");
+    a.handle_agent(AgentEvent::HistoryReplay { total: 1, history_tokens: Some(2000) });
+    assert!(texts(&a).contains("session 2.0k tok"));
+    assert!(a.context.is_none() && a.context_wait, "the early count is not a full context");
     a.handle_agent(AgentEvent::Context {
         view_tokens: 400,
         history_tokens: 1000,
@@ -126,6 +129,11 @@ fn the_memory_figure_spins_while_the_curator_counts_a_loaded_session() {
     assert!(!a.context_wait);
     let after = texts(&a);
     assert!(after.contains("session 1.0k tok") && !after.contains("counting"), "{after}");
+    assert!(a.replay_history_tokens.is_none());
+    a.handle_agent(AgentEvent::HistoryCleared);
+    a.handle_agent(AgentEvent::HistoryReplay { total: 1, history_tokens: Some(2000) });
+    a.handle_agent(AgentEvent::HistoryCleared);
+    assert!(a.replay_history_tokens.is_none());
 }
 
 #[test]

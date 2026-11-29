@@ -661,6 +661,38 @@ async fn a_session_resumed_from_its_saved_state_sends_the_open_view() {
     assert_eq!(resumed.tokens, open.tokens);
 }
 
+#[tokio::test]
+async fn a_long_resume_bounds_replay_and_saves_the_rest_after_compaction() {
+    use super::policies::replay_points;
+    use nexo_race::snapshot::Header;
+
+    let old = vec![Message::user("Never delete the logs."), Message::assistant("Understood.")];
+    let mut open = BuiltIn::new("").unwrap();
+    open.view(0, &old).await.unwrap();
+    let mut history = vec![Message::user("Summary: work done.")];
+    let snapshot = open.prepare_compaction_snapshot(&old, old.len(), &history).unwrap();
+    let head = Header::read(&snapshot).unwrap();
+    let covered = head.covered as usize;
+    for _ in 0..300 {
+        history.push(Message::assistant("Ok."));
+        history.push(Message::user("Continue."));
+    }
+    history.push(Message::user("Never edit the backup."));
+    let points = replay_points(&history, covered);
+    assert!(!points.is_empty() && points.len() < 300);
+    assert_eq!(points.last(), Some(&(history.len() - 3)));
+    let mut resumed = BuiltIn::new("").unwrap();
+    resumed.restore(snapshot);
+    let view = resumed.view(0, &history).await.unwrap();
+    let text: String = view.messages.iter().map(Message::text).collect();
+    assert!(text.contains("Never delete the logs."));
+    assert!(text.contains("Never edit the backup."));
+    let saved = resumed.save().expect("save the newly covered history")();
+    let later = Header::read(&saved).unwrap();
+    assert_eq!(later.covered as usize, history.len());
+    assert_eq!(later.views, head.views + points.len() as u64 + 1);
+}
+
 /// A run that does not know the window (another provider or model than the one that saved the state) starts from
 /// the defaults of a new curator with a restored state, as a full replay does, not from the old run's.
 #[tokio::test]
@@ -693,20 +725,33 @@ async fn a_resumed_run_that_knows_no_window_starts_from_the_default_settings() {
     assert_eq!(silent.tokens, unlimited.tokens, "the old run's window cuts a run that knows none");
 }
 
-/// A resume writes the state again only when it took replies again: a state saved after the last reply is as good
-/// to start from next time, and writing it over would only cost the write.
+/// A resume writes a snapshot only when its coverage advances, even without an intermediate reply.
 #[tokio::test]
-async fn a_resume_saves_the_state_again_only_after_taking_replies_again() {
+async fn a_resume_saves_the_state_again_only_if_it_covers_more_history() {
+    use nexo_race::snapshot::Header;
+
     let h = read_session(40);
     let last = (0..h.len()).rev().find(|&p| h[p].role == Role::Assistant).unwrap();
     let half = (h.len() / 2..h.len()).find(|&p| h[p].role == Role::Assistant).unwrap();
-    for (upto, again) in [(last + 1, false), (half + 1, true)] {
+    for (upto, end) in [(last + 1, last), (last + 1, h.len()), (half + 1, h.len())] {
         let bytes = ran_until(&h, upto).await.save().unwrap()();
+        let covered = Header::read(&bytes).unwrap().covered as usize;
         let mut resumed = BuiltIn::new("").unwrap();
         resumed.restore(bytes);
-        resumed.view(3000, &h).await.unwrap();
-        assert_eq!(resumed.save().is_some(), again, "saved up to message {upto} of {}", h.len());
+        resumed.view(3000, &h[..end]).await.unwrap();
+        let saved = resumed.save().map(|encode| Header::read(&encode()).unwrap().covered as usize);
+        assert_eq!(saved, (end > covered).then_some(end), "saved {covered} of {end} messages");
     }
+
+    let mut h = h;
+    let mut open = ran_until(&h, last + 1).await;
+    open.view(3000, &h).await.unwrap();
+    let mut resumed = BuiltIn::new("").unwrap();
+    resumed.restore(open.save().unwrap()());
+    h.push(Message::user("Check the log count."));
+    resumed.view(3000, &h).await.unwrap();
+    let saved = resumed.save().expect("save the user-only tail")();
+    assert_eq!(Header::read(&saved).unwrap().covered as usize, h.len());
 }
 
 /// A saved state that does not fit the session any more (cut short, or saved before the history was edited) is
@@ -927,9 +972,8 @@ async fn a_session_resumed_twice_from_its_saved_state_sends_what_a_full_replay_s
 /// `NEXO_RESUME_CHECK=<session.jsonl> cargo test -p nexo-agent --lib -- --ignored --nocapture a_large_session`
 /// (`NEXO_RESUME_CHECK_AT=50,75`: the two resumes, in percent of the history; `NEXO_RESUME_CHECK_NEXT`: the
 /// requests compared after the second, 400 by default). It prints the size of the saved state and the times.
-/// The saved state always sends what the session never closed sends. A full replay sends the same only while it
-/// takes every reply one by one: past `REPLAY` replies it takes the older ones in one step, and its decisions on
-/// them are not the ones the open session took.
+/// If intermediate views exceed the replay budget, the older prefixes are ingested together and their cuts
+/// can differ from those of the open session.
 #[tokio::test]
 #[ignore = "minutes on a large session; reads the session file NEXO_RESUME_CHECK names"]
 async fn a_large_session_resumed_from_its_saved_state_sends_what_a_full_replay_sends() {
@@ -946,17 +990,17 @@ async fn a_large_session_resumed_from_its_saved_state_sends_what_a_full_replay_s
     let end_at = |pc: usize| *ends.iter().min_by_key(|&&e| (e * 100).abs_diff(h.len() * pc)).unwrap();
     let (k, m) = (end_at(at[0]), end_at(at[1]));
     assert!(k < m, "the two resumes fall on one turn end ({k}): other NEXO_RESUME_CHECK_AT");
-    let replies = |to: usize| (1..to).filter(|&p| h[p].role == Role::Assistant).count();
+    let replies = |from: usize, to: usize| (from + 1..to).filter(|&p| h[p].role == Role::Assistant).count();
+    let replayed = |from, to| super::policies::replay_points(&h[..to], from).len();
     let r = resumed_twice(&h, k, m, next).await;
     let differ = |a: &[u64]| a.iter().zip(&r.kept).position(|(x, y)| x != y);
     eprintln!(
-        "messages {} resumes at {k} and {m} ({} and {} replies, {} replayed at most) | saved state {} bytes, \
+        "messages {} resumes at {k} and {m} ({} and {} replies replayed) | saved state {} bytes, \
          encoded in {} ms | resume with it {} ms, without {} ms | views compared {} | first that differs from the \
          session never closed: saved {:?}, crashed {:?}, full replay {:?}",
         h.len(),
-        replies(k),
-        replies(m),
-        super::policies::REPLAY,
+        replayed(0, k),
+        replayed(0, m),
         r.bytes,
         r.encode.as_millis(),
         r.resume.0.as_millis(),
@@ -967,8 +1011,10 @@ async fn a_large_session_resumed_from_its_saved_state_sends_what_a_full_replay_s
         differ(&r.replayed),
     );
     assert_eq!(r.saved, r.kept, "resumed from the state saved at the turn end");
-    assert_eq!(r.crashed, r.kept, "resumed from the state saved at the first resume");
-    if replies(m) <= super::policies::REPLAY {
+    if replayed(k, m) == replies(k, m) {
+        assert_eq!(r.crashed, r.kept, "resumed from the state saved at the first resume");
+    }
+    if replayed(0, m) == replies(0, m) && replayed(0, k) == replies(0, k) {
         assert_eq!(r.replayed, r.kept, "a full replay that took every reply");
     }
 }

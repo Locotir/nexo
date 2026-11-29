@@ -184,7 +184,7 @@ mod tests {
         for e in &subs {
             assert_eq!(legacy_line(e), None, "{e:?}");
         }
-        assert_eq!(legacy_line(&AgentEvent::HistoryReplay { total: 42 }), None);
+        assert_eq!(legacy_line(&AgentEvent::HistoryReplay { total: 42, history_tokens: None }), None);
         let line = legacy_line(&AgentEvent::TextDelta { text: "hi".into() }).unwrap();
         assert!(line.contains("\"text_delta\""), "{line}");
     }

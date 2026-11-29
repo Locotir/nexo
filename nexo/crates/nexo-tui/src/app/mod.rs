@@ -246,6 +246,8 @@ pub struct App {
     cache_baseline: Option<(String, String, u64, bool)>,
     cache_miss_fresh: Option<u64>,
     pub context: Option<ContextInfo>,
+    /// History-only estimate until the first authoritative context event.
+    pub replay_history_tokens: Option<u64>,
     /// Nothing can be asked until a model works: the home shows a card to set one up (see `ui::draw_lock`).
     pub locked: bool,
     /// What the last scan for local servers found; `None` until one has answered.
@@ -565,6 +567,7 @@ impl App {
             cache_baseline: None,
             cache_miss_fresh: None,
             context: None,
+            replay_history_tokens: None,
             locked: false,
             scan: None,
             provider: opts.provider.clone(),
@@ -761,6 +764,7 @@ impl App {
         self.turn_usage = Usage::default();
         self.cost = 0.0;
         self.context = None;
+        self.replay_history_tokens = None;
         self.fx.curator_delta = Default::default();
         self.context_wait = false;
         self.map.clear();

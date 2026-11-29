@@ -142,9 +142,10 @@ impl Runtime {
                 },
             );
         }
+        let history = crate::history::History::new(history);
         if replay {
             emit(&events, AgentEvent::HistoryCleared);
-            replay_history(&events, &session, &tools);
+            replay_history(&events, &session, &tools, history.tokens());
         }
         announce_model(&events, &config, &provider, &model);
         let resumed_at = if replay { std::fs::metadata(session.path()).and_then(|m| m.modified()).ok() } else { None };
@@ -169,7 +170,7 @@ impl Runtime {
             target,
             session,
             prefix,
-            history: crate::history::History::new(history),
+            history,
             policy,
             fit_view: None,
             last_view: (0, 0),

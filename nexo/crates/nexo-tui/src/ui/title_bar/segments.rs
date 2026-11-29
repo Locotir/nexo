@@ -107,8 +107,10 @@ fn title_core(app: &App, avail: usize, policy: Option<&str>) -> Vec<Vec<Seg>> {
     let mem = app
         .context
         .as_ref()
-        .filter(|c| c.history_tokens > 0)
-        .map(|c| Seg { text: format!("session {} tok", fmt_k(c.history_tokens)), style: base.fg(theme.warn2) })
+        .map(|c| c.history_tokens)
+        .or(app.replay_history_tokens)
+        .filter(|&tokens| tokens > 0)
+        .map(|tokens| Seg { text: format!("session {} tok", fmt_k(tokens)), style: base.fg(theme.warn2) })
         // a loaded conversation the curator is still counting
         .or_else(|| {
             (app.context.is_none() && app.context_wait)

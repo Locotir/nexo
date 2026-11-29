@@ -15,6 +15,8 @@ pub enum AgentEvent {
     /// Number of messages about to be replayed.
     HistoryReplay {
         total: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        history_tokens: Option<u64>,
     },
     /// A message of the history (on resume, and the echo of a submission).
     History {

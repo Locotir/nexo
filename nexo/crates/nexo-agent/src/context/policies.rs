@@ -65,8 +65,24 @@ impl ContextPolicy for Compact {
     }
 }
 
-/// The most model replies a resumed session takes one by one to rebuild the curator's decisions.
-pub(super) const REPLAY: usize = 2000;
+/// Each intermediate view walks its whole prefix, including messages already in a snapshot.
+/// Limit those repeated visits; the final view always takes the whole history.
+const REPLAY_WORK: usize = 32_768;
+
+pub(super) fn replay_points(history: &[Message], covered: usize) -> Vec<usize> {
+    let mut left = REPLAY_WORK;
+    let mut points = Vec::new();
+    for p in (covered.saturating_add(1)..history.len()).rev() {
+        if history[p].role != Role::Assistant {
+            continue;
+        }
+        let Some(rest) = left.checked_sub(p) else { break };
+        left = rest;
+        points.push(p);
+    }
+    points.reverse();
+    points
+}
 
 /// The context curator built into nexo, run in process. It keeps the history
 /// it was last given, so each call converts only the messages that changed.
@@ -397,21 +413,14 @@ impl BuiltIn {
             self.seen.push(m.clone());
         }
         self.seen_version = hint;
-        // the replies taken again before this view (`ContextPolicy::save` writes the state only after some)
-        let mut replayed = 0;
         if replay {
             // a resumed session starts from the curator saved with it, when it still fits the history, and
             // takes only the replies after the messages it covers
             let from = if fresh { self.take_saved() } else { 0 };
             self.pending = None;
-            // takes the decisions it would have taken while the session ran: one view per model
-            // reply, at the history that reply answered. The view it sends next is then the one the
-            // open session sent, cuts and marks alike, and the provider's cache still holds. Past
-            // REPLAY replies, the older ones are taken in one step.
-            let points: Vec<usize> =
-                (from.max(1)..history.len()).filter(|&p| p > from && history[p].role == Role::Assistant).collect();
-            replayed = points.len().min(REPLAY);
-            for &p in &points[points.len().saturating_sub(REPLAY)..] {
+            // Rebuild recent decisions one reply at a time. The older replies that do not fit
+            // the work budget are ingested together, so the cuts can differ from an open session.
+            for p in replay_points(history, from) {
                 self.views += 1;
                 if let Err(e) = self.cur.view(system_tokens, &self.values[..p], now) {
                     anyhow::bail!("the built-in curator failed: {e}");
@@ -423,10 +432,6 @@ impl BuiltIn {
             Ok(r) => r,
             Err(e) => anyhow::bail!("the built-in curator failed: {e}"),
         };
-        if fresh && self.saved_at > 0 && replayed == 0 {
-            // the saved state took no reply again: the one saved is as good to start from, so it is not written over
-            self.saved_at = self.cur.covered();
-        }
         let messages = r.view.into_iter().map(serde_json::from_value).collect::<Result<Vec<Message>, _>>()?;
         // what the curator moved: the messages the conversation appended are always "in", every call,
         // and would hide the rest

@@ -13,7 +13,7 @@ use ratatui::widgets::{Block as Box_, Clear, Paragraph};
 use ratatui::Frame;
 
 use super::App;
-use crate::render::blocks::SPINNER;
+use crate::render::blocks::{fmt_k, SPINNER};
 use crate::render::wrap::width;
 use crate::theme::mix;
 
@@ -191,13 +191,21 @@ pub(crate) fn draw_resume_cover(f: &mut Frame, app: &App, area: Rect) {
     let spin = if app.opts.animations { SPINNER[app.spinner % SPINNER.len()] } else { "·" };
     let title = format!("{spin}  Loading session");
     let count = format!("{pct}%    {done} / {total}");
+    let tokens = app
+        .context
+        .as_ref()
+        .map(|context| context.history_tokens)
+        .or(app.replay_history_tokens)
+        .filter(|&tokens| tokens > 0)
+        .map(|tokens| format!("session {} tok", fmt_k(tokens)))
+        .unwrap_or_default();
     let bar_w = (w as usize).saturating_sub(4).clamp(8, 40);
     let filled = (bar_w * done / total).min(bar_w);
     let frame = if app.opts.animations { app.spinner } else { 0 };
 
     let mut lines = vec![
         Line::from(Span::styled(title, theme.bold(theme.accent))),
-        Line::from(""),
+        Line::from(Span::styled(tokens, theme.dim())),
         Line::from(Span::styled(count, theme.dim())),
         Line::from(""),
         bar_line(filled, bar_w, frame, app.opts.animations, theme),
