@@ -55,6 +55,7 @@ mod window;
 
 pub use added::{keywords, label, Added, AddedKind, AddedState};
 pub use params::Params;
+pub(crate) use tail::FACTS_HEAD;
 
 /// The name of the tool whose input is a note (`Finding:`/`Plan:`/`Rule:` lines kept by the curator).
 pub const NOTE_TOOL: &str = "note";

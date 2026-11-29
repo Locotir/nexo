@@ -124,8 +124,8 @@ enum Form {
 }
 
 /// (form of `needle` in the view, view tokens, count of old (<50% back) turn markers kept in full)
-fn run(h: &[Value], needle: &str) -> (Form, i64, usize) {
-    let mut c = Race::new("").unwrap();
+fn run_spec(h: &[Value], needle: &str, spec: &str) -> (Form, i64, usize) {
+    let mut c = Race::new(spec).unwrap();
     c.window(WINDOW);
     c.tools(&["read_file".into(), "recall".into()]);
     let r = c.view(HEAD, h, 1.0).unwrap();
@@ -199,6 +199,10 @@ domain_test!(related_user_correction, 2);
 domain_test!(related_design_decision, 3);
 domain_test!(related_db_error_resolved, 4);
 
+fn run(h: &[Value], needle: &str) -> (Form, i64, usize) {
+    run_spec(h, needle, "")
+}
+
 #[test]
 fn negative_control_nothing_related_keeps_recent_data() {
     for seed in SEEDS {
@@ -206,11 +210,11 @@ fn negative_control_nothing_related_keeps_recent_data() {
         let c = &CASES[3];
         let at = 35 + rng(seed, 1) % 15;
         let h = history(seed, Some((c, at)), "Summarize the last step on retry backoff.");
-        let (form, _, _) = run(&h, c.fragment);
+        let (form, _, _) = run_spec(&h, c.fragment, "engine=legacy");
         println!("negative seed {seed}: unrelated fragment {form:?}");
         assert_ne!(form, Form::Full, "unrelated old fragment admitted in full (seed {seed})");
         // the recent steps must still be present in full
-        let mut cu = Race::new("").unwrap();
+        let mut cu = Race::new("engine=legacy").unwrap();
         cu.window(WINDOW);
         cu.tools(&["read_file".into(), "recall".into()]);
         let r = cu.view(HEAD, &h, 1.0).unwrap();

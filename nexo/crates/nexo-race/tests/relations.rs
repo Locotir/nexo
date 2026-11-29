@@ -389,7 +389,7 @@ fn short_prose_and_long_paste_in_same_message_do_not_inherit_topic_permission() 
         h.push(msg("assistant", format!("Shard {n} inspected.")));
     }
     h.push(msg("user", "Deploy the brand new payment gateway and check cobalt777."));
-    let mut c = Race::new("").unwrap();
+    let mut c = Race::new("engine=legacy").unwrap();
     c.window(WINDOW);
     let reply = c.view(HEAD, &h, 1.0).unwrap();
     let rows = records(&reply);

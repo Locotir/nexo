@@ -36,6 +36,7 @@ mod sorted;
 mod standing;
 mod textops;
 mod tools;
+pub mod v2;
 mod words;
 
 pub use engine::{keywords, label, Added, AddedKind, AddedState};

@@ -134,7 +134,7 @@ fn a_big_set_of_rules_shrinks_the_ledger_instead_of_leaving() {
 
 #[test]
 fn a_rewritten_history_keeps_the_rules() {
-    let mut cur = Race::new("").unwrap();
+    let mut cur = Race::new("engine=legacy").unwrap();
     let mut msgs = vec![user("Fix the parser."), said("Sure."), user("Never push to main."), said("Understood.")];
     msgs.extend(step(0));
     cur.answer(&json!({"op": "view", "system_tokens": 0, "messages": msgs}), 0.0);
@@ -156,7 +156,7 @@ fn with_the_default_a_long_session_stays_bounded_and_keeps_the_rule() {
         user("Never use unwrap in library code."),
         said("Understood."),
     ];
-    let mut cur = Race::new("").unwrap();
+    let mut cur = Race::new("engine=legacy").unwrap();
     let mut msgs: Vec<Value> = opening.to_vec();
     let mut last = Value::Null;
     for k in 0..600 {

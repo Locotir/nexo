@@ -107,10 +107,17 @@ fn validate(rows: &[Value], h: &[Value]) {
     }
 }
 
+fn curator_spec(window: u64, spec: &str) -> Race {
+    let mut c = Race::new(spec).unwrap();
+    c.window(window);
+    c.tools(&["read_file".into(), "edit_file".into(), "edit".into(), "recall".into()]);
+    c
+}
+
 /// A real pre-query snapshot, an incremental live request, and a fresh cold reconstruction.
-fn query(mut h: Vec<Value>, seed: usize, question: &str, window: u64, hidden: &str) -> Vec<Value> {
+fn query_spec(mut h: Vec<Value>, seed: usize, question: &str, window: u64, hidden: &str, spec: &str) -> Vec<Value> {
     age(&mut h, seed);
-    let mut c = curator(window);
+    let mut c = curator_spec(window, spec);
     let before = c.view(HEAD, &h, 1.0).unwrap();
     assert!(
         !serde_json::to_string(&before.view).unwrap().contains(hidden),
@@ -118,14 +125,14 @@ fn query(mut h: Vec<Value>, seed: usize, question: &str, window: u64, hidden: &s
     );
     let hashes: Vec<_> = h.iter().map(message_hash).collect();
     let bytes = c.save(1, history_hash(&hashes)).encode();
-    let (mut restored, _) = Race::restore("", &bytes, &h, &hashes).unwrap();
+    let (mut restored, _) = Race::restore(spec, &bytes, &h, &hashes).unwrap();
     h.extend([
         msg("assistant", "Finished that inventory pass."),
         msg("user", format!("Continue the museum inventory ledger audit. {question}")),
     ]);
     let live = rows(&c.view(HEAD, &h, 2.0).unwrap(), window);
     let resumed = rows(&restored.view(HEAD, &h, 2.0).unwrap(), window);
-    let cold = rows(&curator(window).view(HEAD, &h, 2.0).unwrap(), window);
+    let cold = rows(&curator_spec(window, spec).view(HEAD, &h, 2.0).unwrap(), window);
     validate(&live, &h);
     validate(&resumed, &h);
     validate(&cold, &h);
@@ -134,6 +141,10 @@ fn query(mut h: Vec<Value>, seed: usize, question: &str, window: u64, hidden: &s
     assert!(live.iter().any(|r| r["quote"] == hidden), "live target lost, seed {seed}: {live:?}");
     assert!(cold.iter().any(|r| r["quote"] == hidden), "cold target lost, seed {seed}: {cold:?}");
     live
+}
+
+fn query(h: Vec<Value>, seed: usize, question: &str, window: u64, hidden: &str) -> Vec<Value> {
+    query_spec(h, seed, question, window, hidden, "")
 }
 
 #[test]
@@ -180,7 +191,7 @@ fn unsuccessful_tool_output_is_not_promoted_to_historical_evidence() {
             vec![read("good", "good.csv"), read("failed", "failed.csv")],
             vec![result("good", format!("{good}\n{}", page(seed))), failed],
         );
-        let r = query(h, seed, &format!("Locate topaz{seed} receipt."), 20_000, &good);
+        let r = query_spec(h, seed, &format!("Locate topaz{seed} receipt."), 20_000, &good, "engine=legacy");
         assert!(!r.iter().any(|r| r["quote"] == bad || r["call_id"] == "failed"));
     }
 }
@@ -205,7 +216,7 @@ fn failed_edits_conservatively_age_only_reads_of_the_target_file() {
                 ),
                 msg("user", vec![failed]),
             ]);
-            let r = query(h, seed, &format!("Locate jasper{seed} lockbox."), 20_000, &quote);
+            let r = query_spec(h, seed, &format!("Locate jasper{seed} lockbox."), 20_000, &quote, "engine=legacy");
             let hits: Vec<_> = r.iter().filter(|r| r["quote"] == quote && r["call_id"] == "before").collect();
             assert!(!hits.is_empty(), "successful read lost after failed edit of {target}, seed {seed}");
             for hit in hits {

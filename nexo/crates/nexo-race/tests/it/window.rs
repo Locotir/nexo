@@ -84,7 +84,7 @@ fn paging_keeps_crlf_line_ends() {
 
 #[test]
 fn an_edited_history_keeps_the_recall_tool_and_the_window() {
-    let mut cur = Race::new("").unwrap();
+    let mut cur = Race::new("engine=legacy").unwrap();
     cur.window(8_000);
     cur.tools(&["bash".to_string(), "recall".to_string()]);
     let out: String = (1..=300).map(|k| format!("job {k} finished in {} ms with status ok\n", k * 3)).collect();
@@ -114,7 +114,7 @@ fn no_window_changes_nothing() {
 
 #[test]
 fn each_view_counts_what_came_in_and_went_out() {
-    let mut cur = Race::new("").unwrap();
+    let mut cur = Race::new("engine=legacy").unwrap();
     let mut msgs = vec![json!({"role": "user", "content": "Sum the amounts of every part."})];
     let r = cur.view(0, &msgs, 0.0).unwrap();
     assert_eq!((r.added, r.removed), (1, 0));
@@ -135,7 +135,7 @@ fn each_view_counts_what_came_in_and_went_out() {
 
 #[test]
 fn only_a_message_the_view_had_left_out_counts_as_back() {
-    let mut cur = Race::new("").unwrap();
+    let mut cur = Race::new("engine=legacy").unwrap();
     let mut msgs = vec![json!({"role": "user", "content": "Sum the amounts of every part."})];
     let r = cur.view(0, &msgs, 0.0).unwrap();
     assert_eq!((r.added, r.back), (1, 0), "the first message is new, not back");
@@ -176,7 +176,7 @@ fn what_leaves_says_how_to_bring_it_back_when_the_host_can() {
 #[test]
 fn an_output_shortened_as_it_arrives_says_how_to_have_it_whole() {
     let run = |tools: &[&str]| {
-        let mut cur = Race::new("").unwrap();
+        let mut cur = Race::new("engine=legacy").unwrap();
         cur.tools(&tools.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         let out: String = (1..=300).map(|k| format!("job {k} finished in {} ms with status ok\n", k * 3)).collect();
         let msgs = vec![

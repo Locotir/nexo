@@ -534,8 +534,8 @@ pub fn working_set_spec(spec: &str, working_set: &str) -> Result<String, String>
 /// The names a context policy is asked for by, in the order they are listed to the person.
 pub const POLICY_NAMES: [&str; 5] = ["auto", "plain", "race", "curator", "compact"];
 
-/// The policy `cfg.policy` names (`auto`, `plain`, `compact`, `race`, `curator`;
-/// anything else: plain). `auto`, `race` and its old name `curator` are RACE.
+/// The policy `cfg.policy` names (`auto`, `plain`, `compact`, `race`, `curator`; anything else: plain).
+/// `auto`, `race` and its old name `curator` are the built-in RACE engine.
 pub fn from_config(cfg: &ContextConfig) -> Box<dyn ContextPolicy> {
     match cfg.policy.trim() {
         "compact" => Box::new(Compact { compact_at: cfg.compact_at }),

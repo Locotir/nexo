@@ -72,18 +72,18 @@ pub(super) fn describe_base(
             if saved > 0 {
                 (
                     // the share saved is in the detail; on the bar it reads as noise once the history is huge
-                    "curator".to_string(),
+                    name.to_string(),
                     format!(
-                        "curator: this call sends {} of the {} kept ({saved}% less)",
+                        "{name}: this call sends {} of the {} kept ({saved}% less)",
                         k(view_tokens),
                         k(history_tokens)
                     ),
                 )
             } else {
                 (
-                    "curator idle".to_string(),
+                    format!("{name} idle"),
                     format!(
-                        "curator idle: the whole history ({}) still costs less to send than to rewrite, since a \
+                        "{name} idle: the whole history ({}) still costs less to send than to rewrite, since a \
                          rewrite pays the provider's cache again; it steps in as the history grows (in recorded \
                          sessions, from 30k to 70k tokens)",
                         k(history_tokens)

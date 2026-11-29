@@ -85,6 +85,12 @@ fn config_picks_the_policy() {
     assert!(from_config(&cfg).detail().unwrap().contains("\"curatr\""));
     cfg.policy = "compact".into();
     assert_eq!(from_config(&cfg).compact_at(), Some(100_000));
+    // Upgraded RACE knobs work directly under normal `race` policy without a separate policy name
+    cfg.policy = "race".into();
+    cfg.curator_spec = "mode=mask;bogus=9".into();
+    let p_lenient = from_config(&cfg);
+    assert_eq!(p_lenient.name(), "curator");
+    assert!(p_lenient.caveat().unwrap().contains("bogus=9"));
 }
 
 #[tokio::test]

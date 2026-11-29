@@ -201,6 +201,29 @@ impl Index {
         joint > 0
     }
 
+    /// Whether historical line `p` directly contains at least one ultra-rare query identifier
+    /// (`1 <= hist_df <= max_df`), such as a unique compiler error code (`E0277_...`), rare symbol,
+    /// or specific file path. Generic words exceed `max_df` and never trigger this path.
+    pub(crate) fn ultra_rare_hit(&self, p: Post, max_df: usize) -> bool {
+        self.need.iter().any(|&k| {
+            self.posts.get(&k).is_some_and(|posts| {
+                let df = self.hist_df(posts);
+                df > 0 && df <= max_df && posts.binary_search(&p).is_ok()
+            })
+        })
+    }
+
+    /// Like [`Self::ultra_rare_hit`], restricted to request keys holding a digit (ids such as
+    /// `saffron7`, `E0277`, `topic 412`): a lone rare plain word is not enough to quote a tool output.
+    pub(crate) fn ultra_rare_id_hit(&self, p: Post, max_df: usize) -> bool {
+        self.need_num.iter().any(|k| {
+            self.posts.get(k).is_some_and(|posts| {
+                let df = self.hist_df(posts);
+                df > 0 && df <= max_df && posts.binary_search(&p).is_ok()
+            })
+        })
+    }
+
     /// Lines named directly by the request, interleaved with up to two hops through shared rare keys.
     /// Visibility doesn't stop a path. The caller supplies keys from original indexed lines only.
     pub fn relation_pick(

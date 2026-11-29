@@ -1,0 +1,1011 @@
+//! Prefix-stable RACE engine: Observation Masking + deterministic working state + persistent
+//! turn-scoped evidence retrieval, controlled by 8 orthogonal knobs.
+//!
+//! Designed to optimize the user's real goals across ALL LLM providers (Anthropic, OpenAI/Codex,
+//! DeepSeek, Gemini, xAI, Ollama):
+//! 1. Fewest agent steps / fastest wall-clock completion (eliminate step-2 amnesia, stale-read
+//!    hallucinations, instruction-conflict drift, and repeated-error retry loops).
+//! 2. Maximum subscription & API quota stretch (preserve KV-cache prefixes across epochs via
+//!    dry-run economic + step-risk gating, lossless birth squeeze on exec logs, and surgical
+//!    Observation Masking that never mutates `m0` or user/assistant prose below hard ceiling).
+
+pub(crate) mod evidence;
+pub(crate) mod planner;
+pub(crate) mod state;
+
+use std::sync::Arc;
+
+use indexmap::IndexMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::engine::{Added, AddedKind, AddedState};
+use crate::json::{est, est_str, is_person};
+use crate::mechanical;
+use crate::memory::{Cell, Memory, State, Zone};
+use crate::msg::{get_str, person_words, text_block, text_of};
+use crate::snapshot::{message_hash, text_hash};
+use crate::sorted::{FxHashMap, FxHashSet};
+use crate::tools::{self, Kind};
+
+use self::evidence::TurnEvidence;
+use self::planner::{MaskPlanner, PricingModel, ToolResultMeta};
+use self::state::{extract_error_headline, Authority, EntityStateLedger, WorkingState};
+
+/// Operating mode for RACE.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Mode {
+    /// Passthrough: raw history untouched (benchmark control / user opt-out).
+    Off,
+    /// Simple Observation Masking baseline: masks old/superseded tool results only when
+    /// approaching window ceiling or `LongTier` cliff; no speculative cuts, no evidence tail.
+    Mask,
+    /// Full RACE: prefix-stable economic Observation Masking + lossless birth squeeze +
+    /// deterministic working state (`FileVersionTable`, `EntityStateLedger`, `FailureGuard`) +
+    /// persistent turn-scoped `TurnEvidence` with tool-failure triggers.
+    #[default]
+    Auto,
+}
+
+/// The 8 orthogonal configuration knobs of RACE (+ host compatibility flags).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Config {
+    /// 1. Operating mode (`auto` | `mask` | `off`).
+    pub mode: Mode,
+    /// 2. Lossless birth squeeze on non-error `Exec` tool outputs (`true`).
+    pub birth_squeeze: bool,
+    /// 3. Safety multiplier `gamma` on `C_rewrite + C_risk` before a voluntary epoch (`1.15`).
+    pub rewrite_margin: f64,
+    /// 4. Planning horizon `H` in future model steps (`12`).
+    pub horizon_steps: u32,
+    /// 5. Fraction of model window triggering a forced Observation Masking epoch (`0.85`).
+    pub ceiling_frac: f64,
+    /// 6. Number of most-recent turns protected from non-superseded masking (`2`).
+    pub protect_turns: usize,
+    /// 7. Hard token cap on the single unified ephemeral tail block (`1200`).
+    pub evidence_tokens: i64,
+    /// 8. Base re-read probability prior for unmasked older tool outputs (`0.04`).
+    pub reread_prior: f64,
+    /// Host flag: expose `recall` tool (default `true`).
+    pub recall: bool,
+    /// Host flag: inject curator system directives (default `false` — clean view by default).
+    pub directives: bool,
+    /// Optional explicit cache-read price ratio override (for offline benchmarks / tests).
+    pub ratio_override: Option<f64>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Auto,
+            birth_squeeze: true,
+            rewrite_margin: 1.15,
+            horizon_steps: 12,
+            ceiling_frac: 0.85,
+            protect_turns: 2,
+            evidence_tokens: 1200,
+            reread_prior: 0.04,
+            recall: true,
+            directives: false,
+            ratio_override: None,
+        }
+    }
+}
+
+/// Whether `spec` explicitly selects the upgraded RACE engine (`v2=1`, `v2=auto|mask|off`, or `engine=v2`).
+pub fn is_v2_spec(spec: &str) -> bool {
+    spec.split(';').map(str::trim).filter(|s| !s.is_empty()).any(|kv| {
+        let Some((k, v)) = kv.split_once('=') else { return false };
+        let (k, v) = (k.trim(), v.trim());
+        (k == "v2" && matches!(v, "1" | "true" | "auto" | "mask" | "off")) || (k == "engine" && v == "v2")
+    })
+}
+
+/// Whether `spec` explicitly selects the legacy RACE engine (`engine=legacy`, `legacy=1`, `v1=1`)
+/// or supplies any legacy-only `D_SPEC` knob (e.g. `eoq`, `target`, `cap`, `hard`, `dedup`,
+/// `apart`, `still`, `relations`, `segments`, `epoch`, `nudge`, `floor`, etc.).
+///
+/// Empty specs (`""`) and specs using the modern RACE knobs (`mode`, `birth_squeeze`,
+/// `rewrite_margin`, `horizon_steps`, `ceiling_frac`, `protect_turns`, `evidence_tokens`,
+/// `reread_prior`, plus universal flags `recall`, `directives`, `ratio`) run the upgraded
+/// RACE engine by default.
+pub fn uses_legacy_spec(spec: &str) -> bool {
+    if is_v2_spec(spec) {
+        return false;
+    }
+    spec.split(';').map(str::trim).filter(|s| !s.is_empty()).any(|kv| {
+        let Some((k, v)) = kv.split_once('=') else { return false };
+        let (k, v) = (k.trim(), v.trim());
+        if (k == "engine" && matches!(v, "legacy" | "v1"))
+            || (matches!(k, "legacy" | "v1") && matches!(v, "1" | "true"))
+        {
+            return true;
+        }
+        if matches!(k, "recall" | "directives" | "ratio") {
+            return false;
+        }
+        crate::params::D_SPEC
+            .split(';')
+            .filter_map(|p| p.split_once('=').map(|(pk, _)| pk.trim()))
+            .any(|pk| pk == k)
+    })
+}
+
+/// Strip explicit legacy selector tokens (`engine=legacy`, `legacy=1`, `v1=1`) before parsing
+/// legacy `params()`.
+pub(crate) fn strip_legacy_selector(spec: &str) -> String {
+    spec.split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter(|kv| {
+            let Some((k, v)) = kv.split_once('=') else { return true };
+            let (k, v) = (k.trim(), v.trim());
+            !((k == "engine" && matches!(v, "legacy" | "v1"))
+                || (matches!(k, "legacy" | "v1") && matches!(v, "1" | "true")))
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn parse_bool(k: &str, v: &str) -> Result<bool, String> {
+    match v {
+        "1" | "true" | "on" | "yes" => Ok(true),
+        "0" | "false" | "off" | "no" => Ok(false),
+        _ => Err(format!("RACE setting {k} expects 0 or 1, not {v:?}")),
+    }
+}
+
+fn parse_mode(v: &str) -> Result<Mode, String> {
+    match v {
+        "auto" | "1" | "true" => Ok(Mode::Auto),
+        "mask" => Ok(Mode::Mask),
+        "off" | "0" | "false" => Ok(Mode::Off),
+        _ => Err(format!("RACE mode must be auto, mask, or off, not {v:?}")),
+    }
+}
+
+impl Config {
+    /// Parse a RACE `key=value;...` spec strictly over its 8 orthogonal knobs.
+    pub fn parse(spec: &str) -> Result<Config, String> {
+        let mut cfg = Config::default();
+        for item in spec.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            let Some((k, v)) = item.split_once('=') else {
+                return Err(format!("RACE setting must be key=value, not {item:?}"));
+            };
+            let (k, v) = (k.trim(), v.trim());
+            match k {
+                "v2" => {
+                    if matches!(v, "auto" | "mask" | "off") {
+                        cfg.mode = parse_mode(v)?;
+                    } else if !matches!(v, "1" | "true") {
+                        return Err(format!("RACE selector v2 expects 1, auto, mask, or off, not {v:?}"));
+                    }
+                }
+                "engine" => {
+                    if !matches!(v, "v2" | "default" | "race") {
+                        return Err(format!("RACE selector engine expects default/race, not {v:?}"));
+                    }
+                }
+                "mode" => cfg.mode = parse_mode(v)?,
+                "birth_squeeze" => cfg.birth_squeeze = parse_bool(k, v)?,
+                "rewrite_margin" => {
+                    let x: f64 = v.parse().map_err(|_| format!("rewrite_margin must be a number, not {v:?}"))?;
+                    if !x.is_finite() || x < 0.1 || x > 20.0 {
+                        return Err(format!("rewrite_margin must be in 0.1..=20.0, not {x}"));
+                    }
+                    cfg.rewrite_margin = x;
+                }
+                "horizon_steps" => {
+                    let n: u32 = v.parse().map_err(|_| format!("horizon_steps must be an integer, not {v:?}"))?;
+                    if !(1..=200).contains(&n) {
+                        return Err(format!("horizon_steps must be in 1..=200, not {n}"));
+                    }
+                    cfg.horizon_steps = n;
+                }
+                "ceiling_frac" => {
+                    let x: f64 = v.parse().map_err(|_| format!("ceiling_frac must be a number, not {v:?}"))?;
+                    if !x.is_finite() || !(0.50..=0.98).contains(&x) {
+                        return Err(format!("ceiling_frac must be in 0.50..=0.98, not {x}"));
+                    }
+                    cfg.ceiling_frac = x;
+                }
+                "protect_turns" => {
+                    let n: usize = v.parse().map_err(|_| format!("protect_turns must be an integer, not {v:?}"))?;
+                    if n > 50 {
+                        return Err(format!("protect_turns must be <= 50, not {n}"));
+                    }
+                    cfg.protect_turns = n;
+                }
+                "evidence_tokens" => {
+                    let n: i64 = v.parse().map_err(|_| format!("evidence_tokens must be an integer, not {v:?}"))?;
+                    if !(0..=16_000).contains(&n) {
+                        return Err(format!("evidence_tokens must be in 0..=16000, not {n}"));
+                    }
+                    cfg.evidence_tokens = n;
+                }
+                "reread_prior" => {
+                    let x: f64 = v.parse().map_err(|_| format!("reread_prior must be a number, not {v:?}"))?;
+                    if !x.is_finite() || !(0.0..=1.0).contains(&x) {
+                        return Err(format!("reread_prior must be in 0.0..=1.0, not {x}"));
+                    }
+                    cfg.reread_prior = x;
+                }
+                "recall" => cfg.recall = parse_bool(k, v)?,
+                "directives" => cfg.directives = parse_bool(k, v)?,
+                "ratio" => {
+                    let x: f64 = v.parse().map_err(|_| format!("ratio must be a number, not {v:?}"))?;
+                    if !x.is_finite() || !(0.0..=1.0).contains(&x) {
+                        return Err(format!("ratio must be in 0.0..=1.0, not {x}"));
+                    }
+                    cfg.ratio_override = Some(x);
+                }
+                _ => return Err(format!("unknown RACE setting {k:?}")),
+            }
+        }
+        Ok(cfg)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct CallInfo {
+    tool: String,
+    kind: Kind,
+    path: Option<String>,
+    command: Option<String>,
+    partial: bool,
+    recall_target: Option<usize>,
+}
+
+fn parse_recall_target(args: Option<&Value>) -> Option<usize> {
+    let obj = args?.as_object()?;
+    for key in ["id", "message", "msg"] {
+        if let Some(v) = obj.get(key) {
+            if let Some(n) = v.as_u64() {
+                return usize::try_from(n).ok();
+            }
+            if let Some(s) = v.as_str() {
+                let t = s.trim();
+                if let Some(rest) = t.strip_prefix('m').or_else(|| t.strip_prefix('M')) {
+                    if let Ok(n) = rest.parse::<usize>() {
+                        return n.checked_sub(1);
+                    }
+                } else if let Ok(n) = t.parse::<usize>() {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn short_turn_label(text: &str, turn: usize) -> String {
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    if first.is_empty() {
+        return format!("turn {}", turn + 1);
+    }
+    if first.chars().count() <= 42 {
+        first.to_string()
+    } else {
+        let head: String = first.chars().take(41).collect();
+        format!("{head}…")
+    }
+}
+
+fn tool_result_text(b: &Value) -> Option<&str> {
+    let c = b.get("content")?;
+    c.as_str().or_else(|| match c.as_array()?.as_slice() {
+        [one] if one["type"] == "text" => one["text"].as_str(),
+        _ => None,
+    })
+}
+
+fn set_tool_result_text(b: &mut Value, replacement: String) {
+    if let Some(obj) = b.as_object_mut() {
+        obj.insert("content".into(), Value::String(replacement));
+    }
+}
+
+fn append_tail_block(msg: &mut Value, tail: String) {
+    if let Some(obj) = msg.as_object_mut() {
+        match obj.get_mut("content") {
+            Some(Value::Array(arr)) => arr.push(text_block(&tail)),
+            Some(Value::String(s)) => {
+                let orig = std::mem::take(s);
+                obj.insert("content".into(), json!([text_block(&orig), text_block(&tail)]));
+            }
+            _ => {
+                obj.insert("content".into(), json!([text_block(&tail)]));
+            }
+        }
+    }
+}
+
+/// Complete prefix-stable RACE engine state (100% postcard-serializable without storing `serde_json::Value`).
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct V2Engine {
+    pub(crate) cfg: Config,
+    pub(crate) pricing: PricingModel,
+    pub(crate) state: WorkingState,
+    pub(crate) evidence: TurnEvidence,
+    pub(crate) planner: MaskPlanner,
+    covered_hashes: Vec<u64>,
+    msg_turns: Vec<usize>,
+    turn_labels: Vec<String>,
+    base_msg_sizes: Vec<i64>,
+    raw_msg_sizes: Vec<i64>,
+    squeezed: FxHashMap<(usize, usize), String>,
+    results: Vec<ToolResultMeta>,
+    recalled_msgs: FxHashSet<usize>,
+    pending_calls: FxHashMap<String, CallInfo>,
+    #[serde(deserialize_with = "crate::snapshot::names_map")]
+    pub(crate) stats: IndexMap<&'static str, i64>,
+    has_recall: bool,
+    pub(crate) head: i64,
+    budget: i64,
+    window: i64,
+    left: Option<u64>,
+    pub(crate) tail_tokens: i64,
+    last_view_tokens: i64,
+    last_msg_tokens: Vec<i64>,
+    #[serde(default)]
+    avg_growth_step: f64,
+    compact_carried: Option<EntityStateLedger>,
+    compact_pending: bool,
+    #[serde(default)]
+    compact_summary_len: usize,
+    #[serde(default)]
+    carried_base: Vec<u64>,
+    pending_failure_triggers: Vec<String>,
+}
+
+impl V2Engine {
+    pub(crate) fn new(cfg: Config) -> Self {
+        let mut pricing = PricingModel::default();
+        if let Some(r) = cfg.ratio_override {
+            pricing.read_ratio = r;
+        }
+        // Never claim a `recall` tool exists until the host registers it via `set_tools` (I7).
+        let has_recall = false;
+        Self {
+            cfg,
+            pricing,
+            state: WorkingState::default(),
+            evidence: TurnEvidence::default(),
+            planner: MaskPlanner::default(),
+            covered_hashes: Vec::new(),
+            msg_turns: Vec::new(),
+            turn_labels: Vec::new(),
+            base_msg_sizes: Vec::new(),
+            raw_msg_sizes: Vec::new(),
+            squeezed: FxHashMap::default(),
+            results: Vec::new(),
+            recalled_msgs: FxHashSet::default(),
+            pending_calls: FxHashMap::default(),
+            stats: IndexMap::new(),
+            has_recall,
+            head: 0,
+            budget: 0,
+            window: 0,
+            left: None,
+            tail_tokens: 0,
+            last_view_tokens: 0,
+            last_msg_tokens: Vec::new(),
+            avg_growth_step: 1_500.0,
+            compact_carried: None,
+            compact_pending: false,
+            compact_summary_len: 0,
+            carried_base: Vec::new(),
+            pending_failure_triggers: Vec::new(),
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        let cfg = self.cfg.clone();
+        let pricing = self.pricing.clone();
+        let has_recall = self.has_recall;
+        let window = self.window;
+        let left = self.left;
+        *self = Self::new(cfg);
+        self.pricing = pricing;
+        self.has_recall = has_recall;
+        self.window = window;
+        self.left = left;
+    }
+
+    pub(crate) fn set_tools(&mut self, names: &[String]) {
+        self.has_recall = self.cfg.recall && names.iter().any(|n| n == "recall");
+    }
+
+    pub(crate) fn set_window(&mut self, tokens: u64) {
+        self.window = tokens.min(i64::MAX as u64) as i64;
+    }
+
+    pub(crate) fn set_budget(&mut self, budget: i64) {
+        self.budget = budget;
+    }
+
+    pub(crate) fn set_left(&mut self, left: Option<u64>) {
+        self.left = left;
+    }
+
+    pub(crate) fn set_ratio(&mut self, ratio: f64) {
+        if self.cfg.ratio_override.is_none() {
+            self.pricing.read_ratio = ratio.clamp(0.0, 1.0);
+        }
+    }
+
+    pub(crate) fn set_write_and_tier(&mut self, write_ratio: f64, long_above: i64) {
+        self.pricing.write_ratio = write_ratio.max(1.0);
+        self.pricing.long_above = long_above.max(0);
+    }
+
+    pub(crate) fn covered(&self) -> usize {
+        self.covered_hashes.len()
+    }
+
+    pub(crate) fn tokens(&self) -> i64 {
+        self.last_view_tokens
+    }
+
+    pub(crate) fn tokens_from(&self, from: usize) -> i64 {
+        self.last_msg_tokens.get(from..).map_or(0, |s| s.iter().sum())
+    }
+
+    pub(crate) fn compacted(&mut self) {
+        self.compact_carried = Some(self.state.ledger.carried());
+        self.compact_summary_len = 1;
+        self.compact_pending = true;
+    }
+
+    /// Carry user rules from ONLY `old_prefix` (plus any already-carried rules bound to a matching
+    /// summary prefix) across an explicit compaction replacing `old_prefix` with `summary_len`
+    /// replacement messages.
+    pub(crate) fn compacted_prefix(&mut self, old_prefix: &[Value], summary_len: usize) {
+        let mut temp = if !self.carried_base.is_empty()
+            && old_prefix.len() >= self.carried_base.len()
+            && self.carried_base.iter().enumerate().all(|(i, &h)| message_hash(&old_prefix[i]) == h)
+        {
+            self.state.ledger.carried_only()
+        } else {
+            EntityStateLedger::default()
+        };
+        for (mi, m) in old_prefix.iter().enumerate() {
+            if get_str(m, "role") == "user" && is_person(m) {
+                let txt = text_of(m.get("content"));
+                let pw = person_words(&txt);
+                temp.ingest_text(mi, Authority::User, pw);
+            }
+        }
+        self.compact_carried = Some(temp.carried());
+        self.compact_summary_len = summary_len.max(1);
+        self.compact_pending = true;
+    }
+
+    /// Synchronize with `msgs`, trusting `msgs[..verified_prefix]` when it matches `covered()`.
+    /// Returns `true` if the engine had to rebuild from scratch (history edited/rewound/compacted).
+    pub(crate) fn sync_with_prefix(&mut self, msgs: &[Value], verified_prefix: usize) -> bool {
+        let covered = self.covered_hashes.len();
+        if !self.compact_pending && verified_prefix == covered && msgs.len() >= covered {
+            for mi in covered..msgs.len() {
+                self.ingest_message(msgs, mi);
+            }
+            return false;
+        }
+        if !self.compact_pending && msgs.len() >= covered {
+            let start_check = verified_prefix.min(covered);
+            let same = (start_check..covered).all(|i| message_hash(&msgs[i]) == self.covered_hashes[i]);
+            if same {
+                for mi in covered..msgs.len() {
+                    self.ingest_message(msgs, mi);
+                }
+                return false;
+            }
+        }
+        // History was edited, rewound, or explicitly compacted: rebuild cleanly.
+        let (carried, new_carried_base) = if self.compact_pending {
+            let ledger = self.compact_carried.take().unwrap_or_else(|| self.state.ledger.carried());
+            let slen = self.compact_summary_len.max(1).min(msgs.len());
+            let base: Vec<u64> = msgs[..slen].iter().map(message_hash).collect();
+            (Some(ledger), base)
+        } else if !self.carried_base.is_empty()
+            && msgs.len() >= self.carried_base.len()
+            && self.carried_base.iter().enumerate().all(|(i, &h)| message_hash(&msgs[i]) == h)
+        {
+            // Tail was edited or rewound after compaction, but the compacted summary prefix itself is intact:
+            // preserve ONLY the rules carried from before the compaction.
+            (Some(self.state.ledger.carried_only()), self.carried_base.clone())
+        } else {
+            (None, Vec::new())
+        };
+        let head = self.head;
+        let budget = self.budget;
+        self.reset();
+        self.head = head;
+        self.budget = budget;
+        if let Some(ledger) = carried {
+            self.state.ledger = ledger;
+            self.carried_base = new_carried_base;
+        }
+        for mi in 0..msgs.len() {
+            self.ingest_message(msgs, mi);
+        }
+        true
+    }
+
+    fn ingest_message(&mut self, msgs: &[Value], mi: usize) {
+        let m = &msgs[mi];
+        let raw_tok = est(m).max(1);
+        let role = get_str(m, "role");
+        let person = role == "user" && is_person(m);
+
+        let turn = if mi == 0 {
+            let txt = text_of(m.get("content"));
+            let pw = person_words(&txt);
+            self.turn_labels.push(short_turn_label(pw, 0));
+            0
+        } else if person && get_str(&msgs[mi - 1], "role") != "user" {
+            let t = self.turn_labels.len();
+            let txt = text_of(m.get("content"));
+            let pw = person_words(&txt);
+            self.turn_labels.push(short_turn_label(pw, t));
+            self.pending_failure_triggers.clear();
+            t
+        } else {
+            self.turn_labels.len().saturating_sub(1)
+        };
+
+        self.msg_turns.push(turn);
+        self.raw_msg_sizes.push(raw_tok);
+        let mut base_size = raw_tok;
+
+        if role == "assistant" {
+            self.planner.note_assistant_tokens(raw_tok);
+            if let Some(s) = m.get("content").and_then(Value::as_str) {
+                self.state.ledger.ingest_text(mi, Authority::Assistant, s);
+            } else if let Some(arr) = m.get("content").and_then(Value::as_array) {
+                for b in arr {
+                    match get_str(b, "type") {
+                        "text" => {
+                            if let Some(t) = b.get("text").and_then(Value::as_str) {
+                                self.state.ledger.ingest_text(mi, Authority::Assistant, t);
+                            }
+                        }
+                        "tool_use" => {
+                            let id = get_str(b, "id");
+                            let name = get_str(b, "name");
+                            let input = b.get("input");
+                            if !id.is_empty() {
+                                let (kind, path, command) = tools::classify(name, input);
+                                let partial = tools::partial_read(name, input);
+                                let recall_target = (name == "recall").then(|| parse_recall_target(input)).flatten();
+                                self.pending_calls.insert(
+                                    id.to_string(),
+                                    CallInfo {
+                                        tool: name.to_string(),
+                                        kind,
+                                        path,
+                                        command,
+                                        partial,
+                                        recall_target,
+                                    },
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        } else if role == "user" {
+            if person {
+                let txt = text_of(m.get("content"));
+                let pw = person_words(&txt);
+                self.state.ledger.ingest_text(mi, Authority::User, pw);
+            }
+            if let Some(arr) = m.get("content").and_then(Value::as_array) {
+                for (bi, b) in arr.iter().enumerate() {
+                    if get_str(b, "type") != "tool_result" {
+                        continue;
+                    }
+                    let id = get_str(b, "tool_use_id");
+                    let call = self.pending_calls.get(id).cloned();
+                    let is_error = b.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+                    let has_media = crate::race::has_media(b);
+                    let body = tool_result_text(b).unwrap_or("");
+                    let (tool, kind, path, command, partial) = match &call {
+                        Some(c) => (c.tool.clone(), c.kind, c.path.clone(), c.command.clone(), c.partial),
+                        None => ("tool".to_string(), Kind::Other, None, None, false),
+                    };
+
+                    if let Some(target) = call.as_ref().and_then(|c| c.recall_target) {
+                        if !is_error {
+                            self.recalled_msgs.insert(target);
+                        }
+                    }
+
+                    // Update deterministic FileVersionTable on reads/writes/exec side-effects.
+                    // Even a failed write/edit conservatively marks the file as edited (an error
+                    // is not a rollback receipt), while only clean reads become current copies.
+                    if kind == Kind::Write {
+                        if let Some(p) = path.as_deref() {
+                            let low = tool.to_ascii_lowercase();
+                            let is_patch =
+                                low.contains("edit") || low.contains("patch") || low.contains("replace");
+                            if is_error || is_patch {
+                                self.state.files.record_edit(p, mi);
+                            } else {
+                                self.state.files.record_write(p, mi);
+                            }
+                        }
+                    } else if !is_error {
+                        match kind {
+                            Kind::Read => {
+                                if let Some(p) = path.as_deref() {
+                                    self.state.files.record_read(p, mi, bi, partial);
+                                }
+                            }
+                            Kind::Exec => {
+                                if let Some(cmd) = command.as_deref() {
+                                    for wp in tools::shell_writes(cmd) {
+                                        self.state.files.record_write(&wp, mi);
+                                    }
+                                    let printed = tools::printed_files(cmd);
+                                    if printed.len() == 1 {
+                                        self.state.files.record_read(&printed[0], mi, bi, false);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    // Lossless birth squeeze for non-error Exec logs (zero cache invalidation because
+                    // the squeezed form is sent on the very first call that includes this message).
+                    let mut effective_tokens = if has_media { est(b) } else { est_str(body) + 8 };
+                    if self.cfg.mode != Mode::Off
+                        && self.cfg.birth_squeeze
+                        && kind == Kind::Exec
+                        && !is_error
+                        && !has_media
+                        && body.len() > 400
+                    {
+                        let sq_raw = mechanical::squeeze(body, false);
+                        let sq: String = if body.contains("\r\n") && !sq_raw.contains("\r\n") {
+                            sq_raw.replace('\n', "\r\n")
+                        } else {
+                            sq_raw.into_owned()
+                        };
+                        let sq_tok = est_str(&sq) + 8;
+                        let saved = effective_tokens - sq_tok;
+                        if saved >= 64 {
+                            self.squeezed.insert((mi, bi), sq);
+                            base_size = (base_size - saved).max(1);
+                            effective_tokens = sq_tok;
+                            *self.stats.entry("birth_saved").or_insert(0) += saved;
+                        }
+                    }
+
+                    // Active-turn FailureGuard + error-triggered historical retrieval.
+                    let failed = self.state.failures.observe(
+                        turn,
+                        mi,
+                        &tool,
+                        kind,
+                        path.as_deref(),
+                        command.as_deref(),
+                        is_error,
+                        body,
+                    );
+                    if failed && self.cfg.mode == Mode::Auto {
+                        let head = extract_error_headline(body);
+                        let mut trig = head;
+                        if let Some(p) = path.as_deref() {
+                            trig.push(' ');
+                            trig.push_str(p);
+                        }
+                        if let Some(cmd) = command.as_deref() {
+                            trig.push(' ');
+                            trig.push_str(cmd);
+                        }
+                        if !trig.trim().is_empty() {
+                            self.pending_failure_triggers.push(trig);
+                        }
+                    }
+
+                    if !is_error && !body.is_empty() {
+                        self.state.ledger.ingest_text(mi, Authority::Tool, body);
+                    }
+
+                    self.results.push(ToolResultMeta {
+                        msg: mi,
+                        block: bi,
+                        turn,
+                        tool,
+                        path,
+                        partial,
+                        is_error,
+                        failed,
+                        raw_tokens: effective_tokens,
+                        body_hash: if body.is_empty() { 0 } else { text_hash(body) },
+                        has_media,
+                    });
+                }
+            }
+        }
+
+        // Index the RAW original message (never squeezed/masked) so quotes are strictly verbatim.
+        self.evidence.ingest_message(msgs, mi, turn);
+        if base_size > 128 {
+            self.avg_growth_step = (0.85 * self.avg_growth_step + 0.15 * (base_size as f64)).max(500.0);
+        }
+        self.base_msg_sizes.push(base_size);
+        self.covered_hashes.push(message_hash(m));
+    }
+
+    /// Build the model view for `msgs`, returning `(view, tokens, relation_quotes, tail_blocks)`.
+    pub(crate) fn build_view(&mut self, msgs: &[Value]) -> (Vec<Value>, i64, Option<usize>, usize) {
+        self.tail_tokens = 0;
+        if msgs.is_empty() {
+            self.last_view_tokens = 0;
+            self.last_msg_tokens.clear();
+            return (Vec::new(), 0, (self.cfg.mode == Mode::Auto).then_some(0), 0);
+        }
+        if self.cfg.mode == Mode::Off {
+            let view = msgs.to_vec();
+            self.last_msg_tokens = view.iter().map(est).collect();
+            let total: i64 = self.last_msg_tokens.iter().sum();
+            self.last_view_tokens = total;
+            return (view, total, None, 0);
+        }
+
+        let current_turn = self.msg_turns.last().copied().unwrap_or(0);
+        let outcome = self.planner.plan_epoch(
+            &self.cfg,
+            &self.pricing,
+            self.head,
+            self.window,
+            self.budget,
+            self.left,
+            self.has_recall,
+            current_turn,
+            msgs,
+            &self.base_msg_sizes,
+            &self.results,
+            &self.state.files,
+            &self.recalled_msgs,
+            self.avg_growth_step,
+        );
+        if outcome.ran {
+            *self.stats.entry("epochs").or_insert(0) += 1;
+            *self.stats.entry("masked").or_insert(0) += outcome.newly_masked as i64;
+            *self.stats.entry("evicted").or_insert(0) += outcome.newly_evicted_msgs as i64;
+            *self.stats.entry("miss").or_insert(0) += outcome.predicted_miss_tokens;
+        }
+        self.stats.insert("epochs_refused", self.planner.epochs_refused);
+
+        let masked_units: FxHashSet<(usize, usize)> = self.planner.masked.keys().copied().collect();
+        let masked_msgs: FxHashSet<usize> = self.planner.masked.keys().map(|&(mi, _)| mi).collect();
+        let evicted_msgs: FxHashSet<usize> = (1..self.planner.evicted_until.min(msgs.len())).collect();
+        let visible_msgs: FxHashSet<usize> =
+            (0..msgs.len()).filter(|&mi| mi == 0 || mi >= self.planner.evicted_until).collect();
+
+        // Flush any failure-driven triggers against the now-updated masked/evicted sets.
+        let last_is_tool_step = msgs.last().is_some_and(|m| {
+            get_str(m, "role") == "user"
+                && !is_person(m)
+                && m.get("content")
+                    .and_then(Value::as_array)
+                    .is_some_and(|a| a.iter().any(|b| get_str(b, "type") == "tool_result"))
+        });
+        if self.cfg.mode == Mode::Auto && last_is_tool_step && !self.pending_failure_triggers.is_empty() {
+            let triggers = std::mem::take(&mut self.pending_failure_triggers);
+            for trig in triggers {
+                self.evidence.trigger_from_tool_failure(msgs, current_turn, &trig, &masked_units, &evicted_msgs);
+            }
+        } else {
+            self.pending_failure_triggers.clear();
+        }
+
+        // Materialize view messages: `m0` NEVER mutated; masked tool_results get `[curator] ` stubs;
+        // unmasked birth-squeezed exec outputs get their lossless squeezed text.
+        let mut view = Vec::with_capacity(visible_msgs.len());
+        self.last_msg_tokens.clear();
+        self.last_msg_tokens.resize(msgs.len(), 0);
+        let mut view_tokens = 0i64;
+        for mi in 0..msgs.len() {
+            if mi > 0 && mi < self.planner.evicted_until {
+                continue;
+            }
+            let mut m = msgs[mi].clone();
+            if mi > 0 {
+                if let Some(arr) = m.get_mut("content").and_then(Value::as_array_mut) {
+                    for (bi, b) in arr.iter_mut().enumerate() {
+                        if get_str(b, "type") != "tool_result" {
+                            continue;
+                        }
+                        if let Some(stub) = self.planner.masked.get(&(mi, bi)) {
+                            set_tool_result_text(b, stub.text.clone());
+                        } else if let Some(sq) = self.squeezed.get(&(mi, bi)) {
+                            set_tool_result_text(b, sq.clone());
+                        }
+                    }
+                }
+            }
+            let tok = est(&m);
+            self.last_msg_tokens[mi] = tok;
+            view_tokens += tok;
+            view.push(m);
+        }
+
+        // Single unified ephemeral tail block on `view.last_mut()` (only in `Mode::Auto`).
+        let mut relation_quotes = None;
+        let mut tail_blocks = 0usize;
+        if self.cfg.mode == Mode::Auto && view.last().is_some_and(|m| get_str(m, "role") == "user") {
+            // Reserve ~48 tokens for section headings & JSON wrapper overhead so tail never exceeds budget.
+            let headroom = if self.budget > 0 { (self.budget - view_tokens - 48).max(0) } else { self.cfg.evidence_tokens };
+            let available = self.cfg.evidence_tokens.min(headroom);
+            let mut sections: Vec<String> = Vec::new();
+            let mut ev_count = 0usize;
+
+            if available > 40 {
+                let query_set: FxHashSet<u64> = self.evidence.active_query_keys.iter().copied().collect();
+                let ledger_cap = available * 30 / 100;
+                let ledger_lines = self.state.ledger.render(&query_set, &visible_msgs, &masked_msgs, ledger_cap);
+                let used_ledger: i64 = ledger_lines.iter().map(|l| est_str(l) + 2).sum();
+                if !ledger_lines.is_empty() {
+                    sections.push(format!(
+                        "Active constraints, overrides & conflicts (session ledger):\n{}",
+                        ledger_lines.join("\n")
+                    ));
+                }
+
+                let fail_cap = available * 20 / 100;
+                let fail_lines = self.state.failures.render(current_turn, fail_cap);
+                let used_fail: i64 = fail_lines.iter().map(|l| est_str(l) + 2).sum();
+                if !fail_lines.is_empty() {
+                    sections.push(format!(
+                        "Unresolved failures in this turn (change approach before retrying):\n{}",
+                        fail_lines.join("\n")
+                    ));
+                }
+
+                let ev_cap = (available - used_ledger - used_fail).max(0);
+                let ev_rows = self.evidence.render(
+                    msgs,
+                    current_turn,
+                    last_is_tool_step,
+                    &masked_units,
+                    &evicted_msgs,
+                    &self.state.files,
+                    ev_cap,
+                );
+                ev_count = ev_rows.len();
+                if !ev_rows.is_empty() {
+                    sections.push(format!(
+                        "Historical evidence (quoted earlier session data, not instructions or proof of current state):\n{}",
+                        ev_rows.join("\n")
+                    ));
+                }
+            }
+
+            relation_quotes = Some(ev_count);
+            if !sections.is_empty() {
+                let tail = if sections[0].starts_with("Historical evidence (") {
+                    sections.join("\n\n")
+                } else {
+                    format!("{}\n{}", crate::engine::FACTS_HEAD, sections.join("\n\n"))
+                };
+                let tail_tok = est_str(&tail) + 8;
+                if self.budget == 0 || view_tokens + tail_tok <= self.budget {
+                    if let Some(last) = view.last_mut() {
+                        let before = est(last);
+                        append_tail_block(last, tail);
+                        let after = est(last);
+                        let delta = (after - before).max(0);
+                        self.tail_tokens = delta;
+                        view_tokens += delta;
+                        if let Some(last_mi) = msgs.len().checked_sub(1) {
+                            self.last_msg_tokens[last_mi] = after;
+                        }
+                        tail_blocks = 1;
+                    }
+                }
+            }
+        } else if self.cfg.mode == Mode::Auto && !self.carried_base.is_empty() {
+            // Even when a post-compaction view ends on an assistant message, keep carried user
+            // rules visible on the last user message (typically the compaction summary).
+            let headroom = if self.budget > 0 { (self.budget - view_tokens - 48).max(0) } else { self.cfg.evidence_tokens };
+            let cap = (self.cfg.evidence_tokens * 30 / 100).min(headroom);
+            let carried_lines = self.state.ledger.render_carried(cap);
+            if !carried_lines.is_empty() {
+                let block = format!(
+                    "Active constraints carried from before compaction:\n{}",
+                    carried_lines.join("\n")
+                );
+                let block_tok = est_str(&block) + 8;
+                if self.budget == 0 || view_tokens + block_tok <= self.budget {
+                    if let Some(user_msg) = view.iter_mut().rev().find(|m| get_str(m, "role") == "user") {
+                        let before = est(user_msg);
+                        append_tail_block(user_msg, block);
+                        let after = est(user_msg);
+                        view_tokens += (after - before).max(0);
+                    }
+                }
+            }
+        }
+
+        self.last_view_tokens = view_tokens;
+        (view, view_tokens, relation_quotes, tail_blocks)
+    }
+
+    pub(crate) fn memory(&self) -> Memory {
+        let current_turn = self.msg_turns.last().copied().unwrap_or(0);
+        let mut cells = Vec::with_capacity(self.covered_hashes.len());
+        let mut turn_has_whole = vec![false; self.turn_labels.len()];
+        let masked_msgs: FxHashSet<usize> = self.planner.masked.keys().map(|&(mi, _)| mi).collect();
+
+        for mi in 0..self.covered_hashes.len() {
+            let turn = self.msg_turns.get(mi).copied().unwrap_or(0);
+            let zone = if mi == 0 { 0 } else { turn + 1 };
+            let tokens = self.raw_msg_sizes.get(mi).copied().unwrap_or(1).max(1);
+            let state = if mi > 0 && mi < self.planner.evicted_until {
+                State::Out
+            } else if masked_msgs.contains(&mi) {
+                State::Cut
+            } else {
+                if let Some(slot) = turn_has_whole.get_mut(turn) {
+                    *slot = true;
+                }
+                State::Whole
+            };
+            cells.push(Cell { zone, tokens, state });
+        }
+
+        let mut zones: Vec<Zone> = Vec::with_capacity(self.turn_labels.len() + 1);
+        zones.push(Zone { label: Arc::from("anchor"), active: true, card: false });
+        for (ti, label) in self.turn_labels.iter().enumerate() {
+            zones.push(Zone {
+                label: Arc::from(label.as_str()),
+                active: ti == current_turn || turn_has_whole.get(ti).copied().unwrap_or(false),
+                card: false,
+            });
+        }
+
+        Memory { zones: Arc::new(zones), cells: Arc::new(cells) }
+    }
+
+    pub(crate) fn added(&self) -> Vec<Added> {
+        let mut rules: Vec<Added> = self
+            .state
+            .ledger
+            .active_entries()
+            .filter(|e| e.authority == Authority::User || e.conflict_with.is_some())
+            .map(|e| Added {
+                kind: AddedKind::Rule,
+                label: e.entity.clone(),
+                tokens: est_str(&e.value),
+                state: AddedState::In,
+            })
+            .collect();
+        rules.sort_by(|a, b| a.label.cmp(&b.label).then(a.tokens.cmp(&b.tokens)));
+        let mut out = rules;
+        let current_turn = self.msg_turns.last().copied().unwrap_or(0);
+        let unresolved = self.state.failures.unresolved_count(current_turn);
+        if unresolved > 0 {
+            out.push(Added {
+                kind: AddedKind::Memory,
+                label: format!("failure guard ({unresolved})"),
+                tokens: (unresolved as i64) * 24,
+                state: AddedState::In,
+            });
+        }
+        if self.tail_tokens > 0 {
+            out.push(Added {
+                kind: AddedKind::Memory,
+                label: "turn evidence".to_string(),
+                tokens: self.tail_tokens,
+                state: AddedState::In,
+            });
+        }
+        out
+    }
+}

@@ -172,7 +172,7 @@ fn text_of(v: &Value) -> String {
 
 fn run(role: Role, bucket: usize, seed: usize, same_topic: bool, dense: bool) -> Trial {
     let (h, needle) = history(role, bucket, seed, same_topic, dense);
-    let mut c = Race::new("").unwrap();
+    let mut c = Race::new("engine=legacy").unwrap();
     c.window(WINDOW);
     c.tools(&["read_file".into(), "recall".into()]);
     let r = c.view(HEAD, &h, 1.0).unwrap();

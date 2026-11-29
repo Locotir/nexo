@@ -41,7 +41,7 @@ fn the_tally_splits_by_kind_and_shows_how_much_one_reply_holds() {
 fn the_map_kept_between_requests_is_the_map_made_from_nothing() {
     let (mut back, mut removed, mut cut, mut rewritten, mut apart) = (0, 0, 0, 0, 0);
     let names = ["standing_rc", "topics", "synthetic-g2-t40-s3", "synthetic-g3-t8-s1", "bench-marathon-D"];
-    for (spec, name) in ["", "epoch=0", "apart=0;epoch=0"].iter().flat_map(|s| names.iter().map(move |n| (*s, *n))) {
+    for (spec, name) in ["engine=legacy", "epoch=0", "apart=0;epoch=0"].iter().flat_map(|s| names.iter().map(move |n| (*s, *n))) {
         let path = format!("{}/tests/fixtures/{name}.jsonl", env!("CARGO_MANIFEST_DIR"));
         let mut cur = Race::new(spec).unwrap();
         let mut msgs: Vec<Value> = Vec::new();
@@ -95,7 +95,7 @@ fn the_map_kept_between_requests_is_the_map_made_from_nothing() {
 
 #[test]
 fn a_cache_cheaper_than_the_specs_ratio_is_weighed_at_its_price() {
-    let mut c = Race::new("").unwrap();
+    let mut c = Race::new("engine=legacy").unwrap();
     c.prices(0.28, 0.028);
     assert!((c.eng.ratio() - 0.1).abs() < 1e-9);
     c.prices(0.3, 0.006);
@@ -109,10 +109,10 @@ fn a_cache_cheaper_than_the_specs_ratio_is_weighed_at_its_price() {
     c.prices(1.0, 0.0);
     assert!((c.eng.ratio() - 0.1).abs() < 1e-9);
     // a local model or unknown prices: the spec's ratio
-    let mut c = Race::new("").unwrap();
+    let mut c = Race::new("engine=legacy").unwrap();
     c.prices(0.0, 0.0);
     assert!((c.eng.ratio() - 0.1).abs() < 1e-9);
-    let mut c = Race::new("ratio=0.3").unwrap();
+    let mut c = Race::new("engine=legacy;ratio=0.3").unwrap();
     c.prices(0.3, 0.006);
     assert!((c.eng.ratio() - 0.3).abs() < 1e-9);
 }
@@ -121,11 +121,11 @@ fn a_cache_cheaper_than_the_specs_ratio_is_weighed_at_its_price() {
 fn cache_pricing_models_write_surcharge_and_long_tier_cliff() {
     // 5-minute write surcharge (1.25x) and 1-hour write surcharge (2.0x) both raise the rewrite bar
     // compared to a no-surcharge provider, and LongTier caps window_span().0 at the cliff.
-    let mut base = Race::new("").unwrap();
+    let mut base = Race::new("engine=legacy").unwrap();
     base.cache_pricing(3.0, 0.3, 3.0, None);
-    let mut write_5m = Race::new("").unwrap();
+    let mut write_5m = Race::new("engine=legacy").unwrap();
     write_5m.cache_pricing(3.0, 0.3, 3.75, None);
-    let mut write_1h = Race::new("").unwrap();
+    let mut write_1h = Race::new("engine=legacy").unwrap();
     write_1h.cache_pricing(3.0, 0.3, 6.0, None);
     assert!((base.eng.write_ratio() - 1.0).abs() < 1e-9);
     assert!((write_5m.eng.write_ratio() - 1.25).abs() < 1e-9);
@@ -137,14 +137,14 @@ fn cache_pricing_models_write_surcharge_and_long_tier_cliff() {
     assert!(fp_1h > fp_5m, "1h cache write surcharge must raise fire_point further: {fp_1h} vs {fp_5m}");
 
     // LongTier cliff caps window_span().0 and survives reset() and take_host_settings().
-    let mut tiered = Race::new("").unwrap();
+    let mut tiered = Race::new("engine=legacy").unwrap();
     tiered.cache_pricing(3.0, 0.06, 6.0, Some(45_000));
     assert_eq!(tiered.eng.long_above(), 45_000);
     assert!(tiered.eng.window_span().0 <= 45_000, "window_span must respect LongTier cliff");
     tiered.reset();
     assert!((tiered.eng.write_ratio() - 2.0).abs() < 1e-9, "reset keeps write_ratio");
     assert_eq!(tiered.eng.long_above(), 45_000, "reset keeps long_above");
-    let mut restored = Race::new("").unwrap();
+    let mut restored = Race::new("engine=legacy").unwrap();
     restored.take_host_settings(&tiered);
     assert!((restored.eng.write_ratio() - 2.0).abs() < 1e-9);
     assert_eq!(restored.eng.long_above(), 45_000);

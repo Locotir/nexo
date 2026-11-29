@@ -216,7 +216,7 @@ fn golden_fixtures() {
 fn widest(name: &str) -> (i64, i64) {
     let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(&path).unwrap();
-    let mut cur = Race::new("").unwrap();
+    let mut cur = Race::new("engine=legacy").unwrap();
     let mut msgs: Vec<Value> = Vec::new();
     let (mut most, mut sticky) = (0, 0);
     for line in text.lines() {
@@ -301,7 +301,7 @@ fn recording_a_reply_keeps_the_request_as_it_was() {
 fn the_long_session_ends_with_the_reference_stats() {
     let path = format!("{}/tests/fixtures/bench-marathon-D.jsonl", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(path).unwrap();
-    let mut cur = Race::new("").unwrap();
+    let mut cur = Race::new("engine=legacy").unwrap();
     let mut msgs: Vec<Value> = Vec::new();
     let mut last = Value::Null;
     for line in text.lines() {
@@ -408,7 +408,7 @@ fn the_real_audit_ends_with_the_reference_stats() {
     // crate, file names). Fixed so that a change that moves what is cut shows up here.
     let path = format!("{}/tests/fixtures/real-session-vault-audit.jsonl", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(path).unwrap();
-    let mut cur = Race::new("").unwrap();
+    let mut cur = Race::new("engine=legacy").unwrap();
     let mut msgs: Vec<Value> = Vec::new();
     let mut last = Value::Null;
     for line in text.lines() {

@@ -224,12 +224,12 @@ pub struct Saved {
 impl Saved {
     /// The messages of the history the state covers.
     pub fn covered(&self) -> usize {
-        self.cur.eng.covered()
+        self.cur.covered()
     }
 
     /// The file: the header, then the engine.
     pub fn encode(&self) -> Vec<u8> {
-        let born = self.cur.eng.born_messages();
+        let born = if self.cur.v2.is_some() { Vec::new() } else { self.cur.eng.born_messages() };
         let payload = options().serialize(&(&self.cur, &born)).expect("an engine always encodes");
         let h = Header {
             format: format_id(),
@@ -261,7 +261,7 @@ impl Race {
 
     /// The messages of the history the engine has taken in: the last view was over these.
     pub fn covered(&self) -> usize {
-        self.eng.covered()
+        self.v2.as_ref().map_or_else(|| self.eng.covered(), |v| v.covered())
     }
 
     /// The curator `bytes` saved (`Saved::encode`), for the curator of settings `spec` over `msgs`, the history
@@ -289,7 +289,9 @@ impl Race {
         if cur.spec != spec {
             return Err("saved with other curator settings".into());
         }
-        cur.eng.take_history(&msgs[..covered], &born)?;
+        if cur.v2.is_none() {
+            cur.eng.take_history(&msgs[..covered], &born)?;
+        }
         Ok((cur, h))
     }
 }
