@@ -86,11 +86,19 @@ impl Engine {
         let user = m.get("role").and_then(Value::as_str) == Some("user");
         // of the person's message only their own words: the files and notes the harness put before them are not
         // something the person said, and a "never" or an "always" in them is not a rule of theirs
-        let texts: Vec<String> =
-            bs.iter().filter_map(note_text).map(|t| if user { person_words(&t).to_string() } else { t }).collect();
+        let mut texts = Vec::new();
+        let mut synthetic = Vec::new();
+        for t in bs.iter().filter_map(note_text) {
+            if user && !crate::learn::is_request(&t) {
+                // harness messages are outputs, not words from the person
+                synthetic.push((None, t));
+            } else {
+                texts.push(if user { person_words(&t).to_string() } else { t });
+            }
+        }
         // each output with the file its call printed (the call is in the message before)
         let before = blocks(self.last_raw.get("content"));
-        let results: Vec<(Option<String>, String)> = bs
+        let mut results: Vec<(Option<String>, String)> = bs
             .iter()
             .filter(|b| get_str(b, "type") == "tool_result")
             .map(|b| {
@@ -105,6 +113,7 @@ impl Engine {
                 (file, text_of(b.get("content")).into_owned())
             })
             .collect();
+        results.extend(synthetic);
         // the files the agent changes: a value printed from one earlier is out of date
         for b in bs.iter().filter(|b| get_str(b, "type") == "tool_use") {
             let (kind, path, command) = classify(get_str(b, "name"), b.get("input"));

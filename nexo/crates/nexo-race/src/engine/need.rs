@@ -202,7 +202,7 @@ impl Engine {
             at = p.msg;
             let leave: i64 = plan.iter().filter(|q| q.msg >= at).map(|q| q.save).sum();
             let sent: i64 = vis.iter().filter(|&&m| m >= at).map(|&m| sizes[m]).sum();
-            let gain = r * calls * leave as f64 - (1.0 - r) * (sent - leave).max(0) as f64;
+            let gain = r * calls * leave as f64 - self.rewrite_penalty() * (sent - leave).max(0) as f64;
             if gain > 0.0 && best.is_none_or(|(_, g)| gain > g) {
                 best = Some((at, gain));
             }

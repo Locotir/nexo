@@ -107,24 +107,35 @@ impl Engine {
         // keyword retrieval, do not let those accidental hits bring the old task back.
         let changed = self.goal.changed();
         let last = history.len().saturating_sub(1);
-        let mut allowed = crate::sorted::FxHashMap::default();
+        let mut visible_msg = crate::sorted::FxHashMap::default();
         let index = self.index.clone();
         let tr = self.tr.clone();
         let eligible = |p: Post| {
-            let mi = tr.units[p.0 as usize].msg;
-            // The accidental-hit guard is for large outputs: a short text the person or the agent wrote (a rule,
-            // a correction, a decision) may cross a topic change. A long paste is data, like an output.
-            let u = &tr.units[p.0 as usize];
+            let ui = p.0 as usize;
+            let u = &tr.units[ui];
+            let mi = u.msg;
+            // Short text written by the person or the agent (a rule, a correction, a decision) may
+            // cross a topic change. Tool outputs may cross a topic change only when the line is
+            // grounded by multiple distinct query keys (preventing single-word accidental hits while
+            // allowing multi-term entity/record queries to retrieve earlier tool outputs). Long
+            // written pastes stay behind the topic guard.
             let prose = u.kind != UKind::Result && u.tokens <= PROSE_TOKENS;
-            *allowed.entry(mi).or_insert_with(|| {
-                if mi >= last || (changed && !prose && !self.goal.goes_on(mi)) {
-                    return false;
-                }
-                let whole = vis.binary_search(&mi).is_ok()
+            let grounded = u.kind == UKind::Result && index.grounded_in_query(p);
+            if mi >= last || (changed && !prose && !grounded && !self.goal.goes_on(mi)) {
+                return false;
+            }
+            // Message visibility is per message; the topic guard above and dropped-chunk check below
+            // are per unit so a short prose block and a large output/paste in one message never
+            // inherit each other's permission, and shut/nudge lines never mark a whole message hidden.
+            let msg_visible = *visible_msg.entry(mi).or_insert_with(|| {
+                vis.binary_search(&mi).is_ok()
                     && !self.own.born.contains(&mi)
-                    && if mi == 0 { !hide0 } else { self.message(mi).0.is_none() };
-                !whole
-            })
+                    && !self.frozen.contains_key(&mi)
+                    && (mi != 0 || !hide0)
+                    && self.dups_on(mi).iter().all(Option::is_none)
+            });
+            let unit_whole = msg_visible && !self.dropped.get(&ui).is_some_and(|d| !d.is_empty());
+            !unit_whole
         };
         let picks = index.relation_pick(
             |p| {

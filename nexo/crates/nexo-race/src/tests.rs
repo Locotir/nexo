@@ -117,6 +117,39 @@ fn a_cache_cheaper_than_the_specs_ratio_is_weighed_at_its_price() {
     assert!((c.eng.ratio() - 0.3).abs() < 1e-9);
 }
 
+#[test]
+fn cache_pricing_models_write_surcharge_and_long_tier_cliff() {
+    // 5-minute write surcharge (1.25x) and 1-hour write surcharge (2.0x) both raise the rewrite bar
+    // compared to a no-surcharge provider, and LongTier caps window_span().0 at the cliff.
+    let mut base = Race::new("").unwrap();
+    base.cache_pricing(3.0, 0.3, 3.0, None);
+    let mut write_5m = Race::new("").unwrap();
+    write_5m.cache_pricing(3.0, 0.3, 3.75, None);
+    let mut write_1h = Race::new("").unwrap();
+    write_1h.cache_pricing(3.0, 0.3, 6.0, None);
+    assert!((base.eng.write_ratio() - 1.0).abs() < 1e-9);
+    assert!((write_5m.eng.write_ratio() - 1.25).abs() < 1e-9);
+    assert!((write_1h.eng.write_ratio() - 2.0).abs() < 1e-9);
+    let fp_base = base.eng.fire_point(10_000);
+    let fp_5m = write_5m.eng.fire_point(10_000);
+    let fp_1h = write_1h.eng.fire_point(10_000);
+    assert!(fp_5m > fp_base, "5m cache write surcharge must raise fire_point: {fp_5m} vs {fp_base}");
+    assert!(fp_1h > fp_5m, "1h cache write surcharge must raise fire_point further: {fp_1h} vs {fp_5m}");
+
+    // LongTier cliff caps window_span().0 and survives reset() and take_host_settings().
+    let mut tiered = Race::new("").unwrap();
+    tiered.cache_pricing(3.0, 0.06, 6.0, Some(45_000));
+    assert_eq!(tiered.eng.long_above(), 45_000);
+    assert!(tiered.eng.window_span().0 <= 45_000, "window_span must respect LongTier cliff");
+    tiered.reset();
+    assert!((tiered.eng.write_ratio() - 2.0).abs() < 1e-9, "reset keeps write_ratio");
+    assert_eq!(tiered.eng.long_above(), 45_000, "reset keeps long_above");
+    let mut restored = Race::new("").unwrap();
+    restored.take_host_settings(&tiered);
+    assert!((restored.eng.write_ratio() - 2.0).abs() < 1e-9);
+    assert_eq!(restored.eng.long_above(), 45_000);
+}
+
 fn refused(spec: &str) -> String {
     params(spec).err().unwrap_or_else(|| panic!("{spec:?} ran"))
 }

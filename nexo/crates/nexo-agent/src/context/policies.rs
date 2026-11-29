@@ -33,7 +33,13 @@ impl ContextPolicy for Plain {
             }
             _ => None,
         };
-        Ok(View { messages: history.to_vec(), tokens: estimate_tokens(history), note, memory: None })
+        Ok(View {
+            messages: history.to_vec(),
+            tokens: estimate_tokens(history),
+            note,
+            memory: None,
+            trailing_ephemeral: 0,
+        })
     }
 
     fn reset(&mut self) {}
@@ -55,7 +61,13 @@ impl ContextPolicy for Compact {
     }
 
     async fn view(&mut self, _system_tokens: u64, history: &[Message]) -> anyhow::Result<View> {
-        Ok(View { messages: history.to_vec(), tokens: estimate_tokens(history), note: None, memory: None })
+        Ok(View {
+            messages: history.to_vec(),
+            tokens: estimate_tokens(history),
+            note: None,
+            memory: None,
+            trailing_ephemeral: 0,
+        })
     }
 
     fn reset(&mut self) {}
@@ -248,6 +260,10 @@ impl ContextPolicy for BuiltIn {
         self.cur.prices(input, cache_read);
     }
 
+    fn cache_pricing(&mut self, input: f64, cache_read: f64, cache_write: f64, long_above: Option<u64>) {
+        self.cur.cache_pricing(input, cache_read, cache_write, long_above);
+    }
+
     fn usage(&mut self, read: u64, input: u64) {
         self.cur.cached(read, input);
     }
@@ -386,9 +402,11 @@ impl BuiltIn {
             (Some(v), Some(s)) if v == s && history.len() >= self.seen.len() => self.seen.len(),
             _ => self.seen.iter().zip(history).take_while(|(a, b)| a == b).count(),
         };
+        let prev_len = self.seen.len();
         // A new curator replays a resumed session. A rewind is synchronized directly: replaying
         // intermediate prefixes could discard the explicitly compacted base before the final view.
-        let replay = self.seen.is_empty() && !self.compact_pending;
+        let was_compacted = self.compact_pending;
+        let replay = self.seen.is_empty() && !was_compacted;
         self.compact_pending = false;
         let fresh = self.seen.is_empty();
         self.seen_version = None;
@@ -428,7 +446,12 @@ impl BuiltIn {
             }
         }
         self.views += 1;
-        let r = match self.cur.view(system_tokens, &self.values, now) {
+        let verified = if !replay && !was_compacted && same == prev_len && prev_len == self.cur.covered() {
+            prev_len
+        } else {
+            0
+        };
+        let r = match self.cur.view_with_prefix(system_tokens, &self.values, verified, now) {
             Ok(r) => r,
             Err(e) => anyhow::bail!("the built-in curator failed: {e}"),
         };
@@ -456,7 +479,13 @@ impl BuiltIn {
             }
             _ => None,
         };
-        Ok(View { messages, tokens: r.tokens.max(0) as u64, note, memory })
+        Ok(View {
+            messages,
+            tokens: r.tokens.max(0) as u64,
+            note,
+            memory,
+            trailing_ephemeral: r.tail_blocks,
+        })
     }
 }
 

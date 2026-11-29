@@ -204,7 +204,13 @@ pub struct Engine {
     standing: Standing,
     /// Where every line of the history is, by the keys it holds (`index.rs`): what the tail brings back.
     index: Shared<Index>,
-    tail_tokens: i64,
+    pub(crate) tail_tokens: i64,
+    /// Cache write cost as a multiple of uncached input (`1.0` when writes cost input, `1.25` for 5m
+    /// Anthropic writes, `2.0` for 1h writes). Set by the host via `Race::cache_pricing`.
+    write_ratio: f64,
+    /// Estimated-token prompt threshold above which the provider applies a higher `LongTier` rate to
+    /// the entire prompt (0: no tier cliff known). Set by the host via `Race::cache_pricing`.
+    long_above: i64,
     /// The anchor without the rules block (the map, the findings, the pinned files and the ledger).
     base_map: String,
     /// The rules block as the anchor has it now.
@@ -435,6 +441,8 @@ impl Engine {
             standing: Standing::default(),
             index: Shared::default(),
             tail_tokens: 0,
+            write_ratio: 1.0,
+            long_above: 0,
             base_map: String::new(),
             rules_shown: String::new(),
             pins: IndexMap::new(),

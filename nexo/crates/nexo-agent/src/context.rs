@@ -21,6 +21,8 @@ pub struct View {
     pub note: Option<String>,
     /// What the curator holds and what of it the call takes (only the curator).
     pub memory: Option<Memory>,
+    /// Number of request-only (ephemeral) trailing blocks the policy appended to the last message.
+    pub trailing_ephemeral: usize,
 }
 
 /// The curator's memory: a cell per message of the history, in zones (the
@@ -115,6 +117,11 @@ pub trait ContextPolicy: Send {
     /// The model's prices per million input tokens, uncached and read from the cache, before each view
     /// (the curator weighs what a cut saves against what it costs the cache at their ratio).
     fn prices(&mut self, _input: f64, _cache_read: f64) {}
+    /// Full cache pricing from the provider: uncached input, cache read, effective cache write
+    /// (5m or 1h when active), and optional `LongTier` prompt threshold in estimated tokens.
+    fn cache_pricing(&mut self, input: f64, cache_read: f64, _cache_write: f64, _long_above: Option<u64>) {
+        self.prices(input, cache_read);
+    }
     /// What the provider said of the call made with the last view: the input tokens it read from its
     /// cache, and all of them, from which the curator learns how long the cache keeps a view.
     fn usage(&mut self, _read: u64, _input: u64) {}

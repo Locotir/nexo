@@ -327,6 +327,7 @@ impl ContextPolicy for GoalInventory {
             tokens: nexo_core::message::estimate_tokens(history),
             note: None,
             memory: self.0.clone(),
+            trailing_ephemeral: 0,
         })
     }
     fn reset(&mut self) {}

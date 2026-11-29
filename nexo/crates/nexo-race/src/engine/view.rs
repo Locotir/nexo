@@ -120,6 +120,11 @@ impl Engine {
             if r >= start || r >= self.tr.msgs.len() {
                 break;
             }
+            // a line typed inside a results message is not the person's message (`is_person`): kept whole after
+            // `start`, it would bring back a tool result whose call has left
+            if !crate::json::is_person(&self.tr.msgs[r]) {
+                continue;
+            }
             let t = self.unit_text_at(r, UKind::User);
             let w = crate::msg::person_words(&t).trim_start();
             if !super::anchor::LOOP_MARKS.iter().any(|m| w.starts_with(m)) {
@@ -567,7 +572,8 @@ impl Engine {
         // the first message goes too when its topic is not the one the person is on: a card instead (F2)
         let card0 =
             if self.m0_card(true) { (self.sizes[0] - crate::json::est_str(&self.cards_line(0))).max(0) } else { 0 };
-        let mut gain = r * hz * (x + card0) as f64 - self.p.margin * (1.0 - r) * rewrite;
+        let pen = self.rewrite_penalty();
+        let mut gain = r * hz * (x + card0) as f64 - self.p.margin * pen * rewrite;
         // the topic the person was on a moment ago may be asked for again: with its pocket gone from the cache
         // (or none kept) coming back reads it without the cache, and the whole view would have kept it
         if let Some(&(back, xb)) = others.first() {
@@ -576,7 +582,7 @@ impl Engine {
             // and the return has to come while the horizon lasts: one return per so many steps so far
             let within = (hz * (returns as f64 + 1.0) / k.max(1) as f64).min(1.0);
             if !self.pocket_lives(back, hz) {
-                gain -= within * p_back * (1.0 - r) * xb as f64;
+                gain -= within * p_back * pen * xb as f64;
             }
         }
         if gain <= 0.0 {

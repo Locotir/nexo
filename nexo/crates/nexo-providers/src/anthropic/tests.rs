@@ -728,6 +728,89 @@ fn without_the_long_cache_the_breakpoints_are_the_short_ones() {
 }
 
 #[test]
+fn multiple_trailing_ephemeral_blocks_place_cache_breakpoint_before_all_of_them() {
+    let cfg = ProviderConfig::new(ID, "https://api.anthropic.com", None);
+    let short = json!({"type": "ephemeral"});
+
+    // Case 1: user message with [user_text, race_tail, agent_notes] (`trailing_ephemeral = 2`).
+    let mut req = ModelRequest::new(
+        "claude-sonnet-4-5",
+        "sys",
+        vec![
+            Message::user("first"),
+            Message::assistant("reply"),
+            Message::new(
+                Role::User,
+                vec![
+                    Part::text("real user prompt"),
+                    Part::text("Standing: port 8443"),
+                    Part::text("todo: run tests"),
+                ],
+            ),
+        ],
+    );
+    req.trailing_ephemeral = 2;
+    let b = Anthropic::body(&cfg, &req);
+    let last = b["messages"][2]["content"].as_array().unwrap();
+    assert_eq!(last[0]["cache_control"], short, "breakpoint must land on persistent user prompt");
+    assert!(last[1].get("cache_control").is_none(), "RACE ephemeral tail must not carry cache_control");
+    assert!(last[2].get("cache_control").is_none(), "agent ephemeral note must not carry cache_control");
+
+    // Case 2: tool-results message with [tool_result, race_tail, agent_notes] (`trailing_ephemeral = 2`).
+    let mut req = ModelRequest::new(
+        "claude-sonnet-4-5",
+        "sys",
+        vec![
+            Message::user("first"),
+            Message::new(Role::Assistant, vec![Part::tool_call("c1", "read", json!({"path": "a.rs"}))]),
+            Message::new(
+                Role::User,
+                vec![
+                    Part::tool_result("c1", "body", false),
+                    Part::text("Standing: port 8443"),
+                    Part::text("todo: run tests"),
+                ],
+            ),
+        ],
+    );
+    req.trailing_ephemeral = 2;
+    let b = Anthropic::body(&cfg, &req);
+    let last = b["messages"][2]["content"].as_array().unwrap();
+    assert_eq!(last[0]["cache_control"], short, "breakpoint must land on tool_result before both ephemeral blocks");
+    assert!(last[1].get("cache_control").is_none());
+    assert!(last[2].get("cache_control").is_none());
+
+    // Case 3: entire final message is an ephemeral note after an assistant turn with thinking.
+    let mut req = ModelRequest::new(
+        "claude-sonnet-4-5",
+        "sys",
+        vec![
+            Message::user("first"),
+            Message::new(
+                Role::Assistant,
+                vec![
+                    Part::Reasoning {
+                        text: "thinking".into(),
+                        signature: Some("sig".into()),
+                        encrypted: None,
+                        model: None,
+                    },
+                    Part::text("answer"),
+                ],
+            ),
+            Message::user("ephemeral supervisor note"),
+        ],
+    );
+    req.trailing_ephemeral = 1;
+    let b = Anthropic::body(&cfg, &req);
+    let prev = b["messages"][1]["content"].as_array().unwrap();
+    let last = b["messages"][2]["content"].as_array().unwrap();
+    assert!(prev[0].get("cache_control").is_none(), "thinking block must not receive cache_control");
+    assert_eq!(prev[1]["cache_control"], short, "breakpoint falls back to preceding cacheable block");
+    assert!(last[0].get("cache_control").is_none(), "all-ephemeral final message must not carry cache_control");
+}
+
+#[test]
 fn the_long_cache_is_off_where_the_provider_config_says_so_or_the_cache_is_off() {
     let mut cfg = ProviderConfig::new(ID, "https://api.anthropic.com", None);
     let mut req = cached_req();

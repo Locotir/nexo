@@ -131,14 +131,41 @@ impl Anthropic {
             {
                 b["cache_control"] = bp.clone();
             }
-            if let Some(c) = messages.last_mut().and_then(|m| m["content"].as_array_mut()) {
-                // a text that ends a message of several blocks rides on this request only (the time and facts line,
-                // a supervisor note): the breakpoint goes before it, so the next request, which no longer carries
-                // it, still finds this one's prefix in the cache
-                let trailing = c.len() > 1 && c.last().is_some_and(|b| b["type"] == "text");
-                let at = if trailing { c.len() - 2 } else { c.len().saturating_sub(1) };
-                if let Some(b) = c.get_mut(at) {
-                    b["cache_control"] = bp;
+            if let Some(last_idx) = messages.len().checked_sub(1) {
+                // Place the final cache breakpoint strictly before request-only trailing blocks
+                // (e.g. a RACE tail block plus an agent note) so the next request, which drops or
+                // replaces them, still hits the prefix cache. Never attach cache_control to
+                // thinking blocks, which the Messages API rejects.
+                let cacheable = |b: &Value| !matches!(b["type"].as_str(), Some("thinking" | "redacted_thinking"));
+                let mut placed = false;
+                if req.trailing_ephemeral > 0 {
+                    if let Some(c) = messages[last_idx]["content"].as_array_mut() {
+                        if c.len() > req.trailing_ephemeral {
+                            if let Some(at) = (0..c.len() - req.trailing_ephemeral).rev().find(|&i| cacheable(&c[i])) {
+                                c[at]["cache_control"] = bp.clone();
+                                placed = true;
+                            }
+                        }
+                    }
+                    if !placed && last_idx > 0 {
+                        if let Some(c) = messages[last_idx - 1]["content"].as_array_mut() {
+                            if let Some(at) = (0..c.len()).rev().find(|&i| cacheable(&c[i])) {
+                                c[at]["cache_control"] = bp.clone();
+                                placed = true;
+                            }
+                        }
+                    }
+                }
+                if !placed {
+                    if let Some(c) = messages[last_idx]["content"].as_array_mut() {
+                        // Fallback for callers that did not specify `trailing_ephemeral`: one trailing
+                        // text block on a multi-block message rides on this request only.
+                        let trailing = c.len() > 1 && c.last().is_some_and(|b| b["type"] == "text");
+                        let end = if trailing { c.len() - 1 } else { c.len() };
+                        if let Some(at) = (0..end).rev().find(|&i| cacheable(&c[i])) {
+                            c[at]["cache_control"] = bp;
+                        }
+                    }
                 }
             }
         }

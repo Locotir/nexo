@@ -105,6 +105,7 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
             let recovered = provider_tokens(tokens, ratio);
             if recovered + u64::from(floor) <= window {
                 req.messages = messages;
+                req.trailing_ephemeral = usize::from(notes.is_some());
                 st.est_sent = tokens;
                 st.fit_tokens = Some(nexo_core::message::estimate_tokens(&req.messages));
                 used = recovered;
@@ -119,9 +120,12 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
         && !known_too_long(st)
     {
         tries += 1;
-        let Some((messages, tokens)) = curator_view(st, req, notes, extra, ratio, shrink).await else { break };
+        let Some((messages, tokens, trailing)) = curator_view(st, req, notes, extra, ratio, shrink).await else {
+            break;
+        };
         st.fit_tokens = Some(tokens);
         req.messages = messages;
+        req.trailing_ephemeral = trailing;
         st.est_sent = estimate(&req.messages);
         used = provider_tokens(st.est_sent, ratio);
         let over = (used + u64::from(floor)).saturating_sub(window);
@@ -139,6 +143,7 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
         let cut = turn_boundary(st, &req.messages, notes);
         let emergency = historical_image_view(st, notes).is_some_and(|messages| {
             req.messages = messages;
+            req.trailing_ephemeral = usize::from(notes.is_some());
             st.est_sent = estimate(&req.messages);
             true
         });
@@ -460,7 +465,7 @@ async fn curator_view(
     extra: u64,
     ratio: Option<f64>,
     shrink: u64,
-) -> Option<(Vec<Message>, u64)> {
+) -> Option<(Vec<Message>, u64, usize)> {
     let window = st.limits.context_window?;
     let reply = req.max_tokens;
     let names: Vec<String> = req.tools.iter().map(|s| s.name.clone()).collect();
@@ -474,7 +479,16 @@ async fn curator_view(
         cur.window(view_window(window - reply, ratio).saturating_sub(shrink).max(1));
     }
     if let Some(p) = prices {
-        cur.prices(p.input, p.cache_read);
+        let long_ttl = cfg.extra.get("cache_ttl_1h").and_then(|v| v.as_bool()).unwrap_or(true)
+            && super::cache_ttl::wants_long(
+                st.pauses.seen(),
+                fixed_tokens(&st.system, &req.tools).saturating_add(st.history.tokens()),
+                st.config.agent.long_cache_over,
+                Some(&p),
+            );
+        let cache_write = if long_ttl { p.write_1h() } else { p.write_5m() };
+        let long_above = p.long.map(|t| view_window(t.above, st.tok_ratio));
+        cur.cache_pricing(p.input, p.cache_read, cache_write, long_above);
     }
     cur.history_version(st.history.version());
     let view = match cur.view(fixed_tokens(&st.system, &req.tools) + extra, &st.history).await {
@@ -485,6 +499,7 @@ async fn curator_view(
         }
     };
     let tokens = view.tokens;
+    let mut trailing = view.trailing_ephemeral;
     let (mut messages, _) = nexo_core::message::well_formed(view.messages);
     // the person's newest words always go as they wrote them
     if let Some(i) = nexo_core::message::latest_person(&st.history) {
@@ -494,8 +509,9 @@ async fn curator_view(
     }
     if let Some(n) = notes {
         attach_hidden(&mut messages, n.to_string());
+        trailing += 1;
     }
-    Some((messages, tokens))
+    Some((messages, tokens, trailing))
 }
 
 /// The notice of a request that goes over the window: its parts in tokens against the window, and its largest part.

@@ -184,7 +184,7 @@ impl Engine {
         let r = self.p.ratio;
         let to_come = self.calls_left();
         let again = ((after - lead).max(0) + reply) as f64;
-        let pays = self.p.ahead <= 0.0 || r * to_come * (before - after) as f64 > (1.0 - r) * again;
+        let pays = self.p.ahead <= 0.0 || r * to_come * (before - after) as f64 > self.rewrite_penalty() * again;
         if !pays || after >= before {
             for (i, j, _, _) in &plan {
                 self.trimmed.lines.remove(&(*i, *j));

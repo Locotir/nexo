@@ -304,3 +304,101 @@ fn visible_hits_do_not_exhaust_the_shortlist_before_a_hidden_direct_match() {
     assert!(rows.len() <= 48);
     assert!(!rows.iter().any(|r| r["quote"].as_str().unwrap().contains("scratch label")));
 }
+
+#[test]
+fn multi_turn_tool_result_records_survive_topic_change_when_grounded_by_query() {
+    // Regression test for the silent verified_steps 18->32 regression: when 24 prior turns filed
+    // archive sheets via tool results without mentioning the entities in user prose, a later
+    // multi-term query naming those entities must still retrieve the evicted tool-result records.
+    let mut h = Vec::new();
+    for p in 0..24usize {
+        h.push(msg("user", format!("File sheet {p} for the municipal collection. Keep its transfer records on hand.")));
+        let mut body = String::new();
+        for row in 0..96usize {
+            let n = p * 96 + row;
+            let (src, field, val) = match n % 3 {
+                0 => ("museum", "carrier", "Crane"),
+                1 => ("rail", "line", "Quill"),
+                _ => ("stage", "ensemble", "Finch"),
+            };
+            if p == 1 && row == 29 {
+                body.push_str("Filed on sheet 1, certified transfer: [record museum E2 Lark carrier Zephyr].\n");
+            } else if p == 6 && row == 34 {
+                body.push_str("Filed on sheet 6, certified transfer: [record museum E2 Zephyr depot Brindle].\n");
+            } else if p == 11 && row == 39 {
+                body.push_str("Filed on sheet 11, certified transfer: [record museum E2 Brindle bay bay7].\n");
+            }
+            body.push_str(&format!(
+                "Shelf {p}, entry {row}: [record {src} A{n} Lark {field} {val}{row}] filed after inspection at annex {n}.\n"
+            ));
+        }
+        let id = format!("sheet_{p}");
+        h.push(msg("assistant", vec![read(&id, &format!("archive/sheet-{p}.txt"))]));
+        h.push(msg("user", vec![result(&id, &body)]));
+        h.push(msg("assistant", "The sheet has been filed."));
+    }
+    let mut c = Race::new("").unwrap();
+    c.window(WINDOW);
+    c.tools(&["read".into()]);
+    // Feed incremental views as in a real session so topic threads and cuts evolve naturally.
+    for i in (0..h.len()).filter(|&i| h[i]["role"] == "user") {
+        c.view(HEAD, &h[..=i], i as f64).unwrap();
+    }
+    h.push(msg(
+        "user",
+        "Use the museum registry, edition E2. Starting at Lark, follow carrier then depot then bay.",
+    ));
+    let reply = c.view(HEAD, &h, 999.0).unwrap();
+    let rows = records(&reply);
+    for needle in [
+        "[record museum E2 Lark carrier Zephyr]",
+        "[record museum E2 Zephyr depot Brindle]",
+        "[record museum E2 Brindle bay bay7]",
+    ] {
+        assert!(
+            rows.iter().any(|r| r["quote"].as_str().is_some_and(|q| q.contains(needle))),
+            "missing grounded historical tool record {needle}: {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn short_prose_and_long_paste_in_same_message_do_not_inherit_topic_permission() {
+    // A user message containing both a short rule block and a long unrelated paste (>400 tokens)
+    // must allow the short rule across a topic change without letting the long paste inherit it.
+    let long_paste: String = (0..180)
+        .map(|i| format!("archive row {i}: unrelated widget inventory token_alpha_{i} batch_{i} value_cobalt777\n"))
+        .collect();
+    let mut h = vec![
+        msg("user", "Begin the platform operations audit."),
+        msg("assistant", "Ready."),
+        msg(
+            "user",
+            json!([
+                {"type": "text", "text": "Hard rule: always bind the admin listener on port cobalt777."},
+                {"type": "text", "text": long_paste},
+            ]),
+        ),
+        msg("assistant", "Understood, noted."),
+    ];
+    for n in 0..24 {
+        h.push(msg("user", format!("Inspect unrelated shard {n} metrics.")));
+        let id = format!("shard_{n}");
+        h.push(msg("assistant", vec![read(&id, &format!("shards/s{n}.csv"))]));
+        h.push(msg("user", vec![result(&id, &page(&id, 80))]));
+        h.push(msg("assistant", format!("Shard {n} inspected.")));
+    }
+    h.push(msg("user", "Deploy the brand new payment gateway and check cobalt777."));
+    let mut c = Race::new("").unwrap();
+    c.window(WINDOW);
+    let reply = c.view(HEAD, &h, 1.0).unwrap();
+    let rows = records(&reply);
+    assert!(
+        rows.iter().any(|r| r["quote"].as_str().is_some_and(|q| q.contains("admin listener on port cobalt777"))),
+        "short prose rule should cross topic change: {rows:?}"
+    );
+    assert!(
+        !rows.iter().any(|r| r["quote"].as_str().is_some_and(|q| q.contains("unrelated widget inventory"))),
+        "long paste in the same message must not inherit short-prose permission: {rows:?}"
+    );
+}

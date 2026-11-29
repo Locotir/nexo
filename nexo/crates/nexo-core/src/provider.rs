@@ -156,6 +156,15 @@ pub struct ModelRequest {
     /// Free-form, forwarded by adapters that know a key (e.g. `"store"`).
     #[serde(default)]
     pub extra: BTreeMap<String, Value>,
+    /// Number of request-only (ephemeral) trailing blocks appended to the final message
+    /// (for example a RACE tail block plus an agent request note). Explicit prompt-cache
+    /// adapters place their final cache breakpoint strictly before these blocks.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub trailing_ephemeral: usize,
+}
+
+fn is_zero_usize(n: &usize) -> bool {
+    *n == 0
 }
 
 fn yes() -> bool {
@@ -179,6 +188,7 @@ impl ModelRequest {
             cache_long: false,
             session_id: None,
             extra: BTreeMap::new(),
+            trailing_ephemeral: 0,
         }
     }
 }

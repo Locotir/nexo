@@ -340,6 +340,8 @@ pub struct Featurizer {
     pub whole: Vec<Chunk>,
     pub terms: Vec<Set>,
     pub by_msg: Vec<Vec<usize>>,
+    /// Every message where the person typed a request, a line typed inside a results message included; the view
+    /// keeps whole only the person's own messages (`json::is_person`, `live_asks_before`).
     pub requests: Vec<usize>,
     answers: Vec<usize>,
     novelty: FxHashMap<usize, f64>,

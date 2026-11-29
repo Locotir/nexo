@@ -181,7 +181,7 @@ impl Engine {
     /// first is `margin` times the second, the margin the priced cut (`rent`) asks too. The calls to come are
     /// `ahead` of the calls so far (at least 4), as for `horizon`. `i64::MAX` when it never pays (a free cache). With no
     /// estimate of the calls to come (`ahead=0`) it is twice the target, the fixed rule the cost replaces.
-    pub(super) fn fire_point(&self, land: i64) -> i64 {
+    pub(crate) fn fire_point(&self, land: i64) -> i64 {
         if self.p.ahead <= 0.0 {
             return 2 * land;
         }
@@ -190,7 +190,7 @@ impl Engine {
         if r <= 0.0 {
             return i64::MAX;
         }
-        let rewrite = self.p.margin * l * (1.0 - r).max(0.01);
+        let rewrite = self.p.margin * l * self.rewrite_penalty().max(0.01);
         let (knee, loss) = (LONG_KNEE as f64, LONG_LOSS);
         let at = l + rewrite / (r * calls);
         let fire = if at <= knee.max(l) {
@@ -205,13 +205,14 @@ impl Engine {
 
     /// Where the working window's rewrite starts (head included) and where it lands: the cost of keeping against
     /// rewriting (`fire_point`), or the fixed `cap` a spec sets (with a `target`, the cap or twice the target,
-    /// whichever comes first); never past the ceiling.
-    pub(super) fn window_span(&self) -> (i64, i64) {
+    /// whichever comes first); never past the provider's `LongTier` pricing cliff or the ceiling.
+    pub(crate) fn window_span(&self) -> (i64, i64) {
         let (start, land) = match (self.p.target, self.p.cap) {
             (t, c) if t > 0 && c > 0 => (c.min(2 * t), t),
             (t, _) if t > 0 => (self.fire_point(t), t),
             (_, c) => (c, c),
         };
+        let start = if self.long_above > 0 { start.min(self.long_above) } else { start };
         match self.ceiling() {
             0 => (start, land),
             c => (start.min(c), land),
@@ -391,8 +392,13 @@ impl Engine {
         let resent = (tokens(&p1[a1..], &s1) - tokens(&p0[a0..], &s0)).max(0) as f64;
         let long = ((t0 - LONG_KNEE).max(0) - (t1 - LONG_KNEE).max(0)) as f64;
         let r = self.p.ratio;
-        let saved = (r * (t0 - t1) as f64 + LONG_LOSS * long) * calls;
-        saved > margin * (1.0 - r).max(0.01) * resent
+        let tier_saved = if self.long_above > 0 && t0 > self.long_above && t1 <= self.long_above {
+            r * t0 as f64 * calls
+        } else {
+            0.0
+        };
+        let saved = (r * (t0 - t1) as f64 + LONG_LOSS * long) * calls + tier_saved;
+        saved > margin * self.rewrite_penalty().max(0.01) * resent
     }
 
     /// The calls until the view has grown to where its size makes an epoch due (`epoch_due`), at the pace the history
@@ -415,7 +421,7 @@ impl Engine {
     /// saving `ratio` of itself per call, and `resent` tokens that stay are read once without the cache.
     pub(super) fn lands(&self, drop: i64, resent: i64) -> bool {
         let r = self.p.ratio;
-        r * drop.max(0) as f64 * self.calls_left() > self.p.lmargin * (1.0 - r) * resent.max(0) as f64
+        r * drop.max(0) as f64 * self.calls_left() > self.p.lmargin * self.rewrite_penalty() * resent.max(0) as f64
     }
 
     /// The window cut of this epoch before it is made (`Params.kept`): the first message it would change and
@@ -529,7 +535,7 @@ impl Engine {
                 let resent = (sizes[at..upto].iter().sum::<i64>() - cut).max(0) as f64;
                 let r = self.p.ratio;
                 let pays = r * cut as f64 * self.calls_ahead(self.tr.steps.len())
-                    > self.p.margin * (1.0 - r).max(0.01) * resent;
+                    > self.p.margin * self.rewrite_penalty().max(0.01) * resent;
                 if !pays && total - cut > start {
                     self.bump("window_waits", 1);
                     return None;

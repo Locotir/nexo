@@ -12,8 +12,14 @@ use std::path::{Path, PathBuf};
 use nexo_core::message::{Message, Part};
 use nexo_core::tool::{ToolDisplay, ToolOutput};
 
-/// What the curator puts where it left something out.
-const OMITTED: &str = "[curator]";
+/// Line prefix a context policy uses where it left something out.
+const OMITTED_PREFIX: &str = "[curator] ";
+
+/// True when `text` contains an actual curator omission/pointer line (starting at column 0),
+/// rather than source code or documentation that merely mentions `[curator]` inline.
+fn has_omitted_marker(text: &str) -> bool {
+    text.lines().any(|line| line.starts_with(OMITTED_PREFIX))
+}
 /// The ends of the lines that head a file put whole in a request: the person's `@path` attachment, and a project
 /// file nexo included by itself.
 pub(crate) use nexo_core::agent::{headed_file, ATTACHED, INCLUDED};
@@ -202,11 +208,11 @@ impl Reads {
             for p in &m.content {
                 match p {
                     Part::ToolResult { call_id, content, is_error: false, .. } => {
-                        if !content.iter().any(|c| matches!(c, Part::Text { text } if text.contains(OMITTED))) {
+                        if !content.iter().any(|c| matches!(c, Part::Text { text } if has_omitted_marker(text))) {
                             self.in_view.insert(call_id.clone());
                         }
                     }
-                    Part::Text { text } if !text.contains(OMITTED) => {
+                    Part::Text { text } if !has_omitted_marker(text) => {
                         for line in text.lines().filter(|l| headed_file(l).is_some()) {
                             self.in_view.insert(line.to_string());
                         }
@@ -842,6 +848,9 @@ mod tests {
         // the curator left the result out
         r.note_view(&[result("c1", "[curator] read output omitted as no longer needed")]);
         assert!(r.after_read(&p, "a.txt", None, 2000, "c2", usize::MAX).is_none());
+        // source code mentioning "[curator]" inline (e.g. numbered read lines) is NOT an omission
+        r.note_view(&[result("c2", "     1│ const OMITTED: &str = \"[curator]\";\n     2│ two")]);
+        assert!(r.after_read(&p, "a.txt", None, 2000, "c2b", usize::MAX).is_some());
         r.note_view(&[result("c2", "     1│ one")]);
         std::fs::write(&p, "one\nTWO\n").unwrap();
         assert!(r.after_read(&p, "a.txt", None, 2000, "c3", usize::MAX).is_none());

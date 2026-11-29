@@ -12,6 +12,10 @@ use crate::{json, msg, Memory, State};
 /// call counts as one the engine got wrong (`cal_off`).
 const CAL_OFF: f64 = 0.1;
 
+fn one_f64() -> f64 {
+    1.0
+}
+
 /// What one call of the curator returns.
 #[derive(Debug, Clone)]
 pub struct Reply {
@@ -34,6 +38,8 @@ pub struct Reply {
     pub curated: Vec<Added>,
     /// Complete historical quotes in this view; None when relational retrieval is off.
     pub relation_quotes: Option<usize>,
+    /// Number of ephemeral trailing text blocks RACE appended to the final message of `view`.
+    pub tail_blocks: usize,
 }
 
 /// The curator of one conversation. A copy shares the engine's large parts until one of the two changes them.
@@ -49,6 +55,12 @@ pub struct Race {
     /// What a cached input token costs against an uncached one, from the provider's prices (`None`: the
     /// spec's `ratio`).
     pub(crate) price_ratio: Option<f64>,
+    /// Cache-write rate divided by uncached input rate (1.0 when writes carry no surcharge).
+    #[serde(default = "one_f64")]
+    pub(crate) write_ratio: f64,
+    /// Provider `LongTier` prompt threshold in estimated tokens (0: none).
+    #[serde(default)]
+    pub(crate) long_above: i64,
     /// Each message's state in the last view (`whole`, `cut`, `out`).
     pub(crate) last: Vec<State>,
     /// The tools the host offers (their names), when it said.
@@ -81,6 +93,8 @@ impl Race {
             window: 0,
             left: None,
             price_ratio: None,
+            write_ratio: 1.0,
+            long_above: 0,
             last: Vec::new(),
             tools: None,
             paged: Vec::new(),
@@ -110,6 +124,7 @@ impl Race {
             if let Some(r) = self.price_ratio {
                 self.eng.set_ratio(r);
             }
+            self.eng.set_write_and_tier(self.write_ratio, self.long_above);
             self.last.clear();
             self.paged.clear();
             self.cal_miss = None;
@@ -164,6 +179,18 @@ impl Race {
 
     /// The view for the model call that follows ``messages`` (the whole conversation so far).
     pub fn view(&mut self, system_tokens: u64, messages: &[Value], now: f64) -> Result<Reply, String> {
+        self.view_with_prefix(system_tokens, messages, 0, now)
+    }
+
+    /// Like [`Self::view`], trusting that `messages[..verified_prefix]` is unchanged from the
+    /// prefix already ingested by this curator (enabling `O(1)` prefix sync on append-only hosts).
+    pub fn view_with_prefix(
+        &mut self,
+        system_tokens: u64,
+        messages: &[Value],
+        verified_prefix: usize,
+        now: f64,
+    ) -> Result<Reply, String> {
         self.head_tokens = system_tokens;
         self.eng.head = system_tokens as i64;
         self.eng.now = now;
@@ -177,7 +204,7 @@ impl Race {
         self.eng.set_budget(budget);
         self.eng.set_left(self.left);
         let missed = self.eng.stats.get("miss").copied().unwrap_or(0);
-        self.cal_fresh |= self.eng.sync(messages);
+        self.cal_fresh |= self.eng.sync_with_prefix(messages, verified_prefix);
         self.cal_seen = messages.len();
         let (mut view, evidence) = self.eng.view_with_history(messages);
         let mut tokens = self.eng.tokens();
@@ -224,6 +251,7 @@ impl Race {
             removed,
             curated,
             relation_quotes,
+            tail_blocks: usize::from(self.eng.tail_tokens > 0),
         })
     }
 
@@ -241,6 +269,20 @@ impl Race {
         if self.price_ratio != cheap {
             self.price_ratio = cheap;
             self.eng.set_ratio(cheap.unwrap_or(p.ratio));
+        }
+    }
+
+    /// Full cache pricing from the provider: uncached input, cache read, effective cache write
+    /// (5-minute or 1-hour when long-TTL caching is active), and optional `LongTier` prompt
+    /// threshold in estimated tokens above which the whole prompt pays a higher rate.
+    pub fn cache_pricing(&mut self, input: f64, cache_read: f64, cache_write: f64, long_above: Option<u64>) {
+        self.prices(input, cache_read);
+        let wr = if input > 0.0 && cache_write > input { (cache_write / input).min(10.0) } else { 1.0 };
+        let la = long_above.unwrap_or(0).min(i64::MAX as u64) as i64;
+        if (self.write_ratio - wr).abs() > f64::EPSILON || self.long_above != la {
+            self.write_ratio = wr;
+            self.long_above = la;
+            self.eng.set_write_and_tier(wr, la);
         }
     }
 
@@ -334,6 +376,11 @@ impl Race {
             if let Ok(p) = params(&self.spec) {
                 self.eng.set_ratio(host.price_ratio.unwrap_or(p.ratio));
             }
+        }
+        if (self.write_ratio - host.write_ratio).abs() > f64::EPSILON || self.long_above != host.long_above {
+            self.write_ratio = host.write_ratio;
+            self.long_above = host.long_above;
+            self.eng.set_write_and_tier(host.write_ratio, host.long_above);
         }
     }
 

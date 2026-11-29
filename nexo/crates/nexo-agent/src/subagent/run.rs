@@ -579,7 +579,9 @@ impl Run {
                 policy.window(crate::turn::view_window(w - reply, ratio));
             }
             if let Some(p) = prices {
-                policy.prices(p.input, p.cache_read);
+                let ratio = tok_ratio.or_else(|| compact.then_some(4.0 / 3.0));
+                let long_above = p.long.map(|t| crate::turn::view_window(t.above, ratio));
+                policy.cache_pricing(p.input, p.cache_read, p.write_5m(), long_above);
             }
             policy.calls_left(Some((rounds - round + 1) as u64));
             // Serializing the new messages is synchronous and grows with the history. A blocking
@@ -593,6 +595,7 @@ impl Run {
                         messages: messages.clone(),
                         note: None,
                         memory: None,
+                        trailing_ephemeral: 0,
                     }
                 }
             };
@@ -603,12 +606,15 @@ impl Run {
                     messages: messages.clone(),
                     note: None,
                     memory: None,
+                    trailing_ephemeral: 0,
                 }
             } else {
                 view
             };
+            let trailing = view.trailing_ephemeral;
             let (sent, _) = nexo_core::message::well_formed(view.messages);
             let mut req = ModelRequest::new(model.clone(), system.clone(), sent);
+            req.trailing_ephemeral = trailing;
             req.tools = specs.clone();
             req.max_tokens = reply;
             req.session_id = Some(cache_id.clone());

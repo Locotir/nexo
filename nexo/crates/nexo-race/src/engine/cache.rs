@@ -205,6 +205,30 @@ impl Engine {
         self.p.ratio
     }
 
+    /// Sets the cache-write multiple of uncached input (`1.0` for no surcharge, `1.25` for 5m writes,
+    /// `2.0` for 1h writes) and the `LongTier` prompt threshold in estimated tokens (`0`: none).
+    pub fn set_write_and_tier(&mut self, write_ratio: f64, long_above: i64) {
+        self.write_ratio = write_ratio.max(1.0);
+        self.long_above = long_above.max(0);
+    }
+
+    #[cfg(test)]
+    pub fn write_ratio(&self) -> f64 {
+        self.write_ratio
+    }
+
+    #[cfg(test)]
+    pub fn long_above(&self) -> i64 {
+        self.long_above
+    }
+
+    /// Extra cost (in uncached-input token units) of rewriting a prefix token instead of reading it from
+    /// cache: `write_ratio - cache_read_ratio`. Equals `1.0 - ratio` when writes carry no surcharge,
+    /// `1.15` for 5-minute Anthropic writes at 10% read, and `1.90` for 1-hour writes.
+    pub(super) fn rewrite_penalty(&self) -> f64 {
+        (self.write_ratio.max(1.0) - self.p.ratio).max(0.0)
+    }
+
     pub fn learn(&mut self, sys: u64, read: u64, input: u64) {
         let Some(probe) = self.probe.take() else { return };
         self.read_seen |= read > 0;

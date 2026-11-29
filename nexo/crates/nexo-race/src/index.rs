@@ -145,6 +145,62 @@ impl Index {
         self.posts.get(&k).is_some_and(|v| v.binary_search(&p).is_ok())
     }
 
+    /// Number of historical postings for a sorted posting list, excluding the current request's own unit.
+    fn hist_df(&self, posts: &[Post]) -> usize {
+        let lo = posts.partition_point(|p| p.0 < self.asked);
+        let hi = posts.partition_point(|p| p.0 <= self.asked);
+        posts.len() - (hi - lo)
+    }
+
+    /// Whether historical line `p` is pinpoint-grounded by the current request: at least two distinct
+    /// non-ubiquitous query keys appear on `p`, and their joint historical intersection on the same
+    /// source line is selective (`<= PINPOINT_JOINT`).
+    ///
+    /// This separates pinpoint entity/record lookups across turns (e.g. `museum` + `E2` + `carrier`
+    /// -> 2 lines, or `file.rs` + `E0277` -> 1-2 lines) from bulk/repeated coincidental dumps across
+    /// a topic switch (e.g. dozens of symbol-table lines sharing generic words with a new task).
+    pub(crate) fn grounded_in_query(&self, p: Post) -> bool {
+        const PINPOINT_JOINT: usize = 8;
+        let half = self.lines.max(4) / 2;
+        let mut hits: Vec<(usize, u64)> = Vec::new();
+        for &k in &self.need {
+            let Some(posts) = self.posts.get(&k) else { continue };
+            let df = self.hist_df(posts);
+            if df == 0 || df >= half {
+                continue;
+            }
+            if posts.binary_search(&p).is_ok() {
+                hits.push((df, k));
+            }
+        }
+        if hits.len() < 2 {
+            return false;
+        }
+        hits.sort_unstable(); // rarest first
+        if hits[0].0 <= PINPOINT_JOINT {
+            return true;
+        }
+        if hits[0].0 > 8 * RARE {
+            return false;
+        }
+        let Some(first) = self.posts.get(&hits[0].1) else { return false };
+        let others: Vec<&[Post]> =
+            hits[1..hits.len().min(4)].iter().filter_map(|&(_, k)| self.posts.get(&k).map(Vec::as_slice)).collect();
+        let mut joint = 0usize;
+        for &q in first {
+            if q.0 == self.asked {
+                continue;
+            }
+            if others.iter().all(|ps| ps.binary_search(&q).is_ok()) {
+                joint += 1;
+                if joint > PINPOINT_JOINT {
+                    return false;
+                }
+            }
+        }
+        joint > 0
+    }
+
     /// Lines named directly by the request, interleaved with up to two hops through shared rare keys.
     /// Visibility doesn't stop a path. The caller supplies keys from original indexed lines only.
     pub fn relation_pick(
@@ -157,14 +213,17 @@ impl Index {
             .iter()
             .filter_map(|&k| {
                 let posts = self.posts.get(&k)?;
-                // Keys held only by this request cannot retrieve history; don't spend NEED_KEYS on them.
-                (posts.first()?.0 != self.asked || posts.last()?.0 != self.asked).then_some((posts.len(), k))
+                // Count only historical postings so the request itself never pushes a key over RARE
+                // or consumes NEED_KEYS on a request-only term.
+                let df = self.hist_df(posts);
+                (df > 0).then_some((df, k))
             })
             .collect();
         terms.sort_unstable(); // rarest first, stable choice among ties
+        terms.truncate(NEED_KEYS);
         let idf = |df: usize| (self.lines.max(2) as f64 / df as f64).ln();
         let mut scores = FxHashMap::default();
-        for (df, k) in terms.into_iter().take(NEED_KEYS).filter(|&(df, _)| df <= RARE && df < self.lines) {
+        for &(df, k) in terms.iter().filter(|&&(df, _)| df <= RARE && df < self.lines) {
             for &p in &self.posts[&k] {
                 if p.0 != self.asked {
                     *scores.entry(p).or_default() += idf(df);
@@ -195,7 +254,60 @@ impl Index {
             out.extend(next.into_iter().flatten());
         }
         out.retain(|&p| selected.contains(&p) || eligible(p));
+        // Preserve the existing order and both hops. A compound match can fill a vacant slot,
+        // but does not launch another traversal or displace a previously selected line.
+        if out.len() < REL_OUT {
+            for (_, p) in self.compound_hits(&terms) {
+                if !out.contains(&p) && eligible(p) {
+                    out.push(p);
+                    if out.len() == REL_OUT {
+                        break;
+                    }
+                }
+            }
+        }
         out
+    }
+
+    /// Two non-selective request keys may name the same source line very selectively. Intersect
+    /// their sorted postings, not units or nearby lines. Never sample a long list and mistake a
+    /// common pair for a rare one. At most 15 merges of two lists of at most 8 * RARE positions.
+    fn compound_hits(&self, terms: &[(usize, u64)]) -> Vec<(f64, Post)> {
+        let lo = terms.partition_point(|&(df, _)| df <= RARE);
+        let terms = &terms[lo..(lo + REL_KEYS).min(terms.len())];
+        let terms = &terms[..terms.partition_point(|&(df, _)| df <= 8 * RARE && df < self.lines)];
+        let mut scores = FxHashMap::default();
+        let mut joint = Vec::new();
+        for (i, &(short_df, k)) in terms.iter().enumerate() {
+            let short = &self.posts[&k];
+            for &(_, other) in &terms[i + 1..] {
+                let long = &self.posts[&other];
+                let limit = (short_df / 16).min(REL_DF);
+                let (mut a, mut b) = (0, 0);
+                joint.clear();
+                while a < short.len() && b < long.len() && joint.len() <= limit {
+                    match short[a].cmp(&long[b]) {
+                        std::cmp::Ordering::Less => a += 1,
+                        std::cmp::Ordering::Greater => b += 1,
+                        std::cmp::Ordering::Equal => {
+                            if short[a].0 != self.asked {
+                                joint.push(short[a]);
+                            }
+                            a += 1;
+                            b += 1;
+                        }
+                    }
+                }
+                if !joint.is_empty() && joint.len() <= limit {
+                    let weight = (short_df as f64 / joint.len() as f64).ln();
+                    for &p in &joint {
+                        let best = scores.entry(p).or_insert(weight);
+                        *best = weight.max(*best);
+                    }
+                }
+            }
+        }
+        relation_rank(scores)
     }
 
     /// Each bridge inherits its strongest parent's support (repeated seeds sharing the same key
@@ -215,7 +327,8 @@ impl Index {
                 .filter(|k| self.need.binary_search(k).is_err())
                 .filter_map(|k| {
                     let posts = self.posts.get(&k)?;
-                    ((2..=cap).contains(&posts.len()) && posts.binary_search(&p).is_ok()).then_some((posts.len(), k))
+                    let df = self.hist_df(posts);
+                    ((2..=cap).contains(&df) && posts.binary_search(&p).is_ok()).then_some((df, k))
                 })
                 .collect();
             terms.sort_unstable();
@@ -230,7 +343,8 @@ impl Index {
         let mut scores = FxHashMap::default();
         for (k, support) in bridges {
             let posts = &self.posts[&k];
-            let weight = support * (self.lines as f64 / posts.len() as f64).ln();
+            let df = self.hist_df(posts).max(1);
+            let weight = support * (self.lines as f64 / df as f64).ln();
             for &p in posts {
                 if p.0 != self.asked && !seen.contains(&p) && weight > 0.0 {
                     *scores.entry(p).or_default() += weight;
@@ -418,10 +532,9 @@ mod tests {
     }
 
     #[test]
-    fn relation_frequency_cutoff_includes_the_indexed_request_even_after_restore() {
-        // Characterize the existing cliff, not a desirable retrieval guarantee: the request
-        // itself contributes a posting, so 64 historical hits cross the 64-post limit.
-        for historical in [63, 64] {
+    fn relation_frequency_cutoff_excludes_the_indexed_request_even_after_restore() {
+        // The request itself must not push 64 historical hits past RARE (64): 64 retrieves, 65 crosses RARE.
+        for historical in [63, 64, 65] {
             let mut ix = Index::default();
             for unit in 0..historical {
                 ix.add_relation(unit, "spindle916");
@@ -430,11 +543,40 @@ mod tests {
             ix.add_relation(historical + 1, "spindle916");
             ix.want_relation(historical + 1, "spindle916");
             let before = ix.relation_pick(|_| vec![], |_| true);
-            assert_eq!(before.len(), if historical == 63 { REL_OUT } else { 0 });
+            assert_eq!(before.len(), if historical <= RARE { REL_OUT } else { 0 });
             let bytes = postcard::to_allocvec(&ix).unwrap();
             let restored: Index = postcard::from_bytes(&bytes).unwrap();
             assert_eq!(restored.relation_pick(|_| vec![], |_| true), before);
         }
+    }
+
+    #[test]
+    fn frequent_keys_need_a_selective_intersection_on_the_same_source_line() {
+        let mut ix = Index::default();
+        for i in 0..90 {
+            ix.add_relation(i, &format!("helium batch{i}\ncobalt site{i}\nordinary notes\ngeneral notes"));
+        }
+        ix.add_relation(90, "helium; cobalt: accepted\nunique receipt");
+        ix.add_relation(91, "helium cobalt unique");
+        ix.want_relation(91, "helium cobalt unique");
+        let pick = |ix: &Index| ix.relation_pick(|_| vec![], |_| true);
+        // The rare direct match still gets first claim on the budget. No joining adjacent lines.
+        assert_eq!(pick(&ix), [(90, 1), (90, 0)]);
+        assert_eq!(ix.relation_pick(|_| vec![], |p| p != (90, 0)), [(90, 1)]);
+        let restored: Index = postcard::from_bytes(&postcard::to_allocvec(&ix).unwrap()).unwrap();
+        assert_eq!(pick(&restored), pick(&ix));
+        ix.want_relation(92, "helium");
+        assert!(pick(&ix).is_empty(), "a single frequent key is not selective");
+    }
+
+    #[test]
+    fn frequent_pairs_with_many_joint_holders_do_not_return_a_partial_sample() {
+        let mut ix = Index::default();
+        for i in 0..100 {
+            ix.add_relation(i, "amber cobalt\ncobalt\namber\nmore entries\nother material");
+        }
+        ix.want_relation(100, "cobalt amber");
+        assert!(ix.relation_pick(|_| vec![], |_| true).is_empty());
     }
 
     #[test]

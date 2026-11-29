@@ -163,7 +163,7 @@ impl Engine {
             self.live_since.entry(i).or_insert(now);
             paid += r * size as f64 * hz;
             saved += size;
-            let gain = paid - self.p.margin * (1.0 - r) * (after[mi] - saved).max(0) as f64;
+            let gain = paid - self.p.margin * self.rewrite_penalty() * (after[mi] - saved).max(0) as f64;
             if gain > best {
                 (best, cut) = (gain, Some(k));
             }
@@ -357,13 +357,14 @@ impl Engine {
             }
             first = first.min(s.place()).min(s.a);
             let rest = (after[first] - after[first.max(warm).min(sizes.len())] - saved).max(0);
-            let mut gain = paid - self.p.margin * (1.0 - r) * rest as f64;
+            let pen = self.rewrite_penalty();
+            let mut gain = paid - self.p.margin * pen * rest as f64;
             let mut at = first;
             if let Some((cut_at, cut_takes)) = joint {
                 let takes = cut_takes.min((total - saved - land).max(0));
                 let start = first.min(cut_at);
                 let both = paid + r * takes as f64 * self.calls_left()
-                    - self.p.lmargin * (1.0 - r) * (after[start] - saved - takes).max(0) as f64;
+                    - self.p.lmargin * pen * (after[start] - saved - takes).max(0) as f64;
                 if both > gain {
                     (gain, at) = (both, start);
                 }

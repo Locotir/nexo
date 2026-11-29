@@ -31,6 +31,22 @@ fn dotted(w: &str) -> bool {
     w.contains('.') && w.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Whether a token looks like a specific identifier (contains digits, punctuation/path/snake_case,
+/// or mixed case) rather than an ordinary lowercase word. Specific tokens take priority when a dense
+/// line holds more than `LINE_KEYS` distinct keys so hash values never decide which identifiers survive.
+fn is_specific(w: &str) -> bool {
+    let mut saw_lower = false;
+    let mut saw_upper = false;
+    for c in w.chars() {
+        if c.is_ascii_digit() || matches!(c, '/' | '_' | '-' | '.' | ':' | '=' | '~') {
+            return true;
+        }
+        saw_lower |= c.is_lowercase();
+        saw_upper |= c.is_uppercase();
+    }
+    saw_lower && saw_upper
+}
+
 /// The keys of ``line`` into ``out`` (sorted, without repeats): its words, its numbers of any length (and a number
 /// with the word before it), and each path (and its last part), version or identifier written with `/ . _ - : =` whole.
 pub fn keys(line: &str, out: &mut Vec<u64>) {
@@ -40,12 +56,23 @@ pub fn keys(line: &str, out: &mut Vec<u64>) {
         None => line,
     };
     let mut prev = "";
+    let mut tier0: Vec<u64> = Vec::new();
+    let mut tier1: Vec<u64> = Vec::new();
+    let mut seen0 = crate::sorted::FxHashSet::default();
+    let mut seen1 = crate::sorted::FxHashSet::default();
+    let push = |tier: &mut Vec<u64>, seen: &mut crate::sorted::FxHashSet<u64>, k: u64| {
+        if seen.insert(k) {
+            tier.push(k);
+        }
+    };
     // a script written without spaces gives the pairs of characters of each run, and a name written next to it
     // (`修改config.py中的函数`) is a word of its own
     for (raw, unspaced) in line.split_whitespace().flat_map(textops::script_pieces) {
         if unspaced {
             let pairs = textops::bigrams(raw);
-            out.extend(pairs.iter().map(|p| key(p)));
+            for p in &pairs {
+                push(&mut tier1, &mut seen1, key(p));
+            }
             // a number after it (`端口 8080`) goes with its last two characters, as a question would write them
             prev = pairs.last().copied().unwrap_or("");
             continue;
@@ -58,37 +85,49 @@ pub fn keys(line: &str, out: &mut Vec<u64>) {
         }
         // a number after a word (`topic 500`, `port 8080`) is also one key with it: the number alone is in many places
         if !prev.is_empty() && w.bytes().all(|b| b.is_ascii_digit()) {
-            out.push(key(&format!("{prev} {w}")));
+            push(&mut tier0, &mut seen0, key(&format!("{prev} {w}")));
         }
         prev = if w.chars().all(char::is_alphabetic) && w.chars().count() > 1 { w } else { "" };
         if dotted(w) {
-            out.push(key(w));
+            push(&mut tier0, &mut seen0, key(w));
             continue;
         }
         let mut parts = 0;
         for run in w.split(|c: char| !c.is_alphanumeric()).filter(|r| !r.is_empty()) {
             parts += 1;
             if run.chars().count() > 1 || run.bytes().all(|b| b.is_ascii_digit()) {
-                out.push(key(run));
+                let k = key(run);
+                if is_specific(run) {
+                    push(&mut tier0, &mut seen0, k);
+                } else {
+                    push(&mut tier1, &mut seen1, k);
+                }
             }
         }
         if (parts > 1 || w.contains(|c: char| !c.is_alphanumeric())) && w.len() <= WORD_CHARS {
-            out.push(key(w));
+            push(&mut tier0, &mut seen0, key(w));
             if let Some(last) = w.trim_end_matches('/').rsplit('/').next().filter(|l| *l != w && l.len() > 1) {
-                out.push(key(last));
+                push(&mut tier0, &mut seen0, key(last));
             }
         }
         // `name=value` and `host:port` keep the value whole as well as the name
         if let Some((_, v)) = w.split_once(['=', ':']).filter(|(a, v)| !a.is_empty() && !v.is_empty()) {
-            out.push(key(v));
+            push(&mut tier0, &mut seen0, key(v));
         }
-        if out.len() >= 4 * LINE_KEYS {
+        if tier0.len() >= LINE_KEYS && tier0.len() + tier1.len() >= 4 * LINE_KEYS {
             break;
         }
     }
+    let mut picked = crate::sorted::FxHashSet::default();
+    for k in tier0.into_iter().chain(tier1) {
+        if picked.insert(k) {
+            out.push(k);
+            if out.len() == LINE_KEYS {
+                break;
+            }
+        }
+    }
     out.sort_unstable();
-    out.dedup();
-    out.truncate(LINE_KEYS);
 }
 
 #[cfg(test)]
@@ -159,5 +198,23 @@ mod tests {
         let mut v = Vec::new();
         keys(&"word ".repeat(1000), &mut v);
         assert_eq!(v, vec![key("word")]);
+    }
+
+    #[test]
+    fn dense_line_over_line_keys_retains_specific_identifiers_without_hash_lottery() {
+        // 50+ plain alphabetic words followed by specific identifiers at the tail of the 400-char slice
+        let words = [
+            "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo",
+            "lima", "mike", "november", "oscar", "papa", "quebec", "romeo", "sierra", "tango", "uniform", "victor",
+            "whiskey", "xray", "yankee", "zulu", "amber", "berry", "cedar", "dune", "ember", "fern", "grove", "haven",
+            "ivory", "jasper", "kelp", "linden", "maple", "nettle", "olive", "pebble", "quartz", "reed", "sage",
+            "thistle", "umber", "vale", "willow", "yarrow", "zephyr",
+        ]
+        .join(" ");
+        let line = format!("{words} src/foo.rs port=8443 E0277 kestrel317");
+        assert!(line.len() <= LINE_CHARS);
+        for want in ["src/foo.rs", "foo.rs", "8443", "e0277", "kestrel317"] {
+            assert!(has(&line, want), "specific identifier {want:?} was dropped on a dense line");
+        }
     }
 }

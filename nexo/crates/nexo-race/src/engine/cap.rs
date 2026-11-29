@@ -141,10 +141,11 @@ impl Engine {
             return (0, self.floor, false);
         }
         let g = self.raw_tokens as f64 / k.max(1) as f64;
+        let pen = self.rewrite_penalty();
         let cap_of = |e: f64| {
-            let eoq = e + if r < 1.0 { (2.0 * (1.0 - r) * e * g / r).sqrt() } else { 0.0 };
+            let eoq = e + if pen > 0.0 { (2.0 * pen * e * g / r).sqrt() } else { 0.0 };
             match self.left {
-                Some(calls) if r < 1.0 => eoq.max(e + (1.0 - r) * e / (r * calls)),
+                Some(calls) if pen > 0.0 => eoq.max(e + pen * e / (r * calls)),
                 _ => eoq,
             }
         };
@@ -548,7 +549,7 @@ impl Engine {
                 continue;
             }
             let rest = (cum[(*f).max(warm).min(sent)] - cum[(*f).min(sent)] - saved).max(0);
-            let price = self.p.margin * (1.0 - self.p.ratio) * rest as f64;
+            let price = self.p.margin * self.rewrite_penalty() * rest as f64;
             let need = price;
             if paid >= need && paid - bought.0 >= need - bought.1 {
                 best_at = Some(n);
@@ -615,11 +616,15 @@ impl Engine {
         for ts in self.live_asks_before(t as usize) {
             *stay.entry(ts).or_insert(0) += sizes[ts];
         }
-        while (mi as i64) < (t - self.p.protect).min(t - 1) && total as f64 > target {
+        // `total` is what a cut at `mi` would leave; `kept` what the cut at `new_start` leaves: a cut lands only where
+        // an assistant message begins, so the loop goes on until such a cut is at or under the target
+        let mut kept = total;
+        while (mi as i64) < (t - self.p.protect).min(t - 1) && kept as f64 > target {
             total -= sizes[mi] - stay.get(&mi).copied().unwrap_or(0).min(sizes[mi]);
             mi += 1;
             if self.tr.msgs[mi].get("role").and_then(Value::as_str) == Some("assistant") {
                 new_start = mi;
+                kept = total;
             }
         }
         if new_start == self.start {

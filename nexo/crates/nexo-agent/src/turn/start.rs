@@ -1079,6 +1079,7 @@ pub(super) async fn prepare_priced(
     let (_, cfg, model) = st.target.get();
     let effort = setup::effective_effort(&cfg, &model, &st.config.agent.reasoning);
     let mut req = ModelRequest::new(model, st.system.clone(), view.messages);
+    req.trailing_ephemeral = view.trailing_ephemeral;
     if let Some(block) = &hidden {
         // the person may read what rides on this request only, apart from what they typed
         if st.hidden.len() != st.hidden_told {
@@ -1088,12 +1089,14 @@ pub(super) async fn prepare_priced(
             emit(&st.events, AgentEvent::Added { index: st.turn_start, parts: vec![part] });
         }
     }
-    // the notes of this request only go as one text part: a provider puts its cache breakpoint before one trailing
-    // text part, so with two the breakpoint would land on a note the next request does not carry
+    // the notes of this request only go as one text part, and `req.trailing_ephemeral` counts both
+    // any trailing block RACE appended and this note so explicit-cache providers place their
+    // breakpoint strictly before all request-only blocks
     let notes: Vec<String> = hidden.into_iter().chain(goal_facts).chain(todo).collect();
     let notes = (!notes.is_empty()).then(|| notes.join("\n\n"));
     if let Some(n) = &notes {
         attach_hidden(&mut req.messages, n.clone());
+        req.trailing_ephemeral += 1;
     }
     req.tools = specs;
     req.no_tool_call = no_tool_call;
@@ -1269,14 +1272,25 @@ mod provenance_regressions {
             content: vec![Part::text("x")],
             is_error: false,
         }]);
-        let mut view = View { messages: vec![result], tokens: 0, note: None, memory: Some(memory()) };
+        let mut view = View {
+            messages: vec![result],
+            tokens: 0,
+            note: None,
+            memory: Some(memory()),
+            trailing_ephemeral: 0,
+        };
         assert!(!mend_view(&mut view).is_empty());
         assert!(view.memory.is_none());
     }
     #[test]
     fn goal_does_not_invalidate_inventory() {
-        let mut view =
-            View { messages: vec![Message::user("[goal set] hello")], tokens: 0, note: None, memory: Some(memory()) };
+        let mut view = View {
+            messages: vec![Message::user("[goal set] hello")],
+            tokens: 0,
+            note: None,
+            memory: Some(memory()),
+            trailing_ephemeral: 0,
+        };
         let original = view.messages.clone();
         bare_goal_if_inventory_safe(&mut view, "hello");
         assert_eq!(view.messages, original);
@@ -1305,7 +1319,16 @@ async fn view_with_map(st: &mut State, extra_tokens: u64, announce_map: bool) ->
     st.policy.window(view_ceiling(st).unwrap_or(0));
     let (_, cfg, model) = st.target.get();
     if let Some(p) = st.limits.pricing.or_else(|| cfg.pricing_for(&model)) {
-        st.policy.prices(p.input, p.cache_read);
+        let long_ttl = cfg.extra.get("cache_ttl_1h").and_then(|v| v.as_bool()).unwrap_or(true)
+            && super::cache_ttl::wants_long(
+                st.pauses.seen(),
+                system_tokens.saturating_add(st.history.tokens()),
+                st.config.agent.long_cache_over,
+                Some(&p),
+            );
+        let cache_write = if long_ttl { p.write_1h() } else { p.write_5m() };
+        let long_above = p.long.map(|t| view_window(t.above, st.tok_ratio));
+        st.policy.cache_pricing(p.input, p.cache_read, cache_write, long_above);
     }
     st.policy.history_version(st.history.version());
     let mut failed = None;
@@ -1318,7 +1341,13 @@ async fn view_with_map(st: &mut State, extra_tokens: u64, announce_map: bool) ->
             st.view_failed = true;
             failed = Some(format!("{e:#}"));
             notice(&st.events, Level::Warn, format!("context policy failed ({e}); sending everything"));
-            View { messages: st.history.to_vec(), tokens: st.history.tokens(), note: None, memory: None }
+            View {
+                messages: st.history.to_vec(),
+                tokens: st.history.tokens(),
+                note: None,
+                memory: None,
+                trailing_ephemeral: 0,
+            }
         }
     };
     if let Some(n) = &view.note {

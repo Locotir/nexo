@@ -424,9 +424,20 @@ impl Engine {
 
     /// Add new messages or rebuild an edited history. Only explicit compaction carries old state.
     pub fn sync(&mut self, msgs: &[Value]) -> bool {
+        self.sync_with_prefix(msgs, 0)
+    }
+
+    /// Like [`Self::sync`], trusting that `msgs[..verified_prefix]` matches the already-ingested
+    /// raw history unchanged (avoiding an `O(N)` deep JSON comparison on append-only calls).
+    pub fn sync_with_prefix(&mut self, msgs: &[Value], verified_prefix: usize) -> bool {
         let n = self.tr.msgs.len();
         let same = if self.raw_history.len() == n {
-            msgs.iter().zip(&self.raw_history).take_while(|(m, raw)| py_eq_stripped(m, raw)).count()
+            let skip = verified_prefix.min(n).min(msgs.len());
+            skip + msgs[skip..]
+                .iter()
+                .zip(&self.raw_history[skip..])
+                .take_while(|(m, raw)| py_eq_stripped(m, raw))
+                .count()
         } else {
             0
         };
@@ -454,6 +465,7 @@ impl Engine {
             // learned of the provider: it survives the restart
             let (budget, note_tool, recall_tool) = (self.budget, self.note_tool, self.recall_tool);
             let (now, life, read_seen) = (self.now, (self.life_lo, self.life_hi), self.read_seen);
+            let (write_ratio, long_above) = (self.write_ratio, self.long_above);
             // the units of the history so far are complete: what they were used by is written out
             self.dump_uses();
             let dump = self.dump.take();
@@ -467,6 +479,7 @@ impl Engine {
             self.note_tool = note_tool;
             self.recall_tool = recall_tool;
             (self.now, (self.life_lo, self.life_hi), self.read_seen) = (now, life, read_seen);
+            (self.write_ratio, self.long_above) = (write_ratio, long_above);
         }
         // a rewritten history is read anew: the rules found in it are the carried ones, where they were;
         // what the person wrote after the last reply comes with the rewrite and is new; with no reply at all
