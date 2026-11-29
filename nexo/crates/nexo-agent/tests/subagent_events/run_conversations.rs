@@ -30,8 +30,11 @@ async fn two_sub_agents_at_once_never_cross_items_or_messages() {
     assert!(subs.submit(&a, "only for alpha").is_ok());
     release(d.path(), "go-alpha");
     release(d.path(), "go-beta");
-    until_state(&mut rx, |i| i.id == a && i.state == SubState::Ok).await;
-    until_state(&mut rx, |i| i.id == b && i.state == SubState::Ok).await;
+    // Either run can finish first. Consume the first completion, then wait for
+    // the other; waiting for alpha first could discard beta's only Ok event.
+    let first = until_state(&mut rx, |i| (i.id == a || i.id == b) && i.state == SubState::Ok).await;
+    let other = if first.id == a { &b } else { &a };
+    until_state(&mut rx, |i| i.id == *other && i.state == SubState::Ok).await;
     let (ta, tb) = (subs.transcript(&a).unwrap().items, subs.transcript(&b).unwrap().items);
     let said = |t: &[SubItem], s: &str| {
         t.iter().any(|i| matches!(i, SubItem::Text { text } | SubItem::Person { text } if text == s))
