@@ -594,3 +594,85 @@ fn the_point_where_a_rewrite_pays_follows_each_branch_of_the_cost() {
     near(fire("ratio=0.2", 10_000), 32_500);
     assert!(fire("margin=1", 10_000) < fire("", 10_000));
 }
+#[test]
+fn a_page_does_not_displace_the_current_whole_work_file() {
+    for (stale, page_path) in [(1, "src/a.rs"), (1, "./src/a.rs"), (0, "src/a.rs")] {
+        let spec = format!("stale={stale};nudge=0;fresh=0;eoq=100000000;still=0;target=0;cap=5000;hard=50000");
+        let mut e = Engine::new(params(&spec).unwrap());
+        let mut msgs = vec![json!({"role": "user", "content": "Fix the module."})];
+        msgs.extend(tool(1, "edit", json!({"path":"src/a.rs", "old":"a", "new":"b"}), "applied", false));
+        let body = format!("{}\nunique_middle_evidence_73912\n{}", big(1, 3500), big(2, 3500));
+        msgs.extend(tool(2, "read", json!({"path":"src/a.rs"}), &body, false));
+        msgs.extend(tool(3, "read", json!({"path":page_path, "offset":1, "limit":5}), "small page", false));
+        // This result is expendable: the final small result, not this one, is the latest step.
+        msgs.extend(step(4, "cat other.txt", &big(4, 10000)));
+        msgs.extend(step(5, "printf done", "done"));
+        let raw: i64 = msgs.iter().map(crate::json::est).sum();
+        assert!(raw > 5000, "the input must exceed the cap: {raw}");
+        e.sync(&msgs);
+        let view = sent(&e.view());
+        assert!(
+            view.contains("unique_middle_evidence_73912"),
+            "body lost for {page_path} (stale={stale}): {:?}",
+            e.stats
+        );
+        assert!(e.stats.get("window_cuts").is_some_and(|n| *n > 0), "no pressure: {:?}", e.stats);
+        assert!(e.tokens() <= 50_000, "hard ceiling: {}", e.tokens());
+    }
+}
+
+#[test]
+fn a_mixed_read_is_not_discarded_when_only_another_file_was_written() {
+    let mut e =
+        Engine::new(params("stale=1;nudge=0;fresh=0;eoq=100000000;still=0;target=0;cap=5000;hard=50000").unwrap());
+    let mut msgs = vec![json!({"role": "user", "content": "Fix the module."})];
+    msgs.extend(tool(1, "edit", json!({"path":"src/a.rs", "old":"a", "new":"b"}), "applied", false));
+    let body = format!("{}\nmixed_current_evidence_73912\n{}", big(1, 3500), big(2, 3500));
+    msgs.extend(step(2, "cat src/a.rs src/b.rs", &body));
+    msgs.extend(tool(3, "edit", json!({"path":"src/b.rs", "old":"a", "new":"b"}), "applied", false));
+    msgs.extend(tool(4, "read", json!({"path":"src/a.rs", "offset":1, "limit":5}), "small page", false));
+    msgs.extend(step(5, "cat other.txt", &big(5, 10000)));
+    msgs.extend(step(6, "printf done", "done"));
+    e.sync(&msgs);
+    assert!(e.shell_reads.values().any(|files| files.len() == 2), "test must exercise a mixed result");
+    let view = sent(&e.view());
+    assert!(view.contains("mixed_current_evidence_73912"), "{:?}", e.stats);
+    assert!(e.stats.get("window_cuts").is_some_and(|n| *n > 0), "{:?}", e.stats);
+    assert!(e.tokens() <= 50_000);
+}
+
+#[test]
+fn a_page_does_not_revive_a_body_before_a_write() {
+    let mut e =
+        Engine::new(params("stale=1;nudge=0;fresh=0;eoq=100000000;still=0;target=0;cap=5000;hard=50000").unwrap());
+    let mut msgs = vec![json!({"role": "user", "content": "Fix the module."})];
+    let body = format!("{}\nstale_middle_evidence_73912\n{}", big(1, 3500), big(2, 3500));
+    msgs.extend(tool(1, "read", json!({"path":"src/a.rs"}), &body, false));
+    msgs.extend(tool(2, "edit", json!({"path":"src/a.rs", "old":"a", "new":"b"}), "applied", false));
+    msgs.extend(tool(3, "read", json!({"path":"src/a.rs", "offset":1, "limit":5}), "small page", false));
+    msgs.extend(step(4, "cat other.txt", &big(4, 10000)));
+    msgs.extend(step(5, "printf done", "done"));
+    e.sync(&msgs);
+    let view = sent(&e.view());
+    assert!(!view.contains("stale_middle_evidence_73912"), "the stale body must not be protected: {:?}", e.stats);
+    assert!(e.stats.get("window_cuts").is_some_and(|n| *n > 0), "{:?}", e.stats);
+    assert!(e.tokens() <= 50_000);
+}
+
+#[test]
+fn a_page_of_a_different_file_does_not_displace_the_work_file() {
+    let mut e =
+        Engine::new(params("stale=1;nudge=0;fresh=0;eoq=100000000;still=0;target=0;cap=5000;hard=50000").unwrap());
+    let mut msgs = vec![json!({"role": "user", "content": "Fix the module."})];
+    msgs.extend(tool(1, "edit", json!({"path":"src/a.rs", "old":"a", "new":"b"}), "applied", false));
+    let body = format!("{}\ndifferent_file_middle_evidence_73912\n{}", big(1, 3500), big(2, 3500));
+    msgs.extend(tool(2, "read", json!({"path":"src/a.rs"}), &body, false));
+    msgs.extend(tool(3, "read", json!({"path":"other/a.rs", "offset":1, "limit":5}), "small page", false));
+    msgs.extend(step(4, "cat other.txt", &big(4, 10000)));
+    msgs.extend(step(5, "printf done", "done"));
+    e.sync(&msgs);
+    let view = sent(&e.view());
+    assert!(view.contains("different_file_middle_evidence_73912"), "a different path must not displace the body");
+    assert!(e.stats.get("window_cuts").is_some_and(|n| *n > 0), "no pressure: {:?}", e.stats);
+    assert!(e.tokens() <= 50_000);
+}

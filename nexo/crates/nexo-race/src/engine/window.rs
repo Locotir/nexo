@@ -64,7 +64,8 @@ impl Engine {
         }
         let units: Vec<usize> = by_age.iter().rev().flat_map(|&mi| self.unit_range(mi).rev()).collect();
         let (mut keep, mut reads) = (FxHashSet::default(), FxHashSet::default());
-        let (mut now_seen, mut read_seen) = (FxHashSet::<String>::default(), FxHashSet::<String>::default());
+        let (mut now_seen, mut read_seen, mut part_seen) =
+            (FxHashSet::<String>::default(), FxHashSet::<String>::default(), FxHashSet::<String>::default());
         let mut check_seen = false;
         let mut tokens = 0;
         let mut failing = std::mem::take(&mut self.stk.failing);
@@ -98,12 +99,33 @@ impl Engine {
                             (Kind::Read, Some(p)) => vec![p.clone()],
                             _ => self.shell_reads.get(&i).cloned().unwrap_or_default(),
                         };
-                        // the whole body of a file the agent changed or the person named is what it works from
+                        let single_file = files.len() == 1;
                         let mut latest = false;
                         for f in files {
                             let key = file_key(&f);
                             let work = self.written.contains_key(&key) || self.pins.contains_key(&key);
-                            latest |= read_seen.insert(f) && work;
+                            // A newer page can retain the work file, but it must not also
+                            // protect a whole read from before a write. Leave the policy for
+                            // reads without a newer page and indivisible mixed results alone.
+                            if work
+                                && single_file
+                                && self.p.stale != 0
+                                && part_seen.contains(&key)
+                                && !read_seen.contains(&key)
+                                && self.read_superseded(i, true).is_some()
+                            {
+                                continue;
+                            }
+                            // A page does not replace the rest of a whole read.
+                            let partial = self.shell_parts.get(&i).is_some_and(|parts| {
+                                parts.iter().any(|(p, part)| file_key(p) == key && !part.is_empty())
+                            });
+                            if partial {
+                                latest |= part_seen.insert(key) && work;
+                            } else {
+                                part_seen.insert(key.clone());
+                                latest |= read_seen.insert(key) && work;
+                            }
                         }
                         if latest && !sticky {
                             reads.insert(i);

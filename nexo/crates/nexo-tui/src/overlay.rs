@@ -478,6 +478,18 @@ fn usage_lines(app: &App, w: usize, t: f64, period: Period) -> Vec<Line<'static>
         ]));
     }
     out.extend(plan_lines(app, w, t));
+    // The provider's own tools are authoritative, not the cached plan reading.
+    let login = app.opts.providers.iter().find(|(name, _)| name == &app.provider).and_then(|(_, c)| c.login.as_deref());
+    if let Some((guidance, tool)) = match login {
+        Some("codex" | "chatgpt") => Some(("Check resets and redemption in:", "Codex CLI: /usage")),
+        Some("claude") => Some(("Check usage and reset in:", "https://claude.ai/settings/usage")),
+        _ => None,
+    } {
+        out.push(Line::default());
+        out.push(Line::from(Span::styled(guidance, theme.dim())));
+        out.push(Line::from(Span::styled(tool, theme.dim())));
+        out.push(Line::from(Span::styled("Use the matching provider account.", theme.dim())));
+    }
     if app.plan_usage.is_some() {
         out.push(Line::default());
     }

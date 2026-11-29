@@ -214,7 +214,7 @@ pub async fn server(cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerPro
     }
     let mut codex_empty = false;
     if cfg.login.as_deref() == Some("codex") {
-        let url = format!("{}/models?client_version={}", base.trim_end_matches('/'), env!("CARGO_PKG_VERSION"));
+        let url = codex_catalog_url(&base);
         if let Ok(answer) = get(&url, bearer(&cfg, key), ASK).await {
             let models = codex_models(&answer.body);
             if answer.ok() && models.is_empty() {
@@ -405,7 +405,16 @@ pub fn anthropic_models(body: &Value) -> Vec<ModelInfo> {
         .unwrap_or_default()
 }
 
-pub(crate) const CODEX_EMPTY_CATALOG: &str = "Codex model catalog returned no usable models; Nexo sends its own version as client_version, which may be incompatible. Discovery is not verified.";
+pub(crate) const CODEX_EMPTY_CATALOG: &str = "Codex model catalog returned no usable models";
+
+// The catalogue is keyed to Codex CLI compatibility, not the package version.
+fn codex_catalog_version() -> &'static str {
+    "0.172.0"
+}
+
+pub(crate) fn codex_catalog_url(base: &str) -> String {
+    format!("{}/models?client_version={}", base.trim_end_matches('/'), codex_catalog_version())
+}
 
 /// Codex catalog names are not OpenAI `/models` ids. Keep exact effort names,
 /// including special modes such as `ultra`; never equate them with `max`.
@@ -1059,7 +1068,7 @@ mod tests {
             .mock_async(|when, then| {
                 when.method(GET)
                     .path("/models")
-                    .query_param("client_version", env!("CARGO_PKG_VERSION"))
+                    .query_param("client_version", "0.172.0")
                     .header("authorization", "Bearer synthetic")
                     .header("chatgpt-account-id", "test-account");
                 then.status(200).json_body(json!({"models": []}));

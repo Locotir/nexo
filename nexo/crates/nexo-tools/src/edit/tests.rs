@@ -369,6 +369,29 @@ mod elsewhere_tests {
 }
 
 #[test]
+fn ambiguous_matches_report_up_to_ten_line_numbers() {
+    let text = format!("start\n{}", "x\n".repeat(12));
+    let err = apply::replace(&text, "x", "y", false, "f").unwrap_err();
+    assert_eq!(
+        err,
+        "edit: `old_string` occurs 12 times in f; matches at lines 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 2 more; include more surrounding lines to make it unique, or set replace_all"
+    );
+    let err = apply::replace("éé\né", "é", "b", false, "f").unwrap_err();
+    assert!(err.contains("matches at lines 1, 1, 2;"), "{err}");
+    let err = apply::replace("ééé", "éé", "b", false, "f").unwrap_err();
+    assert!(err.contains("occurs 2 times") && err.contains("matches at lines 1, 1;"), "{err}");
+}
+
+#[test]
+fn ambiguity_after_an_earlier_change_uses_in_memory_line_numbers() {
+    let changes = vec![("start".into(), "start\nnew".into(), false), ("x".into(), "y".into(), false)];
+    let err = apply::apply("start\nx\nx\n", &changes, "f").unwrap_err();
+    assert!(err.contains("matches at lines 3, 4;"), "{err}");
+    assert!(err.contains("changes 1-1 left it in memory") && err.contains("not the file on disk"), "{err}");
+    assert!(err.contains("nothing was written"), "{err}");
+}
+
+#[test]
 fn an_old_string_that_overlaps_itself_is_not_taken_for_unique() {
     let err = apply::replace("aaa", "aa", "b", false, "f").unwrap_err();
     assert!(err.contains("occurs 2 times"), "{err}");

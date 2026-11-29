@@ -180,8 +180,7 @@ impl Protocol for OpenAiResponses {
     async fn list_models(&self, cfg: &ProviderConfig, key: Option<&str>) -> Result<Vec<ModelInfo>, ProviderError> {
         if cfg.login.as_deref() == Some("codex") {
             // Codex uses a different envelope and requires a client version, not /v1/models.
-            let url =
-                format!("{}/models?client_version={}", cfg.base_url.trim_end_matches('/'), env!("CARGO_PKG_VERSION"));
+            let url = crate::probe::codex_catalog_url(&cfg.base_url);
             let body = http::get_json(&url, OpenAiChat::headers(cfg, key)).await?;
             let models = crate::probe::codex_models(&body);
             if models.is_empty() {
@@ -201,7 +200,7 @@ mod catalogue_tests {
         let server = httpmock::MockServer::start_async().await;
         let mock = server
             .mock_async(|when, then| {
-                when.path("/models").query_param("client_version", env!("CARGO_PKG_VERSION"));
+                when.path("/models").query_param("client_version", "0.172.0");
                 then.status(200).json_body(json!({"models": []}));
             })
             .await;
@@ -219,7 +218,7 @@ mod catalogue_tests {
             .mock_async(|when, then| {
                 when.method(httpmock::Method::GET)
                     .path("/backend-api/codex/models")
-                    .query_param("client_version", env!("CARGO_PKG_VERSION"))
+                    .query_param("client_version", "0.172.0")
                     .header("authorization", "Bearer synthetic")
                     .header("chatgpt-account-id", "test-account");
                 then.status(200).json_body(json!({"models":[{

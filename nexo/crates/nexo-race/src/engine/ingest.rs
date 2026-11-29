@@ -290,18 +290,22 @@ impl Engine {
         }
     }
 
-    /// Keeps the edits and writes of files among the units that just arrived (`new`), and whether each
-    /// came back without an error (`Params.stale`).
+    /// Keeps reads' ranges and, with `Params.stale`, the edits and writes and whether each succeeded.
     fn track_edits(&mut self, new: std::ops::Range<usize>) {
-        if self.p.stale == 0 {
-            return;
-        }
+        let stale = self.p.stale != 0;
         for i in new {
             let u = &self.tr.units[i];
             let info = self.fz.info.get(&i);
             let b = self.tr.block(i);
             if u.kind == UKind::Call {
                 let id = key_of(b.get("id"));
+                if let Some(path) = info.filter(|x| x.kind == Kind::Read).and_then(|x| x.path.clone()) {
+                    let part = read_part(get_str(b, "name"), b.get("input")).unwrap_or_default();
+                    self.shell_part.insert(id.clone(), vec![(path, part)]);
+                }
+                if !stale {
+                    continue;
+                }
                 let paths: Vec<String> = match info.map(|x| x.kind) {
                     Some(Kind::Write) => info.and_then(|x| x.path.clone()).into_iter().collect(),
                     Some(Kind::Exec) => {
@@ -328,10 +332,6 @@ impl Engine {
                     }
                     _ => {}
                 }
-                if let Some(path) = info.filter(|x| x.kind == Kind::Read).and_then(|x| x.path.clone()) {
-                    let part = read_part(get_str(b, "name"), b.get("input")).unwrap_or_default();
-                    self.shell_part.insert(id.clone(), vec![(path, part)]);
-                }
                 if info.is_some_and(|x| x.kind == Kind::Exec) {
                     let command = command_of(b);
                     let parts: Vec<(String, String)> = files_printed_by_parts(&command)
@@ -351,6 +351,12 @@ impl Engine {
                 }
             } else if u.kind == UKind::Result {
                 let id = key_of(b.get("tool_use_id"));
+                if let Some(parts) = self.shell_part.remove(&id) {
+                    self.shell_parts.insert(i, parts);
+                }
+                if !stale {
+                    continue;
+                }
                 if let Some(session) = self.dbg_look.remove(&id) {
                     self.dbg_looks.insert(i, session);
                 }
@@ -360,15 +366,14 @@ impl Engine {
                 if self.edit_ids.1.contains(&id) {
                     self.edit_ok.insert(id.clone(), !info.is_some_and(|x| x.error));
                 }
-                if let Some(parts) = self.shell_part.remove(&id) {
-                    self.shell_parts.insert(i, parts);
-                }
                 if let Some(read) = self.shell_read.remove(&id) {
                     self.shell_reads.insert(i, read);
                 }
             }
         }
-        sync_edit_caches(&mut self.edit_ids, &mut self.edit_index, &self.edits);
+        if stale {
+            sync_edit_caches(&mut self.edit_ids, &mut self.edit_index, &self.edits);
+        }
     }
 
     /// The rules in message ``m`` as it arrives (before it is cut, and whatever topic it belongs to):

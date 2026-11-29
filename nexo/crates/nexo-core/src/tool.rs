@@ -390,6 +390,8 @@ pub trait Tool: Send + Sync {
 #[derive(Clone, Default)]
 pub struct ToolSet {
     tools: BTreeMap<String, Arc<dyn Tool>>,
+    allowed: Option<Vec<String>>,
+    denied: Vec<String>,
 }
 
 impl ToolSet {
@@ -397,8 +399,24 @@ impl ToolSet {
         ToolSet::default()
     }
 
+    /// Restrict existing and future registrations by case-insensitive exact name. Denials win.
+    /// A missing allowlist permits every name; an empty allowlist permits none.
+    pub fn restrict(&mut self, allowed: Option<Vec<String>>, denied: Vec<String>) {
+        self.allowed = allowed.map(|names| names.into_iter().map(|n| n.to_lowercase()).collect());
+        self.denied = denied.into_iter().map(|n| n.to_lowercase()).collect();
+        let allowed = &self.allowed;
+        let denied = &self.denied;
+        self.tools.retain(|name, _| {
+            let name = name.to_lowercase();
+            !denied.contains(&name) && allowed.as_ref().is_none_or(|names| names.contains(&name))
+        });
+    }
+
     pub fn add(&mut self, t: Arc<dyn Tool>) {
-        self.tools.insert(t.name().to_string(), t);
+        let name = t.name().to_lowercase();
+        if !self.denied.contains(&name) && self.allowed.as_ref().is_none_or(|names| names.contains(&name)) {
+            self.tools.insert(t.name().to_string(), t);
+        }
     }
 
     pub fn with(mut self, t: Arc<dyn Tool>) -> ToolSet {
@@ -483,6 +501,40 @@ pub fn paths_label(paths: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restriction_survives_clone_and_late_registration() {
+        let mut tools = ToolSet::new().with(Arc::new(Wordy("initial", false)));
+        tools.restrict(Some(vec!["INITIAL".into(), "late".into(), "blocked".into()]), vec!["BLOCKED".into()]);
+        let mut cloned = tools.clone();
+        cloned.add(Arc::new(Wordy("late", false)));
+        cloned.add(Arc::new(Wordy("blocked", false)));
+        cloned.add(Arc::new(Wordy("other", false)));
+        assert_eq!(cloned.names().collect::<Vec<_>>(), vec!["initial", "late"]);
+        assert!(cloned.get("blocked").is_none());
+        assert_eq!(cloned.specs().iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), vec!["initial", "late"]);
+    }
+
+    #[test]
+    fn restriction_deny_only_and_unrestricted() {
+        let mut tools = ToolSet::new().with(Arc::new(Wordy("blocked", false)));
+        tools.restrict(None, vec!["BLOCKED".into()]);
+        tools.add(Arc::new(Wordy("blocked", false)));
+        tools.add(Arc::new(Wordy("late", false)));
+        assert_eq!(tools.names().collect::<Vec<_>>(), vec!["late"]);
+        let mut unrestricted = ToolSet::new();
+        unrestricted.add(Arc::new(Wordy("blocked", false)));
+        unrestricted.add(Arc::new(Wordy("late", false)));
+        assert_eq!(unrestricted.names().collect::<Vec<_>>(), vec!["blocked", "late"]);
+    }
+
+    #[test]
+    fn empty_allowlist_removes_existing_and_rejects_later_tools() {
+        let mut tools = ToolSet::new().with(Arc::new(Wordy("initial", false)));
+        tools.restrict(Some(vec![]), vec![]);
+        tools.add(Arc::new(Wordy("late", false)));
+        assert!(tools.is_empty());
+    }
 
     /// A tool with a long text and a short one, seldom called or not.
     struct Wordy(&'static str, bool);

@@ -314,12 +314,7 @@ pub async fn run(
     let gate: std::sync::Arc<dyn nexo_core::PermissionGate> = std::sync::Arc::new(setup::HeadlessGate);
     let mut agent_setup = setup::agent_setup(&config, &cwd, &picked, resume, Some(gate), None).await?;
     let names: Vec<String> = agent_setup.tools.names().map(String::from).collect();
-    for n in &names {
-        let l = n.to_lowercase();
-        if keep.as_ref().is_some_and(|k| !k.contains(&l)) || drop_tools.contains(&l) {
-            agent_setup.tools.remove(n);
-        }
-    }
+    agent_setup.tools.restrict(keep.clone(), drop_tools.clone());
     // a warning, not an error: a script that already passes a name this build lacks keeps running
     let allowed = keep.clone().unwrap_or_default();
     for w in [

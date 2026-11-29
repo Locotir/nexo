@@ -108,6 +108,50 @@ fn the_usage_window_has_the_detail_of_each_window() {
 }
 
 #[test]
+fn usage_points_only_the_active_subscription_to_its_official_tool() {
+    let mut a = app(Some("codex"));
+    let mut claude = ProviderConfig::new("anthropic", "https://api.example", None);
+    claude.login = Some("claude".into());
+    a.opts.providers.push(("other".into(), claude));
+    a.run_command(Command::Cost);
+    let s = screen(&mut a, 140);
+    assert!(s.contains("Check resets and redemption in:") && s.contains("Codex CLI: /usage"), "{s}");
+    assert!(s.contains("Use the matching provider account.") && !s.contains("claude.ai/settings/usage"), "{s}");
+
+    a.opts.providers[0].1.login = Some("chatgpt".into());
+    let s = screen(&mut a, 140);
+    assert!(s.contains("Check resets and redemption in:") && s.contains("Codex CLI: /usage"), "{s}");
+    assert!(!s.contains("claude.ai/settings/usage"), "{s}");
+
+    a.provider = "other".into();
+    let s = screen(&mut a, 140);
+    assert!(s.contains("Check usage and reset in:") && s.contains("https://claude.ai/settings/usage"), "{s}");
+    assert!(!s.contains("redemption") && !s.contains("Codex CLI: /usage"), "{s}");
+
+    a.opts.providers[1].1.login = None;
+    let s = screen(&mut a, 140);
+    assert!(
+        !s.contains("Check resets and redemption")
+            && !s.contains("Check usage and reset")
+            && !s.contains("claude.ai/settings/usage"),
+        "{s}"
+    );
+
+    a.opts.providers[1].1.login = Some("xai".into());
+    let s = screen(&mut a, 140);
+    assert!(
+        !s.contains("Check resets and redemption")
+            && !s.contains("Check usage and reset")
+            && !s.contains("Codex CLI: /usage"),
+        "{s}"
+    );
+
+    a.provider = "missing".into();
+    let s = screen(&mut a, 140);
+    assert!(!s.contains("Check resets and redemption") && !s.contains("Check usage and reset"), "{s}");
+}
+
+#[test]
 fn a_provider_on_a_key_shows_nothing() {
     let mut a = app(None);
     a.sync_plan_usage();

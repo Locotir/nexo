@@ -13,10 +13,14 @@ pub fn apply(text: &str, changes: &[Change], shown: &str) -> Result<(String, Str
             Ok((t, n)) => (edited, last) = (t, n),
             Err(e) if changes.len() > 1 => {
                 // the near-miss lines are numbered in the text the earlier changes made, which is not on disk
-                let numbers = if i > 0 && e.contains("The file has there:") {
+                let numbers = if i > 0 && (e.contains("The file has there:") || e.contains("; matches at lines ")) {
+                    let suffix = if e.contains("The file has there:") {
+                        "; the text shown is what `old_string` must match."
+                    } else {
+                        "."
+                    };
                     format!(
-                        ". Its line numbers count the text as changes 1-{i} left it in memory, not the file on disk; \
-                         the text shown is what `old_string` must match."
+                        ". Its line numbers count the text as changes 1-{i} left it in memory, not the file on disk{suffix}"
                     )
                 } else {
                     String::new()
@@ -55,7 +59,7 @@ pub fn changes(args: &Value) -> Result<Vec<Change>, String> {
             return Err(format!("edit: {at}`old_string` is empty; use `write` to create a file"));
         }
         if old == new {
-            return Err(format!("edit: {at}`old_string` and `new_string` are the same"));
+            return Err(format!("edit: {at}`old_string` and `new_string` are the same; the edit would change nothing"));
         }
         Ok((old.to_string(), new.to_string(), bool_arg(v, "replace_all")))
     };
@@ -86,9 +90,24 @@ pub(super) fn replace(text: &str, old: &str, new: &str, all: bool, shown: &str) 
     // a second match may overlap the first (`aa` in `aaa`), which a count of separate matches misses
     let step = text[first..].chars().next().map_or(1, char::len_utf8);
     if text[first + step..].contains(old) {
-        let n = text.char_indices().filter(|(i, _)| text[*i..].starts_with(old)).count();
+        let mut n = 0;
+        let mut line = 1;
+        let mut lines = Vec::new();
+        for (i, ch) in text.char_indices() {
+            if text[i..].starts_with(old) {
+                n += 1;
+                if lines.len() < 10 {
+                    lines.push(line.to_string());
+                }
+            }
+            if ch == '\n' {
+                line += 1;
+            }
+        }
+        let more = if n > 10 { format!(" and {} more", n - 10) } else { String::new() };
         return Err(format!(
-            "edit: `old_string` occurs {n} times in {shown}; include more surrounding lines to make it unique, or set replace_all"
+            "edit: `old_string` occurs {n} times in {shown}; matches at lines {}{more}; include more surrounding lines to make it unique, or set replace_all",
+            lines.join(", ")
         ));
     }
     Ok((text.replacen(old, new, 1), 1))
