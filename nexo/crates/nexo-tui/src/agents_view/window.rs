@@ -23,6 +23,10 @@ impl AgentsView {
     }
 
     pub fn draw(&mut self, f: &mut Frame, area: Rect, theme: &Theme, now: Instant, fx: bool) {
+        if self.showing_mission_tab() {
+            self.draw_mission(f, area, theme, now);
+            return;
+        }
         let fx = fx && !self.still;
         if area.width < 30 || area.height < 6 {
             let msg = if area.width < 30 { "make the window wider" } else { "make the window taller" };
@@ -102,18 +106,26 @@ impl AgentsView {
                 f.render_widget(Paragraph::new(Span::styled("│", st)), Rect::new(sx, y, 1, 1));
             }
         }
-        // the header: the fleet's figures, then the filters and what the supervisor does
+        // the header: Mission Control tabs when enabled, otherwise the fleet's figures
         self.note(now, fx);
-        let right = self.header_right(pad.width as usize);
-        let rw = width(&right);
-        let mut head = self.pulse_line(theme, (pad.width as usize).saturating_sub(rw + 2), now, fx);
-        let used: usize = head.iter().map(|s| width(&s.content)).sum();
-        if rw > 0 {
-            head.push(Span::raw(" ".repeat((pad.width as usize).saturating_sub(used + rw))));
-            head.push(Span::styled(right, theme.dim2()));
-        }
         if !short {
-            f.render_widget(Paragraph::new(Line::from(head)), Rect { height: 1, ..pad });
+            if self.mission.is_some() {
+                if let Some(m) = self.mission.as_mut() {
+                    m.sync_if_changed();
+                }
+                let line = self.mission_tab_line(theme, pad.width as usize);
+                f.render_widget(Paragraph::new(line), Rect { height: 1, ..pad });
+            } else {
+                let right = self.header_right(pad.width as usize);
+                let rw = width(&right);
+                let mut head = self.pulse_line(theme, (pad.width as usize).saturating_sub(rw + 2), now, fx);
+                let used: usize = head.iter().map(|s| width(&s.content)).sum();
+                if rw > 0 {
+                    head.push(Span::raw(" ".repeat((pad.width as usize).saturating_sub(used + rw))));
+                    head.push(Span::styled(right, theme.dim2()));
+                }
+                f.render_widget(Paragraph::new(Line::from(head)), Rect { height: 1, ..pad });
+            }
         }
 
         self.cards.clear();
@@ -154,7 +166,7 @@ impl AgentsView {
     }
 
     /// A rule across the window at `y` that joins its borders, with `join` where the divider meets it.
-    fn rule(&self, f: &mut Frame, r: Rect, y: u16, split: Option<u16>, join: char, theme: &Theme) {
+    pub(super) fn rule(&self, f: &mut Frame, r: Rect, y: u16, split: Option<u16>, join: char, theme: &Theme) {
         let w = r.width as usize;
         let mut s: Vec<char> = std::iter::once('├').chain(std::iter::repeat_n('─', w.saturating_sub(2))).collect();
         s.push('┤');

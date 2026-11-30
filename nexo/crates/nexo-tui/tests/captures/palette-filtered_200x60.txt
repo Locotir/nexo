@@ -41,7 +41,6 @@
 
 
 
-
  /model                [name]                             switch model, or set one up
  /permissions  (mode)  [ask|accept-edits|plan|yolo…       set the permission mode
  /memory               [user|add <text>|share [id]]       edit the instructions the agent reads
@@ -54,6 +53,7 @@
  /status                                                  version, model, key, endpoint, session
  /settings             [mouse|timestamps|vim]             a window: mouse, times, vim keys
  /tools                                                   the tools the model has, by kind
+ /project              [new|list|off|archive|delete]      mount detached projects (DAG + vault)
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 › /mo
  ↑↓ choose · Tab complete · Enter run · PgUp/PgDn page · Esc close                                                                                                                                10:00

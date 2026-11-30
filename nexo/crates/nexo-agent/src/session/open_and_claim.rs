@@ -62,6 +62,7 @@ impl Session {
             prefix: None,
             context: None,
             stop: None,
+            mounted_projects: Vec::new(),
             locked: true,
             touched: std::time::Instant::now(),
             open_tail: false,
@@ -108,6 +109,7 @@ impl Session {
             prefix: None,
             context: None,
             stop: None,
+            mounted_projects: Vec::new(),
             locked: false,
             touched: std::time::Instant::now(),
             open_tail: false,
@@ -156,6 +158,7 @@ impl Session {
         let mut prefix = None;
         let mut context = None;
         let mut stop = None;
+        let mut mounted_projects = Vec::new();
         let mut skipped = 0;
         // outputs whose line left the text to the tool-result message: filled in from it once the messages are read
         let mut bare = std::collections::BTreeSet::new();
@@ -195,6 +198,7 @@ impl Session {
                 }
                 Ok(Line::Prefix(p)) => prefix = Some(p),
                 Ok(Line::Context(c)) => context = Some(c),
+                Ok(Line::Projects { slugs }) => mounted_projects = slugs,
                 // the map belongs to the prefix before it (one written after a rewrite already has the last)
                 Ok(Line::PrefixShown { shown }) => {
                     if let Some(p) = &mut prefix {
@@ -238,6 +242,7 @@ impl Session {
             prefix,
             context,
             stop,
+            mounted_projects,
             locked: false,
             touched: std::time::Instant::now(),
             // a process killed mid-write leaves a last line without its end

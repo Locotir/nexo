@@ -51,6 +51,22 @@ pub(super) fn todo_note(st: &State) -> Option<String> {
     (!items.is_empty()).then(|| todo_block(&items))
 }
 
+/// RACE-aware bounded digest of mounted detached projects, riding on this request only (zero
+/// prefix cache invalidation). Uses the person's latest message as the relevance query.
+pub(super) fn project_note(st: &State) -> Option<String> {
+    if st.mounted_projects.is_empty() {
+        return None;
+    }
+    let query = nexo_core::message::latest_person(&st.history).map(|i| st.history[i].text()).unwrap_or_default();
+    let store = nexo_core::projects::ProjectStore::open_default();
+    nexo_core::projects::coordinator_digest(
+        &store,
+        &st.mounted_projects,
+        &query,
+        nexo_core::projects::digest::COORDINATOR_DIGEST_TOKENS,
+    )
+}
+
 /// The system prompt with the goal pinned at its end. It stays the same whatever the goal's state,
 /// so pausing or resuming does not cost the cached prefix; what the state is reaches the model as a
 /// line in the person's next message (`goal_state_line`), not as a change here.

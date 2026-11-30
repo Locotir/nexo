@@ -227,7 +227,7 @@ fn the_old_names_of_repeated_commands_still_work_without_a_line_of_their_own() {
         assert!(lookup(old).is_some(), "/{old} no longer resolves");
         assert!(COMMANDS.iter().all(|s| s.name != old), "/{old} is a menu command");
     }
-    assert_eq!(COMMANDS.len(), 53, "the menu has grown or shrunk: update this on purpose");
+    assert_eq!(COMMANDS.len(), 54, "the menu has grown or shrunk: update this on purpose");
     for old in ["provider", "keys", "config", "yolo"] {
         assert!(!shown.contains(&old.to_string()), "/{old} still has its own line");
     }
@@ -336,7 +336,7 @@ session/fork session/rewind session/undo session/rename session/msg session/expo
 model/logout model/fast model/pricing model/prompt model/memory model/budget \
 context and tools/context context and tools/context-live context and tools/sent context and tools/cost context and tools/tools context and tools/hooks \
 context and tools/mcp context and tools/chrome context and tools/skills context and tools/plugins context and tools/jobs \
-context and tools/panel context and tools/team context and tools/todo context and tools/diff context and tools/shared-memory context and tools/init \
+context and tools/panel context and tools/team context and tools/todo context and tools/diff context and tools/shared-memory context and tools/project context and tools/init \
 context and tools/review context and tools/commit context and tools/pr context and tools/status \
 settings/settings settings/sandbox settings/add-dir settings/theme \
 nexo/doctor nexo/copy nexo/quit";
@@ -360,4 +360,15 @@ fn loop_commands_are_recognized() {
     assert_eq!(parse("/loop 5m check status"), Some(Command::Loop(Some("5m check status".into()))));
     assert_eq!(parse("/loop list"), Some(Command::Loop(Some("list".into()))));
     assert_eq!(parse("/loop cancel 2"), Some(Command::Loop(Some("cancel 2".into()))));
+}
+
+#[test]
+fn project_commands_and_aliases_are_recognized() {
+    assert_eq!(parse("/project"), Some(Command::Project(None)));
+    assert_eq!(parse("/projects"), Some(Command::Project(None)));
+    assert_eq!(
+        parse("/proj new nexo-race Nexo & RACE"),
+        Some(Command::Project(Some("new nexo-race Nexo & RACE".into())))
+    );
+    assert_eq!(parse("/project off"), Some(Command::Project(Some("off".into()))));
 }

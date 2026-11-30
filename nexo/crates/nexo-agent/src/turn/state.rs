@@ -97,6 +97,10 @@ pub(super) struct State {
     pub(super) inbox: VecDeque<InboxItem>,
     /// What other sessions know, waiting to go with the next request: `(id, title, block)`.
     pub(super) shared: Vec<(String, String, String)>,
+    /// Detached project slugs mounted on this session (`/project`).
+    pub(super) mounted_projects: Vec<String>,
+    /// Shared mirror of `mounted_projects` read by `project_board`, `project_knowledge`, and `task`.
+    pub(super) mounted_mirror: crate::project_tool::MountedProjects,
     /// Files the model has seen, so an unchanged one is not sent again.
     pub(super) reads: Reads,
     /// When the last requests ran (start, end): a file changed inside one was made by the model's own work.

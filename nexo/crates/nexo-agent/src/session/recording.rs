@@ -357,6 +357,20 @@ impl Session {
         self.write(&Line::Stop { ts: now(), line: line.to_string() })
     }
 
+    /// Detached project slugs mounted on this session.
+    pub fn mounted_projects(&self) -> &[String] {
+        &self.mounted_projects
+    }
+
+    /// Save the mounted project slugs (no-op when unchanged).
+    pub fn record_projects(&mut self, slugs: Vec<String>) -> anyhow::Result<()> {
+        if self.mounted_projects == slugs {
+            return Ok(());
+        }
+        self.mounted_projects = slugs.clone();
+        self.write(&Line::Projects { slugs })
+    }
+
     /// The same goal, standing elsewhere (paused, waiting, met, active again), with what it has run by then.
     pub fn record_goal_state(&mut self, state: GoalState, progress: GoalProgress) -> anyhow::Result<()> {
         self.record_goal_all(self.goal.clone(), state, self.goal_original.clone(), progress)

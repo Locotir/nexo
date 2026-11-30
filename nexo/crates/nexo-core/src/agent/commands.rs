@@ -363,5 +363,25 @@ pub enum AgentCommand {
     CheckIn {
         evidence: String,
     },
+    /// Mount 0, 1, or N detached projects on this session (replacing the current mounted set).
+    MountProjects {
+        slugs: Vec<String>,
+    },
+    /// Create a detached project and mount it on this session.
+    ProjectCreate {
+        slug: String,
+        title: String,
+        #[serde(default)]
+        goal: String,
+    },
+    /// Archive or unarchive a detached project.
+    ProjectArchive {
+        slug: String,
+        archived: bool,
+    },
+    /// Delete a detached project and unmount it if mounted.
+    ProjectDelete {
+        slug: String,
+    },
     Shutdown,
 }

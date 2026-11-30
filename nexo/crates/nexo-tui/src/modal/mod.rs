@@ -25,6 +25,8 @@ pub enum PickKind {
     Session,
     /// A session whose memory joins this one.
     Memory,
+    /// Detached projects mounted on this session (`/project`).
+    Project,
     Trash,
     /// `/settings`: the switches, one per row.
     Settings,
@@ -67,6 +69,8 @@ pub struct Picker {
     pub multi: bool,
     /// The values ticked so far, in the order they were ticked; they stay ticked while the filter changes.
     pub ticked: Vec<String>,
+    /// Whether the user explicitly toggled at least one tick (allows submitting an empty set to unmount all).
+    pub touched: bool,
 }
 
 impl Picker {
@@ -81,6 +85,7 @@ impl Picker {
             armed: None,
             multi: false,
             ticked: Vec::new(),
+            touched: false,
         };
         p.refilter();
         if let Some(c) = current {
@@ -97,9 +102,16 @@ impl Picker {
         self
     }
 
+    /// Pre-tick values in a multi-select picker (e.g. currently mounted projects).
+    pub fn with_ticked(mut self, values: Vec<String>) -> Picker {
+        self.ticked = values;
+        self
+    }
+
     /// Ticks the row under the cursor, or unticks it.
     pub fn toggle(&mut self) {
         let Some(v) = self.current().map(|it| it.value.clone()) else { return };
+        self.touched = true;
         match self.ticked.iter().position(|t| *t == v) {
             Some(at) => {
                 self.ticked.remove(at);
@@ -149,7 +161,7 @@ impl Picker {
 
     /// What a typed filter matches. A session matches its title and its id; the id is not drawn.
     fn hay(&self, item: &PickItem) -> String {
-        if matches!(self.kind, PickKind::Session | PickKind::Memory) {
+        if matches!(self.kind, PickKind::Session | PickKind::Memory | PickKind::Project) {
             format!("{} {} {}", item.label, item.hint, item.value)
         } else {
             format!("{} {}", item.label, item.hint)
@@ -705,6 +717,15 @@ impl Modal {
                 KeyCode::Char(' ') if p.multi && !key.modifiers.contains(KeyModifiers::CONTROL) => {
                     p.toggle();
                     ModalOut::Nothing
+                }
+                KeyCode::Enter | KeyCode::Tab if p.kind == PickKind::Project && p.multi => {
+                    if !p.ticked.is_empty() || p.touched {
+                        ModalOut::PickMany { kind: p.kind, values: p.ticked.clone() }
+                    } else if let Some(v) = p.current().map(|it| it.value.clone()) {
+                        ModalOut::PickMany { kind: p.kind, values: vec![v] }
+                    } else {
+                        ModalOut::Close
+                    }
                 }
                 KeyCode::Enter | KeyCode::Tab if p.multi && !p.ticked.is_empty() => {
                     ModalOut::PickMany { kind: p.kind, values: p.ticked.clone() }

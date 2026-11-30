@@ -159,6 +159,9 @@ impl App {
                 }
             }
             AgentEvent::TodoChanged { .. } => {}
+            AgentEvent::ProjectsMounted { slugs } => {
+                self.mounted_projects = slugs;
+            }
             // handled before this match (see `handle_sub`)
             AgentEvent::Sub { .. }
             | AgentEvent::SubDelta { .. }

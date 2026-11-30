@@ -513,6 +513,13 @@ impl App {
                 if kind == PickKind::Memory {
                     self.flash(&format!("reading {} sessions…", values.len()));
                     self.send(AgentCommand::ShareMemories { ids: values });
+                } else if kind == PickKind::Project {
+                    if values.is_empty() {
+                        self.flash("unmounting projects…");
+                    } else {
+                        self.flash(&format!("mounting {}…", values.join(", ")));
+                    }
+                    self.send(AgentCommand::MountProjects { slugs: values });
                 }
             }
             ModalOut::Pick { kind, value } => {
@@ -570,6 +577,10 @@ impl App {
                     PickKind::Memory => {
                         self.send(AgentCommand::ShareMemory { id: Some(value.clone()), focus: None });
                         self.flash(&format!("reading {value}…"));
+                    }
+                    PickKind::Project => {
+                        self.send(AgentCommand::MountProjects { slugs: vec![value.clone()] });
+                        self.flash(&format!("mounting {value}…"));
                     }
                     PickKind::Theme => {
                         self.end_theme_preview(true);

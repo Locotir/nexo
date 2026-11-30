@@ -137,6 +137,9 @@ impl Session {
             if let Some(line) = &self.stop {
                 writeln!(f, "{}", serde_json::to_string(&Line::Stop { ts: now(), line: line.clone() })?)?;
             }
+            if !self.mounted_projects.is_empty() {
+                writeln!(f, "{}", serde_json::to_string(&Line::Projects { slugs: self.mounted_projects.clone() })?)?;
+            }
             f.sync_all()?;
             Ok(f.metadata()?.len())
         })();

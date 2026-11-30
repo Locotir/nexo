@@ -413,6 +413,7 @@ async fn schedule(
                 background: false,
                 detachable: false,
                 start_clean: false,
+                bound_node: None,
             };
             match sub.launch(launch, ctx).await {
                 Err(refused) => {

@@ -996,6 +996,8 @@ pub(super) fn offered(st: &State) -> Vec<nexo_core::provider::ToolSpec> {
                 && (st.tools.get("ultracode_execute").is_none() || super::tools::ultracode_planning_tool(&s.name))
                 && (curator || s.name != "recall")
                 && s.name != "goal_brief"
+                && (!st.mounted_projects.is_empty()
+                    || !matches!(s.name.as_str(), "project_board" | "project_knowledge"))
         })
         .collect()
 }
@@ -1047,7 +1049,10 @@ pub(super) async fn prepare_priced(
     let goal_facts = goal_note(st);
     // the task list, as it stands now: with this request only, so a change in it leaves the cached prefix alone
     let todo = todo_note(st);
-    let extra = request_only_tokens(&hidden.iter().chain(&goal_facts).chain(&todo).collect::<Vec<_>>());
+    // mounted detached projects digest: bounded and request-only so cached prefix stays intact
+    let projects = project_note(st);
+    let extra =
+        request_only_tokens(&hidden.iter().chain(&goal_facts).chain(&todo).chain(&projects).collect::<Vec<_>>());
     super::window_fit::check_words(st, &specs, extra)?;
     if let Some(at) = st.policy.compact_at() {
         let at = compact_threshold(at, st.limits.context_window, reply_tokens(st));
@@ -1092,7 +1097,7 @@ pub(super) async fn prepare_priced(
     // the notes of this request only go as one text part, and `req.trailing_ephemeral` counts both
     // any trailing block RACE appended and this note so explicit-cache providers place their
     // breakpoint strictly before all request-only blocks
-    let notes: Vec<String> = hidden.into_iter().chain(goal_facts).chain(todo).collect();
+    let notes: Vec<String> = hidden.into_iter().chain(goal_facts).chain(todo).chain(projects).collect();
     let notes = (!notes.is_empty()).then(|| notes.join("\n\n"));
     if let Some(n) = &notes {
         attach_hidden(&mut req.messages, n.clone());

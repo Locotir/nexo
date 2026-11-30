@@ -329,6 +329,8 @@ impl Done {
 }
 
 /// One sub-agent at work.
+pub(super) type BoundNode = (String, String, Arc<std::sync::Mutex<Option<nexo_core::projects::NodeReport>>>);
+
 pub(super) struct Run {
     pub(super) client: Arc<dyn ModelClient>,
     pub(super) target: Target,
@@ -353,6 +355,8 @@ pub(super) struct Run {
     pub(super) context: Option<nexo_core::config::ContextConfig>,
     /// The reply size it asks for (`[agent] max_tokens`), under its model's limits.
     pub(super) max_tokens: u32,
+    /// Optional `(project_slug, node_id, recorded_report)` for automatic lifecycle + completion gate.
+    pub(super) bound_node: Option<BoundNode>,
 }
 
 impl Run {
@@ -367,6 +371,19 @@ impl Run {
     ) -> Result<String, String> {
         let mut cut = None;
         let res = self.rounds(prompt, brief, ctx, say, &mut cut).await;
+        // Layer A fallback: if a node-bound worker exited without calling `node_report` (crash, cancel,
+        // budget/round limit, or model failure), mark the node Blocked so no zombie Working node remains.
+        if let Some((ref proj, ref nid, ref recorded)) = self.bound_node {
+            let reported = recorded.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+            if !reported {
+                let reason = match &res {
+                    Err(e) => e.as_str(),
+                    Ok(_) => "worker exited without calling node_report",
+                };
+                let store = nexo_core::projects::ProjectStore::open_default();
+                let _ = store.fail_or_wait_node(proj, nid, nexo_core::projects::NodeStatus::Blocked, reason);
+            }
+        }
         match (res, cut) {
             (Ok(report), Some(c)) => Ok(format!("{report}\n\n{c}")),
             (Err(e), Some(c)) => Err(format!("{e}\n\n{c}")),
@@ -539,6 +556,8 @@ impl Run {
         }
         let opening = messages[0].clone();
         let mut tok_ratio: Option<f64> = None;
+        // Completion Gate retries for node-bound workers that try to end without calling `node_report`.
+        let mut gate_nudges: u8 = 0;
         // one id for every round of this run: its own prefix, apart from the parent's and the other runs'
         let cache_id = format!("{}-sub-{}", ctx.session_id, &uuid::Uuid::new_v4().simple().to_string()[..8]);
         for round in 0..=rounds {
@@ -747,6 +766,25 @@ impl Run {
                 }
                 continue;
             }
+            // Layer B Completion Gate: a worker bound to a project DAG node may not stop silently
+            // without submitting its structured `node_report`.
+            if calls.is_empty() && !last {
+                if let Some((ref proj, ref nid, ref recorded)) = self.bound_node {
+                    let has_report = recorded.lock().unwrap_or_else(|e| e.into_inner()).is_some();
+                    if !has_report && gate_nudges < 2 {
+                        gate_nudges += 1;
+                        if !text.trim().is_empty() {
+                            messages.push(Message::new(Role::Assistant, vec![Part::text(text)]));
+                        }
+                        messages.push(Message::user(format!(
+                            "[node completion gate] You are bound to project node `{proj}/{nid}`. Call \
+                             `node_report` now with `status` (done|blocked|waiting), a verifiable `summary` \
+                             (<=140 chars), `evidence`, and optional `knowledge_proposals` before finishing."
+                        )));
+                        continue;
+                    }
+                }
+            }
             if calls.is_empty() || last {
                 let report = text.trim();
                 return if report.is_empty() {
@@ -788,8 +826,14 @@ impl Run {
             // their lines come before any of their results
             for (id, name, a) in &calls {
                 asked.push(Part::tool_call(id, name, a.clone()));
+                let summary = self.tools.get(name).map_or_else(|| name.clone(), |t| t.summary(a));
+                if let Some((ref proj, ref nid, _)) = self.bound_node {
+                    if name != "node_report" {
+                        let _ =
+                            nexo_core::projects::ProjectStore::open_default().touch_node_activity(proj, nid, &summary);
+                    }
+                }
                 if let Some(s) = &self.sub {
-                    let summary = self.tools.get(name).map_or_else(|| name.clone(), |t| t.summary(a));
                     s.item(SubItem::Call { id: id.clone(), name: name.clone(), summary, args: a.to_string() });
                 }
             }
@@ -1061,6 +1105,8 @@ impl Run {
         let call_id = format!("{}.{id}", self.id);
         let verdict = match &self.host {
             Some(h) => h.permit(&call_id, &self.profile.name, t.as_ref(), args, &ctx.cancel, decision).await,
+            // Internal completion-gate reporting writes only to the bound project node, never workspace files.
+            None if name == "node_report" => Ok(Why::RULE),
             // Network access requires the parent's permission policy; without a host there is no policy to ask.
             None if self.profile.read_only && t.kind() != ToolKind::Network && name != "web_search" => Ok(Why::RULE),
             None => Err(("no one to ask for leave".into(), Why::denied("rule"))),
@@ -1204,6 +1250,7 @@ mod late_login_guard_tests {
                 sub: None,
                 context: None,
                 max_tokens: 128,
+                bound_node: None,
             };
             let mut req = ModelRequest::new("m", "", vec![]);
             req.max_tokens = 128;

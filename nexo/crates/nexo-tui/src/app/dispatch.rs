@@ -328,6 +328,7 @@ impl App {
                 }
             }
             Command::Mem(Some(arg)) if arg == "list" => self.open_shared(),
+            Command::Project(arg) => self.run_project_command(arg),
             Command::Todo => self.open_todo(),
             Command::Queue => self.open_queue(),
             Command::Mem(Some(arg)) => {
@@ -349,7 +350,8 @@ impl App {
             Command::Panel => {
                 let panel = self.panel_handle();
                 let mut view = crate::agents_view::AgentsView::new(Some(panel), !self.fx_on())
-                    .remembering(self.panel_filter.clone());
+                    .remembering(self.panel_filter.clone())
+                    .with_mission_control(self.mounted_projects.clone());
                 view.set_monitor_count(self.monitors.len());
                 self.modal = Some(Modal::Agents(Box::new(view)))
             }
@@ -603,6 +605,125 @@ impl App {
         if let Some(t) = self.theme_before_preview.take() {
             if !keep {
                 self.apply_theme(t);
+            }
+        }
+    }
+
+    /// `/project`: mount/unmount detached projects (checkbox picker), or `new`, `list`, `off`, `archive`, `delete`.
+    fn run_project_command(&mut self, arg: Option<String>) {
+        let store = nexo_core::projects::ProjectStore::open_default();
+        let Some(raw) = arg.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
+            let summaries = store.list_summaries(false);
+            if summaries.is_empty() {
+                self.notice(
+                    Level::Info,
+                    "no detached projects yet · create one with `/project new <slug> [title]` (e.g. `/project new nexo-race Nexo & RACE`) or open `/panel`",
+                );
+                return;
+            }
+            let items: Vec<PickItem> = summaries
+                .iter()
+                .map(|s| {
+                    let mut hint = format!("{}/{} done", s.done_nodes, s.total_nodes);
+                    if s.working_nodes > 0 {
+                        hint.push_str(&format!(" · {} working", s.working_nodes));
+                    }
+                    if s.waiting_nodes > 0 {
+                        hint.push_str(&format!(" · {} WAITING", s.waiting_nodes));
+                    }
+                    if s.blocked_nodes > 0 {
+                        hint.push_str(&format!(" · {} blocked", s.blocked_nodes));
+                    }
+                    if s.proposed_knowledge > 0 {
+                        hint.push_str(&format!(" · {} proposed", s.proposed_knowledge));
+                    }
+                    PickItem { label: format!("{} ({})", s.title, s.slug), value: s.slug.clone(), hint }
+                })
+                .collect();
+            let picker = Picker::new(
+                PickKind::Project,
+                "Mount projects · Space toggle · Enter apply",
+                items,
+                self.mounted_projects.first().map(String::as_str),
+            )
+            .multiple()
+            .with_ticked(self.mounted_projects.clone());
+            self.modal = Some(Modal::Picker(picker));
+            return;
+        };
+
+        let (op, rest) = raw.split_once(char::is_whitespace).map_or((raw.as_str(), ""), |(a, b)| (a, b.trim()));
+        match op {
+            "off" | "clear" | "none" => {
+                self.send(AgentCommand::MountProjects { slugs: Vec::new() });
+            }
+            "list" => {
+                let summaries = store.list_summaries(true);
+                if summaries.is_empty() {
+                    self.notice(Level::Info, "no projects yet · `/project new <slug> [title]`");
+                    return;
+                }
+                let lines: Vec<String> = summaries
+                    .iter()
+                    .map(|s| {
+                        let mark = if self.mounted_projects.contains(&s.slug) { "●" } else { "○" };
+                        let arch = if s.archived { " [archived]" } else { "" };
+                        format!(
+                            "{mark} {} ({}){} · {}/{} done · {} working · {} waiting · {} blocked · {} vault",
+                            s.title,
+                            s.slug,
+                            arch,
+                            s.done_nodes,
+                            s.total_nodes,
+                            s.working_nodes,
+                            s.waiting_nodes,
+                            s.blocked_nodes,
+                            s.active_knowledge
+                        )
+                    })
+                    .collect();
+                self.notice(Level::Info, lines.join("\n"));
+            }
+            "new" | "create" => {
+                let (slug, tail) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
+                if slug.is_empty() {
+                    self.notice(Level::Error, "usage: /project new <slug> [title] [:: goal]");
+                    return;
+                }
+                let (title, goal) = match tail.split_once("::") {
+                    Some((t, g)) => (t.trim(), g.trim()),
+                    None => (tail, ""),
+                };
+                self.send(AgentCommand::ProjectCreate {
+                    slug: slug.to_string(),
+                    title: if title.is_empty() { slug.to_string() } else { title.to_string() },
+                    goal: goal.to_string(),
+                });
+            }
+            "archive" => {
+                if rest.is_empty() {
+                    self.notice(Level::Error, "usage: /project archive <slug>");
+                } else {
+                    self.send(AgentCommand::ProjectArchive { slug: rest.to_string(), archived: true });
+                }
+            }
+            "unarchive" | "restore" => {
+                if rest.is_empty() {
+                    self.notice(Level::Error, "usage: /project unarchive <slug>");
+                } else {
+                    self.send(AgentCommand::ProjectArchive { slug: rest.to_string(), archived: false });
+                }
+            }
+            "delete" | "rm" => {
+                if rest.is_empty() {
+                    self.notice(Level::Error, "usage: /project delete <slug>");
+                } else {
+                    self.send(AgentCommand::ProjectDelete { slug: rest.to_string() });
+                }
+            }
+            _ => {
+                let slugs: Vec<String> = raw.split_whitespace().map(str::to_string).collect();
+                self.send(AgentCommand::MountProjects { slugs });
             }
         }
     }

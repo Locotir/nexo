@@ -315,6 +315,8 @@ pub struct App {
     pub sessions_asked: bool,
     /// Memory of other sessions waiting to go with the next message: `(id, title, tokens)`.
     pub shared: Vec<(String, String, usize)>,
+    /// Detached project slugs currently mounted on this session (`/project`).
+    pub mounted_projects: Vec<String>,
     /// The person's messages so far, `(index in the history, text)`, for the rewind picker.
     pub user_messages: Vec<(usize, String)>,
     pub selection: Option<Selection>,
@@ -610,6 +612,7 @@ impl App {
             trashed: Vec::new(),
             sessions_asked: false,
             shared: Vec::new(),
+            mounted_projects: Vec::new(),
             user_messages: Vec::new(),
             selection: None,
             press: None,

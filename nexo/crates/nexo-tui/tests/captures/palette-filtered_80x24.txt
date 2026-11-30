@@ -5,7 +5,6 @@
     rust ───────────────────────────────────────────────────────────────────── │
     ▎ fn main() {}                                                             │
                                                                                │
-    ✓ read tests/a.rs · 2 lines  12ms ▸                                        │
  /model                [name]              switch model, or set one up
  /permissions  (mode)  [ask|accept-edits…  set the permission mode
  /memory               [user|add <text>…   edit the instructions the agent rea…
@@ -18,6 +17,7 @@
  /status                                   version, model, key, endpoint, sess…
  /settings             [mouse|timestamps…  a window: mouse, times, vim keys
  /tools                                    the tools the model has, by kind
+ /project              [new|list|off…      mount detached projects (DAG + vaul…
 ─ ask ──────────────────────────────────────────────────────────────────────────
 › /mo
  ↑↓ choose · Tab complete · Enter run · PgUp/PgDn page · Esc close        10:00

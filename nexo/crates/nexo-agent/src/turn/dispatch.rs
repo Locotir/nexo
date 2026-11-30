@@ -118,6 +118,10 @@ pub(super) async fn on_command(rt: &mut Runtime, cmd: AgentCommand) -> ControlFl
         AgentCommand::ShareMemories { ids } => share_memories(&rt.state, ids).await,
         AgentCommand::ReadSharedMemory { since } => read_shared_memory(&rt.state, since).await,
         AgentCommand::WriteSharedMemory { text } => append_shared_memory(&rt.state, &text).await,
+        AgentCommand::MountProjects { slugs } => mount_projects(&rt.state, slugs).await,
+        AgentCommand::ProjectCreate { slug, title, goal } => project_create(&rt.state, slug, title, goal).await,
+        AgentCommand::ProjectArchive { slug, archived } => project_archive(&rt.state, slug, archived).await,
+        AgentCommand::ProjectDelete { slug } => project_delete(&rt.state, slug).await,
         AgentCommand::ListTrash => {
             // read on a blocking thread without the lock and awaited, as the tree is
             let read = tokio::task::spawn_blocking(|| {

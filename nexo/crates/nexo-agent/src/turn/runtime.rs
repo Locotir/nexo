@@ -89,11 +89,18 @@ impl Runtime {
         let limits = limits::resolve(&provider, &pcfg, &model, None);
         let target = Target::new(&provider, pcfg, &model);
         let tools_enabled = add_shared_memory(&mut tools);
+        let mounted_projects = session.mounted_projects().to_vec();
+        let mounted_mirror: crate::project_tool::MountedProjects =
+            Arc::new(std::sync::Mutex::new(mounted_projects.clone()));
+        if tools_enabled {
+            tools.add(Arc::new(crate::project_tool::ProjectBoardTool::new(mounted_mirror.clone())));
+            tools.add(Arc::new(crate::project_tool::ProjectKnowledgeTool::new(mounted_mirror.clone())));
+        }
         let (control_tx, control_rx) = tokio::sync::mpsc::unbounded_channel();
         // Register after the sub-agent snapshot, so children cannot control the parent session.
         // the sub-agents, when there are tools to give them; they reach the state once it exists
         let host: crate::subagent::HostCell = Arc::new(OnceLock::new());
-        let flow_sub = add_subagents(&config, &cwd, &client, &target, &mut tools, &host);
+        let flow_sub = add_subagents(&config, &cwd, &client, &target, &mut tools, &host, mounted_mirror.clone());
         if tools_enabled {
             tools.add(Arc::new(control_tool::ControlTool::new("goal", control_tx.clone())));
             tools.add(Arc::new(control_tool::ControlTool::new("loop", control_tx.clone())));
@@ -141,6 +148,9 @@ impl Runtime {
                     state: goal_state.clone(),
                 },
             );
+        }
+        if !mounted_projects.is_empty() {
+            emit(&events, AgentEvent::ProjectsMounted { slugs: mounted_projects.clone() });
         }
         let history = crate::history::History::new(history);
         if replay {
@@ -215,6 +225,8 @@ impl Runtime {
             ck_stop: None,
             inbox: VecDeque::new(),
             shared: Vec::new(),
+            mounted_projects,
+            mounted_mirror,
             reads: Reads::default(),
             worked: VecDeque::new(),
             digests: HashMap::new(),
@@ -350,6 +362,7 @@ fn add_subagents(
     target: &Target,
     tools: &mut ToolSet,
     host: &crate::subagent::HostCell,
+    mounted_projects: crate::project_tool::MountedProjects,
 ) -> Option<Arc<crate::subagent::SubAgent>> {
     if !(config.agent.subagents && tools.specs().iter().any(|s| s.name == "read" || s.name == "grep")) {
         return None;
@@ -362,7 +375,8 @@ fn add_subagents(
         .with_hooks(config.hooks.clone())
         .with_worktree_setup(config.agent.worktree_setup.clone())
         .with_context(config.context.clone())
-        .with_max_tokens(config.agent.max_tokens);
+        .with_max_tokens(config.agent.max_tokens)
+        .with_mounted_projects(mounted_projects);
     let sub = Arc::new(sub);
     tools.add(sub.clone());
     let flow_sub = Some(sub.clone());

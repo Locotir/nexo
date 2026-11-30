@@ -75,6 +75,8 @@ pub enum Command {
     /// Share another session's memory with this one: `id [focus]`, `off`, or None to pick.
     Mem(Option<String>),
     SharedMemory(Option<String>),
+    /// `/project`: mount/unmount/create/archive detached projects (None opens multi-select picker).
+    Project(Option<String>),
     /// `/todo`: the todo list.
     Todo,
     /// `/queue`: the requests waiting for the turn to end.
@@ -271,6 +273,7 @@ pub fn parse(line: &str) -> Option<Command> {
             None => Command::Prompt,
         },
         "shared-memory" => Command::SharedMemory(arg),
+        "project" => Command::Project(arg),
         "memory" => match arg.as_deref() {
             None => Command::Memory { user: false },
             Some("user") => Command::Memory { user: true },

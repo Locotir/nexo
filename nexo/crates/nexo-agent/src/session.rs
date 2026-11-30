@@ -212,6 +212,10 @@ enum Line {
         ts: String,
         line: String,
     },
+    /// Detached projects mounted on this session (`/project`): the last such line wins.
+    Projects {
+        slugs: Vec<String>,
+    },
 }
 
 pub struct Session {
@@ -236,6 +240,8 @@ pub struct Session {
     context: Option<ContextRecord>,
     /// The person stopped the latest request and no request has carried the line that says so yet: that line.
     stop: Option<String>,
+    /// Detached project slugs mounted on this session (`/project`).
+    mounted_projects: Vec<String>,
     /// Whether this session holds the lock next to its file (taken at the first write).
     locked: bool,
     /// When the lock was last touched by this session.

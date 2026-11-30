@@ -11,6 +11,7 @@ mod draw;
 mod effects;
 mod keys;
 mod lanes;
+mod mission;
 mod observe;
 mod pane;
 mod pulse;
@@ -22,6 +23,7 @@ mod window;
 
 use self::chips::{age, attention, chip, chip_color};
 pub use self::lanes::Starter;
+pub use self::mission::MissionTab;
 pub use self::view::{needs_you, Filter, FleetCount, Group, Kind, Show};
 use self::view::{waits, works};
 
@@ -257,6 +259,8 @@ pub struct AgentsView {
     /// Every lane is paused (`nexo team pause`). Read by `refresh` from the team folder, never while drawing, so a
     /// view built from rows alone (tests) never touches the person's files.
     lanes_paused: bool,
+    /// Optional Mission Control tabs (`Graph` · `Inbox` · `Knowledge` · `Sessions`), enabled by `/panel`.
+    mission: Option<mission::MissionState>,
 }
 
 type HistoryReceiver =
@@ -331,6 +335,7 @@ impl AgentsView {
             over_pane: false,
             lanes_first: false,
             lanes_paused: false,
+            mission: None,
         };
         v.refresh();
         v
@@ -354,6 +359,9 @@ impl AgentsView {
     /// The cursor on the LANES header.
     pub fn select_lanes(&mut self) {
         self.lanes_first = true;
+        if let Some(m) = self.mission.as_mut() {
+            m.tab = mission::MissionTab::Sessions;
+        }
         if let Some(i) = self.items().iter().position(|it| matches!(it, tree::Item::Head { group: Group::Lanes, .. })) {
             self.selected = i;
             self.follow = true;

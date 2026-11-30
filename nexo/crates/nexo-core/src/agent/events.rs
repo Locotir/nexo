@@ -441,6 +441,10 @@ pub enum AgentEvent {
         done: u16,
         total: u16,
     },
+    /// Mounted detached projects changed on this session.
+    ProjectsMounted {
+        slugs: Vec<String>,
+    },
     Shutdown,
 }
 

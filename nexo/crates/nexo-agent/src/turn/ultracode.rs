@@ -231,6 +231,7 @@ impl nexo_core::Tool for ExecutePlan {
                 background: false,
                 detachable: false,
                 start_clean: step.start_clean,
+                bound_node: None,
             };
             let started = match self
                 .sub

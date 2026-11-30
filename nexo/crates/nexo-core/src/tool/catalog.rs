@@ -2,7 +2,8 @@
 //! that reads them. A new tool is added here, once, instead of in each caller.
 
 /// Tools that touch nothing outside the conversation: never asked about (a `deny` rule still holds).
-pub const ALWAYS_ALLOWED: &[&str] = &["note", "recall", "ask_user", "exit_plan"];
+pub const ALWAYS_ALLOWED: &[&str] =
+    &["note", "recall", "ask_user", "exit_plan", "project_board", "project_knowledge", "node_report"];
 
 /// The tools an ultracode planning round may call. Conservative allowlist: unknown, network-mutating and
 /// execution tools are not planning tools.
@@ -27,7 +28,16 @@ pub const SUBAGENT_FALLBACK: [&str; 4] = ["read", "grep", "glob", "ls"];
 
 /// The tools a sub-agent kind that lists none does not get: note, todo and recall are the parent's, and so
 /// are the mail tools.
-pub const PARENT_ONLY: &[&str] = &["note", "todo", "recall", "send_message", "send_to_session", "list_sessions"];
+pub const PARENT_ONLY: &[&str] = &[
+    "note",
+    "todo",
+    "recall",
+    "send_message",
+    "send_to_session",
+    "list_sessions",
+    "project_board",
+    "project_knowledge",
+];
 
 /// What a native tool does for the person watching: the one answer the TUI's phase line and its call counts
 /// both read, so a new tool is placed here once.
@@ -61,7 +71,7 @@ pub fn role(name: &str) -> Role {
         "read" => Role::ReadFile,
         "web_fetch" => Role::ReadPage,
         "write" | "edit" => Role::Edit,
-        "todo" | "note" => Role::Note,
+        "todo" | "note" | "project_board" | "project_knowledge" | "node_report" => Role::Note,
         "bash" => Role::Shell,
         "grep" | "glob" => Role::FindPattern,
         "ls" => Role::FindDir,

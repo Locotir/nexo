@@ -199,6 +199,7 @@ pub struct SubAgent {
     context: Option<nexo_core::config::ContextConfig>,
     /// The reply size a sub-agent asks for, as the main agent's (`[agent] max_tokens`), under its model's limits.
     max_tokens: u32,
+    mounted_projects: crate::project_tool::MountedProjects,
     launch_gate: Arc<tokio::sync::RwLock<()>>,
 }
 
@@ -218,7 +219,7 @@ impl SubAgent {
         let mut tools = ToolSet::new();
         for spec in all.specs() {
             if let Some(t) = all.get(&spec.name) {
-                if spec.name != "task" && spec.name != "workflow" {
+                if !matches!(spec.name.as_str(), "task" | "workflow" | "project_board" | "project_knowledge") {
                     tools.add(t.clone());
                 }
             }
@@ -238,8 +239,14 @@ impl SubAgent {
             worktree_setup: Vec::new(),
             context: None,
             max_tokens: nexo_core::config::DEFAULT_MAX_TOKENS,
+            mounted_projects: Arc::new(std::sync::Mutex::new(Vec::new())),
             launch_gate: Arc::new(tokio::sync::RwLock::new(())),
         }
+    }
+
+    pub fn with_mounted_projects(mut self, mounted: crate::project_tool::MountedProjects) -> SubAgent {
+        self.mounted_projects = mounted;
+        self
     }
 
     /// The session's context policy: each sub-agent sends what it keeps of its own messages, as the main turn
@@ -421,6 +428,7 @@ impl SubAgent {
             background: asked,
             detachable,
             start_clean,
+            bound_node,
         } = l;
         let Some(profile) = self.profiles.iter().find(|p| p.name == name).cloned() else {
             // the text of `task` in a request holds the start of each description: here they are whole, so
@@ -522,10 +530,25 @@ impl SubAgent {
             for f in &o.failures {
                 ctx.report(f.clone());
             }
-            if start_clean || o.context.is_empty() {
+            let base = if start_clean || o.context.is_empty() {
                 prompt.to_string()
             } else {
                 format!("{prompt}\n\n{}", o.context.join("\n\n"))
+            };
+            if let Some((proj, nid)) = bound_node {
+                let store = nexo_core::projects::ProjectStore::open_default();
+                if let Some(pkg) = nexo_core::projects::worker_node_package(
+                    &store,
+                    proj,
+                    nid,
+                    nexo_core::projects::digest::WORKER_PACKAGE_TOKENS,
+                ) {
+                    format!("{pkg}\n\n{base}")
+                } else {
+                    base
+                }
+            } else {
+                base
             }
         };
         check()?;
@@ -562,6 +585,7 @@ impl SubAgent {
             context: self.context.clone(),
             max_tokens: self.max_tokens,
             label: own_words.lines().next().unwrap_or("").chars().take(60).collect(),
+            bound_node: None,
         };
         let writes = self.can_write(&run.profile);
         // an isolated one works in a worktree of its own, on its own branch
@@ -599,6 +623,18 @@ impl SubAgent {
         // this run's own id: the provider's call id can come again in a later turn
         run.id = format!("{}#{id}", ctx.call_id);
         let run_id = run.id.clone();
+        if let Some((proj, nid)) = bound_node {
+            let recorded = Arc::new(std::sync::Mutex::new(None::<nexo_core::projects::NodeReport>));
+            run.tools.add(Arc::new(crate::project_tool::NodeReportTool::new(
+                proj.to_string(),
+                nid.to_string(),
+                format!("agent:{run_id}"),
+                recorded.clone(),
+            )));
+            let store = nexo_core::projects::ProjectStore::open_default();
+            let _ = store.claim_node_working(proj, nid, &run_id, &run.label);
+            run.bound_node = Some((proj.to_string(), nid.to_string(), recorded));
+        }
         let subs = ctx.jobs.subs();
         let sub = match title {
             Some(t) => subs.begin_titled(&run_id, &run.profile.name, t, prompt, asked),

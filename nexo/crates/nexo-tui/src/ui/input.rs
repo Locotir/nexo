@@ -70,6 +70,12 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
             let name = if title.is_empty() { id } else { title };
             shared = format!("⊕ what «{name}» knows goes with your next message · /shared-memory off drops it");
             shared.as_str()
+        } else if !app.mounted_projects.is_empty() {
+            shared = format!(
+                "◈ projects: {} · /panel for Mission Control · /project to mount/unmount",
+                app.mounted_projects.join(", ")
+            );
+            shared.as_str()
         } else if let Some((t, s)) = tip_for_box(app, width_room) {
             tip_shown = Some(t);
             tip = s;

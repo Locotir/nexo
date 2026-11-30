@@ -28,10 +28,13 @@ impl Route {
 impl AgentsView {
     /// Whether text is being typed here (a message, a form, a filter): Ctrl+C then acts as Esc.
     pub fn typing(&self) -> bool {
-        self.edit.is_some() || self.form.is_some() || self.finding
+        self.edit.is_some() || self.form.is_some() || self.finding || self.mission_typing()
     }
 
     pub fn key(&mut self, key: KeyEvent) -> ModalOut {
+        if self.showing_mission_tab() {
+            return self.mission_key(key);
+        }
         if let Some(t) = self.confirm.take() {
             self.answer_typing(t, matches!(key.code, KeyCode::Enter | KeyCode::Char('y')));
             return ModalOut::Nothing;
@@ -73,6 +76,37 @@ impl AgentsView {
         }
         if self.observing.is_some() {
             return self.observe_key(key);
+        }
+        // When Mission Control is enabled and we're on the `Sessions` tab, `1`/`2`/`3` jump directly
+        // back to Graph / Inbox / Knowledge and `BackTab` returns to Knowledge.
+        if let Some(m) = self.mission.as_mut() {
+            match key.code {
+                KeyCode::Char('1') => {
+                    m.tab = MissionTab::Graph;
+                    return ModalOut::Nothing;
+                }
+                KeyCode::Char('2') => {
+                    m.tab = MissionTab::Inbox;
+                    return ModalOut::Nothing;
+                }
+                KeyCode::Char('3') => {
+                    m.tab = MissionTab::Knowledge;
+                    return ModalOut::Nothing;
+                }
+                KeyCode::Char('4') => {
+                    m.tab = MissionTab::Sessions;
+                    return ModalOut::Nothing;
+                }
+                KeyCode::Tab if !self.focus && !self.open => {
+                    m.tab = MissionTab::Graph;
+                    return ModalOut::Nothing;
+                }
+                KeyCode::BackTab if !self.focus => {
+                    m.tab = MissionTab::Knowledge;
+                    return ModalOut::Nothing;
+                }
+                _ => {}
+            }
         }
         let kind = self.selected_kind();
         let lane = kind == Some(Kind::Lane);

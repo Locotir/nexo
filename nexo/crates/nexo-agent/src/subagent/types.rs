@@ -23,6 +23,9 @@ pub(crate) struct Launch<'a> {
     pub detachable: bool,
     /// Omit inherited conversation and shared-memory access.
     pub start_clean: bool,
+    /// Optional `(project_slug, node_id)` binding this worker to a detached project DAG node
+    /// (automatic lifecycle + surgical node context + mandatory `node_report` completion gate).
+    pub bound_node: Option<(&'a str, &'a str)>,
 }
 
 /// A sub-agent at work, as whoever started it sees it.

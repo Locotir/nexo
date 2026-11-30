@@ -33,6 +33,12 @@ impl Tool for SubAgent {
             },
             "required": ["prompt"]
         });
+        // expose project/node_id only while at least one detached project is mounted on this session,
+        // matching `project_board`/`project_knowledge` gating so unmounted sessions pay zero schema tokens
+        if !self.mounted_projects.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            params["properties"]["project"] = json!({"type": "string", "description": "Optional mounted project slug when binding this worker to a DAG node (inferred automatically when one project is mounted)."});
+            params["properties"]["node_id"] = json!({"type": "string", "description": "Optional project DAG node ID to bind this worker to: tracks live progress, hydrates surgical node context, and enforces `node_report` on exit."});
+        }
         // expose provider only when there is another to go to; its name is checked when the call runs, and a
         // wrong one is answered with the names there are: the list is not paid for in every request
         if self.providers.keys().any(|n| *n != main_provider) {
@@ -61,6 +67,8 @@ impl Tool for SubAgent {
                 ("effort", "Reasoning level"),
                 ("model", "Configured; honor policy and user"),
                 ("provider", "Configured; honor user"),
+                ("project", "Mounted project slug for node_id"),
+                ("node_id", "Bind worker to project DAG node"),
             ],
         })
     }
@@ -143,6 +151,37 @@ impl Tool for SubAgent {
         if args.get("skill_arguments").is_some() && asked_for("skill").is_none() {
             return ToolOutput::error("`skill_arguments` requires `skill`");
         }
+        let bound_owned: Option<(String, String)> = match (asked_for("project"), asked_for("node_id")) {
+            (proj, Some(nid)) => {
+                let resolved = match proj {
+                    Some(p) => match nexo_core::projects::normalize_slug(p) {
+                        Ok(s) => s,
+                        Err(e) => return ToolOutput::error(e),
+                    },
+                    None => {
+                        let mounted = self.mounted_projects.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                        match mounted.as_slice() {
+                            [only] => only.clone(),
+                            [] => return ToolOutput::error("`node_id` requires `project` or one mounted project"),
+                            many => {
+                                return ToolOutput::error(format!(
+                                    "multiple projects mounted ({}); specify `project` with `node_id`",
+                                    many.join(", ")
+                                ))
+                            }
+                        }
+                    }
+                };
+                let store = nexo_core::projects::ProjectStore::open_default();
+                match store.load(&resolved) {
+                    Ok(p) if p.node(nid).is_some() => Some((resolved, nid.to_string())),
+                    Ok(_) => return ToolOutput::error(format!("node `{nid}` not found in project `{resolved}`")),
+                    Err(e) => return ToolOutput::error(e),
+                }
+            }
+            (Some(_), None) => return ToolOutput::error("`project` requires `node_id`"),
+            (None, None) => None,
+        };
         let launch = Launch {
             agent: name,
             prompt,
@@ -156,6 +195,7 @@ impl Tool for SubAgent {
             background: asked,
             detachable: true,
             start_clean,
+            bound_node: bound_owned.as_ref().map(|(p, n)| (p.as_str(), n.as_str())),
         };
         let Started { id, label, run_id, rx, attached, inline, .. } = match self.launch(launch, ctx).await {
             Ok(s) => s,
