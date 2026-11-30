@@ -184,3 +184,60 @@ fn the_scrollbar_never_overwrites_the_welcome_card() {
         assert!("│╮╯".contains(edge), "card edge hit: {r:?}\n{all}");
     }
 }
+
+#[test]
+fn assigned_session_name_outranks_the_optional_status_pieces() {
+    use nexo_core::{ProviderConfig, Usage};
+    use nexo_tui::app::HintHit;
+    use std::time::Instant;
+
+    let mut a = app();
+    let mut provider = ProviderConfig::new("openai-chat", "https://example.invalid", None);
+    provider.login = Some("codex".into());
+    a.opts.providers = vec![(a.provider.clone(), provider)];
+    a.session_title = "A notably long assigned session name".into();
+    a.branch = Some("feature-branch".into());
+    a.effort = Some("high".into());
+    a.cost = 0.0123;
+    a.session_usage = Usage { input: 1000, output: 200, ..Default::default() };
+    a.busy = true;
+    a.turn_started = Some(Instant::now());
+    a.handle_agent(AgentEvent::Context {
+        view_tokens: 4000,
+        history_tokens: 5000,
+        history_bytes: 20000,
+        view_bytes: 16000,
+        messages_in_view: 2,
+        messages_total: 5,
+        policy: "curator".into(),
+        note: None,
+        label: "curator".into(),
+        detail: None,
+    });
+    for w in [40, 60, 80, 120, 200, 300] {
+        let rows = draw(&mut a, w, 24);
+        let row = rows.iter().find(|r| r.trim_start().starts_with("nexo")).unwrap();
+        assert!(row.contains("A notably long"), "{w}: {row:?}");
+        assert!(row.contains("ask"), "{w}: {row:?}");
+        if w >= 60 {
+            assert!(row.contains(&a.session_title), "{w}: {row:?}");
+        }
+        if w == 40 {
+            assert!(row.contains('…') && !row.contains("API value"), "{row:?}");
+        }
+        // the value piece ("≈$0.0123 API value", a login provider with a cost) is dropped first:
+        // it never shows while the billed-token piece is gone, and it is absent when the bar is tight
+        if row.contains("API value") {
+            assert!(row.contains("billed"), "{w}: value kept but billed dropped: {row:?}");
+        }
+        if w <= 120 {
+            assert!(!row.contains("API value"), "{w}: value should yield to the name: {row:?}");
+        }
+        if w == 300 {
+            assert!(row.contains("≈$0.0123 API value") && row.contains("billed"), "{row:?}");
+        }
+        let hit = a.hint_hits.iter().find(|(_, h)| *h == HintHit::Session).expect("session hit").0;
+        assert_eq!(hit.x + hit.width, w);
+        assert_eq!(hit.y as usize, rows.iter().position(|r| std::ptr::eq(r, row)).unwrap());
+    }
+}

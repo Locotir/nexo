@@ -150,7 +150,8 @@ impl App {
         let fx = &self.fx;
         let still = on
             && !self.theme.mono
-            && (fx.pal_sel.moving(now)
+            && (matches!(self.modal, Some(crate::modal::Modal::Permission(_)))
+                || fx.pal_sel.moving(now)
                 || fx.pick_sel.moving(now)
                 || fx.block_sel.moving(now)
                 || motion::within(fx.hint_at, now, motion::GLIDE_MS)

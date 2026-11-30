@@ -627,16 +627,17 @@ fn session_title_persists_in_the_rendered_subscription_bar() {
     assert!(rows.last().unwrap().contains("│ fallback-id"), "a name that is no time is shown whole: {:?}", rows.last());
     a.session_title = "A very long session name that needs truncation".into();
     let rows = frame(&mut a, 40, 20);
-    assert!(!rows.last().unwrap().contains("A very"), "{:?}", rows.last());
+    // the assigned name outranks the rest of the bar: cut at its end as the last resort, never dropped
+    let last = rows.last().unwrap();
+    assert!(last.contains("│ A very long") && last.trim_end().ends_with('…'), "{last:?}");
     a.status_cmd = None;
     a.opts.detail = nexo_core::config::Detail::Full;
     a.session_title = "Alpha project work".into();
     let alpha = frame(&mut a, 40, 20).last().unwrap().clone();
     a.session_title = "Beta project work".into();
     let beta = frame(&mut a, 40, 20).last().unwrap().clone();
-    // a name that would cost the bar a piece is left out whole, never cut
-    assert!(!alpha.contains("Alpha pr") && !beta.contains("Beta pro"), "{alpha} {beta}");
-    assert!(alpha.contains("gpt-"), "model should remain visible: {alpha}");
+    // an assigned name that fits is shown whole, ahead of the optional pieces
+    assert!(alpha.contains("│ Alpha project work") && beta.contains("│ Beta project work"), "{alpha} {beta}");
 }
 
 #[test]

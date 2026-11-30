@@ -27,7 +27,7 @@ impl AgentsView {
             self.draw_mission(f, area, theme, now);
             return;
         }
-        let fx = fx && !self.still;
+        let fx = fx && !self.still && !theme.mono;
         if area.width < 30 || area.height < 6 {
             let msg = if area.width < 30 { "make the window wider" } else { "make the window taller" };
             let msg = truncate(msg, area.width as usize);

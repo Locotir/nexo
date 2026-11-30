@@ -151,6 +151,10 @@ pub(super) fn quiet_hints_on(app: &App) -> bool {
         )
 }
 
+fn approval_notice(modal: Option<&Modal>) -> Option<&'static str> {
+    matches!(modal, Some(Modal::Permission(_))).then_some("Waiting for approval")
+}
+
 /// The keys row is for a moment of doubt: while a draft is being typed it stays blank (its line kept,
 /// so nothing above moves), unless it carries something that must be seen (a queued message, a note, the vim mode),
 /// or a list or window is open whose keys are not obvious.
@@ -340,7 +344,16 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
         }
         at += w;
     }
-    spans.push(Span::styled(" ".repeat(pad), base));
+    // the approval notice only borrows free room left of the right part, whole or not at all
+    let notice = approval_notice(app.modal.as_ref()).filter(|n| !quiet && pad >= width(n) + 3);
+    match notice {
+        Some(n) => {
+            spans.push(Span::styled(" ".repeat(pad - width(n) - 1), base));
+            spans.push(Span::styled(n.to_string(), base.fg(theme.accent)));
+            spans.push(Span::styled(" ".to_string(), base));
+        }
+        None => spans.push(Span::styled(" ".repeat(pad), base)),
+    }
     spans.extend(right);
     f.render_widget(Paragraph::new(Line::from(spans)), area);
     app.hint_hits.extend(hits);
@@ -384,5 +397,26 @@ pub(super) fn started_clock(id: &str) -> String {
     match parsed {
         Some(t) => nexo_core::team::clock(t.unix_timestamp() * 1000, nexo_agent::budget::local_offset()),
         None => id.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod approval_tests {
+    use super::*;
+
+    #[test]
+    fn notice_tracks_the_permission_modal() {
+        assert_eq!(approval_notice(None), None);
+        let modal = Modal::permission(nexo_core::permission::PermissionRequest {
+            id: "p1".into(),
+            tool: "bash".into(),
+            kind: nexo_core::tool::ToolKind::Exec,
+            summary: "test".into(),
+            detail: nexo_core::tool::ToolDisplay::Plain,
+            suggested_rules: vec![],
+            agent: None,
+        });
+        assert_eq!(approval_notice(Some(&modal)), Some("Waiting for approval"));
+        assert_eq!(approval_notice(None), None);
     }
 }

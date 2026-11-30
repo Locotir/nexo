@@ -76,6 +76,8 @@ pub(super) struct Fleet {
     pub pulse: PulseFx,
     /// The satellites round each line that has some, by the line's key (see `swarm`).
     pub swarm: HashMap<String, super::swarm::Swarm>,
+    /// A completed sub-agent's tree link lights once on its way back to its parent.
+    pub returns: HashMap<String, Instant>,
     /// The last draw had the motion off (animations disabled, or a mono theme): nothing asks for a frame.
     pub off: bool,
 }
@@ -95,6 +97,7 @@ impl Fleet {
         self.money_shown.clear();
         self.pulse = PulseFx::default();
         self.swarm.clear();
+        self.returns.clear();
     }
 }
 
@@ -201,6 +204,7 @@ impl AgentsView {
             || l.todo_moving
             || l.pulse.animating(now)
             || l.swarm.values().any(|s| s.moving(now))
+            || l.returns.values().any(|t| within(Some(*t), now, px::RETURN_MS))
     }
 
     /// Learns what changed since the last draw: new rows (they slide in), new states (the glyph cross-fades),
@@ -225,7 +229,15 @@ impl AgentsView {
         let primed = self.live.primed;
         let mut blink = false;
         self.fx.retain(|k, _| self.rows.iter().any(|r| &r.key == k));
+        self.live.returns.retain(|_, t| within(Some(*t), now, px::RETURN_MS));
         for (i, r) in self.rows.iter().enumerate() {
+            if primed
+                && r.parent.is_some()
+                && r.state == State::Done
+                && self.fx.get(&r.key).is_some_and(|x| x.state != State::Done)
+            {
+                self.live.returns.insert(r.key.clone(), now);
+            }
             let needing = needs_you(r);
             let round = r.lane.as_ref().and_then(|l| l.last_round.as_ref()).map(|(at, word, _)| (*at, word == "ok"));
             match self.fx.get_mut(&r.key) {

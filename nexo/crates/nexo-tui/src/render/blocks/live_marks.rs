@@ -21,10 +21,30 @@ pub(super) fn shimmer(word: &str, frame: usize, theme: &Theme) -> Vec<Span<'stat
             let near = (1.0 - ((i as f32 - pos).abs() / 2.5)).max(0.0);
             Span::styled(
                 c.to_string(),
-                Style::default().fg(mix(theme.fg, theme.accent, near)).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(crate::motion::fade(theme, theme.fg, theme.accent, near * 0.45))
+                    .add_modifier(Modifier::BOLD),
             )
         })
         .collect()
+}
+
+/// Motion applied after layout so the reveal never changes the card's height or width.
+/// A finished card's text is final at once (its mark's colour flash lives in `motion::card_fx`).
+/// The compact headline is one raw span; regular tool names already use `shimmer`.
+pub fn tool_title_fx(lines: &mut [Line<'static>], card: crate::motion::Card, _elapsed: Option<u64>, theme: &Theme) {
+    if theme.mono {
+        return;
+    }
+    let Some(head) = lines.first_mut() else { return };
+    let crate::motion::Card::Running { now_ms, .. } = card else { return };
+    if let Some(title) = head.spans.get(1) {
+        // Only compact headlines are raw; leave styled labels and metadata alone.
+        if title.style == Style::default() && !title.content.trim().is_empty() {
+            let text = title.content.to_string();
+            head.spans.splice(1..2, shimmer(&text, (now_ms / 80) as usize, theme));
+        }
+    }
 }
 
 /// Rows of live thinking a folded card shows while it streams.

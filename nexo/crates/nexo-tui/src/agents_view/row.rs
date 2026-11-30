@@ -275,7 +275,10 @@ impl AgentsView {
                 let name_room = name_w.saturating_sub(width(&lead)).max(4);
                 let name = truncate(&row.name, name_room);
                 let pad = name_room.saturating_sub(width(&name));
-                spans.push(Span::styled(lead, theme.dim2()));
+                let light = self.live.returns.get(&row.key).map_or(0.0, |t| {
+                    px::return_light(now.saturating_duration_since(*t).as_millis() as u64, !fx || theme.mono)
+                });
+                spans.push(Span::styled(lead, theme.style(fade(theme, theme.dim2, theme.accent2, light * 0.7))));
                 spans.push(Span::styled(g.to_string(), if bold { theme.bold(gc) } else { theme.style(gc) }));
                 spans.push(Span::raw(" "));
                 let name_style = if *group == Group::Needs || matches!(kind, Kind::This | Kind::Lane) {

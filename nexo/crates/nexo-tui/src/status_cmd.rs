@@ -419,7 +419,7 @@ mod tests {
         let line = run("echo first; i=0; while [ $i -lt 2000 ]; do echo more $i; i=$((i+1)); done", &dir, "", TIMEOUT);
         assert_eq!(line.as_deref(), Ok("first"));
         // the same, under a wrapper shell that stays and reports the script's SIGPIPE as exit code 141
-        let wrapped = "sh -c 'echo first; i=0; while [ $i -lt 2000 ]; do echo more $i; i=$((i+1)); done'; exit $?";
+        let wrapped = "/bin/sh -c 'echo first; i=0; while [ $i -lt 2000 ]; do echo more $i; i=$((i+1)); done'; exit $?";
         assert_eq!(run(wrapped, &dir, "", TIMEOUT).as_deref(), Ok("first"));
         assert!(run("exit 3", &dir, "", TIMEOUT).unwrap_err().contains("exited"));
         assert!(run("true", &dir, "", TIMEOUT).unwrap_err().contains("nothing"));

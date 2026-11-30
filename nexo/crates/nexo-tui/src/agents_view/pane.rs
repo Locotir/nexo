@@ -240,11 +240,12 @@ impl AgentsView {
         }
         if let Some((d, t)) = row.todo.filter(|(_, t)| *t > 0) {
             let frac = self.live.todo_shown.get(&row.key).copied().filter(|_| fx).unwrap_or(d as f64 / t as f64);
+            let shown_done = (frac * t as f64).round().clamp(0.0, t as f64) as u16;
             out.push(Self::field(
                 "todo",
                 vec![
                     Span::styled(bar(frac, PANE_BAR, a), theme.style(theme.accent2)),
-                    Span::styled(format!(" {d}/{t}"), theme.dim()),
+                    Span::styled(format!(" {shown_done}/{t}"), theme.dim()),
                 ],
                 theme,
             ));

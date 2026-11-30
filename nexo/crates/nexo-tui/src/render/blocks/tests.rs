@@ -863,3 +863,29 @@ fn active_general_and_explore_badges_have_distinct_stable_theme_colours() {
         }
     }
 }
+
+#[test]
+fn card_title_motion_uses_injected_time_and_keeps_finished_text_final() {
+    use crate::motion::Card;
+    let theme = Theme::nexo();
+    let running = || vec![Line::from(vec![Span::raw("◌ "), Span::raw("Search files")])];
+    let mut a = running();
+    let mut b = running();
+    tool_title_fx(&mut a, Card::Running { now_ms: 800, since_ms: 800 }, None, &theme);
+    tool_title_fx(&mut b, Card::Running { now_ms: 1440, since_ms: 1440 }, None, &theme);
+    assert_ne!(a[0].spans, b[0].spans);
+    assert_eq!(texts(&a), texts(&b));
+
+    let done = || vec![Line::from(vec![Span::raw("✓ "), Span::raw("read"), Span::raw("  2.7s")])];
+    // a finished card's text is final at once: no glyph steps, no rolling figure
+    for since_ms in [0, 70, 100, 199, 200, 900] {
+        let mut l = done();
+        tool_title_fx(&mut l, Card::Done { since_ms, ok: true }, Some(2700), &theme);
+        assert_eq!(texts(&l), texts(&done()));
+    }
+    let mut mono = theme.clone();
+    mono.mono = true;
+    let mut still = done();
+    tool_title_fx(&mut still, Card::Done { since_ms: 0, ok: true }, Some(2700), &mono);
+    assert_eq!(texts(&still), texts(&done()));
+}

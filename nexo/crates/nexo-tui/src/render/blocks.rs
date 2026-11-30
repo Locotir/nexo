@@ -577,7 +577,7 @@ impl Block {
                     label = crate::replay::tool_label(name);
                     label.as_str()
                 };
-                if matches!(status, ToolStatus::Running) {
+                if matches!(status, ToolStatus::Running) && o.fx && !theme.mono {
                     head.extend(shimmer(shown, o.spinner, theme));
                 } else {
                     head.push(Span::styled(shown.to_string(), Style::default().add_modifier(Modifier::BOLD)));

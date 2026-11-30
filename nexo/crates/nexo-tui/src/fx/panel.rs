@@ -25,6 +25,16 @@ pub const LAND_MS: u64 = 420;
 pub const LETTER_MS: u64 = LIFT_MS + FLY_MS + LAND_MS;
 /// A letter that comes back (refused, failed, expired).
 pub const BOUNCE_MS: u64 = 600;
+/// One soft highlight on a returning sub-agent's tree link.
+pub const RETURN_MS: u64 = 450;
+
+pub fn return_light(ms: u64, still: bool) -> f32 {
+    if still {
+        0.0
+    } else {
+        hump_ms(ms, RETURN_MS)
+    }
+}
 /// A letter in a line view or a far-zoom view.
 pub const HOP_MS: u64 = 700;
 /// A letter whose receiver is out of sight stays at the edge this long.

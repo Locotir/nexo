@@ -603,3 +603,48 @@ fn with_the_motion_off_the_swarm_stands_still_and_asks_for_no_frame() {
     let line = row_text(&c, line_of(&c, " main "), 1, 79);
     assert!(line.is_ascii() && line.contains(" o "), "{line}");
 }
+
+#[test]
+fn a_return_lights_the_tree_link_once_and_progress_eases() {
+    let t0 = Instant::now();
+    let mut rows = family(State::Idle { min: 1 }, &[State::Working]);
+    let key = rows[1].key.clone();
+    let mut v = AgentsView::with_rows(rows.clone(), NOW, false);
+    v.note(t0, true);
+    rows[1].state = State::Done;
+    rows[1].todo = Some((4, 4));
+    v.set_rows(rows);
+    let start = at(t0, 2000);
+    v.note(start, true);
+    assert_eq!(v.live.returns.get(&key), Some(&start));
+    assert_eq!(px::return_light(0, false), 0.0);
+    assert!(px::return_light(px::RETURN_MS / 2, false) > 0.9);
+    assert_eq!(px::return_light(px::RETURN_MS, false), 0.0);
+    let initial = v.live.todo_shown[&key];
+    v.note(at(start, 200), true);
+    let middle = v.live.todo_shown[&key];
+    assert!(middle > initial && middle < 1.0, "{initial} {middle}");
+    v.note(at(start, 2000), true);
+    assert!(!v.live.returns.contains_key(&key));
+    assert_eq!(v.live.todo_shown[&key], 1.0);
+}
+
+#[test]
+fn returning_and_progress_are_static_with_motion_off_or_mono() {
+    let t0 = Instant::now();
+    let mut rows = family(State::Idle { min: 1 }, &[State::Working]);
+    let key = rows[1].key.clone();
+    let mut v = AgentsView::with_rows(rows.clone(), NOW, false);
+    v.note(t0, true);
+    rows[1].state = State::Done;
+    rows[1].todo = Some((4, 4));
+    v.set_rows(rows);
+    v.note(at(t0, 1000), false);
+    assert!(v.live.returns.is_empty());
+    assert!(!v.animating(at(t0, 1100)));
+    assert_eq!(px::return_light(px::RETURN_MS / 2, true), 0.0);
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    terminal.draw(|f| v.draw(f, f.area(), &Theme::mono(), at(t0, 1200), true)).unwrap();
+    assert!(!v.animating(at(t0, 1300)));
+    assert!(!v.live.todo_shown.contains_key(&key));
+}

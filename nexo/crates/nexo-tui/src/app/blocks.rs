@@ -481,7 +481,9 @@ impl App {
             }
             if self.opts.animations && matches!(self.blocks[i], Block::Tool { .. } | Block::Group { .. }) {
                 let now = self.now();
-                let card = if self.blocks[i].is_live() {
+                let card = if self.blocks[i].is_live()
+                    || matches!(&self.blocks[i], Block::Group { len, .. } if self.blocks.iter().skip(i + 1).take(*len).any(|b| matches!(b, Block::Tool { .. }) && b.is_live()))
+                {
                     // a card with no recorded birth (an old one) has long since lit
                     let born = self
                         .looks
@@ -501,6 +503,11 @@ impl App {
                 };
                 if let Some(card) = card {
                     crate::motion::card_fx(&mut lines, card, &self.theme);
+                    let elapsed = match &self.blocks[i] {
+                        Block::Tool { elapsed_ms, .. } => *elapsed_ms,
+                        _ => None,
+                    };
+                    crate::render::blocks::tool_title_fx(&mut lines, card, elapsed, &self.theme);
                 }
             }
             if self.fx_on() {

@@ -1,5 +1,16 @@
 use super::*;
 
+/// A gentle 1.6 second cycle, bounded to a muted blend of the border and accent.
+fn permission_border(theme: &Theme, start: std::time::Instant, now: std::time::Instant, on: bool) -> Color {
+    if !on || theme.mono {
+        return theme.border;
+    }
+    let elapsed = now.saturating_duration_since(start).as_millis() % 1600;
+    let phase = elapsed as f32 * std::f32::consts::TAU / 1600.0;
+    let amount = 0.12 + 0.20 * (1.0 - phase.cos()) / 2.0;
+    crate::motion::fade(theme, theme.border, theme.accent, amount)
+}
+
 pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
     app.picker_rows.clear();
     app.modal_bar = None;
@@ -248,10 +259,15 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
     clear_card_beside(f, card, Rect::new(x, y, w, h), &theme);
     clear_margin(f, r, area, &theme);
     clear_bg(f, r, &theme);
+    let border = if matches!(modal, Modal::Permission(_)) {
+        permission_border(&theme, app.opened, now, on)
+    } else {
+        theme.border
+    };
     let block = Box_::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(pop_style(&theme, theme.border, pop))
+        .border_style(pop_style(&theme, border, pop))
         .title(Span::styled(title, theme.bold(theme.accent)))
         .style(Style::default().bg(theme.modal_bg));
     let inner = block.inner(r);
@@ -480,4 +496,24 @@ pub(super) fn modal_scrollbar(
     scrollbar::draw(f.buffer_mut(), &bar, &theme, look);
     app.modal_bar = Some(bar);
     app.modal_list_first = first;
+}
+
+#[cfg(test)]
+mod permission_breath_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn border_breathes_without_blinking_and_stops_when_disabled() {
+        let theme = Theme::dark();
+        let t = Instant::now();
+        let color = |ms, on| permission_border(&theme, t, t + Duration::from_millis(ms), on);
+        assert_ne!(color(0, true), color(400, true));
+        assert_ne!(color(400, true), color(800, true));
+        assert_eq!(color(0, true), color(1600, true));
+        assert_eq!(color(0, false), color(800, false));
+        let mut mono = theme.clone();
+        mono.mono = true;
+        assert_eq!(permission_border(&mono, t, t + Duration::from_millis(800), true), mono.border);
+    }
 }

@@ -16,21 +16,19 @@ pub(super) fn segs_width(app: &App, segs: &[Vec<Seg>]) -> usize {
     brand_width(app) + segs.iter().map(|g| 3 + g.iter().map(|s| width(&s.text)).sum::<usize>()).sum::<usize>()
 }
 
-/// The name at the bar's right end: the session's title, or the time it began. Whole or not at all; a title
-/// over `NAME_COLS` is left to the sessions list, since a cut name tells nobody anything.
+/// The name at the bar's right end: the session's title, or the time it began.
 fn session_label(app: &App) -> Option<String> {
-    const NAME_COLS: usize = 24;
     let id = app.session_id.as_deref()?;
     let name = match app.session_title.trim() {
         "" => super::super::hints::started_clock(id),
         t => t.to_string(),
     };
     let label = format!(" │ {name}");
-    (!name.is_empty() && width(&label) <= NAME_COLS + 3).then_some(label)
+    (!name.is_empty()).then_some(label)
 }
 
 pub(in crate::ui) fn draw_title(f: &mut Frame, app: &mut App, area: Rect) {
-    let label = if area.width < 32 { None } else { session_label(app) };
+    let label = if area.width < 32 && app.session_title.trim().is_empty() { None } else { session_label(app) };
     draw_title_rest(f, app, area, label);
 }
 
@@ -79,8 +77,16 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
         right.push(Seg { text: " ".to_string(), style: base });
         let w = area.width as usize;
         // the name keeps its end of the bar only when the script's line still has most of it
-        let label = label.filter(|l| width(l) * 3 <= w);
+        let label = if app.session_title.trim().is_empty() {
+            label.filter(|l| width(l) * 3 <= w)
+        } else {
+            label.and_then(|l| fit_label(&l, w.saturating_sub(1)))
+        };
         let label_w = label.as_ref().map_or(0, |l| width(l));
+        if !app.session_title.trim().is_empty() && right.iter().map(|s| width(&s.text)).sum::<usize>() + label_w + 1 > w
+        {
+            right.clear();
+        }
         let right_w: usize = right.iter().map(|s| width(&s.text)).sum::<usize>() + label_w;
         // quiet: the message, queued requests and jobs ride at the right of the script's line
         let (notes, notes_w) = quiet_notes(app, w, right_w);
@@ -107,6 +113,7 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
         return;
     }
     let pieces = status_pieces(&app.opts.status_line);
+    let clock_end = right.len();
     // Remaining plan quota: `5h 63% ↻2h · wk 88% ↻4d`; /usage explains the figures.
     // (a provider on a key shows its per-minute limits in /usage only)
     let plan = app.plan_usage.as_ref().filter(|p| !p.is_limits() || app.on_plan());
@@ -137,6 +144,7 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
             right.push(Seg { text: format!(" {} {left}{reset}{burn}", meter.label), style: base.fg(colour) });
         }
     }
+    let plan_end = right.len();
     if pieces.contains(&"tokens") && !lean && (area.width >= 80 || app.cost <= 0.0 || !pieces.contains(&"cost")) {
         // a separator only between two pieces, never one left alone
         if !right.is_empty() {
@@ -187,9 +195,9 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
     let w = area.width as usize;
     let full_w: usize = right.iter().map(|s| width(&s.text)).sum();
     let cost_w: usize = right[cost_at..cost_end].iter().map(|s| width(&s.text)).sum();
-    let (notes, notes_w) = quiet_notes(app, w, full_w);
-    // the name holds the bar's right end: before it yields, it pushes the cost ("API value") off,
-    // the one right-side piece ranked below it. It never costs a title segment, and shows whole or not at all.
+    let named = !app.session_title.trim().is_empty() && label.is_some();
+    let (notes, notes_w) = if named { (Vec::new(), 0) } else { quiet_notes(app, w, full_w) };
+    // The fallback start time retains its existing lower-priority layout.
     let cut_ms = app.condense_ms();
     let policy = policy_text(app);
     let groups_at = |app: &App, avail| segments::with_policy(app, avail, policy.as_deref());
@@ -199,16 +207,59 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
         let with = segs_width(app, &groups_at(app, room));
         with <= room && with == segs_width(app, &groups_at(app, avail))
     };
-    let fit_full = label.as_ref().is_some_and(|l| name_fits(l, 0, app));
-    let fit_nocost = !fit_full && cost_w > 0 && label.as_ref().is_some_and(|l| name_fits(l, cost_w, app));
-    let label = label.filter(|_| fit_full || fit_nocost);
-    if fit_nocost {
-        right.drain(cost_at..cost_end);
-    }
+    let (label, groups) = if named {
+        // Reserve the whole assigned name before optional pieces. Only the brand and
+        // configured permission mode can make the name itself yield columns.
+        let essential = brand_width(app) + if pieces.contains(&"mode") { 3 + width(&mode_name(app)) } else { 0 };
+        let label = label.and_then(|l| fit_label(&l, w.saturating_sub(essential)));
+        let label_w = label.as_ref().map_or(0, |l| width(l));
+        let whole_groups = segs_width(app, &groups_at(app, usize::MAX));
+        let fits = |right: &[Seg]| whole_groups + right.iter().map(|s| width(&s.text)).sum::<usize>() + label_w <= w;
+        // Value first, then billed tokens, plan quota and the running clock.
+        if !fits(&right) && cost_end <= right.len() {
+            right.drain(cost_at..cost_end);
+        }
+        if !fits(&right) && cost_at <= right.len() {
+            right.drain(plan_end..cost_at);
+        }
+        if !fits(&right) && plan_end <= right.len() {
+            right.drain(clock_end..plan_end);
+        }
+        if !fits(&right) && clock_end <= right.len() {
+            right.drain(..clock_end);
+            clock = false;
+        }
+        if essential + label_w + right.iter().map(|s| width(&s.text)).sum::<usize>() > w {
+            right.clear(); // the trailing pad is optional too
+        }
+        let right_w: usize = right.iter().map(|s| width(&s.text)).sum();
+        let avail = w.saturating_sub(right_w + label_w);
+        let mut groups = groups_at(app, avail);
+        if segs_width(app, &groups) > avail {
+            groups.clear();
+            if pieces.contains(&"mode") && essential <= avail {
+                groups.push(vec![Seg {
+                    text: mode_name(app),
+                    style: base.fg(mode_tint(theme, app.permission_mode).map_or(theme.bar_fg, |(c, _)| c)),
+                }]);
+            }
+        }
+        (label, groups)
+    } else {
+        let fit_full = label.as_ref().is_some_and(|l| name_fits(l, 0, app));
+        let fit_nocost = !fit_full && cost_w > 0 && label.as_ref().is_some_and(|l| name_fits(l, cost_w, app));
+        let label = label.filter(|_| fit_full || fit_nocost);
+        if fit_nocost {
+            right.drain(cost_at..cost_end);
+        }
+        let right_w: usize = right.iter().map(|s| width(&s.text)).sum();
+        let label_w = label.as_ref().map_or(0, |l| width(l));
+        let avail = w.saturating_sub(right_w + notes_w + label_w);
+        (label, groups_at(app, avail))
+    };
     let right_w: usize = right.iter().map(|s| width(&s.text)).sum();
     let label_w = label.as_ref().map_or(0, |l| width(l));
-    let avail = w.saturating_sub(right_w + notes_w).saturating_sub(label_w);
-    let groups = groups_at(app, avail);
+    let avail = w.saturating_sub(right_w + notes_w + label_w);
     let mut spans = vec![Span::styled(" nexo", base.add_modifier(Modifier::BOLD))];
     if app.root {
         spans.push(Span::styled(ROOT_MARK, base.fg(theme.error).add_modifier(Modifier::BOLD)));
@@ -345,7 +396,7 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
     spans.extend(note_spans(app, &notes, notes_w));
     // the billed tokens and the cost open the usage (the trailing pad is not part of it)
     // (nor is the turn's clock in front of it)
-    let lead = if clock { right.iter().take(2).map(|s| width(&s.text)).sum() } else { 0 };
+    let lead = if clock { right.first().map_or(0, |s| width(&s.text)) } else { 0 };
     let start = used + pad + notes_w + lead;
     let cost_w = right_w.saturating_sub(lead + 1);
     if cost_w > 0 && start < w {
@@ -353,7 +404,7 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
     }
     let cm = lit(StatusHit::Cost);
     let n = right.len();
-    let skip = if lead > 0 { 2 } else { 0 };
+    let skip = if lead > 0 { 1 } else { 0 };
     for (i, s) in right.into_iter().enumerate() {
         let st = if i >= skip && i + 1 < n { s.style.add_modifier(cm) } else { s.style };
         spans.push(Span::styled(s.text, st));
@@ -374,6 +425,12 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
             pulse::signature(f.buffer_mut(), theme, area, now.saturating_duration_since(at));
         }
     }
+}
+
+/// Keep the separator whole and truncate the name on grapheme boundaries only as a last resort.
+fn fit_label(label: &str, room: usize) -> Option<String> {
+    let name = label.strip_prefix(" │ ")?;
+    (room > 3).then(|| format!(" │ {}", truncate(name, room - 3)))
 }
 
 /// The session name's span at the bar's right end, and its click.
