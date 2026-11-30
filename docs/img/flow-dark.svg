@@ -1,61 +1,188 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="466" viewBox="0 0 760 466" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="12" role="img" aria-labelledby="t d">
-<title id="t">Where the curator sits</title>
-<desc id="d">The whole history stays on disk and each message is indexed once. For each call the nexo curator builds the view. Process output is squeezed when it arrives. Between epochs the view only grows at its end, so the cached prefix holds. At an epoch, when keeping the growth costs more than a new prefix or the view reaches 95% of the window, answered steps leave by need, stale reads go first and the view is cut to the target. The anchor of rules, notes, pins, ledger and map never drops. The tail, built for each call, holds standing facts and the lines the request names, and the recall tool brings a message back by name. The model gets the system prompt (the compact one for windows of 32k or less), the Project block, the anchor, the view and the tail. Around each call: a reply that only reasons is cut and the model asked to go on, steps in one reply run in order and a failed one stops the rest, and web_search stops after two refusals in a row.</desc>
-<rect fill="#1a1a19" width="760" height="466" rx="8"/>
-<text x="24" y="36" fill="#f0efec" font-size="18" font-weight="600">Where the curator sits</text>
-<text x="24" y="57" fill="#c3c2b7">The whole history stays on disk. Every call, the model gets a view built for its next step.</text>
-<rect fill="#242422" x="24" y="80" width="190" height="278" rx="6"/>
-<text x="40" y="104" fill="#f0efec" font-weight="600">Whole history</text>
-<text x="40" y="121" fill="#9c9b93" font-size="11">on disk, indexed once</text>
-<rect fill="#55544f" x="40" y="136" width="150" height="8" rx="2"/>
-<rect fill="#363633" x="40" y="148" width="96" height="8" rx="2"/>
-<rect fill="#55544f" x="40" y="160" width="132" height="8" rx="2"/>
-<rect fill="#55544f" x="40" y="172" width="60" height="8" rx="2"/>
-<rect fill="#55544f" x="40" y="184" width="158" height="8" rx="2"/>
-<rect fill="#363633" x="40" y="196" width="110" height="8" rx="2"/>
-<rect fill="#55544f" x="40" y="208" width="150" height="8" rx="2"/>
-<rect fill="#363633" x="40" y="220" width="80" height="8" rx="2"/>
-<rect fill="#55544f" x="40" y="232" width="124" height="8" rx="2"/>
-<rect fill="#363633" x="40" y="244" width="158" height="8" rx="2"/>
-<rect fill="#55544f" x="40" y="256" width="70" height="8" rx="2"/>
-<rect fill="#363633" x="40" y="268" width="136" height="8" rx="2"/>
-<rect fill="#55544f" x="40" y="280" width="104" height="8" rx="2"/>
-<rect fill="#363633" x="40" y="292" width="146" height="8" rx="2"/>
-<rect fill="#55544f" x="40" y="304" width="120" height="8" rx="2"/>
-<rect fill="#363633" x="40" y="316" width="150" height="8" rx="2"/>
-<rect fill="#55544f" x="40" y="328" width="110" height="8" rx="2"/>
-<path fill="none" stroke="#9c9b93" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M218 219h16m-5-5l5 5-5 5"/>
-<rect fill="#1d2733" stroke="#4f93e6" stroke-width="1.5" x="238" y="80" width="270" height="278" rx="6"/>
-<text x="254" y="104" fill="#f0efec" font-weight="600">nexo curator</text>
-<rect fill="#4f93e6" x="254" y="121" width="6" height="6" rx="1"/><text x="268" y="128" fill="#f0efec" font-weight="600">Squeeze at birth</text><text x="268" y="141" fill="#9c9b93" font-size="11">progress bars and repeats never enter</text>
-<rect fill="#4f93e6" x="254" y="150" width="6" height="6" rx="1"/><text x="268" y="157" fill="#f0efec" font-weight="600">Between epochs, it only grows</text><text x="268" y="170" fill="#9c9b93" font-size="11">nothing before the tail changes, the cache hits</text>
-<rect fill="#4f93e6" x="254" y="179" width="6" height="6" rx="1"/><text x="268" y="186" fill="#f0efec" font-weight="600">Epoch, when it pays or at 95%</text><text x="268" y="199" fill="#9c9b93" font-size="11">growth costs more than a new prefix</text>
-<rect fill="#4f93e6" x="254" y="208" width="6" height="6" rx="1"/><text x="268" y="215" fill="#f0efec" font-weight="600">At an epoch, one batch</text><text x="268" y="228" fill="#9c9b93" font-size="11">answered steps leave by need, stale reads first</text>
-<rect fill="#4f93e6" x="254" y="237" width="6" height="6" rx="1"/><text x="268" y="244" fill="#f0efec" font-weight="600">An anchor that never drops</text><text x="268" y="257" fill="#9c9b93" font-size="11">rules, notes, pins, ledger, map</text>
-<rect fill="#4f93e6" x="254" y="266" width="6" height="6" rx="1"/><text x="268" y="273" fill="#f0efec" font-weight="600">A tail for each call</text><text x="268" y="286" fill="#9c9b93" font-size="11">standing facts, lines the request names</text>
-<rect fill="#4f93e6" x="254" y="295" width="6" height="6" rx="1"/><text x="268" y="302" fill="#f0efec" font-weight="600">recall m00042</text><text x="268" y="315" fill="#9c9b93" font-size="11">brings back a message as it was</text>
-<rect fill="#4f93e6" x="254" y="324" width="6" height="6" rx="1"/><text x="268" y="331" fill="#f0efec" font-weight="600">Cache pockets (opt-in)</text><text x="268" y="344" fill="#9c9b93" font-size="11">one cached view per topic</text>
-<path fill="none" stroke="#9c9b93" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M512 219h16m-5-5l5 5-5 5"/>
-<rect fill="#242422" x="532" y="80" width="204" height="278" rx="6"/>
-<text x="548" y="104" fill="#f0efec" font-weight="600">The model gets</text><text x="548" y="121" fill="#9c9b93" font-size="11">the view for the next step</text>
-<rect fill="#363633"  x="548" y="132" width="172" height="18" rx="4"/>
-<text x="558" y="145.0" fill="#c3c2b7" font-size="11">prompt (compact if window 32k)</text>
-<rect fill="#363633"  x="548" y="154" width="172" height="18" rx="4"/>
-<text x="558" y="167.0" fill="#c3c2b7" font-size="11">Project block: tree, commands</text>
-<rect fill="#22364f"  x="548" y="178" width="172" height="24" rx="4"/>
-<text x="558" y="194.0" fill="#f0efec" font-size="11">anchor: rules, notes, pins</text>
-<rect fill="#55544f" x="548" y="212" width="160" height="8" rx="2"/>
-<rect fill="#55544f" x="548" y="224" width="118" height="8" rx="2"/>
-<rect fill="#55544f" x="548" y="236" width="172" height="8" rx="2"/>
-<rect fill="#55544f" x="548" y="248" width="140" height="8" rx="2"/>
-<rect fill="#55544f" x="548" y="260" width="168" height="8" rx="2"/>
-<text x="548" y="286" fill="#9c9b93" font-size="11">requests, replies, kept steps</text>
-<text x="548" y="299" fill="#9c9b93" font-size="11">grow at the end, cached</text>
-<rect fill="none" stroke="#4f93e6" stroke-dasharray="3 2" x="548" y="310" width="172" height="36" rx="4"/>
-<text x="558" y="326" fill="#f0efec" font-size="11">tail, new each call:</text><text x="558" y="339" fill="#c3c2b7" font-size="11">Standing: and Recall: lines</text>
-<text x="24" y="380" fill="#f0efec" font-weight="600">Around each call</text>
-<text x="24" y="398" fill="#c3c2b7" font-size="11.5">Reasoning only: a reply that reasons past its budget with no answer or call is cut, then asked to go on.</text>
-<text x="24" y="414" fill="#c3c2b7" font-size="11.5">Steps in one reply run in order, reads and searches together; a failed step stops the ones after it.</text>
-<text x="24" y="430" fill="#c3c2b7" font-size="11.5">web_search: two refusals in a row switch it off for two minutes, and the model is told not to retry.</text>
-<text x="24" y="454" fill="#c3c2b7">Cold test, 1,000 topics, 128k window (2026-11-09, nexo cdeb98a): recall 100%, prefix hit 99.4%, $0.59 against $2.41 whole history.</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 690" width="1120" height="690" role="img" aria-labelledby="t d">
+  <title id="t">Where RACE sits inside every model call</title>
+  <desc id="d">The full session history stays on disk and is indexed once. On every call, RACE (Relation Algorithm Context Engine) squeezes logs at birth, masks old tool results into one-line recallable stubs while leaving m0 and prose untouched, rewrites the cached prefix only when provider cache math and the 200k long-context tier say it pays, maintains working state for files, facts, conflicts and open failures, keeps verbatim TurnEvidence across every tool round, and puts all dynamic state in one ephemeral tail after the cache breakpoint. Around each call: reasoning-only loop guard, parallel read and search batching, fail-fast ordering and web_search backoff. Verified on race_bench (2026-11-30, 8bedf33): 92.3% cache hit, 0 rereads, 0 m0 mutations, 42k peak against 249k plain.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#080c16"/>
+      <stop offset="1" stop-color="#110b22"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3dffb0"/>
+      <stop offset="0.45" stop-color="#1bd4ff"/>
+      <stop offset="0.8" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#f472b6"/>
+    </linearGradient>
+    <linearGradient id="g-mint" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#10b981"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="g-blue" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#6366f1"/>
+    </linearGradient>
+    <linearGradient id="g-vio" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8b5cf6"/>
+      <stop offset="1" stop-color="#ec4899"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.45" r="0.5">
+      <stop offset="0" stop-color="#1bd4ff" stop-opacity="0.14"/>
+      <stop offset="0.5" stop-color="#a855f7" stop-opacity="0.09"/>
+      <stop offset="1" stop-color="#080c16" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 1 L9 5 L0 9 z" fill="#7dd3fc"/>
+    </marker>
+    <style>
+      .sans { font-family: 'Adwaita Sans', ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect width="1120" height="690" rx="20" fill="url(#bg)" stroke="#1e293b" stroke-width="1.2"/>
+  <ellipse cx="560" cy="310" rx="420" ry="260" fill="url(#glow)"/>
+
+  <!-- Header -->
+  <text x="36" y="48" class="sans" font-size="23" font-weight="800" fill="#f8fafc">Where RACE sits</text>
+  <text x="230" y="48" class="mono" font-size="13" fill="#38bdf8">Relation Algorithm Context Engine</text>
+  <text x="36" y="72" class="sans" font-size="13.5" fill="#94a3b8">The whole history stays on disk. Every call sends a byte-stable cached prefix plus one fresh evidence tail.</text>
+  <text x="1084" y="48" text-anchor="end" class="mono" font-size="12" fill="#64748b">nexo · 8bedf33</text>
+
+  <!-- Column 1: Full History on disk -->
+  <rect x="36" y="96" width="236" height="446" rx="14" fill="#0d1322" stroke="#1e293b" stroke-width="1.2"/>
+  <text x="54" y="124" class="sans" font-size="14" font-weight="700" fill="#f1f5f9">Full history</text>
+  <text x="54" y="143" class="sans" font-size="12" fill="#64748b">on disk, indexed once, never deleted</text>
+
+  <g class="mono" font-size="11">
+    <rect x="54" y="160" width="200" height="28" rx="6" fill="#0f2933" stroke="#155e75"/>
+    <text x="64" y="178" fill="#67e8f9">m0  original user ask</text>
+
+    <rect x="54" y="196" width="184" height="24" rx="5" fill="#131c31"/>
+    <text x="64" y="212" fill="#94a3b8">read src/server.rs  9.2k</text>
+
+    <rect x="54" y="226" width="200" height="24" rx="5" fill="#131c31"/>
+    <text x="64" y="242" fill="#94a3b8">cargo test  14k logs</text>
+
+    <rect x="54" y="256" width="166" height="24" rx="5" fill="#131c31"/>
+    <text x="64" y="272" fill="#94a3b8">grep "handshake"  6.1k</text>
+
+    <rect x="54" y="286" width="192" height="24" rx="5" fill="#131c31"/>
+    <text x="64" y="302" fill="#cbd5e1">user: "use port 8443"</text>
+
+    <rect x="54" y="316" width="176" height="24" rx="5" fill="#131c31"/>
+    <text x="64" y="332" fill="#94a3b8">edit src/tls.rs  (+18 -4)</text>
+
+    <rect x="54" y="346" width="200" height="24" rx="5" fill="#251320" stroke="#7f1d1d" stroke-opacity="0.7"/>
+    <text x="64" y="362" fill="#fda4af">cargo test  FAILED (E0599)</text>
+
+    <rect x="54" y="376" width="188" height="24" rx="5" fill="#131c31"/>
+    <text x="64" y="392" fill="#94a3b8">read src/config.toml</text>
+
+    <rect x="54" y="406" width="158" height="24" rx="5" fill="#131c31"/>
+    <text x="64" y="422" fill="#94a3b8">assistant reasoning</text>
+
+    <rect x="54" y="436" width="196" height="24" rx="5" fill="#131c31"/>
+    <text x="64" y="452" fill="#cbd5e1">next tool round / ask</text>
+  </g>
+  <text x="54" y="492" class="sans" font-size="11.5" fill="#64748b">Resuming a session replays the</text>
+  <text x="54" y="508" class="sans" font-size="11.5" fill="#64748b">same index and view, byte for byte.</text>
+  <text x="54" y="528" class="mono" font-size="10.5" fill="#475569">~/.nexo/sessions/*.jsonl</text>
+
+  <!-- Arrow 1 -->
+  <line x1="278" y1="319" x2="310" y2="319" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- Column 2: RACE Engine -->
+  <rect x="318" y="96" width="440" height="446" rx="14" fill="#0d1324" stroke="url(#accent)" stroke-width="2"/>
+  <text x="338" y="124" class="sans" font-size="14.5" font-weight="800" fill="#f8fafc">RACE</text>
+  <text x="386" y="124" class="mono" font-size="11.5" fill="#a78bfa">prefix-stable planner · default policy</text>
+
+  <g class="sans">
+    <!-- Step 1 -->
+    <rect x="336" y="140" width="404" height="56" rx="9" fill="#111a2e"/>
+    <rect x="336" y="140" width="4" height="56" rx="2" fill="url(#g-mint)"/>
+    <text x="352" y="162" font-size="13.5" font-weight="700" fill="#f8fafc">Squeeze at birth</text>
+    <text x="352" y="182" font-size="11.5" fill="#94a3b8">Exec logs fold repeated lines on arrival. Lossless, nothing guessed.</text>
+
+    <!-- Step 2 -->
+    <rect x="336" y="204" width="404" height="62" rx="9" fill="#111a2e"/>
+    <rect x="336" y="204" width="4" height="62" rx="2" fill="url(#g-blue)"/>
+    <text x="352" y="226" font-size="13.5" font-weight="700" fill="#f8fafc">Observation masking (prefix-stable)</text>
+    <text x="352" y="246" font-size="12" fill="#94a3b8">Old tool results shrink to one-line stubs with recall id.</text>
+    <text x="352" y="261" font-size="11.5" fill="#64748b">m0 and user/assistant prose are never edited below the ceiling.</text>
+
+    <!-- Step 3 -->
+    <rect x="336" y="274" width="404" height="62" rx="9" fill="#111a2e"/>
+    <rect x="336" y="274" width="4" height="62" rx="2" fill="#38bdf8"/>
+    <text x="352" y="296" font-size="13.5" font-weight="700" fill="#f8fafc">Pay-off gate (EOQ + LongTier &gt;200k)</text>
+    <text x="352" y="316" font-size="12" fill="#94a3b8">Rewrites the prefix only when keeping it costs more than</text>
+    <text x="352" y="331" font-size="11.5" fill="#64748b">rewriting at your provider's real cache read/write prices (5m / 1h).</text>
+
+    <!-- Step 4 -->
+    <rect x="336" y="344" width="404" height="62" rx="9" fill="#111a2e"/>
+    <rect x="336" y="344" width="4" height="62" rx="2" fill="url(#g-vio)"/>
+    <text x="352" y="366" font-size="13.5" font-weight="700" fill="#f8fafc">Working state (files · facts · failures)</text>
+    <text x="352" y="386" font-size="12" fill="#94a3b8">Protects actively edited files, resolves user &gt; tool &gt; assistant</text>
+    <text x="352" y="401" font-size="11.5" fill="#64748b">authority with [CONFLICT] lines, surfaces open failures of this turn.</text>
+
+    <!-- Step 5 -->
+    <rect x="336" y="414" width="404" height="54" rx="9" fill="#111a2e"/>
+    <rect x="336" y="414" width="4" height="54" rx="2" fill="#ec4899"/>
+    <text x="352" y="436" font-size="13.5" font-weight="700" fill="#f8fafc">Persistent TurnEvidence</text>
+    <text x="352" y="455" font-size="11.5" fill="#94a3b8">Verbatim quotes persist across every tool round (no step-2 amnesia).</text>
+
+    <!-- Step 6 -->
+    <rect x="336" y="476" width="404" height="52" rx="9" fill="#111a2e"/>
+    <rect x="336" y="476" width="4" height="52" rx="2" fill="#f59e0b"/>
+    <text x="352" y="497" font-size="13.5" font-weight="700" fill="#f8fafc">One ephemeral tail · clean cache breakpoint</text>
+    <text x="352" y="516" font-size="11.5" fill="#94a3b8">Dynamic state lands after the breakpoint; recall restores any id.</text>
+  </g>
+
+  <!-- Arrow 2 -->
+  <line x1="764" y1="319" x2="796" y2="319" stroke="#7dd3fc" stroke-width="2" marker-end="url(#arr)"/>
+
+  <!-- Column 3: Wire view sent to model -->
+  <rect x="804" y="96" width="280" height="446" rx="14" fill="#0d1322" stroke="#1e293b" stroke-width="1.2"/>
+  <text x="822" y="124" class="sans" font-size="14" font-weight="700" fill="#f1f5f9">Wire view sent to model</text>
+  <text x="822" y="143" class="sans" font-size="12" fill="#64748b">small, byte-stable, exact</text>
+
+  <!-- Static prefix zone -->
+  <rect x="822" y="158" width="244" height="26" rx="6" fill="#161f33" stroke="#26334d"/>
+  <text x="832" y="175" class="mono" font-size="11" fill="#cbd5e1">system prompt + Project block</text>
+
+  <rect x="822" y="191" width="244" height="38" rx="7" fill="#0b2833" stroke="#0891b2"/>
+  <text x="832" y="208" class="sans" font-size="12" font-weight="700" fill="#67e8f9">m0 locked</text>
+  <text x="832" y="223" class="mono" font-size="10.5" fill="#22d3ee">cached · 0 mutations below ceiling</text>
+
+  <rect x="822" y="237" width="244" height="132" rx="8" fill="#16122e" stroke="#6d28d9"/>
+  <text x="832" y="256" class="sans" font-size="12" font-weight="700" fill="#ddd6fe">Byte-stable cached prefix</text>
+  <text x="832" y="272" class="mono" font-size="10" fill="#a78bfa">grows between epochs · 92.3% hit</text>
+  <g class="mono" font-size="10" fill="#c4b5fd">
+    <text x="832" y="294">[m00012 read server.rs ~9.2k; recall]</text>
+    <text x="832" y="311">[m00013 cargo test ~14k; recall]</text>
+    <text x="832" y="328">user &amp; assistant prose (verbatim)</text>
+    <text x="832" y="345">active edited files &amp; recent steps</text>
+  </g>
+  <!-- Cache breakpoint line -->
+  <line x1="822" y1="382" x2="1066" y2="382" stroke="#3dffb0" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <rect x="875" y="372" width="138" height="19" rx="9" fill="#072920" stroke="#10b981"/>
+  <text x="944" y="385" text-anchor="middle" class="mono" font-size="9.5" font-weight="700" fill="#3dffb0">CACHE BREAKPOINT</text>
+
+  <!-- Ephemeral tail -->
+  <rect x="822" y="400" width="244" height="126" rx="8" fill="#251020" stroke="#db2777" stroke-dasharray="5 3"/>
+  <text x="832" y="420" class="sans" font-size="12" font-weight="700" fill="#fbcfe8">Single ephemeral tail</text>
+  <text x="832" y="435" class="mono" font-size="10" fill="#f472b6">rebuilt per call · outside cache</text>
+  <g class="mono" font-size="10" fill="#fda4af">
+    <text x="832" y="457">port = 8443  (user authority)</text>
+    <text x="832" y="474">[CONFLICT] config.toml says 443</text>
+    <text x="832" y="491">open failure: cargo test (E0599)</text>
+    <text x="832" y="508">verbatim quotes from hidden history</text>
+  </g>
+
+  <!-- Bottom strip: Around each call + benchmark footer -->
+  <rect x="36" y="558" width="1048" height="74" rx="10" fill="#0d1322" stroke="#1e293b"/>
+  <text x="54" y="580" class="sans" font-size="12.5" font-weight="700" fill="#f1f5f9">Around each call</text>
+  <text x="174" y="580" class="sans" font-size="12" fill="#94a3b8">Reasoning-only loop guard cuts stuck thinking replies and prompts to act.</text>
+  <text x="54" y="600" class="sans" font-size="12" fill="#94a3b8">Tool calls run in order (reads &amp; searches batch in parallel; a failed step stops dependent ones). web_search backs off for 2 min after two refusals.</text>
+  <text x="54" y="620" class="mono" font-size="11" fill="#64748b">Emergency eviction preserves tool_use/tool_result pairing and your latest ask. Legacy engine remains opt-in (engine=legacy).</text>
+
+  <text x="36" y="666" class="mono" font-size="11.5" fill="#94a3b8">race_bench (2026-11-30, nexo 8bedf33): 92.3% cache hit · 0 rereads · 0 m0 mutations · 42k peak vs 249k plain · 3.15x Claude 5m · 4.65x Gemini</text>
 </svg>
