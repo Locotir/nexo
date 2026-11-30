@@ -39,6 +39,8 @@ jobs:
     steps:
       - name: exclude workspace and cargo from Windows Defender
         if: matrix.os == 'windows-latest'
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
         shell: pwsh
         run: |
           Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:USERPROFILE\.cargo", "$env:RUNNER_TEMP"
@@ -47,6 +49,13 @@ jobs:
         with:
           components: rustfmt
       - uses: taiki-e/install-action@nextest
+      # the debugger's 32-bit tests build their programs with `gcc -m32`; lld speeds up linking all test binaries.
+      # Set RUSTFLAGS before rust-cache so the cache key matches between restore and save.
+      - name: 32-bit C headers and lld linker
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q gcc-multilib lld
+          echo "RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: nexo
@@ -58,12 +67,6 @@ jobs:
           python3 tools/tests/pre-push-process-signals.py
       - run: cargo fmt --check
         if: matrix.os == 'ubuntu-latest'
-      # the debugger's 32-bit tests build their programs with `gcc -m32`; lld speeds up linking all test binaries
-      - name: 32-bit C headers and lld linker
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q gcc-multilib lld
-          echo "RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
       # The Rust overview test builds an Intel sample on Apple Silicon; install its std before testing.
       - name: install Intel Rust target for the macOS tests
         if: matrix.os == 'macos-latest'
@@ -80,6 +83,8 @@ jobs:
       - name: run tests (nextest)
         shell: bash
         run: |
+          # Pre-build the debugger fixture example once so parallel nextest workers never race to cargo-build it.
+          cargo build --locked -p nexo-dbg --example dbg_target
           PART=()
           if [ -n "${{ matrix.partition }}" ]; then
             PART=(--partition "${{ matrix.partition }}")
@@ -102,6 +107,8 @@ jobs:
     steps:
       - name: exclude workspace and cargo from Windows Defender
         if: matrix.os == 'windows-latest'
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
         shell: pwsh
         run: |
           Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:USERPROFILE\.cargo", "$env:RUNNER_TEMP"

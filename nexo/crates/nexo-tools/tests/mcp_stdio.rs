@@ -21,15 +21,68 @@ fn main() {
         serve();
         return;
     }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let list = args.iter().any(|a| a == "--list");
+    let ignored = args.iter().any(|a| a == "--ignored");
+    let exact = args.iter().any(|a| a == "--exact");
+    let mut filters = Vec::new();
+    let mut skips = Vec::new();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--format" | "--color" | "--logfile" | "--test-threads" => {
+                let _ = it.next();
+            }
+            "--skip" => {
+                if let Some(s) = it.next() {
+                    skips.push(s.as_str());
+                }
+            }
+            s if s.starts_with('-') => {}
+            s => filters.push(s),
+        }
+    }
+    let matches = |name: &str| {
+        let included = filters.is_empty() || filters.iter().any(|f| if exact { name == *f } else { name.contains(*f) });
+        let skipped = skips.iter().any(|s| if exact { name == *s } else { name.contains(*s) });
+        included && !skipped
+    };
+    const NAMES: [&str; 4] = [
+        "connects_lists_and_calls",
+        "resources_and_prompts",
+        "list_changes_reach_the_hub",
+        "mentions_prompts_and_controls",
+    ];
+    if list {
+        if !ignored {
+            for name in NAMES {
+                if matches(name) {
+                    println!("{name}: test");
+                }
+            }
+        }
+        return;
+    }
+    if ignored {
+        return;
+    }
     let rt = tokio::runtime::Runtime::new().expect("runtime");
-    rt.block_on(connects_lists_and_calls());
-    println!("test connects_lists_and_calls ... ok");
-    rt.block_on(resources_and_prompts());
-    println!("test resources_and_prompts ... ok");
-    rt.block_on(list_changes_reach_the_hub());
-    println!("test list_changes_reach_the_hub ... ok");
-    rt.block_on(mentions_prompts_and_controls());
-    println!("test mentions_prompts_and_controls ... ok");
+    if matches("connects_lists_and_calls") {
+        rt.block_on(connects_lists_and_calls());
+        println!("test connects_lists_and_calls ... ok");
+    }
+    if matches("resources_and_prompts") {
+        rt.block_on(resources_and_prompts());
+        println!("test resources_and_prompts ... ok");
+    }
+    if matches("list_changes_reach_the_hub") {
+        rt.block_on(list_changes_reach_the_hub());
+        println!("test list_changes_reach_the_hub ... ok");
+    }
+    if matches("mentions_prompts_and_controls") {
+        rt.block_on(mentions_prompts_and_controls());
+        println!("test mentions_prompts_and_controls ... ok");
+    }
 }
 
 fn tools() -> Vec<Value> {

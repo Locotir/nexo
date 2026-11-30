@@ -40,6 +40,8 @@ jobs:
     steps:
       - name: exclude workspace and cargo from Windows Defender
         if: contains(matrix.target, 'windows')
+        working-directory: ${{ github.workspace }}
+        continue-on-error: true
         shell: pwsh
         run: |
           Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:USERPROFILE\.cargo", "$env:RUNNER_TEMP"
