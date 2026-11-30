@@ -1,0 +1,11 @@
+# Workspace configuration for cargo-nextest.
+# Headless Chrome tests compete for CPU and disk if several launch at once on a 4-core CI runner;
+# serialize them and allow one retry for transient CDP scheduling delays.
+
+[test-groups]
+browser = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = 'package(nexo-browser) | package(nexo-browser-host)'
+test-group = 'browser'
+retries = 1

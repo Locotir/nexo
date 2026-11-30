@@ -377,7 +377,9 @@ async fn a_rewind_takes_the_task_list_back_to_the_one_the_kept_messages_left() {
     let mut cfg = config(PermissionMode::Ask);
     cfg.agent.check_at_start = false;
     cfg.agent.check_in = false;
-    // the list is kept where the session is, as it is outside a test
+    // the list is kept where the session is, as it is outside a test (set up the test data dir first so
+    // session::dir() matches what start_with() uses even when this test runs in its own process)
+    data_dir();
     let set = tools().with(Arc::new(nexo_tools::todo::Todo::with_dir(nexo_agent::session::dir())));
     let mut r = start_with(client.clone(), cfg, None, d.path(), set).await;
     let id = match r.next().await {

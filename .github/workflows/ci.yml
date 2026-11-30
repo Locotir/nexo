@@ -80,7 +80,8 @@ jobs:
           cargo test --locked -p nexo-bin --lib tests_map::overview_follows_a_rust_program_to_its_own_main -- --exact --nocapture 2>&1 | tee /tmp/nexo-rust-overview-test.log
           grep -F '1 passed; 0 failed' /tmp/nexo-rust-overview-test.log
           ! grep -F 'skipped: rustc does not build an x86-64 program here' /tmp/nexo-rust-overview-test.log
-      - name: run tests (nextest)
+      - name: run tests (nextest, unix)
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           # Pre-build the debugger fixture example once so parallel nextest workers never race to cargo-build it.
@@ -90,6 +91,17 @@ jobs:
             PART=(--partition "${{ matrix.partition }}")
           fi
           cargo nextest run --workspace --bins --lib --tests --locked --no-fail-fast --status-level fail --final-status-level slow "${PART[@]}"
+      - name: run tests (nextest, windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Keep native PowerShell on Windows (not Git Bash) so shell detection matches real Windows hosts.
+          cargo build --locked -p nexo-dbg --example dbg_target
+          $part = @()
+          if ("${{ matrix.partition }}" -ne "") {
+            $part = @("--partition", "${{ matrix.partition }}")
+          }
+          cargo nextest run --workspace --bins --lib --tests --locked --no-fail-fast --status-level fail --final-status-level slow @part
       - name: run doc-tests
         if: matrix.os == 'ubuntu-latest'
         run: cargo test --workspace --doc --locked
