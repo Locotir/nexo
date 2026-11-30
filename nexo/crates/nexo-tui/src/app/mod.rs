@@ -329,8 +329,9 @@ pub struct App {
     pub show_live: bool,
     /// Each message of the history and how much of it the last call carried.
     pub map: Vec<ContextCell>,
-    /// Local estimates for the last fitted request, absent on older sessions.
-    pub request_composition: Option<[u64; 6]>,
+    /// Local estimates for the last fitted request, absent on older sessions:
+    /// `[system, tools, mcp, skills, user, assistant, calls, results]`.
+    pub request_composition: Option<[u64; 8]>,
     /// The curator's zones the cells are in (empty without the curator).
     pub map_zones: Vec<ContextZone>,
     /// The topic line above a message of the person that opens or goes back to a topic, by block index:
@@ -810,6 +811,9 @@ struct Look {
     stopped: Option<Instant>,
     /// How far back the group block of a call is (None: not in a group).
     group_back: Option<u32>,
+    /// Live turn tool group: stays unfolded (showing individual calls) while working and
+    /// folds into its summary line once the turn finishes with an assistant reply.
+    auto_fold: bool,
     /// A group's share of the session cost (dollars, or the API value on a plan).
     spent: f64,
     /// Billing basis captured when charged; None for unknown or mixed actual/API value.

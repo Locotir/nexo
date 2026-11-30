@@ -175,6 +175,29 @@ impl Theme {
         self
     }
 
+    /// True when this theme uses a light background.
+    pub fn is_light(&self) -> bool {
+        match self.bg {
+            Color::Rgb(r, g, b) => (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) > 128_000,
+            _ => self.name == "light",
+        }
+    }
+
+    /// Adapts an explicit RGB colour to this theme's colour capabilities (`mono`, 256-colour, ANSI-16).
+    pub fn adapt(&self, c: Color) -> Color {
+        if self.mono {
+            return Color::Reset;
+        }
+        if !self.degraded {
+            return c;
+        }
+        if colour_depth() == Depth::Ansi16 {
+            to_ansi16(c)
+        } else {
+            to_indexed(c)
+        }
+    }
+
     fn colours_mut(&mut self) -> [&mut Color; 29] {
         [
             &mut self.bg,

@@ -78,8 +78,27 @@ pub fn parse_decision(text: &str) -> Option<Decision> {
     None
 }
 
-/// Holds back the start of a checkpoint reply until its first line is known, so the decision line is not shown
-/// to the person as reply text. The model's message itself is kept as sent.
+/// Removes any legacy `CHECKPOINT CONTINUE` / `CHECKPOINT STOP` decision line from `msg`'s text parts
+/// so it is never displayed in `AssistantDone` or persisted into session history.
+pub fn strip_decision(msg: &mut Message) {
+    use nexo_core::message::Part;
+    for part in &mut msg.content {
+        if let Part::Text { text } = part {
+            let kept: Vec<&str> = text
+                .lines()
+                .enumerate()
+                .filter(|&(idx, line)| idx >= 8 || parse_decision(line).is_none())
+                .map(|(_, line)| line)
+                .collect();
+            let cleaned = kept.join("\n").trim().to_string();
+            *text = cleaned;
+        }
+    }
+    msg.content.retain(|p| !matches!(p, Part::Text { text } if text.is_empty()));
+}
+
+/// Holds back the start of a checkpoint reply until its first line is known, so any legacy decision line
+/// is not shown to the person as reply text.
 #[derive(Debug)]
 pub struct MarkerFilter {
     held: String,

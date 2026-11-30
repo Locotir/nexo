@@ -146,10 +146,15 @@ pub enum AgentEvent {
         call_tokens: Vec<(String, u64)>,
     },
     /// Local estimates for the last fitted request, not provider token usage or proof of delivery.
-    /// The categories are disjoint and describe typed parts, not provenance of skills or MCP.
+    /// The categories are disjoint: MCP schemas/notes/calls/outputs and skill catalogs/loads are
+    /// separated out of system, tools, calls and results.
     RequestComposition {
         system: u64,
         tools: u64,
+        #[serde(default)]
+        mcp: u64,
+        #[serde(default)]
+        skills: u64,
         user: u64,
         assistant: u64,
         calls: u64,

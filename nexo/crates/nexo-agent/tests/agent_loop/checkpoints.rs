@@ -107,10 +107,11 @@ async fn the_limit_sends_a_checkpoint_with_the_stats_header() {
         "cached",
         "Consider, based on all the progress",
         "Request: read a and b",
-        "CHECKPOINT CONTINUE",
+        "carry on directly with your next tool call",
     ] {
         assert!(m.contains(want), "{want} in {m}");
     }
+    assert!(!m.contains("CHECKPOINT CONTINUE") && !m.contains("CHECKPOINT STOP"), "{m}");
     assert!(m.chars().count() < 1500);
     assert!(has_notice(&evs, "checkpoint 1 ·") && has_notice(&evs, "stop: all done"));
 }
@@ -462,7 +463,7 @@ async fn text_starting_with_checkpoint_outside_a_checkpoint_is_untouched() {
 }
 
 #[tokio::test]
-async fn the_history_keeps_the_full_checkpoint_reply() {
+async fn legacy_checkpoint_marker_is_stripped_from_stream_assistant_done_and_history() {
     let client = Scripted::new(vec![
         Reply::Events(call("c0", "read", json!({"path": "a"}))),
         Reply::Events(call("c1", "read", json!({"path": "b"}))),
@@ -471,6 +472,30 @@ async fn the_history_keeps_the_full_checkpoint_reply() {
     ]);
     let evs = run_request(&client, ck_config(2), "go").await;
     assert_eq!(deltas(&evs), "going onDone.");
+    assert!(
+        !evs.iter().any(
+            |e| matches!(e, AgentEvent::AssistantDone { message } if message.text().contains("CHECKPOINT CONTINUE"))
+        ),
+        "AssistantDone must never leak CHECKPOINT CONTINUE to the TUI"
+    );
     let kept = serde_json::to_string(&client.requests()[3].messages).unwrap();
-    assert!(kept.contains("CHECKPOINT CONTINUE: keep me. NEXT: x\\ngoing on"), "{kept}");
+    assert!(!kept.contains("CHECKPOINT CONTINUE"), "{kept}");
+    assert!(kept.contains("going on"), "{kept}");
+}
+
+#[tokio::test]
+async fn checkpoint_continues_directly_with_tool_call_and_stops_with_plain_summary() {
+    let client = Scripted::new(vec![
+        Reply::Events(call("c0", "read", json!({"path": "a"}))),
+        Reply::Events(call("c1", "read", json!({"path": "b"}))),
+        Reply::Events(call("c2", "read", json!({"path": "c"}))),
+        Reply::Events(call("c3", "read", json!({"path": "d"}))),
+        Reply::Events(text("All four files read.")),
+    ]);
+    let evs = run_request(&client, ck_config(2), "go").await;
+    assert_eq!(end_of(&evs), TurnEnd::Done);
+    assert_eq!(client.requests().len(), 5);
+    assert!(has_notice(&evs, "checkpoint 1 ·") && has_notice(&evs, "· continue"));
+    assert!(has_notice(&evs, "checkpoint 2 ·") && has_notice(&evs, "· stop"));
+    assert_eq!(deltas(&evs), "All four files read.");
 }

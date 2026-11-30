@@ -545,3 +545,58 @@ fn skill_history_replay_is_folded_static_and_preserves_errors() {
         assert!(!a.looks[i].was_live);
     }
 }
+
+#[test]
+fn live_turn_shows_individual_tool_cards_until_model_replies_and_finishes() {
+    let (mut a, _rx) = bare();
+    a.push(Block::User { text: "check README".into(), at: None });
+    a.handle_agent(AgentEvent::TurnStart { turn: 1 });
+    for (id, desc, cmd) in [
+        ("c1", "Check README figures on main", "git fetch -q origin main"),
+        ("c2", "Verify test suite passes", "cargo test"),
+    ] {
+        a.handle_agent(AgentEvent::ToolCall {
+            id: id.into(),
+            name: "bash".into(),
+            args: serde_json::json!({"command": cmd, "description": desc}),
+            summary: cmd.into(),
+        });
+        a.handle_agent(AgentEvent::ToolStart { id: id.into() });
+        a.handle_agent(AgentEvent::ToolDone { id: id.into(), output: ToolOutput::ok("ok\nline2"), elapsed_ms: 12 });
+    }
+    let g = a.blocks.iter().position(|b| matches!(b, Block::Group { .. })).unwrap();
+    let c1 = a.tool_index("c1").unwrap();
+    let c2 = a.tool_index("c2").unwrap();
+    // While working, individual calls (with their descriptions) stay visible and the rolled-up header is hidden.
+    assert!(matches!(a.blocks[g], Block::Group { folded: false, len: 2 }));
+    assert!(a.hidden(g));
+    assert!(!a.hidden(c1) && !a.hidden(c2));
+    assert!(head(&mut a, c1).contains("Check README figures on main"), "{}", head(&mut a, c1));
+
+    // Once the model replies (◆) and the turn finishes, the run collapses into its summary group.
+    a.handle_agent(AgentEvent::TextDelta { text: "All figures match.".into() });
+    a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
+    assert!(matches!(a.blocks[g], Block::Group { folded: true, len: 2 }));
+    assert!(!a.hidden(g));
+    assert!(a.hidden(c1) && a.hidden(c2));
+
+    // A turn that stops without an assistant reply leaves the individual calls open so the user sees why.
+    a.push(Block::User { text: "try again".into(), at: None });
+    a.handle_agent(AgentEvent::TurnStart { turn: 2 });
+    for id in ["c3", "c4"] {
+        a.handle_agent(AgentEvent::ToolCall {
+            id: id.into(),
+            name: "read".into(),
+            args: serde_json::json!({"path": id}),
+            summary: id.into(),
+        });
+        a.handle_agent(AgentEvent::ToolStart { id: id.into() });
+        a.handle_agent(AgentEvent::ToolDone { id: id.into(), output: ToolOutput::error("boom"), elapsed_ms: 5 });
+    }
+    a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Error });
+    let g2 = a.blocks.iter().rposition(|b| matches!(b, Block::Group { .. })).unwrap();
+    let c3 = a.tool_index("c3").unwrap();
+    let c4 = a.tool_index("c4").unwrap();
+    assert!(matches!(a.blocks[g2], Block::Group { folded: false, len: 2 }));
+    assert!(!a.hidden(g2) && !a.hidden(c3) && !a.hidden(c4));
+}

@@ -120,6 +120,8 @@ fn press(a: &mut App, code: KeyCode, mods: KeyModifiers) {
 #[test]
 fn a_picked_block_takes_the_arrows_even_over_a_draft() {
     let mut a = app_with(true);
+    a.handle_agent(AgentEvent::TextDelta { text: "Done.".into() });
+    a.handle_agent(AgentEvent::TurnEnd { reason: nexo_core::agent::TurnEnd::Done });
     a.input.set_text("half a thought");
     screen(&mut a, 80, 24);
     // a click picks a block (here the last one, as Shift+↑ does on an empty draft); ↑ walks to the group

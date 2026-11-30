@@ -2,26 +2,22 @@ name: release
 
 # Every main commit that passes ci gets a GitHub release with ready-built nexo files and their SHA-256
 # list, so the install scripts and `nexo update` download in seconds instead of compiling.
+# Release binaries compile in parallel with ci (using rust-cache) and publish right after ci turns green.
 on:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
+  push:
     branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: write
-
-concurrency:
-  group: release
-  cancel-in-progress: false
+  actions: read
 
 env:
-  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  SHA: ${{ github.sha }}
+  CARGO_INCREMENTAL: 0
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -42,12 +38,21 @@ jobs:
         shell: bash
         working-directory: nexo
     steps:
+      - name: exclude workspace and cargo from Windows Defender
+        if: contains(matrix.target, 'windows')
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath "${{ github.workspace }}", "$env:USERPROFILE\.cargo", "$env:RUNNER_TEMP"
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.SHA }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: nexo
+          shared-key: release-${{ matrix.target }}
       - name: musl compiler
         if: contains(matrix.target, 'musl')
         # the runner's name lookups fail now and then: try Ubuntu's musl-gcc for a few minutes, then
@@ -93,10 +98,54 @@ jobs:
           name: ${{ matrix.asset }}
           path: out/${{ matrix.asset }}
 
+  wait-ci:
+    # Only publish commits whose full ci run succeeded (manual workflow_dispatch skips waiting).
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: wait for ci workflow on this commit
+        run: |
+          set -eu
+          seen=0
+          for i in $(seq 1 220); do
+            info=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&per_page=5" \
+              -q '.workflow_runs | sort_by(.created_at) | reverse | .[0] | "\(.status // "") \(.conclusion // "") \(.html_url // "")"')
+            status=$(echo "$info" | awk '{print $1}')
+            conclusion=$(echo "$info" | awk '{print $2}')
+            url=$(echo "$info" | awk '{print $3}')
+            if [ -z "$status" ]; then
+              seen=$((seen + 1))
+              if [ "$seen" -gt 12 ]; then
+                echo "ci workflow did not appear for $SHA"
+                exit 1
+              fi
+              echo "waiting for ci run to register..."
+              sleep 10
+              continue
+            fi
+            echo "ci status=$status conclusion=${conclusion:-pending} $url"
+            if [ "$status" = "completed" ]; then
+              if [ "$conclusion" = "success" ]; then
+                exit 0
+              fi
+              echo "ci failed ($conclusion): refusing to publish release for $SHA"
+              exit 1
+            fi
+            sleep 15
+          done
+          echo "timed out waiting for ci on $SHA"
+          exit 1
+
   release:
-    needs: build
+    needs: [build, wait-ci]
     # a system whose build failed is left out; the scripts build from source there
-    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
+    if: ${{ !cancelled() && needs.build.result != 'skipped' && (github.event_name == 'workflow_dispatch' || needs.wait-ci.result == 'success') }}
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}

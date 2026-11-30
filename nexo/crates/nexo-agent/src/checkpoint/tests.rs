@@ -92,7 +92,8 @@ fn the_message_is_compact_and_has_the_header() {
         assert!(m.contains(keep), "{keep} survives a long message: {m}");
     }
     assert!(m.starts_with("[checkpoint 2/5] Session at this point: $0.31 · 400 tool calls · 400 steps · 1.2M in / 38k out, 93% cached · 41m | Consider, based on all the progress"), "{m}");
-    assert!(m.contains("CHECKPOINT CONTINUE") && m.contains("CHECKPOINT STOP"));
+    assert!(!m.contains("CHECKPOINT CONTINUE") && !m.contains("CHECKPOINT STOP"), "{m}");
+    assert!(m.contains("carry on directly with your next tool call"), "{m}");
     let mut small = big();
     small.cap = None;
     small.errors.clear();

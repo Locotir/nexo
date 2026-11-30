@@ -64,10 +64,11 @@ impl App {
             return at;
         }
         let born = self.looks[prev].born;
+        let live_turn = self.busy;
         self.tasks.shift(prev, true);
-        self.blocks.insert(prev, Block::Group { folded: true, len: at + 1 - prev });
+        self.blocks.insert(prev, Block::Group { folded: !live_turn, len: at + 1 - prev });
         self.cache.insert(prev, None);
-        self.looks.insert(prev, Look { born, ..Look::default() });
+        self.looks.insert(prev, Look { born, auto_fold: live_turn, ..Look::default() });
         for (look, k) in self.looks[prev + 1..=at + 1].iter_mut().zip(prev + 1..) {
             look.group_back = Some((k - prev) as u32);
         }
@@ -146,8 +147,15 @@ impl App {
     }
 
     /// Whether block `i` is left out of the transcript: a finished call of a folded group, which
-    /// its group's line stands for. A call still running or waiting stays in sight.
+    /// its group's line stands for. A call still running or waiting stays in sight. While a turn
+    /// is actively running tool calls, a live auto-folding group header stays hidden so individual
+    /// tool cards show directly until the model finishes and replies.
     pub fn hidden(&self, i: usize) -> bool {
+        if matches!(self.blocks.get(i), Some(Block::Group { folded: false, .. }))
+            && self.looks.get(i).is_some_and(|l| l.auto_fold)
+        {
+            return true;
+        }
         // A task's card owns its run header. Keep the registry block for updates, but do not
         // announce the same launch twice. Workflow runs without a task card keep their own line.
         if let Some(Block::Agent(run)) = self.blocks.get(i) {
@@ -770,6 +778,7 @@ impl App {
         let old_end = self.offsets.get(end).copied().unwrap_or(self.total_lines);
         let was_hidden: Vec<usize> = (m + 1..end).filter(|k| self.hidden(*k)).collect();
         self.blocks[m].toggle_fold();
+        self.looks[m].auto_fold = false;
         self.held = None;
         self.invalidate(m);
         if folded {
@@ -803,6 +812,7 @@ impl App {
         for (i, b) in self.blocks.iter_mut().enumerate() {
             if matches!(b, Block::Tool { .. } | Block::Reasoning { .. } | Block::Group { .. }) {
                 b.set_fold(any_open);
+                self.looks[i].auto_fold = false;
                 self.cache[i] = None;
             }
         }

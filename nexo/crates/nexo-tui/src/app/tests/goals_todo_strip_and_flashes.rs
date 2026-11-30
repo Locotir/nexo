@@ -264,14 +264,19 @@ fn a_saved_instruction_flashes_in_the_status_bar_and_its_card_stays_in_sight_in_
     );
     let at =
         |a: &App, id: &str| a.blocks.iter().position(|b| matches!(b, Block::Tool { id: i, .. } if i == id)).unwrap();
-    // the group of calls is folded: the read is out of sight, the saved instruction is not
-    assert!(a.blocks.iter().any(|b| matches!(b, Block::Group { folded: true, .. })));
-    assert!(a.hidden(at(&a, "r1")));
+    // while the turn is active, individual calls remain in sight; once the model replies and
+    // the turn ends, the group folds so the read leaves sight while the saved rule stays visible
+    assert!(!a.hidden(at(&a, "r1")));
     assert!(!a.hidden(at(&a, "n1")));
     // a plain note (nothing saved) does not flash
     a.status = None;
     call(&mut a, "n2", "note", ToolOutput::ok("noted 1 line"));
     assert!(a.status.is_none());
+    a.handle_agent(AgentEvent::TextDelta { text: "Saved.".into() });
+    a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
+    assert!(a.blocks.iter().any(|b| matches!(b, Block::Group { folded: true, .. })));
+    assert!(a.hidden(at(&a, "r1")));
+    assert!(!a.hidden(at(&a, "n1")));
 }
 
 #[test]

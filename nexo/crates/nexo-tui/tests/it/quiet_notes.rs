@@ -212,6 +212,8 @@ fn item5_the_tool_group_line_is_counts_only() {
         call(&mut a, "r", "read", "a.rs", ToolOutput::ok("ok"));
         call(&mut a, "e", "edit", "a.rs", edit.clone());
         call(&mut a, "b", "bash", "cargo test", ToolOutput::ok("ok"));
+        a.handle_agent(AgentEvent::TextDelta { text: "Done.".into() });
+        a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
         a
     };
     let mut q = build(Detail::Quiet);
@@ -320,7 +322,14 @@ fn under_the_time_itself_the_quiet_turn_line_is_cut_with_an_ellipsis_never_wrapp
 fn shift_up_skips_the_time_line_and_a_click_still_opens_it() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
     let mut q = app(Detail::Quiet);
-    turn(&mut q, &[("bash", "cargo test"), ("read", "a.rs")]);
+    q.handle_agent(AgentEvent::TurnStart { turn: 1 });
+    q.turn_started = Some(Instant::now() - Duration::from_secs(14));
+    call(&mut q, "c0", "bash", "cargo test", ToolOutput::ok("ok"));
+    call(&mut q, "c1", "read", "a.rs", ToolOutput::ok("ok"));
+    q.handle_agent(AgentEvent::TextDelta { text: "Done.".into() });
+    let used = Usage { input: 2000, output: 412, cache_read: 12_000, ..Default::default() };
+    q.handle_agent(AgentEvent::Usage { turn: used, call: used, session: used, cost_usd: 0.0042 });
+    q.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
     let s = screen(&mut q, 100, 30);
     nexo_tui::event::key(&mut q, KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT));
     let sel = q.selected.expect("a block is selected");

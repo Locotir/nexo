@@ -98,9 +98,8 @@ pub fn render(r: &Report) -> String {
         tokens(r.output),
         elapsed(r.elapsed)
     );
-    let foot = "Reply with the first line exactly `CHECKPOINT CONTINUE: <reason>. NEXT: <steps>` and carry on with tool calls, \
-                or `CHECKPOINT STOP: <reason>` followed by your final summary for the person. Keep the words CHECKPOINT, \
-                CONTINUE and STOP in English whatever language you write in.";
+    let foot = "If continuing makes sense, carry on directly with your next tool call; do not write any checkpoint header, \
+                marker or status banner. If you should stop now, make no tool calls and write a concise final summary for the person.";
     let room = MAX_CHARS.saturating_sub(head.chars().count() + foot.chars().count() + 2);
     // level 0 shows everything; each level after drops more and shortens the request and the goal
     let mut body = String::new();

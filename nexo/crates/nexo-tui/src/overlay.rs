@@ -135,32 +135,45 @@ pub fn lines(app: &App, tab: usize, w: usize, t: f64, period: Period) -> Vec<Lin
     }
 }
 
+/// Distinct icon, label and forced colour for each fitted-request category so neither colours nor
+/// shapes repeat across system prompt, tool definitions, MCP, skills and conversation parts.
+fn composition_kinds(theme: &Theme) -> [(&'static str, &'static str, Color); 8] {
+    let light = theme.is_light();
+    let pick = |dark_rgb: (u8, u8, u8), light_rgb: (u8, u8, u8)| {
+        let (r, g, b) = if light { light_rgb } else { dark_rgb };
+        theme.adapt(Color::Rgb(r, g, b))
+    };
+    [
+        ("◆", "system prompt", pick((56, 189, 248), (2, 132, 199))),
+        ("■", "tool definitions", pick((167, 139, 250), (124, 58, 237))),
+        ("▲", "MCP", pick((244, 114, 182), (219, 39, 119))),
+        ("★", "skills", pick((251, 146, 60), (234, 88, 12))),
+        ("●", "user messages", pick((45, 212, 191), (13, 148, 136))),
+        ("◈", "assistant replies", pick((251, 113, 133), (225, 29, 72))),
+        ("▼", "tool calls", pick((250, 204, 21), (161, 98, 7))),
+        ("▣", "tool outputs", pick((74, 222, 128), (22, 163, 74))),
+    ]
+}
+
 /// Gauge total as (glyph, label, tokens, colour). With the fitted request's local estimates the total is split
-/// by their shares, so each kind of content gets its colour; the parts always add up to the gauge total.
+/// by their shares, so each kind of content gets its own shape and colour; the parts always add up to the gauge total.
 pub fn context_parts(app: &App, theme: &Theme) -> Vec<(&'static str, &'static str, u64, Color)> {
     let (num, _, _) = app.gauge_view();
     // Map sizes are original estimates, not the payload by kind: only the fitted request
-    // composition (system, tools, messages as sent) can split the gauge.
+    // composition (system, tools, MCP, skills, messages as sent) can split the gauge.
     let Some(counts) = app.request_composition.filter(|c| c.iter().sum::<u64>() > 0 && num > 0) else {
         return vec![("◆", "in use (composition unknown)", num, theme.dim)];
     };
-    let kinds = [
-        ("system prompt", theme.accent),
-        ("tool definitions", theme.info),
-        ("user messages", theme.user),
-        ("assistant replies", theme.assistant),
-        ("tool calls", theme.warn),
-        ("tool outputs", theme.success),
-    ];
+    let kinds = composition_kinds(theme);
     let total: u64 = counts.iter().sum();
     let mut left = num;
     let mut parts = Vec::new();
-    for (k, ((label, colour), n)) in kinds.into_iter().zip(counts).enumerate() {
+    for (k, ((glyph, label, colour), n)) in kinds.into_iter().zip(counts).enumerate() {
         let last = counts[k + 1..].iter().all(|&m| m == 0);
         let share = if last { left } else { ((num as u128 * n as u128) / total as u128) as u64 };
         left = left.saturating_sub(share);
         if n > 0 {
-            parts.push(("◆", label, share, colour));
+            parts.push((glyph, label, share, colour));
         }
     }
     parts
@@ -255,15 +268,13 @@ fn context_lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
     if let Some(counts) = app.request_composition {
         out.push(Line::default());
         out.push(Line::from(Span::styled("Fitted request · local estimates", theme.dim())));
-        for (label, n) in
-            ["system prompt", "tool definitions", "user messages", "assistant content", "tool calls", "tool outputs"]
-                .into_iter()
-                .zip(counts)
-        {
-            out.push(Line::from(format!("{label:<20} ~{} tok", fmt_k(n))));
+        for ((glyph, label, colour), n) in composition_kinds(theme).into_iter().zip(counts) {
+            out.push(Line::from(vec![
+                Span::styled(format!("{glyph} "), Style::default().fg(colour)),
+                Span::raw(format!("{label:<18} ~{} tok", fmt_k(n))),
+            ]));
         }
         out.push(Line::from(Span::styled("Not provider token counts", theme.dim2())));
-        out.push(Line::from(Span::styled("Skills / MCP share: not identified", theme.dim2())));
     }
     // The map describes original history messages, not the fitted request. Keep this
     // inventory separate from the gauge: shrunk and recalled sizes are not known.
@@ -285,8 +296,7 @@ fn context_lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
             out.push(Line::from(format!("{label:<20} ~{} tok", fmt_k(n))));
         }
         out.push(Line::from(Span::styled("Mixed messages counted by map kind", theme.dim2())));
-        out.push(Line::from(Span::styled("System and tools: see /sent", theme.dim2())));
-        out.push(Line::from(Span::styled("Skills / MCP share: not identified", theme.dim2())));
+        out.push(Line::from(Span::styled("System, tools, MCP and skills: see Fitted request or /sent", theme.dim2())));
     }
     if let Some(c) = &app.context {
         out.push(Line::default());

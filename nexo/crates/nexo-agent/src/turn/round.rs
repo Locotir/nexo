@@ -268,6 +268,10 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
         }
         drop(stream);
         let mut msg = c.message();
+        let ck_decision = ck.pending.as_ref().and_then(|_| checkpoint::parse_decision(&msg.text()));
+        if ck_decision.is_some() {
+            checkpoint::strip_decision(&mut msg);
+        }
         if c.error.is_none() && !interrupted {
             // a reply that wrote its calls as text, in the model's own markup, makes them as calls
             let specs = state.lock().await.tools.specs();
@@ -471,7 +475,7 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
         calm = false;
         if let Some((n, line)) = ck.pending.take() {
             let text = msg.text();
-            match checkpoint::parse_decision(&text) {
+            match ck_decision {
                 Some(d) if !d.go_on => {
                     notice(&events, Level::Info, format!("⟳ checkpoint {n} · {line} · stop: {}", d.reason));
                     ck.stopping = Some(d.reason.clone());
@@ -498,12 +502,13 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
                     }
                 }
                 None if !calls.is_empty() => {
-                    notice(&events, Level::Info, format!("⟳ checkpoint {n} · {line} · continue (no decision line)"));
+                    notice(&events, Level::Info, format!("⟳ checkpoint {n} · {line} · continue"));
                 }
-                None if calls.is_empty() => {
-                    notice(&events, Level::Info, format!("⟳ checkpoint {n} · {line} · ended without a decision line"));
+                None => {
+                    notice(&events, Level::Info, format!("⟳ checkpoint {n} · {line} · stop"));
+                    checkpoint_stopped(&state, "stopped at a checkpoint", &text).await;
+                    return TurnEnd::Done;
                 }
-                None => {}
             }
         }
         if calls.is_empty() {

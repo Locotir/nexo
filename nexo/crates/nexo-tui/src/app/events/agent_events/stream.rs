@@ -311,6 +311,29 @@ impl App {
                 }
             }
         }
+        // Collapse live tool runs from this turn only once everything finished and the model
+        // replied to the user (◆). If the turn stopped without a reply, keep the individual
+        // calls open so the user can see what ran or failed.
+        let turn_start = self.blocks.iter().rposition(Block::starts_request).unwrap_or(0);
+        let replied = matches!(reason, TurnEnd::Done)
+            && self.blocks[turn_start..]
+                .iter()
+                .any(|b| matches!(b, Block::Assistant { text, .. } if !text.trim().is_empty()));
+        let mut folded_any = false;
+        for i in 0..self.blocks.len() {
+            if self.looks[i].auto_fold {
+                self.looks[i].auto_fold = false;
+                if replied && i >= turn_start {
+                    if let Block::Group { folded, .. } = &mut self.blocks[i] {
+                        *folded = true;
+                        folded_any = true;
+                    }
+                }
+            }
+        }
+        if folded_any {
+            self.held = None;
+        }
         self.invalidate_all();
         // a turn that ended normally asks for a guess at the next message (nothing waits in the queue)
         if matches!(reason, TurnEnd::Done) && self.opts.suggest && self.queued == 0 {
