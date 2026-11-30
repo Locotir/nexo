@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" width="1200" height="700" role="img" aria-labelledby="t d">
+  <title id="t">How RACE works</title>
+  <desc id="d">The full session history stays on disk. RACE squeezes logs losslessly, masks old tool output into one-line stubs that can be recalled by id, keeps a working state of files, facts and failures, and rewrites the cached prefix only when the cache math says it pays. The model gets a locked first message, a byte-stable cached prefix and one fresh tail with the evidence for this step.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a0e1a"/>
+      <stop offset="1" stop-color="#120a24"/>
+    </linearGradient>
+    <linearGradient id="race" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset=".5" stop-color="#a855f7"/>
+      <stop offset="1" stop-color="#f472b6"/>
+    </linearGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#06b6d4"/>
+      <stop offset="1" stop-color="#3b82f6"/>
+    </linearGradient>
+    <linearGradient id="violet" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8b5cf6"/>
+      <stop offset="1" stop-color="#d946ef"/>
+    </linearGradient>
+    <linearGradient id="pink" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f43f5e"/>
+      <stop offset="1" stop-color="#fb923c"/>
+    </linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#10b981"/>
+      <stop offset="1" stop-color="#84cc16"/>
+    </linearGradient>
+    <radialGradient id="glow" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#a855f7" stop-opacity=".35"/>
+      <stop offset="1" stop-color="#a855f7" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#c4b5fd"/>
+    </marker>
+    <style>
+      .sans { font-family: ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+      .flow { stroke-dasharray: 6 8; animation: run 1.2s linear infinite; }
+      .pulse { animation: pulse 2.4s ease-in-out infinite; }
+      @keyframes run { to { stroke-dashoffset: -28; } }
+      @keyframes pulse { 0%,100% { opacity: .55; } 50% { opacity: 1; } }
+    </style>
+  </defs>
+
+  <rect width="1200" height="700" rx="24" fill="url(#bg)"/>
+  <circle cx="600" cy="330" r="300" fill="url(#glow)"/>
+
+  <!-- Title -->
+  <text x="60" y="66" class="sans" font-size="30" font-weight="800" fill="#f8fafc">RACE</text>
+  <text x="152" y="66" class="sans" font-size="20" fill="#94a3b8">Relation Algorithm Context Engine</text>
+  <text x="1140" y="66" text-anchor="end" class="mono" font-size="14" fill="#64748b">every call, every step</text>
+
+  <!-- Column 1: history on disk -->
+  <text x="60" y="122" class="sans" font-size="13" font-weight="700" letter-spacing="2" fill="#67e8f9">FULL HISTORY</text>
+  <text x="60" y="142" class="sans" font-size="13" fill="#64748b">on disk, never deleted</text>
+  <g class="mono" font-size="12">
+    <rect x="60" y="160" width="250" height="40" rx="8" fill="#111827" stroke="#1f2937"/>
+    <text x="76" y="185" fill="#e2e8f0">m0  your first ask</text>
+    <rect x="60" y="210" width="250" height="40" rx="8" fill="#111827" stroke="#1f2937"/>
+    <text x="76" y="235" fill="#94a3b8">read src/server.rs  9.2k</text>
+    <rect x="60" y="260" width="250" height="40" rx="8" fill="#111827" stroke="#1f2937"/>
+    <text x="76" y="285" fill="#94a3b8">cargo test  14k of logs</text>
+    <rect x="60" y="310" width="250" height="40" rx="8" fill="#111827" stroke="#1f2937"/>
+    <text x="76" y="335" fill="#94a3b8">grep "handshake"  6.1k</text>
+    <rect x="60" y="360" width="250" height="40" rx="8" fill="#111827" stroke="#1f2937"/>
+    <text x="76" y="385" fill="#94a3b8">edit src/tls.rs</text>
+    <rect x="60" y="410" width="250" height="40" rx="8" fill="#111827" stroke="#1f2937"/>
+    <text x="76" y="435" fill="#94a3b8">cargo test  FAILED</text>
+    <rect x="60" y="460" width="250" height="40" rx="8" fill="#111827" stroke="#1f2937"/>
+    <text x="76" y="485" fill="#e2e8f0">"use port 8443, not 443"</text>
+    <text x="185" y="530" text-anchor="middle" class="sans" font-size="22" fill="#334155">⋮</text>
+  </g>
+
+  <!-- arrow 1 -->
+  <path d="M322 330 L392 330" stroke="#c4b5fd" stroke-width="2.5" fill="none" class="flow" marker-end="url(#arrow)"/>
+
+  <!-- Column 2: RACE engine -->
+  <rect x="402" y="104" width="396" height="452" rx="20" fill="url(#race)" opacity=".55" filter="url(#soft)" class="pulse"/>
+  <rect x="402" y="104" width="396" height="452" rx="20" fill="#0d1020" stroke="url(#race)" stroke-width="2.5"/>
+  <text x="600" y="140" text-anchor="middle" class="sans" font-size="13" font-weight="700" letter-spacing="3" fill="#e9d5ff">THE ENGINE</text>
+
+  <g class="sans">
+    <rect x="426" y="160" width="348" height="84" rx="12" fill="#0f172a"/>
+    <rect x="426" y="160" width="6" height="84" rx="3" fill="url(#cyan)"/>
+    <text x="448" y="190" font-size="17" font-weight="700" fill="#f8fafc">1  Squeeze</text>
+    <text x="448" y="214" font-size="13" fill="#94a3b8">Repeated log lines fold the moment</text>
+    <text x="448" y="232" font-size="13" fill="#94a3b8">they arrive. Lossless, nothing guessed.</text>
+
+    <rect x="426" y="256" width="348" height="84" rx="12" fill="#0f172a"/>
+    <rect x="426" y="256" width="6" height="84" rx="3" fill="url(#violet)"/>
+    <text x="448" y="286" font-size="17" font-weight="700" fill="#f8fafc">2  Mask</text>
+    <text x="448" y="310" font-size="13" fill="#94a3b8">Old tool output becomes a one-line stub.</text>
+    <text x="448" y="328" font-size="13" fill="#94a3b8">The model can recall it by id any time.</text>
+
+    <rect x="426" y="352" width="348" height="84" rx="12" fill="#0f172a"/>
+    <rect x="426" y="352" width="6" height="84" rx="3" fill="url(#pink)"/>
+    <text x="448" y="382" font-size="17" font-weight="700" fill="#f8fafc">3  Remember</text>
+    <text x="448" y="406" font-size="13" fill="#94a3b8">Files being edited, facts you stated,</text>
+    <text x="448" y="424" font-size="13" fill="#94a3b8">conflicts, failures still open.</text>
+
+    <rect x="426" y="448" width="348" height="84" rx="12" fill="#0f172a"/>
+    <rect x="426" y="448" width="6" height="84" rx="3" fill="url(#green)"/>
+    <text x="448" y="478" font-size="17" font-weight="700" fill="#f8fafc">4  Pay-off gate</text>
+    <text x="448" y="502" font-size="13" fill="#94a3b8">Rewrites the cached prefix only when</text>
+    <text x="448" y="520" font-size="13" fill="#94a3b8">your provider's prices say it pays.</text>
+  </g>
+
+  <!-- arrow 2 -->
+  <path d="M808 330 L878 330" stroke="#c4b5fd" stroke-width="2.5" fill="none" class="flow" marker-end="url(#arrow)"/>
+
+  <!-- Column 3: what the model sees -->
+  <text x="890" y="122" class="sans" font-size="13" font-weight="700" letter-spacing="2" fill="#f9a8d4">WHAT THE MODEL SEES</text>
+  <text x="890" y="142" class="sans" font-size="13" fill="#64748b">small, stable, exact</text>
+  <g class="sans">
+    <rect x="890" y="160" width="250" height="70" rx="10" fill="#0b2530" stroke="#0e7490"/>
+    <text x="906" y="188" font-size="15" font-weight="700" fill="#a5f3fc">Locked first message</text>
+    <text x="906" y="210" class="mono" font-size="12" fill="#67e8f9">m0 · cached · never edited</text>
+
+    <rect x="890" y="240" width="250" height="150" rx="10" fill="#1a1433" stroke="#6d28d9"/>
+    <text x="906" y="268" font-size="15" font-weight="700" fill="#ddd6fe">Stable prefix</text>
+    <text x="906" y="290" class="mono" font-size="12" fill="#c4b5fd">byte-identical between epochs</text>
+    <g class="mono" font-size="11" fill="#a78bfa">
+      <text x="906" y="318">[m00012 read server.rs ~9.2k]</text>
+      <text x="906" y="338">[m00013 cargo test ~14k]</text>
+      <text x="906" y="358">your prose, kept word for word</text>
+      <text x="906" y="378">cache hit 92%</text>
+    </g>
+
+    <rect x="890" y="400" width="250" height="132" rx="10" fill="#2a0f1f" stroke="#db2777"/>
+    <text x="906" y="428" font-size="15" font-weight="700" fill="#fbcfe8">Fresh tail</text>
+    <g class="mono" font-size="11" fill="#f9a8d4">
+      <text x="906" y="452">port = 8443  (you said)</text>
+      <text x="906" y="472">[CONFLICT] config says 443</text>
+      <text x="906" y="492">open: cargo test FAILED</text>
+      <text x="906" y="512">"E0599 no method handshake"</text>
+    </g>
+  </g>
+
+  <!-- Bottom stats -->
+  <g class="sans">
+    <rect x="60" y="586" width="1080" height="1" fill="#1f2937"/>
+    <text x="150" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#cyan)">11</text>
+    <text x="150" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">steps, vs 24 to 28</text>
+
+    <text x="366" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#violet)">6x</text>
+    <text x="366" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">smaller peak context</text>
+
+    <text x="600" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#pink)">3.2x</text>
+    <text x="600" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">more Claude per dollar</text>
+
+    <text x="834" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#green)">4.6x</text>
+    <text x="834" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">more Gemini per dollar</text>
+
+    <text x="1050" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="#f8fafc">0</text>
+    <text x="1050" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">summaries, ever</text>
+  </g>
+</svg>
