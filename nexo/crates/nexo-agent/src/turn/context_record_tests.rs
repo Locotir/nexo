@@ -1631,3 +1631,91 @@ async fn admission_curated_turn_does_not_inflate_opaque_by_ratio_or_restore_huge
     assert!(nexo_core::message::is_well_formed(&req2.messages));
     std::env::remove_var("NEXO_DATA_DIR");
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn anthropic_historical_signed_thinking_evicted_before_window_fit() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    let (name, mut provider, _) = st.target.get();
+    provider.protocol = "anthropic".into();
+    st.target.set(name, provider, "claude-opus-5-5");
+    st.limits.context_window = Some(120_000);
+    st.limits.max_output = Some(16_000);
+    st.system = "You are a helpful coding assistant.".into();
+    // Low learned prose ratio must not inflate RACE's ceiling above the window when opaque
+    // Anthropic thinking blocks are present.
+    st.tok_ratio = Some(0.75);
+
+    let anchor = Message::user("session anchor");
+    let old_img =
+        Part::Image { source: nexo_core::message::ImageSource::Url { url: "https://example.invalid/shot.png".into() } };
+    let mut history = vec![anchor.clone(), Message::new(Role::User, vec![Part::text("early shot"), old_img])];
+    // 14 historical Claude Opus 5.5 turns each carrying ~22 KB of signed thinking (~308 KB > 120k window).
+    for i in 0..14 {
+        history.push(Message::new(
+            Role::Assistant,
+            vec![
+                Part::Reasoning {
+                    text: format!("thought {i}: {}", "t".repeat(10_000)),
+                    signature: Some("S".repeat(12_000)),
+                    encrypted: None,
+                    model: Some("claude-opus-5-5".into()),
+                },
+                Part::text(format!("historical opus answer {i}")),
+            ],
+        ));
+        history.push(Message::user(format!("historical prompt {i}")));
+    }
+    // 4 recent turns from another model (foreign reasoning omitted by Anthropic serializer).
+    for i in 0..4 {
+        history.push(Message::new(
+            Role::Assistant,
+            vec![
+                Part::Reasoning {
+                    text: String::new(),
+                    signature: Some("rs_id".into()),
+                    encrypted: Some("E".repeat(12_000)),
+                    model: Some("gpt-6.2-sol".into()),
+                },
+                Part::text(format!("recent foreign answer {i}")),
+            ],
+        ));
+        history.push(Message::user(format!("recent prompt {i}")));
+    }
+    history.push(Message::assistant("latest assistant reply"));
+    st.turn_start = history.len();
+    let final_ask = Message::user("design the new multi-agent coordinator");
+    history.push(final_ask.clone());
+    st.history.replace(history);
+    st.person_turn_version = Some(st.history.version());
+
+    // 1. Default RACE policy accounts for historical Anthropic signed thinking and fits on the first pass.
+    st.policy = Box::new(context::BuiltIn::lenient(""));
+    let view = start::view_now(&mut st, 0).await;
+    assert!(view.tokens < 120_000, "RACE view must account for historical signed thinking: {}", view.tokens);
+    let mut req = ModelRequest::new("claude-opus-5-5", st.system.clone(), view.messages);
+    req.max_tokens = 16_000;
+    super::window_fit::fit(&mut st, &mut req, None, 0)
+        .await
+        .expect("RACE view with historical Anthropic thinking must fit cleanly");
+    assert!(req.messages.contains(&final_ask), "latest human ask must stay intact");
+    assert!(nexo_core::message::is_well_formed(&req.messages));
+    let sent = serde_json::to_string(&req.messages).unwrap();
+    assert!(!sent.contains("shot.png"), "evicted historical image must stay out");
+
+    // 2. Plain policy fallback through window_fit::curator_view also converges via overhead-aware
+    // legacy engine + proportional cap shrinking instead of collapsing to cur.window(1).
+    st.policy = Box::new(context::Plain::default());
+    st.fit_view = None;
+    let mut plain_req = ModelRequest::new("claude-opus-5-5", st.system.clone(), st.history.to_vec());
+    plain_req.max_tokens = 16_000;
+    super::window_fit::fit(&mut st, &mut plain_req, None, 0)
+        .await
+        .expect("plain fallback through curator_view must fit historical Anthropic thinking");
+    assert!(plain_req.messages.contains(&final_ask));
+    assert!(nexo_core::message::is_well_formed(&plain_req.messages));
+    std::env::remove_var("NEXO_DATA_DIR");
+}

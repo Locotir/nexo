@@ -256,6 +256,10 @@ impl ContextPolicy for BuiltIn {
         self.cur.window(tokens);
     }
 
+    fn msg_overhead(&mut self, extra: Vec<u64>) {
+        self.cur.msg_overhead(extra);
+    }
+
     fn prices(&mut self, input: f64, cache_read: f64) {
         self.cur.prices(input, cache_read);
     }

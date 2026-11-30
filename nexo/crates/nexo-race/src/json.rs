@@ -104,6 +104,19 @@ pub fn opaque_tokens(m: &Value) -> i64 {
     (chars / 4) as i64
 }
 
+/// Whether `m` contains any `thinking` or `redacted_thinking` block (top-level or nested inside a
+/// `tool_result`), used to decide whether host-supplied reasoning overhead still applies after edits.
+pub fn has_reasoning_block(m: &Value) -> bool {
+    fn in_parts(parts: &[Value]) -> bool {
+        parts.iter().any(|b| match b.get("type").and_then(Value::as_str) {
+            Some("thinking" | "redacted_thinking") => true,
+            Some("tool_result") => b.get("content").and_then(Value::as_array).is_some_and(|a| in_parts(a)),
+            _ => false,
+        })
+    }
+    m.get("content").and_then(Value::as_array).is_some_and(|a| in_parts(a))
+}
+
 /// Whether `m` is something the person said: a user message with text and no tool result.
 pub fn is_person(m: &Value) -> bool {
     if m.get("role").and_then(Value::as_str) != Some("user") {

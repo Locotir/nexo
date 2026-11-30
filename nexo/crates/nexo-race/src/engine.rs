@@ -272,6 +272,10 @@ pub struct Engine {
     /// Original normalized messages, including those shortened on ingestion. Shared by speculative clones and rebuilt on restore.
     #[serde(skip)]
     raw_history: Vec<Arc<Value>>,
+    /// Transient host-supplied per-message admission overhead (e.g. historical signed thinking blocks
+    /// echoed by Anthropic and 1-byte/token opaque reserves), indexed by `tr.msgs`. Skipped in snapshots.
+    #[serde(skip)]
+    extra_msg_tokens: Vec<i64>,
     /// Whether the host offers a `note` tool: the request for notes names it, or asks for the lines in the reply.
     note_tool: bool,
     /// Whether the host offers the `recall` tool, which brings a message back as it was by its `m#####` name.
@@ -473,6 +477,7 @@ impl Engine {
             t0: None,
             last_raw: Arc::new(Value::Null),
             raw_history: Vec::new(),
+            extra_msg_tokens: Vec::new(),
             note_tool: true,
             recall_tool: false,
             calls_raw: Vec::new(),
@@ -531,6 +536,23 @@ impl Engine {
     pub fn tools(&mut self, names: &[String]) {
         self.note_tool = names.iter().any(|n| n == NOTE_TOOL);
         self.recall_tool = names.iter().any(|n| n == RECALL_TOOL);
+    }
+
+    pub(crate) fn set_msg_overhead(&mut self, extra: &[i64]) {
+        if self.extra_msg_tokens == extra {
+            return;
+        }
+        let prev = std::mem::take(&mut self.extra_msg_tokens);
+        self.extra_msg_tokens.extend_from_slice(extra);
+        let prev_active = !prev.is_empty();
+        let next_active = !self.extra_msg_tokens.is_empty();
+        if prev_active != next_active {
+            self.built.clear();
+        } else {
+            self.built.retain(|&mi, _| {
+                prev.get(mi).copied().unwrap_or(0) == self.extra_msg_tokens.get(mi).copied().unwrap_or(0)
+            });
+        }
     }
 
     fn bump(&mut self, k: &'static str, v: i64) {

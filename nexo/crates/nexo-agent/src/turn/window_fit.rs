@@ -102,6 +102,7 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
     // and never discounts images below 1.0, so its view can still pass the window by a little. Then the fitting
     // curator cuts it again, smaller each time by what the last view went over, before any refusal
     let mut shrink = 0u64;
+    let mut cap: Option<u64> = None;
     let mut tries = 0;
     // Prefer image-only historical recovery to a curator view that may
     // omit an entire tool result. Only use it when it already fits the reply floor.
@@ -129,8 +130,13 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
         tries += 1;
         let reply_target = if tries == 1 { wanted } else { floor };
         let cur_ratio = ratio_for(&req.messages);
-        let Some((messages, tokens, trailing)) =
-            curator_view(st, req, notes, extra, cur_ratio, reply_target, shrink).await
+        let base_cap = if window > u64::from(reply_target) {
+            view_window((window - u64::from(reply_target)) as u32, cur_ratio).max(1)
+        } else {
+            1
+        };
+        let target_cap = cap.map_or(base_cap, |c| c.min(base_cap)).max(1);
+        let Some((messages, tokens, trailing)) = curator_view(st, req, notes, extra, cur_ratio, target_cap).await
         else {
             break;
         };
@@ -143,9 +149,19 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
         if over == 0 {
             break;
         }
-        // the overshoot in estimated tokens, with a margin: the next view goes under it, not to its edge
+        // Compute the next curator window cap without collapsing straight to 1 token when admission
+        // tokens (`used`) exceed curator tokens (`fixed + tokens`) by a large factor: take the tighter
+        // of linear overshoot reduction and proportional scaling, strictly decreasing each retry.
         let r = cur_ratio.unwrap_or(1.0).max(f64::EPSILON);
-        shrink += (over as f64 / r * 1.1) as u64 + 256;
+        let step = (over as f64 / r * 1.1) as u64 + 256;
+        let linear = target_cap.saturating_sub(step);
+        let cur_total = fixed.saturating_add(tokens).max(1);
+        let room = window.saturating_sub(u64::from(floor));
+        let proportional = ((cur_total as f64) * (room as f64 / used.max(1) as f64) * 0.90) as u64;
+        let next = if linear > 0 { linear.min(proportional.max(1)) } else { proportional.max(1) };
+        let next = next.min(target_cap.saturating_sub(1)).max(1);
+        cap = Some(next);
+        shrink = base_cap.saturating_sub(next);
     }
     if used + u64::from(floor) > window {
         // Keep this turn's tools usable even when many results land in one round. Never change
@@ -278,6 +294,123 @@ fn wire_fit(window: u64, used: u64, reply: u32, tries: u32, shrink: u64, refused
     }
 }
 
+fn has_reasoning_part(parts: &[Part]) -> bool {
+    parts.iter().any(|p| match p {
+        Part::Reasoning { .. } | Part::RedactedReasoning { .. } => true,
+        Part::ToolResult { content, .. } => has_reasoning_part(content),
+        _ => false,
+    })
+}
+
+fn part_opaque_reserve(ps: &[Part]) -> u64 {
+    ps.iter()
+        .map(|p| match p {
+            Part::Reasoning { signature, encrypted, .. } if signature.is_some() || encrypted.is_some() => {
+                serde_json::to_vec(p).map_or(u64::MAX, |s| s.len() as u64)
+            }
+            Part::RedactedReasoning { .. } => serde_json::to_vec(p).map_or(u64::MAX, |s| s.len() as u64),
+            Part::ToolResult { content, .. } => part_opaque_reserve(content),
+            _ => 0,
+        })
+        .fold(0, u64::saturating_add)
+}
+
+fn message_opaque_reserve(m: &Message, i: usize, turn: usize, protocol: &str, model: &str) -> u64 {
+    if !has_reasoning_part(&m.content) {
+        return 0;
+    }
+    m.content
+        .iter()
+        .filter(|p| {
+            !(protocol == "openai-responses"
+                && i < turn
+                && matches!(p, Part::Reasoning { .. } | Part::RedactedReasoning { .. }))
+        })
+        .filter(|p| !matches!(protocol, "anthropic" | "openai-responses") || !p.is_foreign_reasoning(model))
+        .map(|p| part_opaque_reserve(std::slice::from_ref(p)))
+        .fold(0, u64::saturating_add)
+}
+
+fn nested_reasoning_text_tokens(parts: &[Part]) -> u64 {
+    parts
+        .iter()
+        .map(|p| match p {
+            Part::Reasoning { text, .. } => text.chars().count() as u64 / 4,
+            Part::ToolResult { content, .. } => nested_reasoning_text_tokens(content),
+            _ => 0,
+        })
+        .fold(0, u64::saturating_add)
+}
+
+fn message_reasoning_generic_extra(m: &Message, i: usize, from: usize, protocol: &str, model: &str) -> u64 {
+    if !has_reasoning_part(&m.content) {
+        return 0;
+    }
+    let filter_foreign = matches!(protocol, "anthropic" | "openai-responses");
+    let mut extra = 0u64;
+    for p in &m.content {
+        if filter_foreign && p.is_foreign_reasoning(model) {
+            continue;
+        }
+        match p {
+            Part::Reasoning { text, signature, encrypted, .. } => {
+                extra = extra.saturating_add(text.chars().count() as u64 / 4);
+                if i >= from {
+                    let op_chars = signature.as_ref().map_or(0, |s| s.chars().count())
+                        + encrypted.as_ref().map_or(0, |s| s.chars().count());
+                    extra = extra.saturating_add(op_chars as u64 / 4);
+                }
+            }
+            Part::RedactedReasoning { data, .. } => {
+                if i >= from {
+                    extra = extra.saturating_add(data.chars().count() as u64 / 4);
+                }
+            }
+            Part::ToolResult { content, .. } => {
+                extra = extra.saturating_add(nested_reasoning_text_tokens(content));
+            }
+            _ => {}
+        }
+    }
+    extra
+}
+
+/// Per-message extra admission tokens (in RACE's estimated-token space) that `window_fit` charges
+/// beyond RACE's `est()` — specifically visible thinking text and 1-byte/token opaque reserves for
+/// every reasoning block this `(protocol, model)` actually transmits. Returns `(per_message_extra,
+/// has_any_opaque_reserve)` so the caller can also clamp low learned prose ratios to `>= 1.0`.
+pub(crate) fn message_overheads(
+    messages: &[Message],
+    protocol: &str,
+    model: &str,
+    learned_ratio: Option<f64>,
+) -> (Vec<u64>, bool) {
+    let turn = nexo_core::message::latest_person(messages).unwrap_or(0);
+    let from = nexo_core::message::latest_person(messages).map_or(0, |i| i + 1);
+    let mut ops = Vec::with_capacity(messages.len());
+    let mut any_opaque = false;
+    for (i, m) in messages.iter().enumerate() {
+        let op = message_opaque_reserve(m, i, turn, protocol, model);
+        any_opaque |= op > 0;
+        ops.push(op);
+    }
+    let r = learned_ratio.map(|r| if any_opaque { r.max(1.0) } else { r }).unwrap_or(1.0).max(1.0);
+    let extra = messages
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let vis = message_reasoning_generic_extra(m, i, from, protocol, model);
+            let op = ops[i];
+            if op == 0 {
+                vis
+            } else {
+                vis.saturating_add(((op as f64) / r).ceil() as u64)
+            }
+        })
+        .collect();
+    (extra, any_opaque)
+}
+
 /// Reserve one token per serialized UTF-8 byte of every opaque reasoning block,
 /// recursively. Responses omits top-level reasoning before the latest person message;
 /// other protocols may send it. This deliberately double-counts visible reasoning
@@ -288,67 +421,50 @@ fn wire_fit(window: u64, used: u64, reply: u32, tries: u32, shrink: u64, refused
 /// Other protocols and untagged legacy blocks retain the full reserve. No field is changed.
 /// This is a conservative admission heuristic, not a provider token-count API.
 fn opaque_reserve(messages: &[Message], protocol: &str, model: &str) -> u64 {
-    fn parts(ps: &[Part]) -> u64 {
-        ps.iter()
-            .map(|p| match p {
-                Part::Reasoning { signature, encrypted, .. } if signature.is_some() || encrypted.is_some() => {
-                    serde_json::to_vec(p).map_or(u64::MAX, |s| s.len() as u64)
-                }
-                Part::RedactedReasoning { .. } => serde_json::to_vec(p).map_or(u64::MAX, |s| s.len() as u64),
-                Part::ToolResult { content, .. } => parts(content),
-                _ => 0,
-            })
-            .fold(0, u64::saturating_add)
-    }
     let turn = nexo_core::message::latest_person(messages).unwrap_or(0);
     messages
         .iter()
         .enumerate()
-        .map(|(i, m)| {
-            m.content
-                .iter()
-                .filter(|p| {
-                    !(protocol == "openai-responses"
-                        && i < turn
-                        && matches!(p, Part::Reasoning { .. } | Part::RedactedReasoning { .. }))
-                })
-                .filter(|p| !matches!(protocol, "anthropic" | "openai-responses") || !p.is_foreign_reasoning(model))
-                .map(|p| parts(std::slice::from_ref(p)))
-                .fold(0, u64::saturating_add)
-        })
+        .map(|(i, m)| message_opaque_reserve(m, i, turn, protocol, model))
         .fold(0, u64::saturating_add)
+}
+
+fn message_generic_admission_tokens(message: &Message, i: usize, from: usize, protocol: &str, model: &str) -> u64 {
+    if matches!(protocol, "anthropic" | "openai-responses") {
+        let filtered;
+        let message = if message.content.iter().any(|p| p.is_foreign_reasoning(model)) {
+            filtered = Message {
+                role: message.role,
+                content: message.content.iter().filter(|p| !p.is_foreign_reasoning(model)).cloned().collect(),
+            };
+            &filtered
+        } else {
+            message
+        };
+        nexo_core::message::message_tokens(message).saturating_add(if i >= from {
+            nexo_core::message::reasoning_tokens(message)
+        } else {
+            0
+        })
+    } else {
+        nexo_core::message::message_tokens(message).saturating_add(if i >= from {
+            nexo_core::message::reasoning_tokens(message)
+        } else {
+            0
+        })
+    }
 }
 
 fn generic_admission_tokens(messages: &[Message], protocol: &str, model: &str) -> u64 {
     // The generic estimate includes current-turn signatures as well as visible
     // reasoning. Exempt exactly the top-level blocks these serializers omit,
     // keeping the original person frontier (and all nested data) conservative.
-    if matches!(protocol, "anthropic" | "openai-responses") {
-        let from = nexo_core::message::latest_person(messages).map_or(0, |i| i + 1);
-        messages
-            .iter()
-            .enumerate()
-            .map(|(i, message)| {
-                let filtered;
-                let message = if message.content.iter().any(|p| p.is_foreign_reasoning(model)) {
-                    filtered = Message {
-                        role: message.role,
-                        content: message.content.iter().filter(|p| !p.is_foreign_reasoning(model)).cloned().collect(),
-                    };
-                    &filtered
-                } else {
-                    message
-                };
-                nexo_core::message::message_tokens(message).saturating_add(if i >= from {
-                    nexo_core::message::reasoning_tokens(message)
-                } else {
-                    0
-                })
-            })
-            .fold(0, u64::saturating_add)
-    } else {
-        nexo_core::message::estimate_tokens(messages)
-    }
+    let from = nexo_core::message::latest_person(messages).map_or(0, |i| i + 1);
+    messages
+        .iter()
+        .enumerate()
+        .map(|(i, message)| message_generic_admission_tokens(message, i, from, protocol, model))
+        .fold(0, u64::saturating_add)
 }
 
 fn admission_tokens(messages: &[Message], protocol: &str, model: &str) -> u64 {
@@ -589,20 +705,19 @@ async fn curator_view(
     notes: Option<&str>,
     extra: u64,
     ratio: Option<f64>,
-    reply: u32,
-    shrink: u64,
+    target_cap: u64,
 ) -> Option<(Vec<Message>, u64, usize)> {
-    let window = st.limits.context_window?;
+    let _window = st.limits.context_window?;
     let names: Vec<String> = req.tools.iter().map(|s| s.name.clone()).collect();
     let (_, cfg, model) = st.target.get();
     let prices = st.limits.pricing.or_else(|| cfg.pricing_for(&model));
+    let (overhead, _) = message_overheads(&st.history, &cfg.protocol, &model, ratio);
     // `recall` is offered only with the curator's own policy: this view leaves out what it cannot hold without
     // pointing at a tool the model does not have
     let cur = st.fit_view.get_or_insert_with(|| context::BuiltIn::lenient("recall=0;relations=0"));
     cur.tools(&names);
-    if window > reply {
-        cur.window(view_window(window - reply, ratio).saturating_sub(shrink).max(1));
-    }
+    cur.msg_overhead(overhead);
+    cur.window(target_cap.max(1));
     if let Some(p) = prices {
         let long_ttl = cfg.extra.get("cache_ttl_1h").and_then(|v| v.as_bool()).unwrap_or(true)
             && super::cache_ttl::wants_long(
@@ -655,13 +770,11 @@ fn over_window(st: &State, req: &ModelRequest, window: u64, ratio: Option<f64>) 
     if tools > largest.1 {
         largest = ("the tool list".to_string(), tools);
     }
+    let turn = nexo_core::message::latest_person(&req.messages).unwrap_or(0);
+    let from = nexo_core::message::latest_person(&req.messages).map_or(0, |i| i + 1);
     for (i, m) in req.messages.iter().enumerate() {
-        let slice = std::slice::from_ref(m);
-        let n = t(generic_admission_tokens(slice, &provider.protocol, &req.model)).saturating_add(opaque_reserve(
-            slice,
-            &provider.protocol,
-            &req.model,
-        ));
+        let n = t(message_generic_admission_tokens(m, i, from, &provider.protocol, &req.model))
+            .saturating_add(message_opaque_reserve(m, i, turn, &provider.protocol, &req.model));
         if n > largest.1 {
             largest = (part_name(m, i + 1), n);
         }

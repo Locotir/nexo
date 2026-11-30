@@ -574,12 +574,14 @@ impl Run {
                     .map_err(|why| format!("{why}{}", progress(&messages, round, rounds)))?;
             }
             policy.tools(&names);
+            let ratio_base = tok_ratio.or_else(|| compact.then_some(4.0 / 3.0));
+            let (overhead, has_opaque) = crate::turn::message_overheads(&messages, &cfg.protocol, &model, ratio_base);
+            policy.msg_overhead(overhead);
+            let ratio = if has_opaque { ratio_base.map(|r| r.max(1.0)) } else { ratio_base };
             if let Some(w) = limits.context_window.filter(|w| *w > reply) {
-                let ratio = tok_ratio.or_else(|| compact.then_some(4.0 / 3.0));
                 policy.window(crate::turn::view_window(w - reply, ratio));
             }
             if let Some(p) = prices {
-                let ratio = tok_ratio.or_else(|| compact.then_some(4.0 / 3.0));
                 let long_above = p.long.map(|t| crate::turn::view_window(t.above, ratio));
                 policy.cache_pricing(p.input, p.cache_read, p.write_5m(), long_above);
             }

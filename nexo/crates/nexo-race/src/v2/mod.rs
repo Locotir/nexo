@@ -375,6 +375,10 @@ pub(crate) struct V2Engine {
     #[serde(default)]
     carried_base: Vec<u64>,
     pending_failure_triggers: Vec<String>,
+    /// Transient host-supplied per-message admission overhead (e.g. historical signed thinking blocks
+    /// echoed by Anthropic and 1-byte/token opaque reserves), indexed by `msgs`. Skipped in snapshots.
+    #[serde(skip)]
+    extra_msg_tokens: Vec<i64>,
 }
 
 impl V2Engine {
@@ -415,7 +419,13 @@ impl V2Engine {
             compact_summary_len: 0,
             carried_base: Vec::new(),
             pending_failure_triggers: Vec::new(),
+            extra_msg_tokens: Vec::new(),
         }
+    }
+
+    pub(crate) fn set_msg_overhead(&mut self, extra: &[i64]) {
+        self.extra_msg_tokens.clear();
+        self.extra_msg_tokens.extend_from_slice(extra);
     }
 
     pub(crate) fn reset(&mut self) {
@@ -774,13 +784,21 @@ impl V2Engine {
         }
 
         let current_turn = self.msg_turns.last().copied().unwrap_or(0);
-        // Include current-turn opaque reasoning tokens (after the latest human message) in the
-        // epoch budget so RACE accounts for encrypted/signed thinking blobs before hitting window_fit.
+        // Include protocol-transmitted opaque reasoning tokens in the epoch budget so RACE accounts
+        // for encrypted/signed thinking blobs (including historical turns echoed by Anthropic) before
+        // hitting `window_fit`. Fall back to current-turn `opaque_tokens` when the host gave none.
+        let use_host_overhead = self.extra_msg_tokens.len() == msgs.len();
         let turn_from = (0..msgs.len()).rev().find(|&i| is_person(&msgs[i])).map_or(0, |i| i + 1);
         let mut plan_sizes = self.base_msg_sizes.clone();
-        for (mi, m) in msgs.iter().enumerate().skip(turn_from) {
+        for (mi, m) in msgs.iter().enumerate() {
             if let Some(slot) = plan_sizes.get_mut(mi) {
-                let op = crate::json::opaque_tokens(m);
+                let op = if use_host_overhead {
+                    self.extra_msg_tokens[mi].max(0)
+                } else if mi >= turn_from {
+                    crate::json::opaque_tokens(m)
+                } else {
+                    0
+                };
                 if op > 0 {
                     *slot = slot.saturating_add(op);
                 }
@@ -859,8 +877,20 @@ impl V2Engine {
                 }
             }
             let mut tok = est(&m);
-            if mi >= turn_from {
-                tok = tok.saturating_add(crate::json::opaque_tokens(&m));
+            let op = if use_host_overhead {
+                let extra = self.extra_msg_tokens[mi].max(0);
+                if extra > 0 && crate::json::has_reasoning_block(&m) {
+                    extra
+                } else {
+                    0
+                }
+            } else if mi >= turn_from {
+                crate::json::opaque_tokens(&m)
+            } else {
+                0
+            };
+            if op > 0 {
+                tok = tok.saturating_add(op);
             }
             self.last_msg_tokens[mi] = tok;
             view_tokens += tok;
@@ -1108,5 +1138,38 @@ mod v2_regression_tests {
         // forcing RACE v2 to mask the old tool_result instead of ignoring the opaque blob.
         assert!(!engine.planner.masked.is_empty(), "opaque current-turn reasoning must trigger masking of old outputs");
         assert!(tokens >= 4_000, "reported view tokens must include current-turn opaque reasoning: {tokens}");
+    }
+
+    #[test]
+    fn host_msg_overhead_evicts_historical_anthropic_thinking_under_budget() {
+        let mut engine = V2Engine::new(Config::parse("mode=auto;recall=0").unwrap());
+        engine.set_window(10_000);
+        engine.set_budget(8_000);
+        let mut msgs = vec![json!({"role": "user", "content": "project anchor"})];
+        let mut overhead = vec![0i64];
+        // 8 historical assistant turns whose signed thinking blocks cost 3_000 admission tokens each
+        // (24_000 total > 8_000 budget), followed by 2 small recent turns with no thinking overhead.
+        for i in 0..8 {
+            msgs.push(json!({"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "deep reasoning", "signature": "S".repeat(2_900), "model": "claude-opus-5-5"},
+                {"type": "text", "text": format!("historical answer {i}")}
+            ]}));
+            overhead.push(3_000);
+            msgs.push(json!({"role": "user", "content": format!("follow up {i}")}));
+            overhead.push(0);
+        }
+        msgs.push(json!({"role": "assistant", "content": "recent concise reply"}));
+        overhead.push(0);
+        msgs.push(json!({"role": "user", "content": "final user question"}));
+        overhead.push(0);
+
+        engine.sync_with_prefix(&msgs, 0);
+        engine.set_msg_overhead(&overhead);
+        let (view, tokens, _, _) = engine.build_view(&msgs);
+        assert!(tokens <= 8_000, "historical signed thinking turns must be evicted under budget: got {tokens}");
+        assert!(engine.planner.evicted_until > 1, "expected old signed-thinking turns to be evicted");
+        let serialized = serde_json::to_string(&view).unwrap();
+        assert!(serialized.contains("project anchor"), "m0 must remain intact");
+        assert!(serialized.contains("final user question"), "latest ask must remain intact");
     }
 }

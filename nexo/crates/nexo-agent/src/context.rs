@@ -114,6 +114,10 @@ pub trait ContextPolicy: Send {
     /// The tokens the model takes in one call, less its reply, before each view (the curator keeps
     /// the view under it).
     fn window(&mut self, _tokens: u64) {}
+    /// Extra per-message admission tokens the provider's serializer adds beyond RACE's own `est()`
+    /// (for example, historical signed thinking blocks echoed by Anthropic and 1-byte/token opaque
+    /// reasoning reserves). Indexed by `history` passed to the next `view`.
+    fn msg_overhead(&mut self, _extra: Vec<u64>) {}
     /// The model's prices per million input tokens, uncached and read from the cache, before each view
     /// (the curator weighs what a cut saves against what it costs the cache at their ratio).
     fn prices(&mut self, _input: f64, _cache_read: f64) {}

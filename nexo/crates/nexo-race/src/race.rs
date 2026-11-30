@@ -84,6 +84,10 @@ pub struct Race {
     /// Whether the engine started over since the last answered call (the host rewrote the history).
     #[serde(default)]
     pub(crate) cal_fresh: bool,
+    /// Transient host-supplied per-message admission overhead (e.g. historical signed thinking blocks
+    /// echoed by Anthropic and 1-byte/token opaque reserves), indexed by `messages`. Skipped in snapshots.
+    #[serde(skip)]
+    pub(crate) msg_overhead: Vec<i64>,
 }
 
 impl Race {
@@ -119,6 +123,7 @@ impl Race {
             cal_len: 0,
             cal_seen: 0,
             cal_fresh: false,
+            msg_overhead: Vec::new(),
         })
     }
 
@@ -269,6 +274,7 @@ impl Race {
                 v2.set_left(self.left);
                 let missed = v2.stats.get("miss").copied().unwrap_or(0);
                 let fresh = v2.sync_with_prefix(messages, verified_prefix);
+                v2.set_msg_overhead(&self.msg_overhead);
                 let (view, tokens, relation_quotes, tail_blocks) = v2.build_view(messages);
                 let memory = v2.memory();
                 let curated = v2.added();
@@ -278,9 +284,11 @@ impl Race {
             self.cal_seen = messages.len();
             let mut paged = Vec::new();
             if budget > 0 && tokens > budget {
+                let before: i64 = view.iter().map(json::est).sum();
                 paged = page(&mut view, tokens - budget);
                 if !paged.is_empty() {
-                    tokens = view.iter().map(json::est).sum();
+                    let after: i64 = view.iter().map(json::est).sum();
+                    tokens = (tokens - (before - after).max(0)).max(after);
                 }
             }
             let now: Vec<Option<u64>> = (0..view.len())
@@ -318,6 +326,7 @@ impl Race {
         // so the least is one token
         self.eng.set_budget(budget);
         self.eng.set_left(self.left);
+        self.eng.set_msg_overhead(&self.msg_overhead);
         let missed = self.eng.stats.get("miss").copied().unwrap_or(0);
         self.cal_fresh |= self.eng.sync_with_prefix(messages, verified_prefix);
         self.cal_seen = messages.len();
@@ -325,9 +334,11 @@ impl Race {
         let mut tokens = self.eng.tokens();
         let mut paged = Vec::new();
         if budget > 0 && tokens > budget {
+            let before: i64 = view.iter().map(json::est).sum();
             paged = page(&mut view, tokens - budget);
             if !paged.is_empty() {
-                tokens = view.iter().map(json::est).sum();
+                let after: i64 = view.iter().map(json::est).sum();
+                tokens = (tokens - (before - after).max(0)).max(after);
             }
         }
         // a text paged otherwise than in the last request (or no longer paged) is sent otherwise: the
@@ -546,6 +557,14 @@ impl Race {
             v2.set_window(host.window);
             v2.set_left(host.left);
         }
+        self.msg_overhead = host.msg_overhead.clone();
+    }
+
+    /// Extra per-message admission tokens the host's provider adds beyond RACE's own `est()` (for
+    /// example, historical signed thinking blocks echoed by Anthropic and 1-byte/token opaque
+    /// reasoning reserves). Indexed by `messages` passed to the next [`Self::view`].
+    pub fn msg_overhead(&mut self, extra: Vec<u64>) {
+        self.msg_overhead = extra.into_iter().map(|n| n.min(i64::MAX as u64) as i64).collect();
     }
 
     /// The tokens the model takes in one call, less its reply (0: no limit). Protected content may exceed it.

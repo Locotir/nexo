@@ -1174,18 +1174,26 @@ pub(super) fn refused_cap(refused: u64) -> u64 {
 
 /// The most estimated tokens a request may take under the model's window alone: what it leaves after the reply
 /// (`view_window`). None when the window is not known, or the reply takes all of it.
-pub(super) fn window_ceiling(st: &State) -> Option<u64> {
+pub(super) fn window_ceiling_with(st: &State, ratio: Option<f64>) -> Option<u64> {
     let reply = reply_tokens(st);
-    st.limits.context_window.filter(|w| *w > reply).map(|w| view_window(w - reply, st.tok_ratio))
+    st.limits.context_window.filter(|w| *w > reply).map(|w| view_window(w - reply, ratio))
+}
+
+pub(super) fn window_ceiling(st: &State) -> Option<u64> {
+    window_ceiling_with(st, st.tok_ratio)
 }
 
 /// The most estimated tokens a request may take, the system prompt and tools included: what the model's window
 /// leaves after the reply (`window_ceiling`), and under the curator `refused_cap` of the smallest request refused
 /// without a number. None when neither is known.
-pub(super) fn view_ceiling(st: &State) -> Option<u64> {
+pub(super) fn view_ceiling_with(st: &State, ratio: Option<f64>) -> Option<u64> {
     // only the curator learns from a refusal with no number (`lesson::refit`); the other policies keep their rooms
     let refused = st.refused.filter(|_| st.policy.fits_window()).map(refused_cap);
-    window_ceiling(st).into_iter().chain(refused).min()
+    window_ceiling_with(st, ratio).into_iter().chain(refused).min()
+}
+
+pub(super) fn view_ceiling(st: &State) -> Option<u64> {
+    view_ceiling_with(st, st.tok_ratio)
 }
 
 /// The ratio of provider tokens to estimated tokens after a request of `est` estimated tokens the
@@ -1308,11 +1316,14 @@ async fn view_with_map(st: &mut State, extra_tokens: u64, announce_map: bool) ->
     let system_tokens = fixed_tokens(&st.system, &specs) + extra_tokens;
     let names: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
     st.policy.tools(&names);
+    let (_, cfg, model) = st.target.get();
+    let (overhead, has_opaque) = super::window_fit::message_overheads(&st.history, &cfg.protocol, &model, st.tok_ratio);
+    st.policy.msg_overhead(overhead);
+    let view_ratio = if has_opaque { st.tok_ratio.map(|r| r.max(1.0)) } else { st.tok_ratio };
     // the view never passes the model's window (what it takes less the reply, in estimated tokens through the ratio
     // learned from the provider's counts), nor three quarters of a request refused as too long without a number
     // (0 is no limit: a model switch to one with no ceiling must not keep the last one the policy was given)
-    st.policy.window(view_ceiling(st).unwrap_or(0));
-    let (_, cfg, model) = st.target.get();
+    st.policy.window(view_ceiling_with(st, view_ratio).unwrap_or(0));
     if let Some(p) = st.limits.pricing.or_else(|| cfg.pricing_for(&model)) {
         let long_ttl = cfg.extra.get("cache_ttl_1h").and_then(|v| v.as_bool()).unwrap_or(true)
             && super::cache_ttl::wants_long(
