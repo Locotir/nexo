@@ -12,8 +12,9 @@ fn run(s: &mut Session, cmd: &str) -> String {
 fn the_targets_of_one_call_site_are_saved_and_decomp_shows_them_by_name() {
     let dir = tempfile::tempdir().unwrap();
     // The data dir is process-global, so other tests keep writing to it after this one ends: keep it out of `dir`,
-    // which is removed on drop, and under the target dir instead, emptied here.
-    let data = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("call_targets_data");
+    // which is removed on drop, and isolate by pid under the target dir so parallel nextest workers never collide.
+    let data =
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("call_targets_data_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&data);
     let Some(cc) = ["cc", "gcc", "clang"]
         .into_iter()
