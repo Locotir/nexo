@@ -192,7 +192,10 @@ pub(super) fn draw_panel(f: &mut Frame, app: &App, area: Rect) {
 }
 
 /// Token counts one cell of the context map can stand for.
-const MAP_UNITS: [u64; 12] = [50, 100, 250, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 200_000];
+const MAP_UNITS: [u64; 17] = [
+    50, 100, 250, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 200_000, 500_000, 1_000_000, 2_000_000,
+    5_000_000, 10_000_000,
+];
 
 /// The smallest unit at which `tokens` (one entry per message) fit in `cap`
 /// cells, each message taking at least one.
@@ -273,13 +276,11 @@ fn context_map(app: &App, w: usize, height: usize) -> (Vec<Line<'static>>, Optio
         Span::styled("selected originals ", theme.style(theme.accent).add_modifier(Modifier::BOLD)),
         Span::styled(selection_label(sent, unknown, mem), theme.dim()),
     ]));
-    // the grid gets what the panel has left after the text around it
+    // the grid gets what the panel has left after the text above and the legend/footer below it
     let zoned = !app.map_zones.is_empty();
-    let rows = height
-        .saturating_sub(usize::from(app.relation_quotes.is_some()))
-        .saturating_sub(heat.map_or(0, |h| 2 + usize::from(h.input_tokens > 0)))
-        .saturating_sub(if zoned { 12 } else { 11 })
-        .clamp(2, if zoned { 40 } else { 12 });
+    let footer_rows = 4 + usize::from(!app.curated.is_empty());
+    let max_rows = if zoned { height.saturating_sub(out.len() + footer_rows).max(2) } else { 12 };
+    let rows = height.saturating_sub(out.len() + footer_rows).clamp(2, max_rows);
     let w = w.max(1);
     // the zones to draw, in order, each with its cells (index into the map)
     let mut groups: Vec<(Option<usize>, Vec<usize>)> = if zoned {
@@ -303,13 +304,12 @@ fn context_map(app: &App, w: usize, height: usize) -> (Vec<Line<'static>>, Optio
     } else {
         vec![(None, (0..app.map.len()).collect())]
     };
+    let zone_need = |u: u64, ix: &[usize]| -> usize {
+        let n: usize = ix.iter().map(|&i| app.map[i].tokens.div_ceil(u).max(1) as usize).sum();
+        n.div_ceil(w).max(1)
+    };
     let lines_at = |u: u64, gs: &[(Option<usize>, Vec<usize>)]| -> usize {
-        gs.iter()
-            .map(|(z, ix)| {
-                let n: usize = ix.iter().map(|&i| app.map[i].tokens.div_ceil(u).max(1) as usize).sum();
-                n.div_ceil(w) + usize::from(z.is_some())
-            })
-            .sum()
+        gs.iter().map(|(z, ix)| zone_need(u, ix) + usize::from(z.is_some())).sum()
     };
     let largest = MAP_UNITS[MAP_UNITS.len() - 1];
     let unit = if zoned {
@@ -318,12 +318,16 @@ fn context_map(app: &App, w: usize, height: usize) -> (Vec<Line<'static>>, Optio
         let tokens: Vec<u64> = app.map.iter().map(|c| c.tokens).collect();
         map_unit(&tokens, rows * w)
     };
-    // Still too many lines: omit the lowest-priority topics, counted at the end.
+    // Omit the lowest-priority topics only when even at 1 cell-row per topic they cannot all fit.
     let mut hidden = 0;
-    while zoned && groups.len() > 2 && lines_at(unit, &groups) + 1 > rows {
+    while zoned && groups.len() > 2 && groups.len() * 2 + 1 > rows {
         groups.pop();
         hidden += 1;
     }
+    let grid_rows = rows.saturating_sub(usize::from(hidden > 0)).max(2);
+    let headers: usize = groups.iter().map(|(z, _)| usize::from(z.is_some())).sum();
+    let needs: Vec<usize> = groups.iter().map(|(_, ix)| zone_need(unit, ix)).collect();
+    let alloc = distribute_rows(&needs, grid_rows.saturating_sub(headers).max(groups.len()));
     // with animations off a changed cell does not blink
     let flash = app
         .map_at
@@ -339,7 +343,9 @@ fn context_map(app: &App, w: usize, height: usize) -> (Vec<Line<'static>>, Optio
         (ms, ix)
     });
     let mut spot = None;
-    for (z, ix) in &groups {
+    let mut scaled = false;
+    let mut eff_unit = unit;
+    for ((z, ix), &zone_rows) in groups.iter().zip(&alloc) {
         if let Some(z) = *z {
             let zone = &app.map_zones[z];
             let (s, u, m) = selection_counts(ix.iter().map(|&i| &app.map[i]));
@@ -365,7 +371,7 @@ fn context_map(app: &App, w: usize, height: usize) -> (Vec<Line<'static>>, Optio
             ]));
         }
         let kinds = theme.kind_colours();
-        let mut cells: Vec<Span<'static>> = Vec::new();
+        let mut cells: Vec<(Span<'static>, u8)> = Vec::new();
         let mut newest = None;
         for &i in ix {
             let cond = condensing.as_ref().and_then(|(ms, c)| {
@@ -374,35 +380,45 @@ fn context_map(app: &App, w: usize, height: usize) -> (Vec<Line<'static>>, Optio
                 Some((ms.saturating_sub(start), app.fx.cut_from[i]))
             });
             let start = cells.len();
-            cells.extend(cell_spans(app, i, unit, flash, &kinds, cond));
+            let prio = cell_priority(app.map[i].state);
+            cells.extend(cell_spans(app, i, unit, flash, &kinds, cond).map(|sp| (sp, prio)));
             if let Some(h) = heat.filter(|h| h.by_message.contains_key(&i)) {
                 let tokens = zone_tokens[&app.map[i].zone];
-                cells[start] = Span::styled("◇", quote_style(theme, tokens, h.input_tokens));
+                cells[start] = (Span::styled("◇", quote_style(theme, tokens, h.input_tokens)), 5);
             }
             if cond.is_some() && condensing.as_ref().and_then(|c| c.1.last()) == Some(&i) {
                 newest = Some(cells.len() - 1);
             }
         }
-        // too long even at the largest unit: the newest part
-        let cap = if z.is_some() { usize::MAX } else { rows * w };
-        if cells.len() > cap {
-            let gone = cells.len() - cap;
-            cells.drain(..gone);
-            newest = newest.and_then(|k: usize| k.checked_sub(gone));
-        }
+        // Keep every zone bounded to its share of the vertical panel: when a huge topic (e.g. 2.5M
+        // tokens / thousands of messages) still exceeds its row cap even at the largest unit,
+        // downsample proportionally into buckets so the whole topic + legend stay on screen.
+        let cap = (zone_rows * w).max(1);
+        let mut rendered: Vec<Span<'static>> = if cells.len() > cap {
+            scaled = true;
+            let zone_tok: u64 = ix.iter().map(|&i| app.map[i].tokens).fold(0u64, u64::saturating_add);
+            eff_unit = eff_unit.max(zone_tok.div_ceil(cap as u64));
+            let orig_len = cells.len();
+            newest = newest.map(|k| (k * cap) / orig_len);
+            downsample_cells(&cells, cap)
+        } else {
+            cells.into_iter().map(|(sp, _)| sp).collect()
+        };
         if let Some(k) = newest {
             spot = Some((out.len() + k / w, k % w));
         }
-        while !cells.is_empty() {
-            let rest = cells.split_off(cells.len().min(w));
-            out.push(Line::from(std::mem::replace(&mut cells, rest)));
+        while !rendered.is_empty() {
+            let rest = rendered.split_off(rendered.len().min(w));
+            out.push(Line::from(std::mem::replace(&mut rendered, rest)));
         }
     }
     if hidden > 0 {
         out.push(Line::from(Span::styled(format!("… {hidden} hidden topics"), theme.dim2())));
     }
-    out.push(Line::from(Span::styled(format!("up to {} tok/cell · {policy}", fmt_k(unit)), theme.dim())));
-    out.push(Line::from(Span::styled("1+ cells per message", theme.dim())));
+    out.push(Line::from(Span::styled(format!("up to {} tok/cell · {policy}", fmt_k(eff_unit)), theme.dim())));
+    let density =
+        if scaled { format!("scaled to fit · {} msgs", app.map.len()) } else { "1+ cells per message".to_string() };
+    out.push(Line::from(Span::styled(density, theme.dim())));
     // the legend wears the colours the cells wear, so the key matches the map
     let kinds = theme.kind_colours();
     out.push(Line::from(vec![
@@ -506,6 +522,79 @@ fn cell_spans(
     }
     let n = c.tokens.div_ceil(unit).max(1) as usize;
     std::iter::repeat_n(Span::styled(glyph, style), n)
+}
+
+/// Priority when merging several map cells into one bucket so active/quoted messages stay visible.
+fn cell_priority(state: nexo_core::CellState) -> u8 {
+    use nexo_core::CellState;
+    match state {
+        CellState::Whole => 4,
+        CellState::Shrunk => 3,
+        CellState::Recalled => 2,
+        CellState::Unknown => 1,
+        CellState::Dropped => 0,
+    }
+}
+
+/// Share `budget` vertical cell rows across zones with desired heights `needs`, giving every zone
+/// at least one row when budget allows and distributing leftover rows in proportion to unmet need.
+fn distribute_rows(needs: &[usize], budget: usize) -> Vec<usize> {
+    if needs.is_empty() {
+        return Vec::new();
+    }
+    let total: usize = needs.iter().sum();
+    if total <= budget {
+        return needs.to_vec();
+    }
+    let mut alloc: Vec<usize> = needs.iter().map(|&n| n.min(1)).collect();
+    let used: usize = alloc.iter().sum();
+    if used >= budget {
+        return alloc;
+    }
+    let mut left = budget - used;
+    while left > 0 {
+        let total_rem: usize = needs.iter().zip(&alloc).map(|(&n, &a)| n.saturating_sub(a)).sum();
+        if total_rem == 0 {
+            break;
+        }
+        let mut gave = 0usize;
+        for (a, &n) in alloc.iter_mut().zip(needs) {
+            let rem = n.saturating_sub(*a);
+            if rem == 0 {
+                continue;
+            }
+            let add = ((left * rem) / total_rem).min(rem).min(left - gave);
+            *a += add;
+            gave += add;
+        }
+        left -= gave;
+        if gave == 0 {
+            // Fewer leftover rows than total remaining need: hand one row at a time to the largest unmet zone.
+            let mut order: Vec<usize> = (0..needs.len()).filter(|&i| alloc[i] < needs[i]).collect();
+            order.sort_by_key(|&i| std::cmp::Reverse(needs[i] - alloc[i]));
+            for i in order {
+                if left == 0 {
+                    break;
+                }
+                alloc[i] += 1;
+                left -= 1;
+            }
+        }
+    }
+    alloc
+}
+
+/// Downsample `cells` proportionally into `cap` buckets, keeping the highest-priority span in each bucket.
+fn downsample_cells(cells: &[(Span<'static>, u8)], cap: usize) -> Vec<Span<'static>> {
+    let n = cells.len();
+    let mut out = Vec::with_capacity(cap);
+    for b in 0..cap {
+        let lo = (b * n) / cap;
+        let hi = (((b + 1) * n) / cap).max(lo + 1).min(n);
+        let best = cells[lo..hi].iter().max_by_key(|(_, prio)| *prio).expect("non-empty bucket");
+        out.push(best.0.clone());
+    }
+    out
 }
 
 /// The last `w` columns of `s`.

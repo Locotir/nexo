@@ -64,11 +64,10 @@ impl App {
             return at;
         }
         let born = self.looks[prev].born;
-        let live_turn = self.busy;
         self.tasks.shift(prev, true);
-        self.blocks.insert(prev, Block::Group { folded: !live_turn, len: at + 1 - prev });
+        self.blocks.insert(prev, Block::Group { folded: true, len: at + 1 - prev });
         self.cache.insert(prev, None);
-        self.looks.insert(prev, Look { born, auto_fold: live_turn, ..Look::default() });
+        self.looks.insert(prev, Look { born, ..Look::default() });
         for (look, k) in self.looks[prev + 1..=at + 1].iter_mut().zip(prev + 1..) {
             look.group_back = Some((k - prev) as u32);
         }
@@ -146,16 +145,10 @@ impl App {
         self.tasks.cards.get(TaskRows::call(run_id)?).copied()
     }
 
-    /// Whether block `i` is left out of the transcript: a finished call of a folded group, which
-    /// its group's line stands for. A call still running or waiting stays in sight. While a turn
-    /// is actively running tool calls, a live auto-folding group header stays hidden so individual
-    /// tool cards show directly until the model finishes and replies.
+    /// Whether block `i` is left out of the transcript: calls inside a folded group, which the
+    /// group's single live line stands for (avoiding vertical expansion while working). Pending
+    /// calls awaiting user approval stay in sight with their real command.
     pub fn hidden(&self, i: usize) -> bool {
-        if matches!(self.blocks.get(i), Some(Block::Group { folded: false, .. }))
-            && self.looks.get(i).is_some_and(|l| l.auto_fold)
-        {
-            return true;
-        }
         // A task's card owns its run header. Keep the registry block for updates, but do not
         // announce the same launch twice. Workflow runs without a task card keep their own line.
         if let Some(Block::Agent(run)) = self.blocks.get(i) {
@@ -186,7 +179,12 @@ impl App {
                     Block::Reasoning { folded, text, .. } => !*folded && !text.trim().is_empty(),
                     _ => false,
                 };
-                matches!(self.blocks[m], Block::Group { folded: true, .. }) && !self.blocks[i].is_live() && !kept
+                let live_kept = match &self.blocks[i] {
+                    Block::Tool { status: ToolStatus::Pending, .. } => true,
+                    Block::Tool { .. } => false,
+                    other => other.is_live(),
+                };
+                matches!(self.blocks[m], Block::Group { folded: true, .. }) && !live_kept && !kept
             }
             None => false,
         }
@@ -337,6 +335,7 @@ impl App {
         if fresh {
             let indent = indent_of(&self.blocks[i], width);
             let mut meta = crate::regions::Meta::default();
+            let mut compact_live_tool = false;
             let mut lines = match &self.blocks[i] {
                 // a group's line is made from the calls it stands for
                 Block::Group { folded, len } => {
@@ -346,6 +345,11 @@ impl App {
                     let own_row = (i + 1..end).any(|j| {
                         matches!(self.blocks[j], Block::Tool { .. }) && self.blocks[j].is_live() && !self.hidden(j)
                     });
+                    let turn_start = self.blocks.iter().rposition(Block::starts_request).unwrap_or(0);
+                    let has_reply = self.blocks[i + 1..]
+                        .iter()
+                        .any(|b| matches!(b, Block::Assistant { text, .. } if !text.trim().is_empty()));
+                    let live_headline = *folded && self.busy && i >= turn_start && !has_reply && !own_row;
                     let head = crate::render::group::header_with(
                         &self.blocks[i + 1..end],
                         *folded,
@@ -353,7 +357,11 @@ impl App {
                         (width - indent).max(8),
                         &self.theme,
                         self.opts.detail,
-                        crate::render::group::HeadTail { show_call: !own_row, spend: &self.spend_text(i) },
+                        crate::render::group::HeadTail {
+                            show_call: !own_row,
+                            live_headline,
+                            spend: &self.spend_text(i),
+                        },
                     );
                     let mut v = vec![head];
                     if !own_row {
@@ -364,6 +372,47 @@ impl App {
                         ));
                     }
                     v
+                }
+                Block::Tool { name, args, status, output, folded: true, .. }
+                    if self.busy
+                        && self.group_of(i).is_none()
+                        && !matches!(status, ToolStatus::Pending | ToolStatus::Failed | ToolStatus::Denied)
+                        && !matches!(name.as_str(), "task" | "exit_plan" | "ask_user" | "skill")
+                        && !matches!(
+                            output,
+                            Some(o) if matches!(o.display, ToolDisplay::Remembered { .. } | ToolDisplay::Diff { .. })
+                        ) =>
+                {
+                    let turn_start = self.blocks.iter().rposition(Block::starts_request).unwrap_or(0);
+                    let has_reply = self.blocks[i + 1..]
+                        .iter()
+                        .any(|b| matches!(b, Block::Assistant { text, .. } if !text.trim().is_empty()));
+                    if i >= turn_start && !has_reply {
+                        if let Some(desc) = crate::render::blocks::what_of(args) {
+                            compact_live_tool = true;
+                            let mut v = vec![crate::render::group::live_single_call(
+                                &desc,
+                                *status,
+                                self.spinner,
+                                (width - indent).max(8),
+                                &self.theme,
+                            )];
+                            v.extend(crate::render::group::live_tail(
+                                std::slice::from_ref(&self.blocks[i]),
+                                (width - indent).max(8),
+                                &self.theme,
+                            ));
+                            v
+                        } else {
+                            let (l, m) = self.blocks[i].render_meta(width - indent, &self.theme, self.render_opts());
+                            meta = m;
+                            l
+                        }
+                    } else {
+                        let (l, m) = self.blocks[i].render_meta(width - indent, &self.theme, self.render_opts());
+                        meta = m;
+                        l
+                    }
                 }
                 b => {
                     // A task's description is its launch title, not a command to repeat below it.
@@ -420,12 +469,14 @@ impl App {
                 }
             }
             crate::render::wrap::clean_lines(&mut lines);
-            if let Block::Tool { id, output: Some(_), status, .. } = &self.blocks[i] {
-                // a failed or refused call has no price to tag
-                let tagged = !matches!(status, ToolStatus::Failed | ToolStatus::Denied);
-                if let (true, Some(m), Some(head)) = (tagged, self.marks.get(id), lines.first_mut()) {
-                    let cost = self.call_cost(id, *m);
-                    mark_head(head, *m, cost, width - indent, &self.theme);
+            if !compact_live_tool {
+                if let Block::Tool { id, output: Some(_), status, .. } = &self.blocks[i] {
+                    // a failed or refused call has no price to tag
+                    let tagged = !matches!(status, ToolStatus::Failed | ToolStatus::Denied);
+                    if let (true, Some(m), Some(head)) = (tagged, self.marks.get(id), lines.first_mut()) {
+                        let cost = self.call_cost(id, *m);
+                        mark_head(head, *m, cost, width - indent, &self.theme);
+                    }
                 }
             }
             if self.opts.animations && matches!(self.blocks[i], Block::Tool { .. } | Block::Group { .. }) {
@@ -778,7 +829,6 @@ impl App {
         let old_end = self.offsets.get(end).copied().unwrap_or(self.total_lines);
         let was_hidden: Vec<usize> = (m + 1..end).filter(|k| self.hidden(*k)).collect();
         self.blocks[m].toggle_fold();
-        self.looks[m].auto_fold = false;
         self.held = None;
         self.invalidate(m);
         if folded {
@@ -812,7 +862,6 @@ impl App {
         for (i, b) in self.blocks.iter_mut().enumerate() {
             if matches!(b, Block::Tool { .. } | Block::Reasoning { .. } | Block::Group { .. }) {
                 b.set_fold(any_open);
-                self.looks[i].auto_fold = false;
                 self.cache[i] = None;
             }
         }

@@ -359,10 +359,15 @@ fn a_run_of_calls_reads_as_one_summary_line_and_opens_with_ctrl_o() {
     tool(&mut a, "b1", "bash", "ls", ToolOutput::ok("x"));
     tool(&mut a, "m1", "mcp__slack__post", "post", ToolOutput::ok("sent"));
     tool(&mut a, "m2", "mcp__slack__post", "post", ToolOutput::error("boom"));
-    // While the turn is still running, each individual tool card stays visible.
+    // While the turn is still running, the folded group stays a single line replaced with the latest call.
     let live_rows = check(&mut a, 140, 24, "live turn calls");
-    assert!(live_rows.iter().any(|r| r.contains("src/b.rs")), "{}", live_rows.join("\n"));
-    // Once the model replies and the turn ends, the run collapses to one summary line.
+    assert!(live_rows.iter().any(|r| r.contains("post") && r.contains('▸')), "{}", live_rows.join("\n"));
+    assert!(
+        !live_rows.iter().any(|r| r.contains("src/b.rs")),
+        "must not expand earlier calls:\n{}",
+        live_rows.join("\n")
+    );
+    // Once the model replies and the turn ends, the run switches to its summary line.
     a.handle_agent(AgentEvent::TextDelta { text: "Done.".into() });
     a.handle_agent(AgentEvent::TurnEnd { reason: nexo_core::agent::TurnEnd::Done });
     let rows = check(&mut a, 140, 24, "folded group");

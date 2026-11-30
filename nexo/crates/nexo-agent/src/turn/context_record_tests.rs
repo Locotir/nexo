@@ -1532,3 +1532,102 @@ async fn curator_preserves_person_frontier_after_results_for_admission_and_wire(
     assert!(!serde_json::to_string(&body).unwrap().contains("encrypted_content"));
     assert!(nexo_core::message::estimate_tokens(&req.messages) < 1000);
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn admission_curated_turn_does_not_inflate_opaque_by_ratio_or_restore_huge_raw_history() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    let (name, mut provider, _) = st.target.get();
+    provider.protocol = "openai-responses".into();
+    st.target.set(name, provider, "m1");
+    st.policy = Box::new(context::BuiltIn::lenient(""));
+    st.limits.context_window = Some(20_000);
+    st.system.clear();
+    // High prose ratio must not also multiply the 1-byte/token opaque reasoning reserve above 1:1.
+    st.tok_ratio = Some(1.9);
+
+    // Case 1: text-only history with an oversized anchor + RACE-curated current turn (birth-squeezed
+    // result + evidence tail + 8k encrypted reasoning). Drops the anchor prefix via curated_turn_boundary.
+    let big_anchor = Message::user("anchor ".repeat(4_500));
+    let mut history = vec![big_anchor.clone()];
+    for i in 0..8 {
+        history.push(Message::assistant(format!("historical reply {i}: {}", "h".repeat(12_000))));
+        history.push(Message::user(format!("historical follow-up {i}")));
+    }
+    st.turn_start = history.len();
+    let ask = Message::user("finish the deploy");
+    let encrypted = Part::Reasoning {
+        text: String::new(),
+        signature: None,
+        encrypted: Some("E".repeat(8_000)),
+        model: Some("m1".into()),
+    };
+    let call = Message::new(
+        Role::Assistant,
+        vec![encrypted, Part::tool_call("c1", "bash", serde_json::json!({"command": "ls"}))],
+    );
+    let raw_result = Message::tool_results(vec![Part::tool_result("c1", "raw stdout\n".repeat(400), false)]);
+    history.extend([ask.clone(), call.clone(), raw_result]);
+    st.history.replace(history);
+    st.person_turn_version = Some(st.history.version());
+
+    let curated_result = Message::new(
+        Role::User,
+        vec![
+            Part::tool_result("c1", "[curator] squeezed stdout", false),
+            Part::text("Context from earlier in this session:\n- prior note"),
+        ],
+    );
+    let mut req = ModelRequest::new("m1", "", vec![big_anchor, ask.clone(), call.clone(), curated_result]);
+    req.max_tokens = 256;
+
+    super::window_fit::fit(&mut st, &mut req, None, 0)
+        .await
+        .expect("curated turn must fit by dropping the oversized anchor prefix");
+    assert_eq!(req.messages.len(), 3, "only the current turn should remain: {:?}", req.messages);
+    assert_eq!(req.messages[0], ask);
+    assert_eq!(req.messages[1], call);
+    let sent = serde_json::to_string(&req.messages).unwrap();
+    assert!(!sent.contains("anchor "), "oversized anchor prefix must be dropped");
+    assert!(!sent.contains("historical reply"), "raw history must not be restored");
+    assert!(nexo_core::message::is_well_formed(&req.messages));
+
+    // Case 2: huge raw history WITH an evicted historical screenshot, plus an image-free curated view
+    // whose current-turn tool_result overflows the window. Must NOT restore raw history and must fit
+    // by trimming ONLY the current-turn tool_result text while preserving the curated prefix.
+    let small_anchor = Message::user("keep project anchor");
+    let old_img =
+        Part::Image { source: nexo_core::message::ImageSource::Url { url: "https://example.invalid/old.png".into() } };
+    let mut hist2 = vec![small_anchor.clone(), Message::new(Role::User, vec![Part::text("old shot"), old_img])];
+    for i in 0..8 {
+        hist2.push(Message::assistant(format!("historical reply {i}: {}", "h".repeat(12_000))));
+        hist2.push(Message::user(format!("historical follow-up {i}")));
+    }
+    st.turn_start = hist2.len();
+    let huge_cur_result = Message::tool_results(vec![Part::tool_result(
+        "c1",
+        (0..1200).map(|i| format!("deploy log line #{i:04}: unique payload\n")).collect::<String>(),
+        false,
+    )]);
+    hist2.extend([ask.clone(), call.clone(), huge_cur_result.clone()]);
+    st.history.replace(hist2);
+    st.person_turn_version = Some(st.history.version());
+    st.fit_view = None;
+
+    let mut req2 = ModelRequest::new("m1", "", vec![small_anchor.clone(), ask.clone(), call.clone(), huge_cur_result]);
+    req2.max_tokens = 256;
+    super::window_fit::fit(&mut st, &mut req2, None, 0)
+        .await
+        .expect("image-free curated view must trim oversized current-turn result rather than restoring raw history");
+    assert_eq!(req2.messages[0], small_anchor, "curated prefix stays intact");
+    assert_eq!(req2.messages[1], ask);
+    let sent2 = serde_json::to_string(&req2.messages).unwrap();
+    assert!(!sent2.contains("old.png"), "evicted historical image must not return");
+    assert!(!sent2.contains("historical reply"), "raw history must not be restored");
+    assert!(sent2.contains("[curator] Tool output omitted"), "current-turn result should be trimmed");
+    assert!(nexo_core::message::is_well_formed(&req2.messages));
+    std::env::remove_var("NEXO_DATA_DIR");
+}

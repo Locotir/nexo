@@ -66,18 +66,37 @@ impl App {
             self.fx.ink.note(now, text.chars().filter(|c| *c != '\n').count());
         }
         self.close_reasoning();
-        match self.stream_tail() {
+        let was_empty_reply = match self.stream_tail() {
             Some(i) if matches!(self.blocks[i], Block::Assistant { streaming: true, .. }) => {
+                let empty_before = matches!(&self.blocks[i], Block::Assistant { text: t, .. } if t.trim().is_empty());
                 if let Block::Assistant { text: t, .. } = &mut self.blocks[i] {
                     t.push_str(&text);
                 }
                 self.invalidate(i);
+                empty_before && !text.trim().is_empty()
             }
             _ => {
+                let non_empty = !text.trim().is_empty();
                 let (at, started) = (Some(self.stamp_now()), Some(self.now()));
                 self.push(Block::Assistant { text, streaming: true, at, started, took_ms: None });
+                non_empty
+            }
+        };
+        if was_empty_reply {
+            self.invalidate_turn_tools();
+        }
+    }
+
+    /// Re-render tool groups/cards from the current turn once an assistant reply begins so
+    /// live in-place headlines switch immediately to the compact summary counts above `◆`.
+    fn invalidate_turn_tools(&mut self) {
+        let turn_start = self.blocks.iter().rposition(Block::starts_request).unwrap_or(0);
+        for i in turn_start..self.blocks.len() {
+            if matches!(self.blocks[i], Block::Group { .. } | Block::Tool { .. }) {
+                self.cache[i] = None;
             }
         }
+        self.dirty = true;
     }
 
     pub(super) fn on_reasoning_delta(&mut self, text: String) {
@@ -235,6 +254,7 @@ impl App {
             if !text.trim().is_empty() {
                 let at = Some(self.stamp_now());
                 self.push(Block::Assistant { text, streaming: false, at, started: None, took_ms: None });
+                self.invalidate_turn_tools();
             }
         }
     }
@@ -310,29 +330,6 @@ impl App {
                     *status = ToolStatus::Failed;
                 }
             }
-        }
-        // Collapse live tool runs from this turn only once everything finished and the model
-        // replied to the user (◆). If the turn stopped without a reply, keep the individual
-        // calls open so the user can see what ran or failed.
-        let turn_start = self.blocks.iter().rposition(Block::starts_request).unwrap_or(0);
-        let replied = matches!(reason, TurnEnd::Done)
-            && self.blocks[turn_start..]
-                .iter()
-                .any(|b| matches!(b, Block::Assistant { text, .. } if !text.trim().is_empty()));
-        let mut folded_any = false;
-        for i in 0..self.blocks.len() {
-            if self.looks[i].auto_fold {
-                self.looks[i].auto_fold = false;
-                if replied && i >= turn_start {
-                    if let Block::Group { folded, .. } = &mut self.blocks[i] {
-                        *folded = true;
-                        folded_any = true;
-                    }
-                }
-            }
-        }
-        if folded_any {
-            self.held = None;
         }
         self.invalidate_all();
         // a turn that ended normally asks for a guess at the next message (nothing waits in the queue)

@@ -290,15 +290,22 @@ fn group_tools_off_creates_no_marker() {
 }
 
 #[test]
-fn a_running_member_stays_visible_under_a_folded_header() {
+fn a_running_member_stays_folded_into_the_single_group_header() {
     let (mut a, _rx) = bare();
     a.push(card("a", 1));
     a.push(running("b"));
     a.layout(80);
-    assert!(a.hidden(1) && !a.hidden(2));
+    assert!(a.hidden(1) && a.hidden(2), "both finished and running calls stay folded inside the group");
     let h = head(&mut a, 0);
     assert!(h.contains("Running"), "{h}");
-    assert_eq!(a.offsets[1], a.offsets[2], "the finished call takes no room");
+    assert_eq!(a.offsets[1], a.offsets[2], "folded members take no vertical room");
+    // Only a call awaiting user approval pops out under a folded group so the real command is shown.
+    if let Block::Tool { status, .. } = &mut a.blocks[2] {
+        *status = ToolStatus::Pending;
+    }
+    a.invalidate(2);
+    a.layout(80);
+    assert!(a.hidden(1) && !a.hidden(2), "pending approval stays visible");
 }
 
 #[test]
@@ -547,56 +554,59 @@ fn skill_history_replay_is_folded_static_and_preserves_errors() {
 }
 
 #[test]
-fn live_turn_shows_individual_tool_cards_until_model_replies_and_finishes() {
+fn live_turn_replaces_single_folded_line_with_latest_description_until_reply() {
     let (mut a, _rx) = bare();
     a.push(Block::User { text: "check README".into(), at: None });
     a.handle_agent(AgentEvent::TurnStart { turn: 1 });
-    for (id, desc, cmd) in [
-        ("c1", "Check README figures on main", "git fetch -q origin main"),
-        ("c2", "Verify test suite passes", "cargo test"),
-    ] {
-        a.handle_agent(AgentEvent::ToolCall {
-            id: id.into(),
-            name: "bash".into(),
-            args: serde_json::json!({"command": cmd, "description": desc}),
-            summary: cmd.into(),
-        });
-        a.handle_agent(AgentEvent::ToolStart { id: id.into() });
-        a.handle_agent(AgentEvent::ToolDone { id: id.into(), output: ToolOutput::ok("ok\nline2"), elapsed_ms: 12 });
-    }
+
+    // First call with description: single clean line (no `sh`, no `$ cmd`, no line count).
+    a.handle_agent(AgentEvent::ToolCall {
+        id: "c1".into(),
+        name: "bash".into(),
+        args: serde_json::json!({"command": "git fetch -q origin main", "description": "Check README figures on main"}),
+        summary: "bash: git fetch -q origin main".into(),
+    });
+    a.handle_agent(AgentEvent::ToolStart { id: "c1".into() });
+    let c1_idx = a.tool_index("c1").unwrap();
+    let c1_lines: Vec<String> =
+        a.lines(c1_idx, 100).iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+    assert_eq!(c1_lines.len(), 1, "must stay one line without `$ cmd`: {c1_lines:?}");
+    assert!(c1_lines[0].contains("Check README figures on main"), "{c1_lines:?}");
+    assert!(!c1_lines[0].contains("git fetch") && !c1_lines[0].contains("sh "), "{c1_lines:?}");
+    a.handle_agent(AgentEvent::ToolDone { id: "c1".into(), output: ToolOutput::ok("ok\nline2"), elapsed_ms: 12 });
+
+    // Second call joins into one folded group and replaces the single line in place (zero vertical growth).
+    a.handle_agent(AgentEvent::ToolCall {
+        id: "c2".into(),
+        name: "bash".into(),
+        args: serde_json::json!({"command": "cargo test", "description": "Verify test suite passes"}),
+        summary: "bash: cargo test".into(),
+    });
+    a.handle_agent(AgentEvent::ToolStart { id: "c2".into() });
     let g = a.blocks.iter().position(|b| matches!(b, Block::Group { .. })).unwrap();
     let c1 = a.tool_index("c1").unwrap();
     let c2 = a.tool_index("c2").unwrap();
-    // While working, individual calls (with their descriptions) stay visible and the rolled-up header is hidden.
-    assert!(matches!(a.blocks[g], Block::Group { folded: false, len: 2 }));
-    assert!(a.hidden(g));
-    assert!(!a.hidden(c1) && !a.hidden(c2));
-    assert!(head(&mut a, c1).contains("Check README figures on main"), "{}", head(&mut a, c1));
-
-    // Once the model replies (◆) and the turn finishes, the run collapses into its summary group.
-    a.handle_agent(AgentEvent::TextDelta { text: "All figures match.".into() });
-    a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
     assert!(matches!(a.blocks[g], Block::Group { folded: true, len: 2 }));
     assert!(!a.hidden(g));
+    assert!(a.hidden(c1) && a.hidden(c2), "running call must stay inside the single group line");
+    let live_line = head(&mut a, g);
+    assert!(live_line.contains("Verify test suite passes"), "{live_line}");
+    assert!(!live_line.contains("Check README") && !live_line.contains("cargo test"), "{live_line}");
+
+    a.handle_agent(AgentEvent::ToolDone { id: "c2".into(), output: ToolOutput::ok("ok"), elapsed_ms: 25 });
+    // Even between tool calls (while the model thinks), the single line still shows the latest clean description.
+    let between = head(&mut a, g);
+    assert!(between.contains("Verify test suite passes") && between.ends_with('▸'), "{between}");
+    assert!(!between.contains("2 shell commands"), "{between}");
+
+    // Once the model replies (◆), the same single line switches to the compact summary counts.
+    a.handle_agent(AgentEvent::TextDelta { text: "All figures match.".into() });
+    let after_reply = head(&mut a, g);
+    assert!(after_reply.contains("Ran 2 shell commands"), "{after_reply}");
     assert!(a.hidden(c1) && a.hidden(c2));
 
-    // A turn that stops without an assistant reply leaves the individual calls open so the user sees why.
-    a.push(Block::User { text: "try again".into(), at: None });
-    a.handle_agent(AgentEvent::TurnStart { turn: 2 });
-    for id in ["c3", "c4"] {
-        a.handle_agent(AgentEvent::ToolCall {
-            id: id.into(),
-            name: "read".into(),
-            args: serde_json::json!({"path": id}),
-            summary: id.into(),
-        });
-        a.handle_agent(AgentEvent::ToolStart { id: id.into() });
-        a.handle_agent(AgentEvent::ToolDone { id: id.into(), output: ToolOutput::error("boom"), elapsed_ms: 5 });
-    }
-    a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Error });
-    let g2 = a.blocks.iter().rposition(|b| matches!(b, Block::Group { .. })).unwrap();
-    let c3 = a.tool_index("c3").unwrap();
-    let c4 = a.tool_index("c4").unwrap();
-    assert!(matches!(a.blocks[g2], Block::Group { folded: false, len: 2 }));
-    assert!(!a.hidden(g2) && !a.hidden(c3) && !a.hidden(c4));
+    // Clicking / toggling `▸` expands all individual calls with their commands and details.
+    a.toggle_group(g);
+    assert!(matches!(a.blocks[g], Block::Group { folded: false, len: 2 }));
+    assert!(!a.hidden(c1) && !a.hidden(c2));
 }

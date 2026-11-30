@@ -296,6 +296,28 @@ fn tool_result_text(b: &Value) -> Option<&str> {
     })
 }
 
+/// Extract readable text from any `tool_result` content (plain string, single text block, or multi-block array).
+fn tool_result_body(b: &Value) -> std::borrow::Cow<'_, str> {
+    if let Some(s) = tool_result_text(b) {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    let Some(arr) = b.get("content").and_then(Value::as_array) else {
+        return std::borrow::Cow::Borrowed("");
+    };
+    let mut joined = String::new();
+    for item in arr {
+        if get_str(item, "type") == "text" {
+            if let Some(t) = item.get("text").and_then(Value::as_str) {
+                if !joined.is_empty() {
+                    joined.push('\n');
+                }
+                joined.push_str(t);
+            }
+        }
+    }
+    std::borrow::Cow::Owned(joined)
+}
+
 fn set_tool_result_text(b: &mut Value, replacement: String) {
     if let Some(obj) = b.as_object_mut() {
         obj.insert("content".into(), Value::String(replacement));
@@ -600,7 +622,9 @@ impl V2Engine {
                     let call = self.pending_calls.get(id).cloned();
                     let is_error = b.get("is_error").and_then(Value::as_bool).unwrap_or(false);
                     let has_media = crate::race::has_media(b);
-                    let body = tool_result_text(b).unwrap_or("");
+                    let single_text = tool_result_text(b).is_some();
+                    let body_cow = tool_result_body(b);
+                    let body = body_cow.as_ref();
                     let (tool, kind, path, command, partial) = match &call {
                         Some(c) => (c.tool.clone(), c.kind, c.path.clone(), c.command.clone(), c.partial),
                         None => ("tool".to_string(), Kind::Other, None, None, false),
@@ -649,12 +673,15 @@ impl V2Engine {
 
                     // Lossless birth squeeze for non-error Exec logs (zero cache invalidation because
                     // the squeezed form is sent on the very first call that includes this message).
-                    let mut effective_tokens = if has_media { est(b) } else { est_str(body) + 8 };
+                    // Measure multi-block and media tool results via `est(b)` so large array results
+                    // are never miscounted as 8 tokens and skipped by observation masking.
+                    let mut effective_tokens = if has_media || !single_text { est(b) } else { est_str(body) + 8 };
                     if self.cfg.mode != Mode::Off
                         && self.cfg.birth_squeeze
                         && kind == Kind::Exec
                         && !is_error
                         && !has_media
+                        && single_text
                         && body.len() > 400
                     {
                         let sq_raw = mechanical::squeeze(body, false);
@@ -747,6 +774,18 @@ impl V2Engine {
         }
 
         let current_turn = self.msg_turns.last().copied().unwrap_or(0);
+        // Include current-turn opaque reasoning tokens (after the latest human message) in the
+        // epoch budget so RACE accounts for encrypted/signed thinking blobs before hitting window_fit.
+        let turn_from = (0..msgs.len()).rev().find(|&i| is_person(&msgs[i])).map_or(0, |i| i + 1);
+        let mut plan_sizes = self.base_msg_sizes.clone();
+        for (mi, m) in msgs.iter().enumerate().skip(turn_from) {
+            if let Some(slot) = plan_sizes.get_mut(mi) {
+                let op = crate::json::opaque_tokens(m);
+                if op > 0 {
+                    *slot = slot.saturating_add(op);
+                }
+            }
+        }
         let outcome = self.planner.plan_epoch(
             &self.cfg,
             &self.pricing,
@@ -757,7 +796,7 @@ impl V2Engine {
             self.has_recall,
             current_turn,
             msgs,
-            &self.base_msg_sizes,
+            &plan_sizes,
             &self.results,
             &self.state.files,
             &self.recalled_msgs,
@@ -819,7 +858,10 @@ impl V2Engine {
                     }
                 }
             }
-            let tok = est(&m);
+            let mut tok = est(&m);
+            if mi >= turn_from {
+                tok = tok.saturating_add(crate::json::opaque_tokens(&m));
+            }
             self.last_msg_tokens[mi] = tok;
             view_tokens += tok;
             view.push(m);
@@ -995,5 +1037,76 @@ impl V2Engine {
             });
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod v2_regression_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn multiblock_tool_result_is_measured_and_masked_under_budget() {
+        let mut engine = V2Engine::new(Config::parse("mode=mask;recall=0").unwrap());
+        engine.set_window(1_200);
+        engine.set_budget(1_000);
+        let big_a = "alpha line\n".repeat(400);
+        let big_b = "beta line\n".repeat(400);
+        let msgs = vec![
+            json!({"role": "user", "content": "start the audit"}),
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "read", "input": {"path": "a.rs"}}]}),
+            json!({"role": "user", "content": [{
+                "type": "tool_result",
+                "tool_use_id": "c1",
+                "content": [
+                    {"type": "text", "text": big_a},
+                    {"type": "text", "text": big_b},
+                ]
+            }]}),
+            json!({"role": "assistant", "content": "checked a.rs"}),
+            json!({"role": "user", "content": "now finish"}),
+        ];
+        engine.sync_with_prefix(&msgs, 0);
+        assert!(
+            engine.results[0].raw_tokens > 1_500,
+            "multi-block tool_result must not collapse to 8 tokens: got {}",
+            engine.results[0].raw_tokens
+        );
+        let (view, tokens, _, _) = engine.build_view(&msgs);
+        assert!(tokens <= 1_000, "masked multi-block result should fit budget: {tokens}");
+        let serialized = serde_json::to_string(&view).unwrap();
+        assert!(serialized.contains("[curator]"), "oversized multi-block result should be masked:\n{serialized}");
+        assert!(!serialized.contains("beta line\nbeta line"), "raw multi-block body should be replaced");
+    }
+
+    #[test]
+    fn current_turn_opaque_reasoning_counts_toward_v2_budget() {
+        let mut engine = V2Engine::new(Config::parse("mode=mask;recall=0").unwrap());
+        engine.set_window(6_000);
+        engine.set_budget(5_000);
+        let old_body: String = (0..300)
+            .map(|i| format!("historical log entry #{i:04}: status=ok checksum={:08x}\n", i * 2654435761usize))
+            .collect();
+        // `nexo-race` represents reasoning as Anthropic `thinking`/`redacted_thinking` blocks and
+        // counts opaque fields at 4 chars/token (`16_000` chars = `4_000` tokens).
+        let encrypted = "E".repeat(16_000);
+        let msgs = vec![
+            json!({"role": "user", "content": "initial prompt"}),
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "bash", "input": {"command": "cat log"}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": old_body}]}),
+            json!({"role": "assistant", "content": "read the log"}),
+            json!({"role": "user", "content": "continue current turn"}),
+            json!({"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "", "encrypted": encrypted},
+                {"type": "tool_use", "id": "c2", "name": "read", "input": {"path": "x.rs"}}
+            ]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c2", "content": "small"}]}),
+        ];
+        engine.sync_with_prefix(&msgs, 0);
+        let (_view, tokens, _, _) = engine.build_view(&msgs);
+        // Current-turn encrypted blob (4000t) + old_body (~2500t) exceeds 5000 budget,
+        // forcing RACE v2 to mask the old tool_result instead of ignoring the opaque blob.
+        assert!(!engine.planner.masked.is_empty(), "opaque current-turn reasoning must trigger masking of old outputs");
+        assert!(tokens >= 4_000, "reported view tokens must include current-turn opaque reasoning: {tokens}");
     }
 }

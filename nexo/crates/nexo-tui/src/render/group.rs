@@ -278,6 +278,77 @@ pub fn header(members: &[Block], folded: bool, spinner: usize, w: usize, theme: 
     header_for(members, folded, spinner, w, theme, nexo_core::config::Detail::Full)
 }
 
+/// Clean single-line label for one tool call: its `description` when present (and not waiting for
+/// approval), else the first line of its summary without a redundant `<tool>:` prefix.
+pub(crate) fn clean_call_label(
+    name: &str,
+    summary: &str,
+    args: &serde_json::Value,
+    status: ToolStatus,
+) -> Option<String> {
+    if !matches!(status, ToolStatus::Pending) {
+        if let Some(what) = super::blocks::what_of(args) {
+            return Some(what);
+        }
+    }
+    let first = summary.lines().next().unwrap_or("").trim();
+    let stripped = first
+        .strip_prefix(name)
+        .and_then(|r| r.strip_prefix(':'))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(first);
+    (!stripped.is_empty()).then(|| stripped.to_string())
+}
+
+/// The latest call's clean single-line label and status: prefers the most recently started running
+/// call, falling back to the last tool call in the group while the model thinks between calls.
+fn latest_call_label(members: &[Block]) -> Option<(String, ToolStatus)> {
+    struct CallRef<'a> {
+        started: &'a Option<Instant>,
+        idx: usize,
+        name: &'a str,
+        summary: &'a str,
+        args: &'a serde_json::Value,
+        status: ToolStatus,
+    }
+    let mut running: Option<CallRef<'_>> = None;
+    let mut last: Option<CallRef<'_>> = None;
+    for (idx, b) in members.iter().enumerate() {
+        if let Block::Tool { name, summary, args, status, started, .. } = b {
+            let item = CallRef { started, idx, name, summary, args, status: *status };
+            if matches!(status, ToolStatus::Running | ToolStatus::Pending)
+                && running
+                    .as_ref()
+                    .is_none_or(|r| item.started > r.started || (item.started == r.started && item.idx > r.idx))
+            {
+                running = Some(CallRef { started, idx, name, summary, args, status: *status });
+            }
+            last = Some(item);
+        }
+    }
+    let picked = running.or(last)?;
+    clean_call_label(picked.name, picked.summary, picked.args, picked.status).map(|l| (l, picked.status))
+}
+
+/// Compact single-line status for one folded tool call with a description during an active turn
+/// (before a second call merges it into a group): `<icon> <description> ▸`.
+pub fn live_single_call(label: &str, status: ToolStatus, spinner: usize, w: usize, theme: &Theme) -> Line<'static> {
+    let (icon, istyle): (&str, Style) = match status {
+        ToolStatus::Running | ToolStatus::Pending => (SPINNER[spinner % SPINNER.len()], theme.style(theme.accent)),
+        ToolStatus::Done => ("✓", theme.style(theme.success)),
+        ToolStatus::Failed => ("✗", theme.style(theme.error)),
+        ToolStatus::Denied => ("⊘", theme.style(theme.warn)),
+    };
+    let chevron = " ▸";
+    let room = w.saturating_sub(2 + width(chevron)).max(4);
+    Line::from(vec![
+        Span::styled(format!("{icon} "), istyle),
+        Span::raw(truncate(label, room)),
+        Span::styled(chevron, theme.dim()),
+    ])
+}
+
 /// The same line; quiet says the calls as counts (`1 read, 1 run`), not as a sentence.
 pub fn header_for(
     members: &[Block],
@@ -287,7 +358,15 @@ pub fn header_for(
     theme: &Theme,
     detail: nexo_core::config::Detail,
 ) -> Line<'static> {
-    header_with(members, folded, spinner, w, theme, detail, HeadTail { show_call: true, spend: "" })
+    header_with(
+        members,
+        folded,
+        spinner,
+        w,
+        theme,
+        detail,
+        HeadTail { show_call: true, live_headline: false, spend: "" },
+    )
 }
 
 /// What the end of a group's head carries besides the time.
@@ -295,6 +374,9 @@ pub fn header_for(
 pub struct HeadTail<'a> {
     /// Whether the running call is named on the head.
     pub show_call: bool,
+    /// While the turn is still working (before the model replies), replace the counts/sentence
+    /// with the latest call's clean description in-place without expanding vertically.
+    pub live_headline: bool,
     /// What the group cost, ready to print (` · $0.0123`), or empty.
     pub spend: &'a str,
 }
@@ -310,7 +392,7 @@ pub fn header_with(
     detail: nexo_core::config::Detail,
     tail: HeadTail,
 ) -> Line<'static> {
-    let HeadTail { show_call, spend } = tail;
+    let HeadTail { show_call, live_headline, spend } = tail;
     let quiet = detail == nexo_core::config::Detail::Quiet;
     let (mut failed, mut denied, mut live) = (0usize, 0usize, false);
     for b in members {
@@ -342,7 +424,6 @@ pub fn header_with(
         ("✓", theme.style(theme.success))
     };
     let total = members.iter().filter(|b| matches!(b, Block::Tool { .. })).count();
-    let text = if quiet { sentence_quiet(members) } else { sentence(members) };
     let chevron = if folded { " ▸" } else { " ▾" };
     // some failed among many is a note, not an error: all failed reads as the error it is
     let all_failed = failed > 0 && failed == total;
@@ -361,6 +442,38 @@ pub fn header_with(
         };
         denies = if denied > 0 { format!(" ⊘{denied}") } else { String::new() };
     }
+    // While the turn is actively working and the group is folded, replace the single line in place
+    // with the latest tool call's clean description/summary rather than counts or stacked cards.
+    if folded && live_headline {
+        if let Some((headline, last_status)) = latest_call_label(members) {
+            let (live_icon, live_style) = if live {
+                (SPINNER[spinner % SPINNER.len()], theme.style(theme.accent))
+            } else {
+                match last_status {
+                    ToolStatus::Failed => ("✗", theme.style(theme.error)),
+                    ToolStatus::Denied => ("⊘", theme.style(theme.warn)),
+                    _ => ("✓", theme.style(theme.success)),
+                }
+            };
+            let fixed = |sp: &str| 2 + width(&fails) + width(&denies) + width(sp) + width(chevron);
+            let sp = if w.saturating_sub(fixed(spend)) < width(&headline).min(12) { "" } else { spend };
+            let room = w.saturating_sub(fixed(sp)).max(4);
+            let mut spans =
+                vec![Span::styled(format!("{live_icon} "), live_style), Span::raw(truncate(&headline, room))];
+            if !fails.is_empty() {
+                spans.push(Span::styled(fails, theme.style(if all_failed { theme.error } else { theme.warn })));
+            }
+            if !denies.is_empty() {
+                spans.push(Span::styled(denies, theme.style(theme.warn)));
+            }
+            if !sp.is_empty() {
+                spans.push(Span::styled(sp.to_string(), theme.dim()));
+            }
+            spans.push(Span::styled(chevron, theme.dim()));
+            return Line::from(spans);
+        }
+    }
+    let text = if quiet { sentence_quiet(members) } else { sentence(members) };
     let gap = if quiet { " · " } else { "  " };
     let stamp = elapsed_ms(members).map(|ms| format!("{gap}{}", fmt_ms(ms))).unwrap_or_default() + spend;
     let fixed = |stamp: &str| 2 + width(&fails) + width(&denies) + width(stamp) + width(chevron);
@@ -656,7 +769,7 @@ mod tests {
         }
         let m = [a];
         let q = nexo_core::config::Detail::Quiet;
-        let tail = |show_call, spend| HeadTail { show_call, spend };
+        let tail = |show_call, spend| HeadTail { show_call, live_headline: false, spend };
         let own = text(&header_with(&m, true, 0, 100, &theme, q, tail(false, "")));
         assert!(text(&header_with(&m, true, 0, 100, &theme, q, tail(false, " · $0.0391"))).contains("$0.0391 ▸"));
         assert!(!own.contains("waiting for shell job") && !own.contains("step") && own.ends_with('▸'), "{own}");

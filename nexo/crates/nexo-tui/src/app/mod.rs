@@ -811,9 +811,6 @@ struct Look {
     stopped: Option<Instant>,
     /// How far back the group block of a call is (None: not in a group).
     group_back: Option<u32>,
-    /// Live turn tool group: stays unfolded (showing individual calls) while working and
-    /// folds into its summary line once the turn finishes with an assistant reply.
-    auto_fold: bool,
     /// A group's share of the session cost (dollars, or the API value on a plan).
     spent: f64,
     /// Billing basis captured when charged; None for unknown or mixed actual/API value.

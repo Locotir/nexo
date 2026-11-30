@@ -408,7 +408,11 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
                 // an estimate has no input side: it says nothing about the cache or the token ratio
                 if !estimated {
                     st.policy.usage(call.cache_read, call.total_input());
-                    st.tok_ratio = learn_ratio(st.tok_ratio, st.est_sent, call.total_input());
+                    // Learn the text-tokenization ratio against the non-opaque estimate so 1-byte/token
+                    // opaque safety reserves do not distort `tok_ratio`.
+                    let est_for_ratio = fixed_tokens(&req.system, &req.tools)
+                        .saturating_add(nexo_core::message::estimate_tokens(&req.messages));
+                    st.tok_ratio = learn_ratio(st.tok_ratio, est_for_ratio, call.total_input());
                     st.last_call = Some(call);
                 }
             }

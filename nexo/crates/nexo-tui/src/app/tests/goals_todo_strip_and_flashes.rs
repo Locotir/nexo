@@ -264,9 +264,9 @@ fn a_saved_instruction_flashes_in_the_status_bar_and_its_card_stays_in_sight_in_
     );
     let at =
         |a: &App, id: &str| a.blocks.iter().position(|b| matches!(b, Block::Tool { id: i, .. } if i == id)).unwrap();
-    // while the turn is active, individual calls remain in sight; once the model replies and
-    // the turn ends, the group folds so the read leaves sight while the saved rule stays visible
-    assert!(!a.hidden(at(&a, "r1")));
+    // while the turn is active, the group stays folded to one line so the read leaves sight while
+    // the saved rule stays visible; the same remains true after the model replies and the turn ends
+    assert!(a.hidden(at(&a, "r1")));
     assert!(!a.hidden(at(&a, "n1")));
     // a plain note (nothing saved) does not flash
     a.status = None;

@@ -1385,3 +1385,28 @@ fn the_permission_title_of_a_sub_agent_fits_a_60_column_screen_and_the_main_agen
     assert!(top.contains("… · bash ") && !top.contains(name), "{top}");
     assert!(top.trim_end().ends_with('╮') && top.trim_end().chars().count() <= 60, "{top}");
 }
+
+#[test]
+fn context_live_scales_huge_topics_to_fit_vertical_viewport() {
+    use nexo_core::{CellKind, CellState, ContextCell, ContextZone};
+    let mut a = app();
+    fill(&mut a);
+    a.show_live = true;
+    // Simulate a 2.5M-token topic with 1,500 messages alongside anchor and an older topic.
+    let mut cells = vec![ContextCell { kind: CellKind::Request, tokens: 2_000, state: CellState::Whole, zone: 0 }];
+    for i in 0..1_500 {
+        let state = if i >= 1_490 { CellState::Whole } else { CellState::Dropped };
+        cells.push(ContextCell { kind: CellKind::Output, tokens: 1_700, state, zone: 1 });
+    }
+    cells.push(ContextCell { kind: CellKind::Output, tokens: 4_000, state: CellState::Shrunk, zone: 2 });
+    let zones = vec![
+        ContextZone { label: "anchor".into(), active: false, card: false },
+        ContextZone { label: "huge-2.5m-topic".into(), active: true, card: false },
+        ContextZone { label: "older-topic".into(), active: false, card: false },
+    ];
+    a.handle_agent(AgentEvent::ContextMap { cells, zones, calls: vec![], call_tokens: vec![] });
+    let screen = draw(&mut a, 120, 28).join("\n");
+    for expected in ["anchor", "huge-2.5m", "older-topic", "scaled to fit", "you", "█ whole ▒ cut"] {
+        assert!(screen.contains(expected), "missing {expected:?} in:\n{screen}");
+    }
+}

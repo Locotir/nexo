@@ -68,25 +68,32 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
     let Some(window) = st.limits.context_window.map(u64::from) else { return Ok(()) };
     let (_, provider, _) = st.target.get();
     let opaque = |ms: &[Message]| opaque_reserve(ms, &provider.protocol, &req.model);
+    let generic_admit = |ms: &[Message]| generic_admission_tokens(ms, &provider.protocol, &req.model);
     let admit = |ms: &[Message]| admission_tokens(ms, &provider.protocol, &req.model);
     let wanted = req.max_tokens;
     let floor = wanted.min(limits::REPLY_FLOOR);
-    // Opaque blocks and images are not ordinary prose: learned text ratios must
-    // never discount their reserves, including media reintroduced from raw history.
-    let ratio = fit_ratio(st.tok_ratio, window).map(|r| {
-        if opaque(&st.history) > 0
-            || opaque(&req.messages) > 0
-            || st.history.iter().chain(&req.messages).any(|m| contains_images(&m.content))
-        {
-            r.max(1.0)
-        } else {
-            r
-        }
-    });
     let fixed = fixed_tokens(&req.system, &req.tools);
     let estimate = |ms: &[Message]| fixed.saturating_add(admit(ms));
+    let learned_ratio = st.tok_ratio;
+    // Opaque blocks and images are not ordinary prose: learned text ratios must never discount
+    // their reserves, and opaque reserves (already 1 token per UTF-8 byte) must not be inflated
+    // above 1:1 by a text ratio > 1.0.
+    let ratio_for = |ms: &[Message]| {
+        fit_ratio(learned_ratio, window).map(|r| {
+            if opaque(ms) > 0 || ms.iter().any(|m| contains_images(&m.content)) {
+                r.max(1.0)
+            } else {
+                r
+            }
+        })
+    };
+    let used_for = |ms: &[Message]| {
+        let op = opaque(ms);
+        let gen = fixed.saturating_add(generic_admit(ms));
+        provider_tokens(gen, ratio_for(ms)).saturating_add(op)
+    };
     st.est_sent = estimate(&req.messages);
-    let mut used = provider_tokens(st.est_sent, ratio);
+    let mut used = used_for(&req.messages);
     let useful = wanted.min(limits::REPLY_FLOOR.max((window / 8) as u32));
     // a policy that keeps to the window only does when its view ran: after it failed the request carries the whole
     // history, and the fitting curator is what still brings it under the window
@@ -102,7 +109,7 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
     if used + u64::from(useful) > window {
         if let Some(messages) = historical_image_view(st, notes) {
             let tokens = estimate(&messages);
-            let recovered = provider_tokens(tokens, ratio);
+            let recovered = used_for(&messages);
             if recovered + u64::from(floor) <= window {
                 req.messages = messages;
                 req.trailing_ephemeral = usize::from(notes.is_some());
@@ -120,52 +127,75 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
         && !known_too_long(st)
     {
         tries += 1;
-        let Some((messages, tokens, trailing)) = curator_view(st, req, notes, extra, ratio, shrink).await else {
+        let reply_target = if tries == 1 { wanted } else { floor };
+        let cur_ratio = ratio_for(&req.messages);
+        let Some((messages, tokens, trailing)) =
+            curator_view(st, req, notes, extra, cur_ratio, reply_target, shrink).await
+        else {
             break;
         };
         st.fit_tokens = Some(tokens);
         req.messages = messages;
         req.trailing_ephemeral = trailing;
         st.est_sent = estimate(&req.messages);
-        used = provider_tokens(st.est_sent, ratio);
+        used = used_for(&req.messages);
         let over = (used + u64::from(floor)).saturating_sub(window);
         if over == 0 {
             break;
         }
         // the overshoot in estimated tokens, with a margin: the next view goes under it, not to its edge
-        let r = ratio.unwrap_or(1.0).max(f64::EPSILON);
+        let r = cur_ratio.unwrap_or(1.0).max(f64::EPSILON);
         shrink += (over as f64 / r * 1.1) as u64 + 256;
     }
     if used + u64::from(floor) > window {
         // Keep this turn's tools usable even when many results land in one round. Never change
         // call IDs, input arguments, or the stored transcript. Prefer newer results at equal size.
         // Verify the turn before replacing any of its result bodies.
+        let has_hist_images = st
+            .history
+            .get(..st.turn_start)
+            .is_some_and(|history| history.iter().any(|message| contains_images(&message.content)));
+        let prefix_text_used = |ms: &[Message], cut: usize| {
+            let text = ms[..cut].iter().map(nexo_core::message::message_tokens).fold(0, u64::saturating_add);
+            provider_tokens(fixed.saturating_add(text), ratio_for(ms))
+        };
         let cut = turn_boundary(st, &req.messages, notes);
-        let emergency = historical_image_view(st, notes).is_some_and(|messages| {
-            req.messages = messages;
-            req.trailing_ephemeral = usize::from(notes.is_some());
-            st.est_sent = estimate(&req.messages);
-            true
-        });
-        // If raw history contains old media but provenance/shape cannot be proved,
-        // do not fall through to historical-prefix deletion.
-        if !emergency
-            && st
-                .history
-                .get(..st.turn_start)
-                .is_some_and(|history| history.iter().any(|message| contains_images(&message.content)))
-        {
+        // Only switch to raw-history image recovery when its immutable historical text prefix fits
+        // in the window; otherwise a multi-million-token raw session with an old screenshot would
+        // replace a curated RACE view with an un-fittable prefix (while small prefixes with large
+        // opaque payloads still enter recovery and fail closed rather than dropping opaque data).
+        let emergency = historical_image_view(st, notes)
+            .filter(|messages| prefix_text_used(messages, st.turn_start) + u64::from(floor) <= window)
+            .is_some_and(|messages| {
+                req.messages = messages;
+                req.trailing_ephemeral = usize::from(notes.is_some());
+                st.est_sent = estimate(&req.messages);
+                true
+            });
+        // If raw history contains old media and full image recovery did not run, never delete
+        // historical text or strip unrecovered historical media. Only a curated view whose prefix
+        // already dropped those old images may proceed to trim current-turn tool results.
+        let view_prefix_has_images =
+            cut.is_none_or(|b| req.messages[..b].iter().any(|message| contains_images(&message.content)));
+        if !emergency && has_hist_images && view_prefix_has_images {
             req.max_tokens = floor;
-            let message = over_window(st, req, window, ratio);
+            let message = over_window(st, req, window, ratio_for(&req.messages));
             wire_fit(window, used, floor, tries, shrink, Some(&message));
             anyhow::bail!("{message}");
         }
-        // Preserve the emergency view's historical prefix. Only proven current-turn
-        // result bodies may be shortened; calls, sibling instructions and IDs stay intact.
+        // Preserve the emergency view's historical prefix (and any curated prefix when raw history
+        // had old media). Only proven current-turn result bodies may be shortened there; calls,
+        // sibling instructions and IDs stay intact.
         {
-            let result_start = if emergency { st.turn_start } else { 0 };
+            let result_start = if emergency {
+                st.turn_start
+            } else if has_hist_images {
+                cut.unwrap_or(req.messages.len())
+            } else {
+                0
+            };
             let mut results = Vec::new();
-            let needs_trim = provider_tokens(st.est_sent, ratio) + u64::from(floor) > window;
+            let needs_trim = used_for(&req.messages) + u64::from(floor) > window;
             for (i, m) in req.messages.iter().enumerate().skip(result_start).filter(|_| needs_trim) {
                 for (j, part) in m.content.iter().enumerate() {
                     if let Part::ToolResult { content, .. } = part {
@@ -198,23 +228,25 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
                 let new = admit(std::slice::from_ref(&req.messages[i]));
                 st.est_sent = st.est_sent - sizes[i] + new;
                 sizes[i] = new;
-                if provider_tokens(st.est_sent, ratio) + u64::from(wanted) <= window {
+                if used_for(&req.messages) + u64::from(wanted) <= window {
                     break;
                 }
             }
-            used = provider_tokens(st.est_sent, ratio);
-            // Drop only the prefix before the verified turn, never up to a later queued request or job note.
-            if !emergency && used + u64::from(floor) > window {
+            used = used_for(&req.messages);
+            // Drop only the prefix before the verified turn, never up to a later queued request or
+            // job note, and never when raw history carries old media (which must fail closed rather
+            // than silently deleting historical text).
+            if !emergency && !has_hist_images && used + u64::from(floor) > window {
                 if let Some(i) = cut.filter(|i| *i > 0) {
                     req.messages.drain(..i);
                     st.est_sent = estimate(&req.messages);
                 }
             }
         }
-        used = provider_tokens(st.est_sent, ratio);
+        used = used_for(&req.messages);
         if used + u64::from(floor) > window {
             req.max_tokens = floor;
-            let message = over_window(st, req, window, ratio);
+            let message = over_window(st, req, window, ratio_for(&req.messages));
             wire_fit(window, used, floor, tries, shrink, Some(&message));
             anyhow::bail!("{message}");
         }
@@ -287,11 +319,11 @@ fn opaque_reserve(messages: &[Message], protocol: &str, model: &str) -> u64 {
         .fold(0, u64::saturating_add)
 }
 
-fn admission_tokens(messages: &[Message], protocol: &str, model: &str) -> u64 {
+fn generic_admission_tokens(messages: &[Message], protocol: &str, model: &str) -> u64 {
     // The generic estimate includes current-turn signatures as well as visible
     // reasoning. Exempt exactly the top-level blocks these serializers omit,
     // keeping the original person frontier (and all nested data) conservative.
-    let generic = if matches!(protocol, "anthropic" | "openai-responses") {
+    if matches!(protocol, "anthropic" | "openai-responses") {
         let from = nexo_core::message::latest_person(messages).map_or(0, |i| i + 1);
         messages
             .iter()
@@ -316,8 +348,11 @@ fn admission_tokens(messages: &[Message], protocol: &str, model: &str) -> u64 {
             .fold(0, u64::saturating_add)
     } else {
         nexo_core::message::estimate_tokens(messages)
-    };
-    generic.saturating_add(opaque_reserve(messages, protocol, model))
+    }
+}
+
+fn admission_tokens(messages: &[Message], protocol: &str, model: &str) -> u64 {
+    generic_admission_tokens(messages, protocol, model).saturating_add(opaque_reserve(messages, protocol, model))
 }
 
 /// The text of a result that can be omitted to make room: its own text parts. Images and opaque blocks stay in
@@ -334,6 +369,31 @@ fn contains_images(parts: &[Part]) -> bool {
         Part::ToolResult { content, .. } => contains_images(content),
         _ => false,
     })
+}
+
+fn remove_images(parts: &mut Vec<Part>) -> bool {
+    let mut changed = false;
+    let mut previous_image = false;
+    let mut replacement = Vec::with_capacity(parts.len());
+    for mut part in std::mem::take(parts) {
+        if matches!(part, Part::Image { .. }) {
+            changed = true;
+            // Mark every contiguous run in place, including mixed text/image bodies.
+            // Otherwise the model can mistake incomplete evidence for a complete record.
+            if !previous_image {
+                replacement.push(Part::text("[Historical image content omitted to fit the context window.]"));
+            }
+            previous_image = true;
+            continue;
+        }
+        previous_image = false;
+        if let Part::ToolResult { content, .. } = &mut part {
+            changed |= remove_images(content);
+        }
+        replacement.push(part);
+    }
+    *parts = replacement;
+    changed
 }
 
 /// Emergency image-only recovery from raw history, using the recorded source index.
@@ -355,30 +415,6 @@ fn historical_image_view(st: &State, notes: Option<&str>) -> Option<Vec<Message>
     if !nexo_core::message::is_well_formed(&messages) {
         return None;
     }
-    fn remove_images(parts: &mut Vec<Part>) -> bool {
-        let mut changed = false;
-        let mut previous_image = false;
-        let mut replacement = Vec::with_capacity(parts.len());
-        for mut part in std::mem::take(parts) {
-            if matches!(part, Part::Image { .. }) {
-                changed = true;
-                // Mark every contiguous run in place, including mixed text/image bodies.
-                // Otherwise the model can mistake incomplete evidence for a complete record.
-                if !previous_image {
-                    replacement.push(Part::text("[Historical image content omitted to fit the context window.]"));
-                }
-                previous_image = true;
-                continue;
-            }
-            previous_image = false;
-            if let Part::ToolResult { content, .. } = &mut part {
-                changed |= remove_images(content);
-            }
-            replacement.push(part);
-        }
-        *parts = replacement;
-        changed
-    }
     let mut changed = false;
     for message in &mut messages[..st.turn_start] {
         changed |= remove_images(&mut message.content);
@@ -396,9 +432,98 @@ fn historical_image_view(st: &State, notes: Option<&str>) -> Option<Vec<Message>
     Some(messages)
 }
 
+fn collect_images<'a>(parts: &'a [Part], out: &mut Vec<&'a Part>) {
+    for p in parts {
+        match p {
+            Part::Image { .. } => out.push(p),
+            Part::ToolResult { content, .. } => collect_images(content, out),
+            _ => {}
+        }
+    }
+}
+
+/// Structural match for a RACE-curated suffix of the current turn (where RACE may have applied
+/// birth-squeeze, `[curator]` tool-result stubs, or ephemeral trailing text notes, while preserving
+/// human messages, non-result user instructions, message order/roles, tool calls, result IDs, and
+/// current-turn images).
+fn curated_turn_boundary(turn: &[Message], view: &[Message], notes: Option<&str>) -> Option<usize> {
+    // When `attach_hidden` appended a synthetic user note message after an assistant message,
+    // match `turn` right before that trailing note.
+    let body = match (notes, turn.last(), view.split_last()) {
+        (Some(note), Some(last), Some((end, prior)))
+            if last.role == Role::Assistant
+                && end.role == Role::User
+                && end.content.len() == 1
+                && matches!(&end.content[0], Part::Text { text } if text == note) =>
+        {
+            prior
+        }
+        _ => view,
+    };
+    let idx = body.len().checked_sub(turn.len())?;
+    let suffix = &body[idx..];
+    if !nexo_core::message::is_well_formed(suffix) {
+        return None;
+    }
+    for (vm, hm) in suffix.iter().zip(turn) {
+        if vm.role != hm.role {
+            return None;
+        }
+        if hm.is_person() {
+            if !vm.is_person() || vm.content.len() < hm.content.len() {
+                return None;
+            }
+            if vm.content[..hm.content.len()] != hm.content[..] {
+                return None;
+            }
+            if !vm.content[hm.content.len()..].iter().all(|p| matches!(p, Part::Text { .. })) {
+                return None;
+            }
+        } else if hm.role == Role::User {
+            // Preserve tool-result call IDs in order and every non-ToolResult instruction part verbatim.
+            let v_ids: Vec<_> = vm
+                .content
+                .iter()
+                .filter_map(|p| match p {
+                    Part::ToolResult { call_id, .. } => Some(call_id.as_str()),
+                    _ => None,
+                })
+                .collect();
+            let h_ids: Vec<_> = hm
+                .content
+                .iter()
+                .filter_map(|p| match p {
+                    Part::ToolResult { call_id, .. } => Some(call_id.as_str()),
+                    _ => None,
+                })
+                .collect();
+            if v_ids != h_ids {
+                return None;
+            }
+            for hp in hm.content.iter().filter(|p| !matches!(p, Part::ToolResult { .. })) {
+                if !vm.content.contains(hp) {
+                    return None;
+                }
+            }
+        }
+        let v_calls: Vec<_> = vm.tool_calls().collect();
+        let h_calls: Vec<_> = hm.tool_calls().collect();
+        if v_calls != h_calls {
+            return None;
+        }
+        let (mut v_imgs, mut h_imgs) = (Vec::new(), Vec::new());
+        collect_images(&vm.content, &mut v_imgs);
+        collect_images(&hm.content, &mut h_imgs);
+        if v_imgs != h_imgs {
+            return None;
+        }
+    }
+    Some(idx)
+}
+
 /// `turn_start` indexes history, not the outbound view. Match the complete tail from the end (including
-/// queued requests), allowing only `attach_hidden`'s known final addition. A missing/rewritten tail,
-/// replaced history or synthetic continuation gives no proven boundary: do not drain it.
+/// queued requests), allowing only `attach_hidden`'s known final addition or a structurally verified
+/// RACE-curated current turn. A missing/rewritten tail or replaced history gives no proven boundary.
 fn turn_boundary(st: &State, view: &[Message], notes: Option<&str>) -> Option<usize> {
     if st.person_turn_version != Some(st.history.version()) {
         return None;
@@ -408,24 +533,24 @@ fn turn_boundary(st: &State, view: &[Message], notes: Option<&str>) -> Option<us
     if !turn[0].is_person() {
         return None;
     }
-    let before = match notes {
-        None => view.strip_suffix(turn)?,
-        Some(note) => {
+    let exact = match notes {
+        None => view.strip_suffix(turn).map(|b| b.len()),
+        Some(note) => (|| {
             let (end, prior) = view.split_last()?;
             let (added, original) = end.content.split_last()?;
             if end.role != Role::User || !matches!(added, Part::Text { text } if text == note) {
                 return None;
             }
             if last.role == Role::User && original == last.content {
-                prior.strip_suffix(prefix)?
+                Some(prior.strip_suffix(prefix)?.len())
             } else if last.role == Role::Assistant && original.is_empty() {
-                prior.strip_suffix(turn)?
+                Some(prior.strip_suffix(turn)?.len())
             } else {
-                return None;
+                None
             }
-        }
+        })(),
     };
-    Some(before.len())
+    exact.or_else(|| curated_turn_boundary(turn, view, notes))
 }
 
 /// Silent optional calls use a clone of the last request with new messages. The old ceiling
@@ -436,26 +561,26 @@ pub(super) fn side_fits(st: &State, req: &mut ModelRequest) -> bool {
         return req.max_tokens <= req.output_ceiling.unwrap_or(u32::MAX);
     };
     let (_, provider, _) = st.target.get();
-    let est = fixed_tokens(&req.system, &req.tools).saturating_add(admission_tokens(
+    let op = opaque_reserve(&req.messages, &provider.protocol, &req.model);
+    let est = fixed_tokens(&req.system, &req.tools).saturating_add(generic_admission_tokens(
         &req.messages,
         &provider.protocol,
         &req.model,
     ));
     let ratio = fit_ratio(st.tok_ratio, w).map(|r| {
-        if opaque_reserve(&req.messages, &provider.protocol, &req.model) > 0
-            || req.messages.iter().any(|m| contains_images(&m.content))
-        {
+        if op > 0 || req.messages.iter().any(|m| contains_images(&m.content)) {
             r.max(1.0)
         } else {
             r
         }
     });
-    let room = w.saturating_sub(provider_tokens(est, ratio)) as u32;
+    let used = provider_tokens(est, ratio).saturating_add(op);
+    let room = w.saturating_sub(used) as u32;
     req.output_ceiling = Some(room.min(st.limits.max_output.unwrap_or(u32::MAX)));
     req.max_tokens <= req.output_ceiling.unwrap()
 }
 
-/// `req`'s messages as the curator would send them under the window, with the room `req`'s reply asked for, and
+/// `req`'s messages as the curator would send them under the window, with the room `reply` asked for, and
 /// the tokens the curator counts them at, or `None` when the curator fails or its view does not hold the person's
 /// newest message whole.
 async fn curator_view(
@@ -464,10 +589,10 @@ async fn curator_view(
     notes: Option<&str>,
     extra: u64,
     ratio: Option<f64>,
+    reply: u32,
     shrink: u64,
 ) -> Option<(Vec<Message>, u64, usize)> {
     let window = st.limits.context_window?;
-    let reply = req.max_tokens;
     let names: Vec<String> = req.tools.iter().map(|s| s.name.clone()).collect();
     let (_, cfg, model) = st.target.get();
     let prices = st.limits.pricing.or_else(|| cfg.pricing_for(&model));
@@ -517,18 +642,26 @@ async fn curator_view(
 /// The notice of a request that goes over the window: its parts in tokens against the window, and its largest part.
 fn over_window(st: &State, req: &ModelRequest, window: u64, ratio: Option<f64>) -> String {
     let t = |est: u64| provider_tokens(est, ratio);
+    let (_, provider, _) = st.target.get();
     let system = t(st.system.len() as u64 / 4);
     let tools = t(serde_json::to_string(&req.tools).map_or(0, |s| s.len() as u64) / 4);
-    let total = t(st.est_sent);
+    let op = opaque_reserve(&req.messages, &provider.protocol, &req.model);
+    let fixed = fixed_tokens(&req.system, &req.tools);
+    let total = t(fixed.saturating_add(generic_admission_tokens(&req.messages, &provider.protocol, &req.model)))
+        .saturating_add(op);
     let conversation = total.saturating_sub(system + tools);
     let reply = u64::from(req.max_tokens);
     let mut largest = ("the system prompt".to_string(), system);
     if tools > largest.1 {
         largest = ("the tool list".to_string(), tools);
     }
-    let (_, provider, _) = st.target.get();
     for (i, m) in req.messages.iter().enumerate() {
-        let n = t(admission_tokens(std::slice::from_ref(m), &provider.protocol, &req.model));
+        let slice = std::slice::from_ref(m);
+        let n = t(generic_admission_tokens(slice, &provider.protocol, &req.model)).saturating_add(opaque_reserve(
+            slice,
+            &provider.protocol,
+            &req.model,
+        ));
         if n > largest.1 {
             largest = (part_name(m, i + 1), n);
         }
