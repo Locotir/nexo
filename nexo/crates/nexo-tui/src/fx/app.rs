@@ -236,6 +236,11 @@ impl App {
         self.opts.animations && !self.theme.mono
     }
 
+    /// Whether the dots and the pulse of a running group move: `[ui] animations`, colour or not (dots need no colour).
+    pub fn fx_on_motion(&self) -> bool {
+        self.opts.animations
+    }
+
     /// How long ago the curator cut the view, while the map still condenses (see `fx_condense`). Never with
     /// the animations off: the map and the label show their end state at once. A mono theme keeps it, the
     /// glyph steps and the bold head of the light need no colour.

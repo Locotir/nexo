@@ -111,7 +111,7 @@ fn activity_prefers_interrupt_to_clock_when_narrow() {
     a.opts.detail = nexo_core::config::Detail::Quiet;
     a.handle_agent(AgentEvent::TurnStart { turn: 1 });
     let rows = draw(&mut a, 30, 15);
-    let rule = rows.iter().find(|r| r.contains("Thinking…")).expect("working line");
+    let rule = rows.iter().find(|r| r.contains("Thinking")).expect("working line");
     assert!(rule.contains("Esc interrupt"), "{rule:?}");
     assert!(!rule.contains(" · "), "clock or dangling separator: {rule:?}");
 }
@@ -140,7 +140,7 @@ fn generous_activity_keeps_all_segments() {
     a.streamed_chars = 400;
     let line = nexo_tui::ui::activity_line(&a, &a.activity().unwrap(), 100);
     let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-    assert!(text.contains("Preparing the complete request…"), "{text:?}");
+    assert!(text.contains("Preparing the complete request"), "{text:?}");
     let clock = text.find("0s").expect("clock");
     let tokens = text.find("↓ 100 tok").expect("tokens");
     let esc = text.find("Esc interrupt").expect("hint");
@@ -239,5 +239,35 @@ fn assigned_session_name_outranks_the_optional_status_pieces() {
         let hit = a.hint_hits.iter().find(|(_, h)| *h == HintHit::Session).expect("session hit").0;
         assert_eq!(hit.x + hit.width, w);
         assert_eq!(hit.y as usize, rows.iter().position(|r| std::ptr::eq(r, row)).unwrap());
+    }
+}
+
+/// The working dots count 1, 2, 3 on the beat and the line never changes width; with the animations off they
+/// stand at three.
+#[test]
+fn the_working_dots_cycle_and_keep_the_width() {
+    let mut a = app();
+    a.opts.animations = true;
+    for w in [40usize, 80, 160] {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut widths = std::collections::BTreeSet::new();
+        for beat in 0..18 {
+            a.spinner = beat;
+            let line = nexo_tui::ui::activity_line(&a, "Thinking", w);
+            let t: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            let at = t.find("Thinking").unwrap() + "Thinking".len();
+            seen.insert(t[at..at + 3].trim_end().to_string());
+            widths.insert(t.chars().count());
+            assert!(t[at + 3..].starts_with(' ') || t[at + 3..].starts_with('─'), "{w}: {t}");
+        }
+        assert_eq!(seen.len(), 3, "{w}: {seen:?}");
+        assert!(seen.contains(".") && seen.contains("..") && seen.contains("..."), "{w}: {seen:?}");
+        assert_eq!(widths.len(), 1, "{w}: width jumps: {widths:?}");
+    }
+    a.opts.animations = false;
+    for beat in 0..18 {
+        a.spinner = beat;
+        let t: String = nexo_tui::ui::activity_line(&a, "Thinking", 80).spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(t.contains("Thinking..."), "{t}");
     }
 }

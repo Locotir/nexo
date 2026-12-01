@@ -135,7 +135,18 @@ fn the_caret_never_adds_a_line() {
         let (on, off) = (streamed(true, n), streamed(false, n));
         assert_eq!(on.len(), off.len(), "{n} letters: the same rows are shown with and without motion");
         // the status bar spins differently on purpose; every row above it is the same
-        assert_eq!(on[..on.len() - 1], off[..off.len() - 1], "{n} letters: the same text on every row");
+        // the work line's dots step with the motion on and stand at three with it off, in the same width
+        let rows = |v: &[String]| -> Vec<String> {
+            v[..v.len() - 1].iter().map(|r| if r.contains("Esc interrupt") { r.replace("...", "   ").replace("..", "  ").replacen(". ", "  ", 1) } else { r.clone() }).collect()
+        };
+        let (a, b) = (rows(&on), rows(&off));
+        assert_eq!(a.len(), b.len());
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x.chars().count(), y.chars().count(), "{n} letters: a row keeps its width");
+            if !x.contains("Esc interrupt") {
+                assert_eq!(x, y, "{n} letters: the same text on every row");
+            }
+        }
     }
 }
 

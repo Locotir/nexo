@@ -157,9 +157,9 @@ fn a_request_the_agent_takes_shows_working_in_the_first_frame_and_no_late_warnin
     drain(&mut rx);
     // the agent takes it at once; its turn starts seconds later (a goal's check, hooks)
     a.handle_agent(AgentEvent::Preparing { what: "preparing the request".into() });
-    assert!(work_line(&mut a).contains("Preparing the request…"), "{:?}", screen(&mut a, 100, 16));
+    assert!(work_line(&mut a).contains("Preparing the request"), "{:?}", screen(&mut a, 100, 16));
     a.handle_agent(AgentEvent::Preparing { what: "checking the project (cargo test)".into() });
-    assert!(work_line(&mut a).contains("Checking the project (cargo test)…"));
+    assert!(work_line(&mut a).contains("Checking the project (cargo test)"));
     let before = notice_count(&a);
     fx_at(&mut a, t0, 9_000);
     a.tick();
@@ -174,9 +174,9 @@ fn a_request_the_agent_takes_shows_working_in_the_first_frame_and_no_late_warnin
     assert_eq!(a.queued, 1, "the turn that starts is the taken request, not the queued one");
     a.handle_agent(AgentEvent::AssistantStart);
     a.handle_agent(AgentEvent::Preparing { what: "waiting for the model".into() });
-    assert!(work_line(&mut a).contains("Waiting for the model…"));
+    assert!(work_line(&mut a).contains("Waiting for the model"));
     a.handle_agent(AgentEvent::TextDelta { text: "on it".into() });
-    assert!(work_line(&mut a).contains("Writing…"));
+    assert!(work_line(&mut a).contains("Writing"));
     a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
     assert!(a.prep.is_none() && !a.busy);
 }
@@ -271,7 +271,7 @@ fn goal_brief_shows_as_restating_the_goal_and_its_result_is_the_goal_shown() {
     });
     a.handle_agent(AgentEvent::ToolStart { id: "g1".into() });
     assert_eq!(a.activity().as_deref(), Some("Restating the goal"));
-    assert!(work_line(&mut a).contains("Restating the goal…"));
+    assert!(work_line(&mut a).contains("Restating the goal"));
     let want = "Want: every test passes\nWhy: release\nHow: fix code\nDone when: 0 failed";
     a.handle_agent(AgentEvent::Goal { text: Some(want.into()), round: 0, max: 5, state: Default::default() });
     a.handle_agent(AgentEvent::ToolDone { id: "g1".into(), output: ToolOutput::ok("ok"), elapsed_ms: 3 });
@@ -327,7 +327,7 @@ fn a_request_the_provider_fails_shows_the_retry_on_the_work_line_and_the_wait_on
     a.submit();
     drain(&mut rx);
     a.handle_agent(AgentEvent::Preparing { what: "waiting for the model".into() });
-    assert!(work_line(&mut a).contains("Waiting for the model…"));
+    assert!(work_line(&mut a).contains("Waiting for the model"));
     let retry = |attempt, wait_secs| AgentEvent::Retrying {
         attempt,
         retries: 4,
@@ -345,7 +345,7 @@ fn a_request_the_provider_fails_shows_the_retry_on_the_work_line_and_the_wait_on
     assert_eq!(a.toasts.iter().filter(|t| t.text.contains("trying again")).count(), 1, "only the first retry says it");
     // the reply that finally comes replaces the label
     a.handle_agent(AgentEvent::TextDelta { text: "on it".into() });
-    assert!(work_line(&mut a).contains("Writing…"));
+    assert!(work_line(&mut a).contains("Writing"));
 }
 
 #[test]

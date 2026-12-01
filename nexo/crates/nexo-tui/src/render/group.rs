@@ -357,6 +357,25 @@ pub fn live_single_call(label: &str, status: ToolStatus, spinner: usize, w: usiz
     ])
 }
 
+/// Beats (83 ms) in one breath of a running group: about 1.8 s.
+pub const BREATH_BEATS: usize = 22;
+
+/// A running folded group (or single card) breathes: what is dim on its line (the sentence, the call, the
+/// chevron) goes to the normal colour and back over one breath. Colour only, the width never changes.
+/// `spinner` is the beat count, the same clock the dots use. A mono theme keeps the line as it is.
+pub fn breathe(line: &mut Line<'static>, spinner: usize, theme: &Theme) {
+    if theme.mono {
+        return;
+    }
+    let k = crate::fx::panel::breath((spinner % BREATH_BEATS) as u64 * 1000, BREATH_BEATS as u64 * 1000);
+    let c = crate::motion::fade(theme, theme.dim, theme.fg, k);
+    for s in &mut line.spans {
+        if s.style.fg == Some(theme.dim) {
+            s.style = s.style.fg(c);
+        }
+    }
+}
+
 /// The same line; quiet says the calls as counts (`1 read, 1 run`), not as a sentence.
 pub fn header_for(
     members: &[Block],
@@ -821,5 +840,56 @@ mod tests {
         let theme = Theme::dark();
         let t = text(&header(&[running("echo one\necho two", 3)], true, 0, 100, &theme));
         assert!(t.contains("· echo one") && !t.contains("two"), "{t}");
+    }
+
+    fn fg_of_chevron(l: &Line<'_>) -> Option<ratatui::style::Color> {
+        l.spans.last().and_then(|s| s.style.fg)
+    }
+
+    #[test]
+    fn a_running_folded_group_breathes_between_dim_and_normal_and_keeps_its_width() {
+        let theme = Theme::dark();
+        let m = [done("read"), call("bash", ToolStatus::Running)];
+        let mut seen = std::collections::BTreeSet::new();
+        for w in [40usize, 80, 160] {
+            let base = header(&m, true, 0, w, &theme);
+            for beat in 0..BREATH_BEATS {
+                let mut l = base.clone();
+                breathe(&mut l, beat, &theme);
+                assert_eq!(text(&l), text(&base), "{w}/{beat}: the text never moves");
+                seen.insert(format!("{:?}", fg_of_chevron(&l)));
+            }
+        }
+        assert!(seen.len() > 3, "the header colour differs across phases: {seen:?}");
+        let mut a = header(&m, true, 0, 80, &theme);
+        breathe(&mut a, 0, &theme);
+        assert_eq!(fg_of_chevron(&a), Some(theme.dim), "at rest it is dim");
+        let mut b = header(&m, true, 0, 80, &theme);
+        breathe(&mut b, BREATH_BEATS / 2, &theme);
+        assert_eq!(fg_of_chevron(&b), Some(theme.fg), "at the top of the breath it is normal");
+    }
+
+    #[test]
+    fn a_mono_theme_does_not_breathe() {
+        let mut theme = Theme::dark();
+        theme.mono = true;
+        let m = [call("bash", ToolStatus::Running)];
+        let base = header(&m, true, 0, 80, &theme);
+        let mut l = base.clone();
+        breathe(&mut l, 5, &theme);
+        assert_eq!(l, base);
+    }
+
+    #[test]
+    fn a_finished_or_failed_folded_group_shows_its_mark_and_failures_at_every_width() {
+        let theme = Theme::dark();
+        let done_g = header(&[done("read"), done("bash")], true, 0, 80, &theme);
+        assert!(text(&done_g).starts_with("✓ "), "{}", text(&done_g));
+        let m = [done("read"), call("bash", ToolStatus::Failed)];
+        for w in [40usize, 80, 160] {
+            let t = text(&header(&m, true, 0, w, &theme));
+            assert!(t.contains("1 failed") || t.contains("✗1"), "{w}: {t}");
+            assert!(t.ends_with('▸'), "{w}: {t}");
+        }
     }
 }

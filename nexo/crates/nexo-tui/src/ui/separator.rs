@@ -267,6 +267,9 @@ pub(crate) const WAIT_GLYPH: &str = "•";
 
 /// `─ • Thinking… 3.7s · ↓ 120 tok · Esc interrupt ───`: what the agent is doing. Nothing on it moves; only the
 /// clock and the token count change their text.
+/// Spinner beats (83 ms each) per step of the working dots: about half a second.
+pub(crate) const DOT_BEATS: usize = 6;
+
 pub fn activity_line(app: &App, verb: &str, w: usize) -> Line<'static> {
     let theme = &app.theme;
     // the mode keeps its colour while the agent works
@@ -280,7 +283,10 @@ pub fn activity_line(app: &App, verb: &str, w: usize) -> Line<'static> {
     };
     let prefix: usize = spans.iter().map(|s| width(&s.content)).sum();
     let verb = crate::render::wrap::clean(verb);
-    let mut word = format!("{verb}…");
+    // the dots count 1, 2, 3 on the spinner beat (a step every `DOT_BEATS`); their width is always three, so
+    // nothing after them moves. With the animations off they stand still at three.
+    let dots = if app.fx_on_motion() { 1 + (app.spinner / DOT_BEATS) % 3 } else { 3 };
+    let mut word = format!("{verb}{}{}", ".".repeat(dots), " ".repeat(3 - dots));
     let word_room = room.saturating_sub(prefix);
     if width(&word) > word_room {
         word = truncate(&word, word_room);

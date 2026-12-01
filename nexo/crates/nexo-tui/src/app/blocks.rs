@@ -364,6 +364,10 @@ impl App {
                             spend: &self.spend_text(i),
                         },
                     );
+                    let mut head = head;
+                    if self.fx_on() && self.blocks[i + 1..end].iter().any(Block::is_live) {
+                        crate::render::group::breathe(&mut head, self.spinner, &self.theme);
+                    }
                     let mut v = vec![head];
                     if !own_row {
                         v.extend(crate::render::group::live_tail(
@@ -391,13 +395,17 @@ impl App {
                     if i >= turn_start && !has_reply {
                         if let Some(desc) = crate::render::blocks::what_of(args) {
                             compact_live_tool = true;
-                            let mut v = vec![crate::render::group::live_single_call(
+                            let mut one = crate::render::group::live_single_call(
                                 &desc,
                                 *status,
                                 self.spinner,
                                 (width - indent).max(8),
                                 &self.theme,
-                            )];
+                            );
+                            if self.fx_on() && self.blocks[i].is_live() {
+                                crate::render::group::breathe(&mut one, self.spinner, &self.theme);
+                            }
+                            let mut v = vec![one];
                             v.extend(crate::render::group::live_tail(
                                 std::slice::from_ref(&self.blocks[i]),
                                 (width - indent).max(8),

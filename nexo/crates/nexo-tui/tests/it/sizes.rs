@@ -443,7 +443,7 @@ fn a_narrow_activity_line_drops_whole_segments() {
         a.handle_agent(AgentEvent::TurnStart { turn: 1 });
         a.streamed_chars = 480;
         let rows = capture(&mut a, w, 24);
-        let line = rows.iter().find(|r| r.contains("Thinking…")).unwrap_or_else(|| panic!("{w}: no activity line"));
+        let line = rows.iter().find(|r| r.contains("Thinking")).unwrap_or_else(|| panic!("{w}: no activity line"));
         let words = line.trim_end_matches(['─', ' ']);
         assert!(!words.ends_with('·'), "{w}: a separator is left alone: {line:?}");
         if line.contains("Esc") {
@@ -456,7 +456,7 @@ fn a_narrow_activity_line_drops_whole_segments() {
     let mut a = scene("empty");
     a.handle_agent(AgentEvent::TurnStart { turn: 1 });
     a.streamed_chars = 480;
-    let wide = capture(&mut a, 80, 24).into_iter().find(|r| r.contains("Thinking…")).unwrap();
+    let wide = capture(&mut a, 80, 24).into_iter().find(|r| r.contains("Thinking")).unwrap();
     assert!(wide.contains("tok · Esc interrupt"), "{wide:?}");
 }
 
