@@ -567,6 +567,9 @@ impl AgentsView {
         if typing || self.policy_page || self.cards_page || self.observing.is_some() {
             return ModalOut::Nothing;
         }
+        if let Some(out) = self.mission_click(x, y, now) {
+            return out;
+        }
         if contains(self.pane_area, x, y) {
             self.focus = true;
             return ModalOut::Nothing;
@@ -589,13 +592,18 @@ impl AgentsView {
     /// True when the view must repaint.
     pub fn on_hover(&mut self, x: u16, y: u16) -> bool {
         self.over_pane = contains(self.pane_area, x, y);
+        let hot = self.mission_hot(x, y);
+        let lit = self.mission.as_mut().is_some_and(|m| std::mem::replace(&mut m.hover, hot) != hot);
         let on = contains(self.close, x, y);
-        std::mem::replace(&mut self.hover, on) != on
+        std::mem::replace(&mut self.hover, on) != on || lit
     }
 
     /// The wheel: the policy page and an observation by lines, the pane under the pointer by lines, else the
     /// tree, which lets go of the selection until it moves again.
     pub fn scroll_by(&mut self, delta: i32) {
+        if self.showing_mission_tab() {
+            return self.mission_wheel(delta);
+        }
         if self.policy_page {
             self.policy_scroll = (self.policy_scroll as i32 + delta).max(0) as usize;
             return;

@@ -28,6 +28,10 @@ impl AgentsView {
             return;
         }
         let fx = fx && !self.still && !theme.mono;
+        if let Some(m) = self.mission.as_mut() {
+            m.tab_hits.clear();
+            m.row_hits.clear();
+        }
         if area.width < 30 || area.height < 6 {
             let msg = if area.width < 30 { "make the window wider" } else { "make the window taller" };
             let msg = truncate(msg, area.width as usize);
@@ -115,6 +119,7 @@ impl AgentsView {
                 }
                 let line = self.mission_tab_line(theme, pad.width as usize);
                 f.render_widget(Paragraph::new(line), Rect { height: 1, ..pad });
+                self.set_tab_hits(Rect { height: 1, ..pad });
             } else {
                 let right = self.header_right(pad.width as usize);
                 let rw = width(&right);

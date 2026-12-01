@@ -88,6 +88,18 @@ pub(super) struct MissionState {
     pub show_superseded: bool,
     pub prompt: Option<MissionPrompt>,
     pub flash: Option<String>,
+    /// Where each tab of the bar was drawn last, and the row lines of the list in sight (the pointer).
+    pub tab_hits: Vec<(Rect, MissionTab)>,
+    pub row_hits: Vec<(Rect, usize)>,
+    /// What the pointer is over: it lights.
+    pub hover: Option<Hot>,
+}
+
+/// A thing of the mission control that answers the pointer: a tab (by place in the bar) or a list row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Hot {
+    Tab(usize),
+    Row(usize),
 }
 
 impl MissionState {
@@ -110,6 +122,9 @@ impl MissionState {
             show_superseded: false,
             prompt: None,
             flash: None,
+            tab_hits: Vec::new(),
+            row_hits: Vec::new(),
+            hover: None,
         };
         st.reload(true);
         if st.projects.is_empty() {
@@ -220,6 +235,30 @@ impl MissionState {
     }
 }
 
+/// The labels of the tab bar: padded with the number of the key in front, or short ones when the room is narrow.
+fn tab_labels(m: &MissionState, room: usize) -> Vec<(MissionTab, String)> {
+    let wait = m.waiting_count();
+    let inbox = if wait > 0 { format!("2 Inbox [{wait} WAITING]") } else { "2 Inbox".to_string() };
+    let full = [
+        (MissionTab::Graph, "1 Graph".to_string()),
+        (MissionTab::Inbox, inbox),
+        (MissionTab::Knowledge, "3 Knowledge".to_string()),
+        (MissionTab::Sessions, "4 Sessions".to_string()),
+    ];
+    let padded: Vec<(MissionTab, String)> = full.into_iter().map(|(t, l)| (t, format!(" {l} "))).collect();
+    let total: usize = padded.iter().map(|(_, l)| width(l)).sum::<usize>() + 3;
+    if total <= room {
+        return padded;
+    }
+    let inbox = if wait > 0 { format!("2 Inbox ({wait})") } else { "2 Inbox".to_string() };
+    vec![
+        (MissionTab::Graph, "1 Graph".into()),
+        (MissionTab::Inbox, inbox),
+        (MissionTab::Knowledge, "3 Know".into()),
+        (MissionTab::Sessions, "4 Sess".into()),
+    ]
+}
+
 /// Strict 4-color semantic palette for node statuses.
 fn status_color(theme: &Theme, status: NodeStatus) -> Color {
     match status {
@@ -299,8 +338,12 @@ impl AgentsView {
                 m.tab = m.tab.next();
                 return ModalOut::Nothing;
             }
-            KeyCode::BackTab => {
+            KeyCode::BackTab | KeyCode::Left => {
                 m.tab = m.tab.prev();
+                return ModalOut::Nothing;
+            }
+            KeyCode::Right => {
+                m.tab = m.tab.next();
                 return ModalOut::Nothing;
             }
             KeyCode::Char('1') => {
@@ -735,37 +778,123 @@ impl AgentsView {
 
     /// Render the Mission Control tab bar on row 1 (shared by `Graph`, `Inbox`, `Knowledge`, and
     /// `Sessions` when Mission Control is enabled).
+    /// Records where each tab of the bar sits, for the pointer; `pad` is the line the bar was drawn on.
+    pub(super) fn set_tab_hits(&mut self, pad: Rect) {
+        let Some(m) = self.mission.as_mut() else {
+            return;
+        };
+        let mut x = pad.x;
+        let mut hits = Vec::new();
+        for (tab, label) in tab_labels(m, pad.width as usize) {
+            let w = width(&label) as u16;
+            hits.push((Rect::new(x, pad.y, w, 1), tab));
+            x = x.saturating_add(w + 1);
+        }
+        m.tab_hits = hits;
+    }
+
+    /// What the pointer is over in the mission control, if anything.
+    pub(super) fn mission_hot(&self, x: u16, y: u16) -> Option<Hot> {
+        let m = self.mission.as_ref()?;
+        let at = |r: &Rect| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+        if let Some(i) = m.tab_hits.iter().position(|(r, _)| at(r)) {
+            return Some(Hot::Tab(i));
+        }
+        if self.showing_mission_tab() {
+            return m.row_hits.iter().find(|(r, _)| at(r)).map(|(_, i)| Hot::Row(*i));
+        }
+        None
+    }
+
+    /// A click on a tab switches to it; on a list row selects it and a second one soon after is Enter. `None`
+    /// when the click is not for the mission control (the tree of the sessions tab takes it).
+    pub(super) fn mission_click(&mut self, x: u16, y: u16, now: std::time::Instant) -> Option<ModalOut> {
+        let showing = self.showing_mission_tab();
+        let typing = self.mission.as_ref()?.prompt.is_some();
+        if typing {
+            return showing.then_some(ModalOut::Nothing);
+        }
+        let hot = self.mission_hot(x, y);
+        let m = self.mission.as_mut()?;
+        match hot {
+            Some(Hot::Tab(i)) => {
+                if let Some((_, tab)) = m.tab_hits.get(i) {
+                    m.tab = *tab;
+                }
+                m.flash = None;
+                Some(ModalOut::Nothing)
+            }
+            Some(Hot::Row(i)) => {
+                match m.tab {
+                    MissionTab::Graph => m.graph_sel = i,
+                    MissionTab::Inbox => m.inbox_sel = i,
+                    MissionTab::Knowledge => m.knowledge_sel = i,
+                    MissionTab::Sessions => {}
+                }
+                let double = self
+                    .last_click
+                    .is_some_and(|(j, t)| j == i && now.duration_since(t).as_millis() < super::DOUBLE_MS);
+                if double {
+                    self.last_click = None;
+                    return Some(self.key(KeyEvent::from(KeyCode::Enter)));
+                }
+                self.last_click = Some((i, now));
+                Some(ModalOut::Nothing)
+            }
+            None => showing.then_some(ModalOut::Nothing),
+        }
+    }
+
+    /// The wheel over a mission list moves the selection (the list follows it).
+    pub(super) fn mission_wheel(&mut self, delta: i32) {
+        let Some(m) = self.mission.as_mut() else {
+            return;
+        };
+        let step = |sel: usize, len: usize| {
+            if len == 0 {
+                0
+            } else {
+                (sel as i64 + delta as i64).clamp(0, len as i64 - 1) as usize
+            }
+        };
+        match m.tab {
+            MissionTab::Graph => {
+                let len = m.active_project().map_or(0, |p| p.tree_rows().len());
+                m.graph_sel = step(m.graph_sel, len);
+            }
+            MissionTab::Inbox => m.inbox_sel = step(m.inbox_sel, m.inbox.len()),
+            MissionTab::Knowledge => {
+                let len = m.filtered_knowledge().len();
+                m.knowledge_sel = step(m.knowledge_sel, len);
+            }
+            MissionTab::Sessions => {}
+        }
+    }
+
     pub(super) fn mission_tab_line<'a>(&self, theme: &Theme, width_cols: usize) -> Line<'a> {
         let Some(m) = &self.mission else {
             return Line::default();
         };
         let wait = m.waiting_count();
-        let tab_span = |tab: MissionTab, num: &str, name: &str| {
-            let active = m.tab == tab;
-            let text = format!(" {num} {name} ");
-            if active {
-                Span::styled(text, theme.bold(theme.accent).add_modifier(Modifier::REVERSED))
-            } else {
-                Span::styled(text, theme.dim())
+        let mut spans: Vec<Span<'a>> = Vec::new();
+        for (i, (tab, label)) in tab_labels(m, width_cols).into_iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::raw(" "));
             }
-        };
-        let mut spans = vec![tab_span(MissionTab::Graph, "1", "Graph"), Span::raw(" ")];
-        // Inbox tab highlights waiting count in amber when non-zero.
-        let inbox_label = if wait > 0 { format!(" 2 Inbox [{wait} WAITING] ") } else { " 2 Inbox ".to_string() };
-        spans.push(if m.tab == MissionTab::Inbox {
-            Span::styled(
-                inbox_label,
-                theme.bold(if wait > 0 { theme.warn } else { theme.accent }).add_modifier(Modifier::REVERSED),
-            )
-        } else if wait > 0 {
-            Span::styled(inbox_label, theme.bold(theme.warn))
-        } else {
-            Span::styled(inbox_label, theme.dim())
-        });
-        spans.push(Span::raw(" "));
-        spans.push(tab_span(MissionTab::Knowledge, "3", "Knowledge"));
-        spans.push(Span::raw(" "));
-        spans.push(tab_span(MissionTab::Sessions, "4", "Sessions"));
+            let active = m.tab == tab;
+            let hot = m.hover == Some(Hot::Tab(i));
+            let urgent = tab == MissionTab::Inbox && wait > 0;
+            let style = if active {
+                theme.bold(if urgent { theme.warn } else { theme.accent }).add_modifier(Modifier::REVERSED)
+            } else if urgent {
+                theme.bold(theme.warn)
+            } else if hot {
+                theme.style(theme.fg).patch(theme.hover())
+            } else {
+                theme.dim()
+            };
+            spans.push(Span::styled(label, style));
+        }
 
         let right = if !m.mounted.is_empty() {
             format!("◈ {}", m.mounted.join(", "))
@@ -836,6 +965,7 @@ impl AgentsView {
         // Header line (1-line fixed tab bar).
         let tab_line = self.mission_tab_line(theme, pad.width as usize);
         f.render_widget(Paragraph::new(tab_line), Rect { height: 1, ..pad });
+        self.set_tab_hits(Rect { height: 1, ..pad });
 
         // Clean horizontal & vertical dividers (zero nested boxes).
         self.rule(f, area, top_rule, split, '┬', theme);
@@ -861,6 +991,18 @@ impl AgentsView {
             MissionTab::Inbox => self.draw_inbox_tab(f, left, right, theme, now_u),
             MissionTab::Knowledge => self.draw_knowledge_tab(f, left, right, theme, now_u),
             MissionTab::Sessions => {}
+        }
+        if let Some(m) = self.mission.as_mut() {
+            let h = left.height.saturating_sub(2) as usize;
+            let (len, scroll) = match tab {
+                MissionTab::Graph => (m.active_project().map_or(0, |p| p.tree_rows().len()), m.graph_scroll),
+                MissionTab::Inbox => (m.inbox.len(), m.inbox_scroll),
+                MissionTab::Knowledge => (m.filtered_knowledge().len(), m.knowledge_scroll),
+                MissionTab::Sessions => (0, 0),
+            };
+            let n = len.saturating_sub(scroll).min(h);
+            m.row_hits =
+                (0..n).map(|k| (Rect::new(left.x, left.y + 2 + k as u16, left.width, 1), scroll + k)).collect();
         }
 
         // Fixed 1-line contextual footer (or inline 1-line prompt).
@@ -976,7 +1118,13 @@ impl AgentsView {
                 let shown_meta =
                     truncate(&meta, max_w.saturating_sub(width(&prefix) + width(&id_tag) + width(&shown_title)));
 
-                let base_bg = if selected { theme.selection().bg } else { None };
+                let base_bg = if selected {
+                    theme.selection().bg
+                } else if m.hover == Some(Hot::Row(row_pos)) {
+                    theme.hover().bg
+                } else {
+                    None
+                };
                 let paint = |st: Style| match base_bg {
                     Some(bg) => st.bg(bg),
                     None => st,
@@ -1122,7 +1270,13 @@ impl AgentsView {
         let mut lines = Vec::with_capacity(h);
         for (idx, item) in m.inbox.iter().enumerate().skip(m.inbox_scroll).take(h) {
             let sel = idx == m.inbox_sel;
-            let bg = if sel { theme.selection().bg } else { None };
+            let bg = if sel {
+                theme.selection().bg
+            } else if m.hover == Some(Hot::Row(idx)) {
+                theme.hover().bg
+            } else {
+                None
+            };
             let paint = |st: Style| match bg {
                 Some(b) => st.bg(b),
                 None => st,
@@ -1271,7 +1425,13 @@ impl AgentsView {
         let mut lines = Vec::with_capacity(h);
         for (idx, k) in cards.iter().enumerate().skip(m.knowledge_scroll).take(h) {
             let sel = idx == m.knowledge_sel;
-            let bg = if sel { theme.selection().bg } else { None };
+            let bg = if sel {
+                theme.selection().bg
+            } else if m.hover == Some(Hot::Row(idx)) {
+                theme.hover().bg
+            } else {
+                None
+            };
             let paint = |st: Style| match bg {
                 Some(b) => st.bg(b),
                 None => st,
@@ -1359,20 +1519,21 @@ impl AgentsView {
             );
             return;
         }
-        let hint = match m.tab {
+        let ctx = match m.tab {
             MissionTab::Graph => {
                 if m.selected_node().is_some_and(|n| n.status.needs_attention()) {
-                    "a approve · r reject · d done · p project · m mount · n node · P new proj · Tab views · Esc close"
+                    "a approve · r reject · d done · p project · m mount · n node · P new project"
                 } else {
-                    "n new node · d done · p project · m mount · Enter worker · P new proj · Tab views · Esc close"
+                    "n new node · d done · p project · m mount · P new project"
                 }
             }
-            MissionTab::Inbox => "a approve · r reject · Enter open · Tab views · Esc close",
-            MissionTab::Knowledge => {
-                "n add card · a approve · x deprecate · f filter · s superseded · p project · Tab views · Esc close"
-            }
-            MissionTab::Sessions => "Tab views · Esc close",
+            MissionTab::Inbox => "a approve · r reject",
+            MissionTab::Knowledge => "n add card · a approve · x deprecate · f filter · s superseded · p project",
+            MissionTab::Sessions => "",
         };
+        let hint =
+            format!("←→ tabs · ↑↓ move · Enter open · Esc close{}{ctx}", if ctx.is_empty() { "" } else { "  │  " });
+        let hint = hint.as_str();
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(truncate(hint, foot.width as usize), theme.dim2()))),
             foot,
@@ -1462,5 +1623,105 @@ mod tests {
         assert_eq!(view.mission_tab(), Some(MissionTab::Sessions));
         view.key(key(KeyCode::Tab));
         assert_eq!(view.mission_tab(), Some(MissionTab::Graph));
+    }
+
+    fn seeded(dir: &std::path::Path) -> AgentsView {
+        let store = ProjectStore::open(dir);
+        store.create_project("stores", "App & MS Store", "Ship store updates").unwrap();
+        for (t, st) in [
+            ("Write notes", NodeStatus::Todo),
+            ("Submit build", NodeStatus::Waiting),
+            ("Tag release", NodeStatus::Todo),
+        ] {
+            store
+                .upsert_node(
+                    "stores",
+                    NodeUpsert {
+                        title: Some(t.into()),
+                        status: Some(st),
+                        waiting_ask: (st == NodeStatus::Waiting).then(|| "Approve it?".to_string()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        AgentsView::new(None, true).with_mission_store(store, vec!["stores".into()])
+    }
+
+    fn at(view: &AgentsView, tab: MissionTab) -> (u16, u16) {
+        let r = view.mission.as_ref().unwrap().tab_hits.iter().find(|(_, t)| *t == tab).unwrap().0;
+        (r.x + 1, r.y)
+    }
+
+    #[test]
+    fn the_tab_bar_answers_the_mouse_like_the_keys() {
+        for w in [40u16, 80, 160] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut v = seeded(dir.path());
+            let screen = render_text(&mut v, w, 24);
+            assert!(screen.contains("←→ tabs") || w < 60, "{w}: the hint row lists the keys\n{screen}");
+            let now = std::time::Instant::now();
+            for tab in [MissionTab::Inbox, MissionTab::Knowledge, MissionTab::Graph] {
+                let (x, y) = at(&v, tab);
+                assert_eq!(v.click_at(x, y, now), ModalOut::Nothing);
+                assert_eq!(v.mission_tab(), Some(tab), "{w}: a click on the tab switches to it");
+                render_text(&mut v, w, 24);
+            }
+            // the tab bar never leaves the window
+            for (r, _) in &v.mission.as_ref().unwrap().tab_hits {
+                assert!(r.x + r.width <= w, "{w}: {r:?}");
+            }
+            // ←/→ do the same as Tab
+            v.key(key(KeyCode::Right));
+            assert_eq!(v.mission_tab(), Some(MissionTab::Inbox));
+            v.key(key(KeyCode::Left));
+            assert_eq!(v.mission_tab(), Some(MissionTab::Graph));
+        }
+    }
+
+    #[test]
+    fn a_click_selects_a_row_the_second_opens_it_the_wheel_moves_and_outside_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = seeded(dir.path());
+        render_text(&mut v, 100, 24);
+        let rows = v.mission.as_ref().unwrap().row_hits.clone();
+        assert!(rows.len() >= 3, "{rows:?}");
+        let (r, i) = rows[1];
+        let t0 = std::time::Instant::now();
+        v.click_at(r.x + 2, r.y, t0);
+        assert_eq!(v.mission.as_ref().unwrap().graph_sel, i, "one click selects");
+        // the pointer over another row lights it
+        assert!(v.on_hover(rows[2].0.x + 2, rows[2].0.y));
+        assert_eq!(v.mission.as_ref().unwrap().hover, Some(Hot::Row(rows[2].1)));
+        v.scroll_by(-1);
+        assert_eq!(v.mission.as_ref().unwrap().graph_sel, i - 1, "the wheel moves the selection");
+        // two clicks on a row with a worker would jump; here Enter does nothing, but it must not close
+        v.click_at(r.x + 2, r.y, t0);
+        let out = v.click_at(r.x + 2, r.y, t0 + std::time::Duration::from_millis(100));
+        assert_eq!(out, ModalOut::Nothing);
+        // outside the window is Esc
+        render_text(&mut v, 100, 24);
+        // a click outside the window closes the panel, exactly as Esc does (also the only way in with the mouse off)
+        render_text(&mut v, 100, 24);
+        v.window = ratatui::layout::Rect::new(10, 5, 20, 10);
+        assert_eq!(v.click_at(0, 0, t0), ModalOut::Close, "outside closes");
+        assert_eq!(
+            v.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc)),
+            ModalOut::Close,
+            "Esc closes the same"
+        );
+    }
+
+    /// `NEXO_SHOW=1 cargo test show_the_panel -- --nocapture` prints the panel as text at 80 and 160 columns.
+    #[test]
+    fn show_the_panel() {
+        if std::env::var_os("NEXO_SHOW").is_none() {
+            return;
+        }
+        for w in [80u16, 160] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut v = seeded(dir.path());
+            println!("--- {w} cols, Graph tab ---\n{}", render_text(&mut v, w, 16));
+        }
     }
 }
