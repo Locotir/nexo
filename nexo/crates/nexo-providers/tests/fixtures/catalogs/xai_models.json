@@ -1,0 +1,5 @@
+{"data":[
+{"id":"grok-4.7","object":"model","owned_by":"xai"},
+{"id":"grok-4.5","object":"model","owned_by":"xai"},
+{"id":"grok-4.3","object":"model","owned_by":"xai"}
+],"object":"list"}

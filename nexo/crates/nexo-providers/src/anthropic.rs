@@ -39,6 +39,7 @@ impl Protocol for Anthropic {
         key: Option<&str>,
         req: &ModelRequest,
     ) -> Result<EventStream, ProviderError> {
+        request::check_effort(cfg, req)?;
         let json = Self::body(cfg, req);
         let mut headers = Self::headers(cfg, key);
         if json["thinking"]["block_binding"].is_object() {

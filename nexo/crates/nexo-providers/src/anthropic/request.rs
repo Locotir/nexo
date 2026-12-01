@@ -16,9 +16,38 @@ pub(super) const MODERN_MAX_TOKENS: u32 = 64_000;
 /// The largest reply of a Claude 5.5 model.
 pub const MODERN_MAX_OUTPUT: u32 = 128_000;
 
-/// The `output_config.effort` of a reasoning setting; `None` is off. `model` lowers `xhigh` to `high` where the
-/// model has no such level (it is a 400 there).
-pub(super) fn effort_name(r: ReasoningConfig, model: &str) -> Option<&'static str> {
+/// Whether `model` takes `xhigh`: its own list says so when it has one, else the family table.
+fn xhigh_offered(cfg: &ProviderConfig, model: &str) -> bool {
+    match cfg.efforts.get(model).filter(|l| !l.is_empty()) {
+        Some(l) => l.iter().any(|x| x == "xhigh"),
+        None => takes_xhigh(model),
+    }
+}
+
+/// Refuses, before anything is sent, `xhigh` on an adaptive model that does not offer it: the level is never
+/// lowered to `high` in silence (`effort_name` keeps that lowering only as a last guard for a body built elsewhere).
+pub(super) fn check_effort(cfg: &ProviderConfig, req: &ModelRequest) -> Result<(), nexo_core::ProviderError> {
+    let asked = match req.reasoning {
+        Some(ReasoningConfig::Effort(Effort::Xhigh)) => true,
+        Some(ReasoningConfig::Budget(b)) => Effort::from_budget(b) == Effort::Xhigh,
+        _ => false,
+    };
+    if !asked || !adaptive_thinking(&req.model) || xhigh_offered(cfg, &req.model) {
+        return Ok(());
+    }
+    let offered = match cfg.efforts.get(&req.model).filter(|l| !l.is_empty()) {
+        Some(l) => l.join(", "),
+        None => super::family::effort_levels(&req.model).join(", "),
+    };
+    Err(nexo_core::ProviderError::new(
+        nexo_core::ErrorKind::BadRequest,
+        format!("{} does not offer effort `xhigh` (it offers: {offered}); pick one of those with /effort", req.model),
+    ))
+}
+
+/// The `output_config.effort` of a reasoning setting; `None` is off. `xhigh` becomes `high` only where the model
+/// has no such level (a 400 there); [`check_effort`] has refused that before a request goes out.
+pub(super) fn effort_name(r: ReasoningConfig, cfg: &ProviderConfig, model: &str) -> Option<&'static str> {
     let e = match r {
         ReasoningConfig::Off => return None,
         ReasoningConfig::Effort(e) => e,
@@ -28,7 +57,7 @@ pub(super) fn effort_name(r: ReasoningConfig, model: &str) -> Option<&'static st
         Effort::Minimal | Effort::Low => "low",
         Effort::Medium => "medium",
         Effort::High => "high",
-        Effort::Xhigh if takes_xhigh(model) => "xhigh",
+        Effort::Xhigh if xhigh_offered(cfg, model) => "xhigh",
         Effort::Xhigh => "high",
         Effort::Max => "max",
     })
@@ -193,7 +222,7 @@ impl Anthropic {
             // the budget must stay below max_tokens and at least 1024: a reply too small for that goes without
             if adaptive_thinking(&req.model) {
                 // no budget on these models: the depth is the effort, and no reasoning set leaves it to the model
-                if let Some(e) = req.reasoning.and_then(|r| effort_name(r, &req.model)).filter(|_| !broken_round) {
+                if let Some(e) = req.reasoning.and_then(|r| effort_name(r, cfg, &req.model)).filter(|_| !broken_round) {
                     body["thinking"] = json!({"type": "adaptive"});
                     body["output_config"] = json!({"effort": e});
                 } else if let (Some(ReasoningConfig::Off), Some(t)) = (req.reasoning, off_thinking(&req.model)) {
@@ -250,7 +279,7 @@ impl Anthropic {
         // a round whose thinking block another model made keeps its settings here: the 5.5 API drops a block it
         // cannot read by itself, and the None branch below would strip every block of the history (a history edit:
         // the messages cache and every later block are lost)
-        let effort = req.reasoning.map_or(Some("medium"), |r| effort_name(r, &req.model));
+        let effort = req.reasoning.map_or(Some("medium"), |r| effort_name(r, cfg, &req.model));
         match effort {
             Some(e) => {
                 body["output_config"] = json!({"effort": e});

@@ -964,3 +964,17 @@ async fn model_pagination_fails_closed_on_bad_pages() {
         assert!(result.is_err(), "accepted {second:?}");
     }
 }
+
+#[test]
+fn xhigh_on_a_model_without_it_is_refused_before_the_request_and_never_lowered_in_silence() {
+    let mut cfg = ProviderConfig::new(ID, "https://api.anthropic.com", None);
+    let req = adaptive_req("claude-opus-4-6", Some(ReasoningConfig::Effort(Effort::Xhigh)));
+    let e = request::check_effort(&cfg, &req).unwrap_err();
+    assert!(e.message.contains("claude-opus-4-6") && e.message.contains("`xhigh`") && e.message.contains("max"), "{e}");
+    // the model's own list wins over the family table
+    cfg.efforts.insert("claude-opus-4-6".into(), vec!["high".into(), "xhigh".into()]);
+    assert!(request::check_effort(&cfg, &req).is_ok());
+    assert_eq!(Anthropic::body(&cfg, &req)["output_config"]["effort"], "xhigh");
+    let ok = adaptive_req("claude-opus-5-5", Some(ReasoningConfig::Effort(Effort::Xhigh)));
+    assert!(request::check_effort(&ProviderConfig::new(ID, "https://api.anthropic.com", None), &ok).is_ok());
+}

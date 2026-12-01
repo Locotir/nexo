@@ -31,6 +31,20 @@ impl OpenAiResponses {
         http::openai_url(cfg, "responses")
     }
 
+    /// Refuses, before anything is sent, an effort the model's own list does not have: the level is never
+    /// lowered in silence. A model with no list gets the level as asked (the server answers for it).
+    pub fn check_effort(cfg: &ProviderConfig, req: &ModelRequest) -> Result<(), ProviderError> {
+        let Some(ReasoningConfig::Effort(e)) = req.reasoning else { return Ok(()) };
+        let Some(levels) = cfg.efforts.get(&req.model).filter(|l| !l.is_empty()) else { return Ok(()) };
+        if levels.iter().any(|l| l == e.as_str()) {
+            return Ok(());
+        }
+        Err(ProviderError::new(
+            ErrorKind::BadRequest,
+            format!("{} does not offer effort `{}` (it offers: {}); pick one of those with /effort", req.model, e.as_str(), levels.join(", ")),
+        ))
+    }
+
     pub fn body(cfg: &ProviderConfig, req: &ModelRequest) -> Value {
         Self::body_in(cfg, req, crate::catalogue::cached().as_deref())
     }
@@ -69,10 +83,8 @@ impl OpenAiResponses {
         let mut include = Vec::new();
         match req.reasoning {
             Some(ReasoningConfig::Effort(e)) => {
-                // `max` goes only to a model whose list (the provider's, or the table) has it; elsewhere it is a 400
-                let listed = cfg.efforts.get(&req.model).is_some_and(|l| l.iter().any(|x| x == "max"));
-                let effort = if e == nexo_core::Effort::Max && !listed { "xhigh" } else { e.as_str() };
-                body["reasoning"] = json!({"effort": effort, "summary": "auto"});
+                // sent as asked: a level the model's list lacks is refused before the request ([`Self::check_effort`])
+                body["reasoning"] = json!({"effort": e.as_str(), "summary": "auto"});
                 include.push("reasoning.encrypted_content");
             }
             Some(ReasoningConfig::Budget(b)) => {
@@ -167,6 +179,7 @@ impl Protocol for OpenAiResponses {
         key: Option<&str>,
         req: &ModelRequest,
     ) -> Result<EventStream, ProviderError> {
+        Self::check_effort(cfg, req)?;
         let body = http::post_stream(
             &Self::url(cfg),
             Self::request_headers(cfg, key, req),

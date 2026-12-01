@@ -616,21 +616,17 @@ fn encrypted_reasoning_is_not_asked_for_where_the_model_may_not_reason_or_the_se
 }
 
 #[test]
-fn the_top_levels_are_sent_as_the_highest_effort_openai_names() {
-    for (effort, sent) in [(nexo_core::Effort::Xhigh, "xhigh"), (nexo_core::Effort::Max, "xhigh")] {
-        let mut req = ModelRequest::new("gpt-5.2", "sys", vec![Message::user("hi")]);
-        req.reasoning = Some(ReasoningConfig::Effort(effort));
-        let b = OpenAiResponses::body(&ProviderConfig::new(ID, "https://api.openai.com/v1", None), &req);
-        assert_eq!(b["reasoning"]["effort"], sent);
-    }
-}
-
-#[test]
-fn max_is_sent_only_where_the_model_lists_it() {
-    let mut req = ModelRequest::new("gpt-6.2-astra", "sys", vec![Message::user("hi")]);
+fn max_is_sent_as_asked_and_refused_before_the_request_where_the_model_lacks_it() {
+    let mut req = ModelRequest::new("gpt-5.2", "sys", vec![Message::user("hi")]);
     req.reasoning = Some(ReasoningConfig::Effort(nexo_core::Effort::Max));
     let mut cfg = ProviderConfig::new(ID, "https://api.openai.com/v1", None);
-    assert_eq!(OpenAiResponses::body(&cfg, &req)["reasoning"]["effort"], "xhigh");
-    cfg.efforts.insert("gpt-6.2-astra".into(), vec!["high".into(), "xhigh".into(), "max".into()]);
+    // no list: as asked, never lowered
     assert_eq!(OpenAiResponses::body(&cfg, &req)["reasoning"]["effort"], "max");
+    assert!(OpenAiResponses::check_effort(&cfg, &req).is_ok());
+    cfg.efforts.insert("gpt-5.2".into(), vec!["low".into(), "high".into(), "xhigh".into()]);
+    let e = OpenAiResponses::check_effort(&cfg, &req).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::BadRequest);
+    assert!(e.message.contains("gpt-5.2") && e.message.contains("`max`") && e.message.contains("low, high, xhigh"), "{e}");
+    cfg.efforts.insert("gpt-5.2".into(), vec!["high".into(), "max".into()]);
+    assert!(OpenAiResponses::check_effort(&cfg, &req).is_ok());
 }
