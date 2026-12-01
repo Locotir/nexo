@@ -128,12 +128,31 @@ impl Index {
         for line in parts.into_iter().flat_map(str::lines) {
             keys(line, &mut ks);
             self.need.extend_from_slice(&ks);
-            for run in line.split(|c: char| !c.is_alphanumeric()).filter(|r| r.bytes().any(|b| b.is_ascii_digit())) {
-                self.need_num.insert(key(run));
+            for run in line.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+                if run.bytes().any(|b| b.is_ascii_digit()) {
+                    self.need_num.insert(key(run));
+                    for sub in run.split('_').filter(|r| r.bytes().any(|b| b.is_ascii_digit())) {
+                        self.need_num.insert(key(sub));
+                    }
+                }
             }
         }
         self.need.sort_unstable();
         self.need.dedup();
+    }
+
+    /// Run `f` with a temporary relation query against this index, restoring the active query afterwards
+    /// without cloning the posting lists.
+    pub fn with_query<R>(&mut self, unit: usize, text: &str, f: impl FnOnce(&Self) -> R) -> R {
+        let saved_need = std::mem::take(&mut self.need);
+        let saved_num = std::mem::take(&mut self.need_num);
+        let saved_asked = self.asked;
+        self.want_relation(unit, text);
+        let out = f(self);
+        self.need = saved_need;
+        self.need_num = saved_num;
+        self.asked = saved_asked;
+        out
     }
 
     pub fn is_empty(&self) -> bool {
@@ -202,19 +221,8 @@ impl Index {
     }
 
     /// Whether historical line `p` directly contains at least one ultra-rare query identifier
-    /// (`1 <= hist_df <= max_df`), such as a unique compiler error code (`E0277_...`), rare symbol,
-    /// or specific file path. Generic words exceed `max_df` and never trigger this path.
-    pub(crate) fn ultra_rare_hit(&self, p: Post, max_df: usize) -> bool {
-        self.need.iter().any(|&k| {
-            self.posts.get(&k).is_some_and(|posts| {
-                let df = self.hist_df(posts);
-                df > 0 && df <= max_df && posts.binary_search(&p).is_ok()
-            })
-        })
-    }
-
-    /// Like [`Self::ultra_rare_hit`], restricted to request keys holding a digit (ids such as
-    /// `saffron7`, `E0277`, `topic 412`): a lone rare plain word is not enough to quote a tool output.
+    /// holding a digit (`1 <= hist_df <= max_df`, e.g. `saffron7`, `E0277`, `topic 412`): a lone
+    /// rare plain word is not enough to quote a tool output.
     pub(crate) fn ultra_rare_id_hit(&self, p: Post, max_df: usize) -> bool {
         self.need_num.iter().any(|k| {
             self.posts.get(k).is_some_and(|posts| {

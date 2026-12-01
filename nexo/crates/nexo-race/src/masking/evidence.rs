@@ -105,6 +105,14 @@ pub(crate) fn resolve_call_meta(history: &[Value], msg: usize, block: usize) -> 
     Some(CallMeta { call_msg: prev_idx, call_block: bi, call_id: id.to_string(), path, is_read: kind == Kind::Read })
 }
 
+/// A pinned evidence post with message-index expiry so long tool loops don't re-pay
+/// uncached tail miss tokens forever while preserving step-2 / step-3 continuity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct PinnedPost {
+    post: Post,
+    expires_msg: usize,
+}
+
 /// Persistent turn-scoped retrieval engine & evidence set.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct TurnEvidence {
@@ -112,8 +120,8 @@ pub(crate) struct TurnEvidence {
     pub(crate) units: Vec<UnitRef>,
     /// Turn number for which `pinned` was gathered.
     active_turn: usize,
-    /// Evidence posts kept alive across all tool rounds of `active_turn` (newest/highest priority first).
-    pinned: Vec<Post>,
+    /// Evidence posts kept alive across near tool rounds of `active_turn` (newest/highest priority first).
+    pinned: Vec<PinnedPost>,
     /// Query keys from the current user prompt + active tool failure triggers (for ledger ranking).
     pub(crate) active_query_keys: Vec<u64>,
     /// Unit id of the latest user request.
@@ -217,41 +225,40 @@ impl TurnEvidence {
             self.active_turn = turn;
             self.pinned.clear();
         }
-        // Probe a clone with a synthetic unit id past the end so every real history unit is eligible.
+        // Run a temporary query with a synthetic unit id past the end without cloning the posting lists.
         let synthetic_unit = self.units.len() + 1;
-        let mut probe = self.index.clone();
-        probe.want_relation(synthetic_unit, trigger_text);
-
         let last = history.len().saturating_sub(1);
         let units = &self.units;
-        let picks = probe.relation_pick(
-            |p| {
-                let mut words = Vec::new();
-                if let Some(line) = Self::original_line_with(&probe, history, units, p) {
-                    keys(line, &mut words);
-                }
-                words
-            },
-            |p| {
-                let Some(u) = units.get(p.0 as usize) else { return false };
-                if u.msg >= last {
-                    return false;
-                }
-                let hidden = evicted_msgs.contains(&u.msg) || masked_units.contains(&(u.msg, u.block));
-                if !hidden {
-                    return false;
-                }
-                let prose = u.kind != UnitKind::ToolResult && u.tokens <= PROSE_TOKENS;
-                prose || probe.grounded_in_query(p) || probe.ultra_rare_hit(p, 4)
-            },
-        );
+        let picks = self.index.with_query(synthetic_unit, trigger_text, |probe| {
+            probe.relation_pick(
+                |p| {
+                    let mut words = Vec::new();
+                    if let Some(line) = Self::original_line_with(probe, history, units, p) {
+                        keys(line, &mut words);
+                    }
+                    words
+                },
+                |p| {
+                    let Some(u) = units.get(p.0 as usize) else { return false };
+                    if u.msg >= last {
+                        return false;
+                    }
+                    let hidden = evicted_msgs.contains(&u.msg) || masked_units.contains(&(u.msg, u.block));
+                    if !hidden {
+                        return false;
+                    }
+                    let prose = u.kind != UnitKind::ToolResult && u.tokens <= PROSE_TOKENS;
+                    prose || probe.grounded_in_query(p) || probe.ultra_rare_id_hit(p, 4)
+                },
+            )
+        });
 
-        for p in picks.into_iter().take(6) {
-            if !self.pinned.contains(&p) {
-                self.pinned.push(p);
-                if self.pinned.len() >= MAX_PINNED_POSTS {
-                    break;
-                }
+        let expires_msg = last.saturating_add(2);
+        for p in picks.into_iter().take(4) {
+            if let Some(existing) = self.pinned.iter_mut().find(|pp| pp.post == p) {
+                existing.expires_msg = existing.expires_msg.max(expires_msg);
+            } else if self.pinned.len() < MAX_PINNED_POSTS {
+                self.pinned.push(PinnedPost { post: p, expires_msg });
             }
         }
     }
@@ -318,20 +325,27 @@ impl TurnEvidence {
                 },
             );
             self.pinned.clear();
+            let expires_msg = last.saturating_add(4);
             for p in picks.into_iter().take(MAX_PINNED_POSTS) {
-                if !self.pinned.contains(&p) {
-                    self.pinned.push(p);
+                if !self.pinned.iter().any(|pp| pp.post == p) {
+                    self.pinned.push(PinnedPost { post: p, expires_msg });
                 }
             }
         } else {
-            // Keep pinned evidence alive across tool rounds, pruning any unit now visible verbatim.
+            // Keep pinned evidence alive across the immediate follow-up tool rounds (eliminating
+            // step-2 amnesia), then expire so long autonomous loops don't pay full miss price for
+            // stale quotes on every subsequent step.
             let units = &self.units;
-            self.pinned.retain(|p| units.get(p.0 as usize).is_some_and(|u| u.msg < last && is_hidden(u)));
+            self.pinned.retain(|pp| {
+                last <= pp.expires_msg
+                    && units.get(pp.post.0 as usize).is_some_and(|u| u.msg < last && is_hidden(u))
+            });
         }
 
         let mut rows = Vec::new();
         let mut budget = budget_tokens;
-        for &p in &self.pinned {
+        for &pp in &self.pinned {
+            let p = pp.post;
             if rows.len() >= REL_OUT || budget <= 0 {
                 break;
             }

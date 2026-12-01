@@ -64,6 +64,9 @@ pub struct Race {
     /// Provider `LongTier` prompt threshold in estimated tokens (0: none).
     #[serde(default)]
     pub(crate) long_above: i64,
+    /// Optional explicit prompt-cache TTL in seconds (`None`: inferred from write ratio).
+    #[serde(default)]
+    pub(crate) ttl_secs: Option<f64>,
     /// Each message's state in the last view (`whole`, `cut`, `out`).
     pub(crate) last: Vec<State>,
     /// The tools the host offers (their names), when it said.
@@ -116,6 +119,7 @@ impl Race {
             price_ratio: None,
             write_ratio: 1.0,
             long_above: 0,
+            ttl_secs: None,
             last: Vec::new(),
             tools: None,
             paged: Vec::new(),
@@ -158,6 +162,9 @@ impl Race {
                 masking.set_ratio(r);
             }
             masking.set_write_and_tier(self.write_ratio, self.long_above);
+            if let Some(ttl) = self.ttl_secs {
+                masking.set_cache_ttl(ttl);
+            }
             masking.set_window(self.window);
             masking.set_left(self.left);
             if let Some(t) = &self.tools {
@@ -280,7 +287,7 @@ impl Race {
                 let missed = masking.stats.get("miss").copied().unwrap_or(0);
                 let fresh = masking.sync_with_prefix(messages, verified_prefix);
                 masking.set_msg_overhead(&self.msg_overhead);
-                let (view, tokens, relation_quotes, tail_blocks) = masking.build_view(messages);
+                let (view, tokens, relation_quotes, tail_blocks) = masking.build_view_at(messages, now);
                 let memory = masking.memory();
                 let curated = masking.added();
                 self.cal_fresh |= fresh;
@@ -429,6 +436,15 @@ impl Race {
         }
     }
 
+    /// Explicit prompt-cache lifetime in seconds (`0.0` disables pause-expiry cuts; default is
+    /// inferred from cache-write pricing: 300 s for 5-minute / standard caches, 3600 s for 1-hour writes).
+    pub fn cache_ttl(&mut self, secs: f64) {
+        self.ttl_secs = Some(secs);
+        if let Some(masking) = &mut self.masking {
+            masking.set_cache_ttl(secs);
+        }
+    }
+
     /// What the provider said of the call made with the last view: the input tokens it read from its cache
     /// and all the input tokens. With `pockets`, how long the provider keeps a view is learned from it.
     pub fn cached(&mut self, read: u64, input: u64) {
@@ -478,6 +494,9 @@ impl Race {
 
     /// G0: the rule (and request) that took out the last place message `mi` held `word`, if none sends it.
     pub fn fate(&self, mi: usize, word: &str) -> Option<(u64, &'static str)> {
+        if let Some(masking) = &self.masking {
+            return masking.fate(mi, word);
+        }
         self.eng.fate(mi, word)
     }
 
@@ -494,16 +513,25 @@ impl Race {
 
     /// For measurement: the tokens of the sticky set (`engine/window.rs`) at the last request.
     pub fn sticky_tokens(&self) -> i64 {
+        if let Some(masking) = &self.masking {
+            return masking.sticky_tokens();
+        }
         self.eng.sticky_tokens()
     }
 
     /// For measurement: the (message, block) of each tool result a window cut took parts of.
     pub fn cut_blocks(&self) -> Vec<(usize, usize)> {
+        if let Some(masking) = &self.masking {
+            return masking.cut_blocks();
+        }
         self.eng.cut_blocks()
     }
 
     /// G0: token-requests each rule saved so far.
     pub fn savings(&self) -> Vec<(&'static str, i64)> {
+        if let Some(masking) = &self.masking {
+            return masking.savings();
+        }
         self.eng.savings()
     }
 
@@ -561,6 +589,10 @@ impl Race {
         if let Some(masking) = &mut self.masking {
             masking.set_window(host.window);
             masking.set_left(host.left);
+            if let Some(ttl) = host.ttl_secs {
+                self.ttl_secs = Some(ttl);
+                masking.set_cache_ttl(ttl);
+            }
         }
         self.msg_overhead = host.msg_overhead.clone();
     }

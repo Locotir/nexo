@@ -387,6 +387,24 @@ pub(crate) struct MaskingEngine {
     /// Messages a `recall` brought back, with the turn it did: they stay as they are for `protect_turns`, then are
     /// maskable like any other output.
     recalled_msgs: FxHashMap<usize, usize>,
+    /// Target message indices already counted in the per-kind recall meter.
+    #[serde(default)]
+    recalled_targets: FxHashSet<usize>,
+    /// Normalized paths of `Kind::Read` results that have been masked (for O(1) `reread_masked` checks).
+    #[serde(default)]
+    masked_read_paths: FxHashSet<String>,
+    /// Persisted view counter for `fate()` and `savings()`.
+    #[serde(default)]
+    view_clock: u64,
+    /// `(view_clock, tokens)` saved by lossless birth squeeze (for `savings()`).
+    #[serde(default)]
+    birth_events: Vec<(u64, i64)>,
+    /// Wall-clock timestamp (`now`) of the previous view, for cache-TTL expiry detection.
+    #[serde(default)]
+    last_view_at: Option<f64>,
+    /// Index of the most recent assistant message with text prose or a `note` call (for undigested-read protection).
+    #[serde(default)]
+    last_assistant_text_msg: Option<usize>,
     pending_calls: FxHashMap<String, CallInfo>,
     #[serde(deserialize_with = "crate::snapshot::names_map")]
     pub(crate) stats: IndexMap<&'static str, i64>,
@@ -398,8 +416,6 @@ pub(crate) struct MaskingEngine {
     pub(crate) tail_tokens: i64,
     last_view_tokens: i64,
     last_msg_tokens: Vec<i64>,
-    #[serde(default)]
-    avg_growth_step: f64,
     compact_carried: Option<EntityStateLedger>,
     compact_pending: bool,
     #[serde(default)]
@@ -407,6 +423,9 @@ pub(crate) struct MaskingEngine {
     #[serde(default)]
     carried_base: Vec<u64>,
     pending_failure_triggers: Vec<String>,
+    /// Cached exact `est(&m)` for messages whose rendered body differs from raw (squeezed or masked).
+    #[serde(skip)]
+    msg_exact_sizes: FxHashMap<usize, i64>,
     /// Transient host-supplied per-message admission overhead (e.g. historical signed thinking blocks
     /// echoed by Anthropic and 1-byte/token opaque reserves), indexed by `msgs`. Skipped in snapshots.
     #[serde(skip)]
@@ -445,6 +464,12 @@ impl MaskingEngine {
             results: Vec::new(),
             results_by_msg: FxHashMap::default(),
             recalled_msgs: FxHashMap::default(),
+            recalled_targets: FxHashSet::default(),
+            masked_read_paths: FxHashSet::default(),
+            view_clock: 0,
+            birth_events: Vec::new(),
+            last_view_at: None,
+            last_assistant_text_msg: None,
             pending_calls: FxHashMap::default(),
             stats: IndexMap::new(),
             has_recall,
@@ -455,12 +480,12 @@ impl MaskingEngine {
             tail_tokens: 0,
             last_view_tokens: 0,
             last_msg_tokens: Vec::new(),
-            avg_growth_step: 1_500.0,
             compact_carried: None,
             compact_pending: false,
             compact_summary_len: 0,
             carried_base: Vec::new(),
             pending_failure_triggers: Vec::new(),
+            msg_exact_sizes: FxHashMap::default(),
             extra_msg_tokens: Vec::new(),
             rounds: 0,
             logged: std::collections::HashMap::new(),
@@ -557,6 +582,14 @@ impl MaskingEngine {
     pub(crate) fn set_write_and_tier(&mut self, write_ratio: f64, long_above: i64) {
         self.pricing.write_ratio = write_ratio.max(1.0);
         self.pricing.long_above = long_above.max(0);
+        if !self.pricing.explicit_ttl {
+            self.pricing.cache_ttl = if self.pricing.write_ratio >= 1.5 { 3600.0 } else { 300.0 };
+        }
+    }
+
+    pub(crate) fn set_cache_ttl(&mut self, secs: f64) {
+        self.pricing.cache_ttl = if secs.is_finite() && secs > 0.0 { secs } else { 0.0 };
+        self.pricing.explicit_ttl = true;
     }
 
     pub(crate) fn covered(&self) -> usize {
@@ -681,18 +714,27 @@ impl MaskingEngine {
         if role == "assistant" {
             self.planner.note_assistant_tokens(raw_tok);
             if let Some(s) = m.get("content").and_then(Value::as_str) {
+                if !s.trim().is_empty() {
+                    self.last_assistant_text_msg = Some(mi);
+                }
                 self.state.ledger.ingest_text(mi, Authority::Assistant, s);
             } else if let Some(arr) = m.get("content").and_then(Value::as_array) {
                 for b in arr {
                     match get_str(b, "type") {
                         "text" => {
                             if let Some(t) = b.get("text").and_then(Value::as_str) {
+                                if !t.trim().is_empty() {
+                                    self.last_assistant_text_msg = Some(mi);
+                                }
                                 self.state.ledger.ingest_text(mi, Authority::Assistant, t);
                             }
                         }
                         "tool_use" => {
                             let id = get_str(b, "id");
                             let name = get_str(b, "name");
+                            if name == "note" {
+                                self.last_assistant_text_msg = Some(mi);
+                            }
                             let input = b.get("input");
                             if !id.is_empty() {
                                 let (kind, path, command) = tools::classify(name, input);
@@ -747,7 +789,7 @@ impl MaskingEngine {
 
                     // The recall meter: a recall of an output that was masked, and a read of a file whose earlier read was.
                     if let Some(target) = call.as_ref().and_then(|c| c.recall_target) {
-                        if !is_error && !self.recalled_msgs.contains_key(&target) {
+                        if !is_error && self.recalled_targets.insert(target) {
                             if let Some(k) = self.result_of(target, false).and_then(|r| {
                                 self.planner
                                     .masked
@@ -781,17 +823,15 @@ impl MaskingEngine {
                     }
                     if let Some(target) = call.as_ref().and_then(|c| c.recall_target) {
                         if !is_error {
+                            // Protect BOTH the recall result message itself (which carries the restored text)
+                            // and the original target message (if it had not been masked yet).
+                            self.recalled_msgs.insert(mi, turn);
                             self.recalled_msgs.insert(target, turn);
                         }
                     }
                     if kind == Kind::Read && !is_error && !partial {
                         if let Some(p) = path.as_deref() {
-                            let again = self.results.iter().any(|r| {
-                                r.kind == Some(Kind::Read)
-                                    && r.path.as_deref() == Some(p)
-                                    && self.planner.masked.contains_key(&(r.msg, r.block))
-                            });
-                            if again {
+                            if self.masked_read_paths.contains(&state::normalize_path(p)) {
                                 *self.stats.entry("reread_masked").or_insert(0) += 1;
                             }
                         }
@@ -809,9 +849,9 @@ impl MaskingEngine {
                             if is_error && is_patch {
                                 // a failed edit left the file as it was: earlier reads stay current
                             } else if is_error || is_patch {
-                                self.state.files.record_edit(p, mi);
+                                self.state.files.record_edit(p, mi, turn);
                             } else {
-                                self.state.files.record_write(p, mi);
+                                self.state.files.record_write(p, mi, turn);
                             }
                         }
                     } else if !is_error {
@@ -824,7 +864,7 @@ impl MaskingEngine {
                             Kind::Exec => {
                                 if let Some(cmd) = command.as_deref() {
                                     for wp in tools::shell_writes(cmd) {
-                                        self.state.files.record_write(&wp, mi);
+                                        self.state.files.record_write(&wp, mi, turn);
                                     }
                                     let printed = tools::printed_files(cmd);
                                     if printed.len() == 1 {
@@ -862,6 +902,7 @@ impl MaskingEngine {
                             base_size = (base_size - saved).max(1);
                             effective_tokens = sq_tok;
                             *self.stats.entry("birth_saved").or_insert(0) += saved;
+                            self.birth_events.push((self.view_clock + 1, saved));
                         }
                     }
 
@@ -919,15 +960,18 @@ impl MaskingEngine {
 
         // Index the RAW original message (never squeezed/masked) so quotes are strictly verbatim.
         self.evidence.ingest_message(msgs, mi, turn);
-        if base_size > 128 {
-            self.avg_growth_step = (0.85 * self.avg_growth_step + 0.15 * (base_size as f64)).max(500.0);
-        }
         self.base_msg_sizes.push(base_size);
         self.covered_hashes.push(message_hash(m));
     }
 
-    /// Build the model view for `msgs`, returning `(view, tokens, relation_quotes, tail_blocks)`.
+    /// Build the model view for `msgs` at timestamp `now`, returning `(view, tokens, relation_quotes, tail_blocks)`.
+    #[cfg(test)]
     pub(crate) fn build_view(&mut self, msgs: &[Value]) -> (Vec<Value>, i64, Option<usize>, usize) {
+        self.build_view_at(msgs, 0.0)
+    }
+
+    /// Build the model view for `msgs` at wall-clock timestamp `now` (seconds; `0.0` if unknown).
+    pub(crate) fn build_view_at(&mut self, msgs: &[Value], now: f64) -> (Vec<Value>, i64, Option<usize>, usize) {
         self.tail_tokens = 0;
         if msgs.is_empty() {
             self.last_view_tokens = 0;
@@ -936,13 +980,24 @@ impl MaskingEngine {
         }
         if self.cfg.mode == Mode::Off {
             let view = msgs.to_vec();
-            self.last_msg_tokens = view.iter().map(est).collect();
+            self.last_msg_tokens = self.raw_msg_sizes.clone();
+            if self.last_msg_tokens.len() != view.len() {
+                self.last_msg_tokens = view.iter().map(est).collect();
+            }
             let total: i64 = self.last_msg_tokens.iter().sum();
             self.last_view_tokens = total;
             return (view, total, None, 0);
         }
 
         self.rounds += 1;
+        self.view_clock += 1;
+        let cache_cold = now.is_finite()
+            && now > 0.0
+            && self.pricing.cache_ttl > 0.0
+            && self.last_view_at.is_some_and(|prev| now > prev && now - prev > self.pricing.cache_ttl);
+        if now.is_finite() && now > 0.0 {
+            self.last_view_at = Some(now);
+        }
         let current_turn = self.msg_turns.last().copied().unwrap_or(0);
         // Include protocol-transmitted opaque reasoning tokens in the epoch budget so RACE accounts
         // for encrypted/signed thinking blobs (including historical turns echoed by Anthropic) before
@@ -973,18 +1028,40 @@ impl MaskingEngine {
             self.left,
             self.has_recall,
             current_turn,
+            self.view_clock,
+            cache_cold,
+            self.last_assistant_text_msg,
             msgs,
             &plan_sizes,
             &self.results,
             &self.state.files,
+            &self.state.failures,
             &self.recalled_msgs,
-            self.avg_growth_step,
         );
         if outcome.ran {
             *self.stats.entry("epochs").or_insert(0) += 1;
+            if outcome.cold_cut {
+                *self.stats.entry("cold_epochs").or_insert(0) += 1;
+            }
             *self.stats.entry("masked").or_insert(0) += outcome.newly_masked as i64;
             *self.stats.entry("evicted").or_insert(0) += outcome.newly_evicted_msgs as i64;
             *self.stats.entry("miss").or_insert(0) += outcome.predicted_miss_tokens;
+        }
+        if !outcome.newly_masked_msgs.is_empty() {
+            for &mi in &outcome.newly_masked_msgs {
+                self.msg_exact_sizes.remove(&mi);
+                if let Some(idxs) = self.results_by_msg.get(&mi) {
+                    for &idx in idxs {
+                        if let Some(r) = self.results.get(idx) {
+                            if r.kind == Some(Kind::Read) && self.planner.masked.contains_key(&(r.msg, r.block)) {
+                                if let Some(p) = r.path.as_deref() {
+                                    self.masked_read_paths.insert(state::normalize_path(p));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
         if outcome.newly_masked > 0 {
             self.log_new_masks();
@@ -1037,6 +1114,7 @@ impl MaskingEngine {
                 continue;
             }
             let mut m = msg.clone();
+            let mut mutated = false;
             if mi > 0 {
                 if let Some(arr) = m.get_mut("content").and_then(Value::as_array_mut) {
                     for (bi, b) in arr.iter_mut().enumerate() {
@@ -1045,13 +1123,23 @@ impl MaskingEngine {
                         }
                         if let Some(stub) = self.planner.masked.get(&(mi, bi)) {
                             set_tool_result_text(b, stub.text.clone());
+                            mutated = true;
                         } else if let Some(sq) = self.squeezed.get(&(mi, bi)) {
                             set_tool_result_text(b, sq.clone());
+                            mutated = true;
                         }
                     }
                 }
             }
-            let mut tok = est(&m);
+            let mut tok = if !mutated {
+                self.raw_msg_sizes.get(mi).copied().unwrap_or_else(|| est(&m))
+            } else if let Some(&cached) = self.msg_exact_sizes.get(&mi) {
+                cached
+            } else {
+                let t = est(&m);
+                self.msg_exact_sizes.insert(mi, t);
+                t
+            };
             let op = if use_host_overhead {
                 let extra = self.extra_msg_tokens[mi].max(0);
                 if extra > 0 && crate::json::has_reasoning_block(&m) {
@@ -1096,7 +1184,8 @@ impl MaskingEngine {
                 }
 
                 let fail_cap = available * 20 / 100;
-                let fail_lines = self.state.failures.render(current_turn, fail_cap);
+                let last_msg = msgs.len().saturating_sub(1);
+                let fail_lines = self.state.failures.render(current_turn, last_msg, fail_cap);
                 let used_fail: i64 = fail_lines.iter().map(|l| est_str(l) + 2).sum();
                 if !fail_lines.is_empty() {
                     sections.push(format!(
@@ -1244,6 +1333,62 @@ impl MaskingEngine {
                 state: AddedState::In,
             });
         }
+        out
+    }
+
+    /// Measurement (G0): rule and round that removed content from message `mi`, if any.
+    pub(crate) fn fate(&self, mi: usize, _word: &str) -> Option<(u64, &'static str)> {
+        if mi >= self.covered_hashes.len() {
+            return None;
+        }
+        if mi > 0 && mi < self.planner.evicted_until {
+            let round = self.planner.evicted_records.get(&mi).map_or(self.view_clock, |&(r, _)| r);
+            return Some((round, "evict"));
+        }
+        let mut best: Option<(u64, &'static str)> = None;
+        if let Some(idxs) = self.results_by_msg.get(&mi) {
+            for &idx in idxs {
+                if let Some(r) = self.results.get(idx) {
+                    if let Some(stub) = self.planner.masked.get(&(r.msg, r.block)) {
+                        let f = (stub.round, stub.rule.as_str());
+                        best = Some(best.map_or(f, |b| b.max(f)));
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// Measurement: tokens protected from voluntary masking at the last view.
+    pub(crate) fn sticky_tokens(&self) -> i64 {
+        self.planner.last_sticky_tokens
+    }
+
+    /// Measurement: sorted `(msg, block)` coordinates of every masked tool result.
+    pub(crate) fn cut_blocks(&self) -> Vec<(usize, usize)> {
+        let mut out: Vec<(usize, usize)> = self.planner.masked.keys().copied().collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// Measurement (G0): token-requests saved by each masking/eviction/birth-squeeze rule so far.
+    pub(crate) fn savings(&self) -> Vec<(&'static str, i64)> {
+        let end = self.view_clock;
+        let mut by: FxHashMap<&'static str, i64> = FxHashMap::default();
+        for stub in self.planner.masked.values() {
+            let reqs = end.saturating_sub(stub.round).saturating_add(1) as i64;
+            *by.entry(stub.rule.as_str()).or_insert(0) += stub.saved_tokens.max(0) * reqs;
+        }
+        for &(round, tokens) in self.planner.evicted_records.values() {
+            let reqs = end.saturating_sub(round).saturating_add(1) as i64;
+            *by.entry("evict").or_insert(0) += tokens.max(0) * reqs;
+        }
+        for &(round, tokens) in &self.birth_events {
+            let reqs = end.saturating_sub(round).saturating_add(1) as i64;
+            *by.entry("birth_squeeze").or_insert(0) += tokens.max(0) * reqs;
+        }
+        let mut out: Vec<_> = by.into_iter().collect();
+        out.sort();
         out
     }
 }

@@ -203,9 +203,11 @@ fn large_window_cheap_cache_refuses_premature_cut_and_defends_long_tier() {
     let m0 = msg("user", "Reverse-engineer doom binary across many turns.");
     let mut h = vec![m0.clone()];
 
-    // Phase 1: grow to ~55k tokens (well below 200k cliff & 0.85 * 256k ceiling).
-    // At 2% cache read, premature eviction loses money AND risks extra steps -> must NOT cut!
-    for t in 0..18 {
+    // Phase 1: grow to ~44k tokens (well below 200k cliff & 0.85 * 256k ceiling).
+    // At 2% cache read, premature eviction before the EOQ renewal threshold loses money AND risks
+    // extra steps -> must refuse premature cuts!
+    let mut refused = 0i64;
+    for t in 0..15 {
         if t > 0 {
             h.push(msg("user", format!("Inspect subsystem {t}.")));
         }
@@ -216,15 +218,17 @@ fn large_window_cheap_cache_refuses_premature_cut_and_defends_long_tier() {
         assert_eq!(
             r.stats.get("epochs").copied().unwrap_or(0),
             0,
-            "must NOT prematurely rewrite prefix at ~55k with 2% cache"
+            "must NOT prematurely rewrite prefix below EOQ threshold with 2% cache"
         );
+        refused = r.stats.get("epochs_refused").copied().unwrap_or(0);
         h.push(msg("assistant", format!("Documented subsystem {t}.")));
     }
+    assert!(refused >= 10, "expected repeated premature-cut refusals at 2% cache, got {refused}");
 
     // Phase 2: push past the 200k LongTier cliff -> MUST perform surgical Observation Masking
     // to stay below 200k while keeping m0 and user/assistant prose intact!
     let mut peak = 0i64;
-    for t in 18..90 {
+    for t in 15..90 {
         h.push(msg("user", format!("Inspect subsystem {t}.")));
         let chunk =
             format!("// subsystem_{t}.c\n{}", format!("int func_{t}_line(int x) {{ return x + {t}; }}\n").repeat(240));
@@ -398,4 +402,263 @@ fn snapshot_save_and_restore_roundtrip_is_exact() {
     assert_eq!(r_orig.stats, r_rest.stats);
     assert_eq!(r_orig.memory, r_rest.memory);
     assert!(r_rest.memory.cells.iter().any(|c| c.state == State::Cut));
+}
+
+#[test]
+fn cold_cache_pause_triggers_free_sweep_only_past_ttl() {
+    let mut cur = Race::new("").unwrap();
+    cur.window(200_000);
+    // Cheap 2% cache where warm voluntary cuts wait for a large accumulation.
+    cur.cache_pricing(0.30, 0.006, 0.30, None);
+    cur.cache_ttl(300.0);
+
+    let mut h = vec![msg("user", "Inspect build logs.")];
+    for t in 0..8 {
+        if t > 0 {
+            h.push(msg("user", format!("Check shard {t}.")));
+        }
+        let body: String = (0..80).map(|i| format!("shard {t} row {i:03} payload alpha beta gamma delta\n")).collect();
+        push_bash(&mut h, &format!("b_{t}"), &format!("cat shard_{t}.log"), &body, false);
+        cur.view(1_000, &h, (t as f64) * 10.0 + 1.0).unwrap();
+        h.push(msg("assistant", format!("Checked shard {t}.")));
+    }
+
+    // Pause shorter than TTL (250s <= 300s): cache is still warm, no cold cut.
+    h.push(msg("user", "Continue after short break."));
+    let warm = cur.view(1_000, &h, 320.0).unwrap();
+    assert_eq!(warm.stats.get("cold_epochs").copied().unwrap_or(0), 0);
+    h.push(msg("assistant", "Continuing."));
+
+    // Pause longer than TTL (400s > 300s): cache expired, free cold sweep runs!
+    h.push(msg("user", "Resume after 7-minute break."));
+    let cold = cur.view(1_000, &h, 725.0).unwrap();
+    assert_eq!(cold.stats.get("cold_epochs").copied().unwrap_or(0), 1);
+    assert!(cold.stats.get("masked").copied().unwrap_or(0) >= 3, "expected dead outputs swept on cold pause");
+}
+
+#[test]
+fn suffix_cut_skips_early_prefix_penalty_for_profitable_tail() {
+    let mut cur = Race::new("").unwrap();
+    cur.window(200_000);
+    cur.cache_pricing(0.28, 0.028, 0.28, None);
+
+    let mut h = vec![msg("user", "Audit repository.")];
+    // Early small maskable output (~450 tokens) at m02.
+    let early_body: String = (0..45).map(|i| format!("entry_row_{i:02}_alpha_beta_gamma_delta\n")).collect();
+    push_bash(&mut h, "b_early", "ls -la", &early_body, false);
+    cur.view(1_000, &h, 1.0).unwrap();
+    h.push(msg("assistant", "Listed repo."));
+
+    // Large immutable prose middle (~24k tokens) that would be very expensive to rewrite if we cut at m02.
+    for t in 1..=6 {
+        h.push(msg("user", format!("Design specification section {t}:\n{}", "constraint detail prose word ".repeat(650))));
+        h.push(msg("assistant", format!("Acknowledged spec section {t}.")));
+    }
+
+    // Later bulky maskable exec outputs (~20k tokens total) AFTER the immutable middle.
+    for t in 0..5 {
+        h.push(msg("user", format!("Run test batch {t}.")));
+        let late_body: String = (0..320)
+            .map(|i| format!("running test_{t}_case_{i:03}_ok_alpha_beta_gamma_delta\n"))
+            .collect();
+        push_bash(&mut h, &format!("b_late_{t}"), &format!("cargo test batch_{t}"), &late_body, false);
+        cur.view(1_000, &h, 10.0 + t as f64).unwrap();
+        h.push(msg("assistant", format!("Batch {t} green.")));
+    }
+
+    // Advance past protect_turns so late batches become Tier 2 maskable.
+    for t in 0..3 {
+        h.push(msg("user", format!("Small follow-up {t}.")));
+        push_bash(&mut h, &format!("b_small_{t}"), "echo ok", "ok", false);
+        cur.view(1_000, &h, 20.0 + t as f64).unwrap();
+        h.push(msg("assistant", "Done."));
+    }
+
+    let r = cur.view(1_000, &h, 25.0).unwrap();
+    assert!(r.stats.get("epochs").copied().unwrap_or(0) >= 1, "expected suffix cut behind large immutable middle");
+    // The early small output at m02 must remain intact (not broken through the 24k immutable middle!).
+    let m02_txt = serde_json::to_string(&r.view[2]).unwrap();
+    assert!(
+        m02_txt.contains("entry_row_00_alpha_beta_gamma_delta"),
+        "prefix-aware suffix cut should preserve early m02 to avoid rewriting the 24k prose middle"
+    );
+}
+
+#[test]
+fn recall_protects_recall_result_message_itself() {
+    let mut cur = Race::new("protect_turns=2").unwrap();
+    cur.window(200_000);
+    cur.tools(&["read".into(), "recall".into()]);
+
+    let mut h = vec![msg("user", "Inspect docs.")];
+    let target_body = "UNIQUE_RECALL_MARKER_9911 important specification line\n".repeat(120);
+    push_read(&mut h, "r_target", "docs/spec.md", &target_body);
+    let target_msg = h.len() - 1;
+    cur.view(1_000, &h, 1.0).unwrap();
+    h.push(msg("assistant", "Read spec."));
+
+    // Force target_msg to be masked via tight window, then relax window.
+    cur.window(8_000);
+    for t in 1..=5 {
+        h.push(msg("user", format!("Read filler {t}.")));
+        push_read(
+            &mut h,
+            &format!("r_fill_{t}"),
+            &format!("src/fill_{t}.rs"),
+            &format!("filler module {t} line alpha beta gamma\n").repeat(180),
+        );
+        cur.view(1_000, &h, 2.0 + t as f64).unwrap();
+        h.push(msg("assistant", format!("Read filler {t}.")));
+    }
+
+    // Recall `target_msg` (1-based `m{:05}`).
+    h.push(msg("user", "Re-check the spec marker."));
+    h.push(json!({
+        "role": "assistant",
+        "content": [{"type": "tool_use", "id": "rec_1", "name": "recall", "input": {"message": format!("m{:05}", target_msg + 1)}}],
+    }));
+    h.push(json!({
+        "role": "user",
+        "content": [{"type": "tool_result", "tool_use_id": "rec_1", "content": target_body}],
+    }));
+    let recall_res_msg = h.len() - 1;
+    cur.view(1_000, &h, 10.0).unwrap();
+    h.push(msg("assistant", "Got recalled spec."));
+
+    // Even with a large subsequent turn that triggers a voluntary cut on the next turn (within protect_turns=2),
+    // the recall result message itself must remain intact!
+    cur.window(200_000);
+    h.push(msg("user", "Also run a big dump."));
+    push_bash(&mut h, "b_big", "cat dump.log", &"dump noise line alpha beta gamma\n".repeat(500), false);
+    let r = cur.view(1_000, &h, 11.0).unwrap();
+    let rec_txt = serde_json::to_string(&r.view[recall_res_msg]).unwrap();
+    assert!(
+        rec_txt.contains("UNIQUE_RECALL_MARKER_9911"),
+        "recall result message must remain protected for protect_turns"
+    );
+}
+
+#[test]
+fn undigested_reading_burst_protected_until_assistant_writes() {
+    let mut cur = Race::new("protect_turns=1").unwrap();
+    cur.window(200_000);
+    cur.cache_pricing(0.28, 0.028, 0.28, None);
+
+    // Single user turn where the agent silently reads 8 files back-to-back (no assistant text prose yet).
+    let mut h = vec![msg("user", "Read all config modules and summarize.")];
+    for i in 0..8 {
+        h.push(json!({
+            "role": "assistant",
+            "content": [{"type": "tool_use", "id": format!("sr_{i}"), "name": "read", "input": {"path": format!("cfg/m{i}.toml")}}],
+        }));
+        h.push(json!({
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": format!("sr_{i}"), "content": format!("UNDIGESTED_TOKEN_{i} = true\n").repeat(65)}],
+        }));
+        cur.view(1_000, &h, 1.0 + i as f64).unwrap();
+    }
+    // Cold pause triggers sweep, yet undigested reads under UNDIGESTED_CAP must stay protected!
+    cur.cache_ttl(60.0);
+    h.push(json!({
+        "role": "assistant",
+        "content": [{"type": "tool_use", "id": "sr_last", "name": "read", "input": {"path": "cfg/last.toml"}}],
+    }));
+    h.push(json!({
+        "role": "user",
+        "content": [{"type": "tool_result", "tool_use_id": "sr_last", "content": "final = 1\n"}],
+    }));
+    let r_silent = cur.view(1_000, &h, 200.0).unwrap();
+    let silent_txt = all_text(&r_silent.view);
+    assert!(silent_txt.contains("UNDIGESTED_TOKEN_0"), "undigested read burst must stay visible before assistant writes");
+
+    // Once the assistant writes prose summarizing what it read, those reads become maskable on the next cold sweep!
+    h.push(msg("assistant", "Summarized all 8 config modules."));
+    h.push(msg("user", "Now run checks."));
+    let r_after = cur.view(1_000, &h, 400.0).unwrap();
+    assert!(r_after.stats.get("masked").copied().unwrap_or(0) >= 2, "digested reads should mask after assistant prose");
+}
+
+#[test]
+fn resolved_failure_becomes_maskable_and_introspection_reports_real_state() {
+    let mut cur = Race::new("protect_turns=1").unwrap();
+    cur.window(200_000);
+    cur.cache_ttl(60.0);
+
+    let mut h = vec![msg("user", "Fix failing tests.")];
+    push_bash(
+        &mut h,
+        "f1",
+        "cargo test",
+        &format!("error[E0308]: mismatched types\n{}\nprocess exited with status 101", "traceback detail line\n".repeat(260)),
+        true,
+    );
+    let fail_msg = h.len() - 1;
+    cur.view(1_000, &h, 1.0).unwrap();
+    h.push(msg("assistant", "Investigating failure."));
+
+    // Even after a cold pause while the failure is UNRESOLVED in the same turn, keep it intact.
+    push_bash(&mut h, "chk", "ls", "Cargo.toml", false);
+    let r_unres = cur.view(1_000, &h, 200.0).unwrap();
+    assert!(serde_json::to_string(&r_unres.view[fail_msg]).unwrap().contains("E0308"), "unresolved failure must stay protected");
+    h.push(msg("assistant", "Fixed the type error."));
+
+    // Clean pass on `cargo test` resolves the failure; next cold pause masks the huge resolved traceback!
+    push_bash(&mut h, "f_ok", "cargo test", "test result: ok. 12 passed; 0 failed", false);
+    cur.view(1_000, &h, 205.0).unwrap();
+    h.push(msg("assistant", "Tests pass."));
+    h.push(msg("user", "Next task."));
+    let r_res = cur.view(1_000, &h, 400.0).unwrap();
+    assert!(r_res.stats.get("masked").copied().unwrap_or(0) >= 1, "resolved failure output must become maskable");
+
+    // Introspection APIs must report real masking state (never empty/zero stubs).
+    assert!(cur.sticky_tokens() > 0, "sticky_tokens must be non-zero");
+    assert!(!cur.cut_blocks().is_empty(), "cut_blocks must list masked blocks");
+    let savings = cur.savings();
+    assert!(savings.iter().map(|&(_, s)| s).sum::<i64>() > 0, "savings must report total saved tokens");
+    let fate = cur.fate(fail_msg, "E0308");
+    assert!(fate.is_some(), "fate(fail_msg, _) must report the masking rule and round for a masked output");
+}
+
+#[test]
+fn ephemeral_evidence_and_failure_tail_expire_after_follow_up_steps() {
+    let mut cur = Race::new("").unwrap();
+    cur.window(12_000);
+    let mut h = vec![msg("user", "Maintain repository.")];
+
+    let early = format!(
+        "{}\nCertified entry: [record museum E2 Lark carrier Zephyr].\n{}",
+        "// filler line\n".repeat(120),
+        "// trailing line\n".repeat(120),
+    );
+    push_read(&mut h, "r0", "docs/registry.md", &early);
+    cur.view(1_000, &h, 1.0).unwrap();
+    h.push(msg("assistant", "Read registry."));
+
+    for t in 1..=10 {
+        h.push(msg("user", format!("Inspect shard {t}.")));
+        push_read(&mut h, &format!("rs_{t}"), &format!("shards/s_{t}.txt"), &"routine shard line\n".repeat(160));
+        cur.view(1_000, &h, 2.0 + t as f64).unwrap();
+        h.push(msg("assistant", format!("Done shard {t}.")));
+    }
+
+    // Step 1: user asks about masked entry -> evidence appears.
+    h.push(msg("user", "Check museum E2 Lark carrier."));
+    let step1 = cur.view(1_000, &h, 20.0).unwrap();
+    assert_eq!(step1.tail_blocks, 1);
+    assert!(all_text(&step1.view).contains("Zephyr"));
+
+    // Step 2: immediate tool step keeps evidence (zero step-2 amnesia).
+    push_bash(&mut h, "b1", "echo step2", "ok2", false);
+    let step2 = cur.view(1_000, &h, 21.0).unwrap();
+    assert_eq!(step2.tail_blocks, 1);
+    assert!(all_text(&step2.view).contains("Zephyr"));
+
+    // Steps 3..5: after moving on for several autonomous tool steps, ephemeral tail expires (no perpetual miss churn).
+    for i in 2..=5 {
+        push_bash(&mut h, &format!("b_{i}"), &format!("echo step{i}"), &format!("ok{i}"), false);
+        let r = cur.view(1_000, &h, 21.0 + i as f64).unwrap();
+        if i == 5 {
+            assert_eq!(r.tail_blocks, 0, "ephemeral evidence tail must expire during long autonomous tool loops");
+        }
+    }
 }

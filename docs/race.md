@@ -41,24 +41,34 @@ spec asks for it (below).
      passes `ceiling_frac` of the window (0.85), or passes the long-context price cliff of the provider
      (`long_above`, when the provider has one).
    - A forced cut lands at `FORCED_LAND_FRAC = 0.70` of the effective ceiling (`planner.rs`), so about 30 %
-     of runway is left before the next cut.
-   - A cut that is not forced is *voluntary*. It is looked at only right before a model call (the history ends
-     in a user message) and only after 4,000 tokens of growth since the last landing. It happens only if the
-     saving over the next `horizon_steps` (12) calls, times `r` (the cache read price over the input price),
-     is at least `rewrite_margin` (1.15) times the cost of rewriting plus the risk that a removed output is
-     needed again. It also waits until the saving passes an order quantity, `sqrt(2 g C / r)`, with `g` the
-     observed growth per step (at least 500 tokens). A refused cut is counted in `epochs_refused`.
-   - `mode=mask` never makes a voluntary cut: it cuts only when forced.
+     of runway is left before the next cut. Within tiers 2 and 3 it orders message batches by reuse risk per
+     saved token, and below the landing target it only sweeps extra tier-2 results that sit behind the prefix
+     break already being paid and pass their marginal risk test.
+   - A cut after a pause longer than the cache TTL (`cache_ttl`, auto-inferred as 300 s for standard caches and
+     3600 s when `write_ratio >= 1.5`, or set via `Race::cache_ttl`) is a *cold* cut: the provider is rewriting
+     the prefix anyway (`C_rewrite = 0`), so RACE sweeps every tier 0–2 result (including stale reads) whose
+     write plus rent savings outweigh its recall risk, counted in `cold_epochs`.
+   - A warm cut that is not forced is *voluntary*. It is looked at only right before a model call (the history
+     ends in a user message) and only after 4,000 tokens of growth since the last landing. First, each tier 0–2
+     candidate must pass its own marginal profitability check (warm already-cached outputs save rent
+     `(1 + h) r s`; cold or unsent outputs save write plus rent `(w + h r) s`) against its age- and tool-kind-
+     weighted reuse risk. Then the planner scans suffix cut points `cut_from` from newest to oldest, charging
+     `C_rewrite = (w - r) x resent_old` only for previously cached messages (never unsent tail messages), using
+     an adaptive survival horizon `h` (growing with elapsed calls, capped by `calls_left` when known) and a
+     Wilson order quantity `sqrt(2 g_m C_rewrite / r)` over maskable growth `g_m` and pure rewrite overhead
+     `C_rewrite`. It picks the suffix maximizing net savings. A refused cut is counted in `epochs_refused`.
+   - `mode=mask` never makes a voluntary or cold cut: it cuts only when forced.
 4. **What can be masked.** Tool results only, never the last message, never the first. In order of priority
    (tier): 0 reads made out of date by a later whole-file write or re-read of the same file, and reads a later
    partial edit changed; 1 outputs identical to a later one; 2 older outputs; 3 (only when forced) recent
-   outputs, failures, the latest read of a file being edited and recalled outputs whose held turns are over.
-   Oldest first inside a tier. A read changed by a partial edit never starts a voluntary cut: it goes in a
-   forced cut, or with a cut made for other reasons when it comes after the first message that cut rewrites.
-   A result is *recent* for `protect_turns` (2) turns and the last `max(3 x protect_turns, 4)` results. A
-   result smaller than `MIN_MASK_SAVING = 48` tokens over its stub is left. A result the model recalled stays
-   whole for `protect_turns` turns; after that it can go only in a forced cut, never as the reason for a
-   voluntary one.
+   outputs, unresolved active-turn failures, the latest read of a recently edited file, and recalled outputs
+   whose held turns are over. A read changed by a partial edit never starts a warm voluntary cut: it goes in a
+   forced cut, a cold cut, or with a voluntary cut made for other reasons when it sits at or after `cut_from`.
+   A result is *recent* for `protect_turns` (2) turns and the last `max(3 x protect_turns, 4)` results, or
+   while part of the current turn's undigested reading burst (up to `UNDIGESTED_CAP = 16,000` tokens before
+   the assistant writes prose or calls `note`). A result smaller than `MIN_MASK_SAVING = 48` tokens over its
+   stub is left. Both a recalled result and its target stay whole for `protect_turns` turns; after that they
+   go only in a forced cut, never as the reason for a voluntary one.
 5. **Emergency eviction.** If masking every eligible result still leaves the view over the budget or the
    ceiling, whole old messages leave, down to 0.85 of the cap, always on an assistant boundary so no tool
    call loses its result, and always keeping the person's latest request.

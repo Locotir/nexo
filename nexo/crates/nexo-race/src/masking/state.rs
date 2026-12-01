@@ -53,6 +53,9 @@ pub(crate) enum ReadStatus {
 struct FileSlot {
     /// Latest message that edited OR overwrote this file (used for provenance warnings & active-file protection).
     last_write_msg: Option<usize>,
+    /// Latest turn in which this file was edited OR overwritten.
+    #[serde(default)]
+    last_write_turn: Option<usize>,
     /// Latest message that performed a WHOLE-FILE overwrite (not a surgical partial edit).
     last_full_write_msg: Option<usize>,
     last_whole_read: Option<(usize, usize)>,
@@ -83,23 +86,25 @@ impl FileVersionTable {
 
     /// Record a surgical partial edit/patch (e.g. `edit`, `str_replace`, `apply_patch`).
     /// Keeps the latest read protected as an active file while marking retrieved quotes as modified.
-    pub(crate) fn record_edit(&mut self, path: &str, msg: usize) {
+    pub(crate) fn record_edit(&mut self, path: &str, msg: usize, turn: usize) {
         let key = normalize_path(path);
         if key.is_empty() {
             return;
         }
         let slot = self.files.entry(key).or_default();
         slot.last_write_msg = Some(slot.last_write_msg.map_or(msg, |prev| prev.max(msg)));
+        slot.last_write_turn = Some(slot.last_write_turn.map_or(turn, |prev| prev.max(turn)));
     }
 
     /// Record a whole-file overwrite (e.g. `write`, `create_file`, shell redirection `> file`).
-    pub(crate) fn record_write(&mut self, path: &str, msg: usize) {
+    pub(crate) fn record_write(&mut self, path: &str, msg: usize, turn: usize) {
         let key = normalize_path(path);
         if key.is_empty() {
             return;
         }
         let slot = self.files.entry(key).or_default();
         slot.last_write_msg = Some(slot.last_write_msg.map_or(msg, |prev| prev.max(msg)));
+        slot.last_write_turn = Some(slot.last_write_turn.map_or(turn, |prev| prev.max(turn)));
         slot.last_full_write_msg = Some(slot.last_full_write_msg.map_or(msg, |prev| prev.max(msg)));
     }
 
@@ -138,6 +143,23 @@ impl FileVersionTable {
     pub(crate) fn is_active_file(&self, path: &str) -> bool {
         let key = normalize_path(path);
         self.files.get(&key).is_some_and(|s| s.last_write_msg.is_some())
+    }
+
+    /// Whether `path` was written or edited recently enough to pin its latest read in Tier 3.
+    pub(crate) fn is_recently_edited(
+        &self,
+        path: &str,
+        current_turn: usize,
+        last_msg: usize,
+        within_turns: usize,
+        within_msgs: usize,
+    ) -> bool {
+        let key = normalize_path(path);
+        self.files.get(&key).is_some_and(|s| {
+            let msg_ok = s.last_write_msg.is_some_and(|wm| last_msg.saturating_sub(wm) <= within_msgs);
+            let turn_ok = s.last_write_turn.is_none_or(|wt| current_turn.saturating_sub(wt) <= within_turns);
+            msg_ok && turn_ok
+        })
     }
 }
 
@@ -540,7 +562,7 @@ pub(crate) struct FailureGuard {
 
 static EXIT_NONZERO: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?m)(?:(?i:\bexit(?:ed)?\s+(?:with\s+)?(?:status|code)\s+[1-9]\d*)|(?:\bFAILED\b|\bpanicked at\b|Traceback \(most recent call last\)|error\[E\d+\]))",
+        r"(?m)(?:(?i:\bexit(?:ed)?\s+(?:with\s+)?(?:status|code)\s+[1-9]\d*)|(?:\bFAILED\b|\bpanicked at\b|Traceback \(most recent call last\)|error\[[A-Za-z0-9_]+\]))",
     )
     .unwrap()
 });
@@ -634,13 +656,21 @@ impl FailureGuard {
         true
     }
 
-    /// Render unresolved failures from the active turn only (zero bleed across topic switches).
-    pub(crate) fn render(&self, current_turn: usize, budget_tokens: i64) -> Vec<String> {
+    /// Render recent unresolved failures from the active turn only (zero bleed across topic switches
+    /// and no stale tail churn long after the agent moved on).
+    pub(crate) fn render(&self, current_turn: usize, last_msg: usize, budget_tokens: i64) -> Vec<String> {
         if budget_tokens <= 20 {
             return Vec::new();
         }
-        let mut active: Vec<&FailureRecord> =
-            self.records.iter().filter(|r| !r.resolved && r.turn == current_turn).collect();
+        let mut active: Vec<&FailureRecord> = self
+            .records
+            .iter()
+            .filter(|r| {
+                !r.resolved
+                    && r.turn == current_turn
+                    && last_msg.saturating_sub(r.last_msg) <= if r.attempts >= 2 { 8 } else { 4 }
+            })
+            .collect();
         if active.is_empty() {
             return Vec::new();
         }
@@ -664,6 +694,11 @@ impl FailureGuard {
     pub(crate) fn unresolved_count(&self, current_turn: usize) -> usize {
         self.records.iter().filter(|r| !r.resolved && r.turn == current_turn).count()
     }
+
+    /// Whether message `msg` holds (or is part of) an unresolved failure in `current_turn`.
+    pub(crate) fn is_unresolved_msg(&self, msg: usize, current_turn: usize) -> bool {
+        self.records.iter().any(|r| !r.resolved && r.turn == current_turn && msg >= r.first_msg && msg <= r.last_msg)
+    }
 }
 
 /// Combined deterministic working state owned by RACE.
@@ -682,9 +717,9 @@ mod audit_tests {
     fn an_edit_leaves_the_earlier_read_superseded() {
         let mut t = FileVersionTable::default();
         t.record_read("src/a.rs", 1, 0, false);
-        t.record_edit("src/a.rs", 3);
+        t.record_edit("src/a.rs", 3, 0);
         assert_eq!(t.status_of("src/a.rs", 1, 0, false), ReadStatus::StaleByEdit(3));
-        t.record_write("src/a.rs", 4);
+        t.record_write("src/a.rs", 4, 0);
         assert_eq!(t.status_of("src/a.rs", 1, 0, false), ReadStatus::SupersededByEdit(4));
         t.record_read("src/a.rs", 5, 0, false);
         assert_eq!(t.status_of("src/a.rs", 5, 0, false), ReadStatus::Current);

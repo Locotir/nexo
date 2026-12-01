@@ -15,10 +15,11 @@ pub(super) struct Bank<'a> {
     pub(super) dump: Option<&'a str>,
     pub(super) window: u64,
     pub(super) rounds: Option<usize>,
+    pub(super) life: f64,
 }
 
 pub(super) fn bank(path: &str, spec: &str, how: Bank) -> Result<Value, String> {
-    let Bank { recall, oracle, dump, window, rounds } = how;
+    let Bank { recall, oracle, dump, window, rounds, life } = how;
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let file = std::path::Path::new(path);
     let sent_text = file
@@ -28,6 +29,9 @@ pub(super) fn bank(path: &str, spec: &str, how: Bank) -> Result<Value, String> {
     let mut sent_lines = sent_text.as_deref().map(|t| t.lines().filter(|l| !l.trim().is_empty()));
     let mut cur = Race::new(spec).map_err(|e| format!("bad spec: {e}"))?;
     cur.window(window);
+    let (inp, hit_p, wr_p) = price_sheet();
+    cur.cache_pricing(inp, hit_p, wr_p, None);
+    cur.cache_ttl(life);
     // `--dump DIR`: the features of what the view holds at 40 requests of the session, and what each unit
     // was used by, for a fit of the need heads outside the replay
     if let Some(dir) = dump {
@@ -70,6 +74,7 @@ pub(super) fn bank(path: &str, spec: &str, how: Bank) -> Result<Value, String> {
     // `REPLAY_BREAKS=FILE`: one line per request that rewrote the past (what changed first, and the rule counters)
     let mut breaks_out = std::env::var("REPLAY_BREAKS").ok().and_then(|p| std::fs::File::create(p).ok());
     let mut last_stats = std::collections::BTreeMap::<String, i64>::new();
+    let mut prev_now: Option<f64> = None;
     let started = std::time::Instant::now();
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
         let (base, new, rec) = parse(line)?;
@@ -120,7 +125,12 @@ pub(super) fn bank(path: &str, spec: &str, how: Bank) -> Result<Value, String> {
                 *last = Some(said);
             }
         }
-        let head = if requests > 0 { system_tokens } else { 0 };
+        let now = rec["now"].as_f64().unwrap_or(0.0);
+        let expired = life > 0.0 && prev_now.is_some_and(|p| now > p && now - p > life);
+        if now > 0.0 {
+            prev_now = Some(now);
+        }
+        let head = if requests > 0 && !expired { system_tokens } else { 0 };
         let compacted = agent.rewrites > 0;
         for m in &new {
             for b in blocks_of(m).iter().filter(|b| b["type"] == "tool_result") {
@@ -138,17 +148,18 @@ pub(super) fn bank(path: &str, spec: &str, how: Bank) -> Result<Value, String> {
                 }
             }
         }
+        let verified = whole.msgs.len().min(base).min(cur.covered());
         let hit = whole.extend(base, new);
-        plain.count(whole.total() + system_tokens, hit + head);
+        plain.count(whole.total() + system_tokens, if expired { 0 } else { hit + head });
         if let Some(line) = sent_lines.as_mut().and_then(Iterator::next) {
             let (base, new, _) = parse(line)?;
             agent.rewrites += usize::from(base < sent.msgs.len());
             let hit = sent.extend(base, new);
-            agent.count(sent.total() + system_tokens, hit + head);
+            agent.count(sent.total() + system_tokens, if expired { 0 } else { hit + head });
         }
-        let now = rec["now"].as_f64().unwrap_or(0.0);
         cur.calls_left(rounds.map(|n| n.saturating_sub(requests) as u64));
-        let reply = cur.view(system_tokens as u64, &whole.msgs, now).map_err(|e| format!("view: {e}"))?;
+        let reply =
+            cur.view_with_prefix(system_tokens as u64, &whole.msgs, verified, now).map_err(|e| format!("view: {e}"))?;
         cells = reply.memory.cells.iter().map(|c| c.state.as_str().to_string()).collect();
         steps = reply.stats.iter().filter(|(k, _)| k.ends_with("_steps")).map(|(k, v)| (k.to_string(), *v)).collect();
         let before = breaks_before(&view.msgs, &reply.view, &view.tokens);
@@ -158,7 +169,7 @@ pub(super) fn bank(path: &str, spec: &str, how: Bank) -> Result<Value, String> {
         }
         curated.rewrites += usize::from(rewrote);
         keys.after(&view, &cells);
-        curated.count(view.total() + system_tokens, hit + head);
+        curated.count(view.total() + system_tokens, if expired { 0 } else { hit + head });
         said_at.push(None);
         budgets.push(view.total());
         requests += 1;

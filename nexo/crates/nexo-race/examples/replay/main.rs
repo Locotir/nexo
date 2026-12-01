@@ -118,7 +118,7 @@ fn main() {
         let mut spec = String::new();
         let mut files = Vec::new();
         let (mut recall, mut oracle, mut dump) = (false, false, None);
-        let (mut window, mut rounds) = (0u64, None);
+        let (mut window, mut rounds, mut life) = (0u64, None, 0.0f64);
         let mut it = args.iter();
         while let Some(a) = it.next() {
             match a.as_str() {
@@ -129,11 +129,12 @@ fn main() {
                 "--spec" => spec = it.next().cloned().unwrap_or_default(),
                 "--window" => window = it.next().and_then(|n| n.parse().ok()).unwrap_or(0),
                 "--rounds" => rounds = it.next().and_then(|n| n.parse().ok()),
+                "--life" => life = it.next().and_then(|n| n.parse().ok()).unwrap_or(0.0),
                 _ => files.push(a.clone()),
             }
         }
         for f in files {
-            let line = bank(&f, &spec, Bank { recall, oracle, dump: dump.as_deref(), window, rounds })
+            let line = bank(&f, &spec, Bank { recall, oracle, dump: dump.as_deref(), window, rounds, life })
                 .unwrap_or_else(|e| json!({"file": f, "error": e}));
             println!("{line}");
         }
@@ -144,6 +145,7 @@ fn main() {
     let mut every = 1usize;
     let mut quiet = false;
     let mut census = false;
+    let mut no_oracle = false;
     let mut window = 0u64;
     let mut save: Option<(usize, String)> = None;
     let (mut life, mut gap, mut pause): (f64, Option<f64>, Option<(usize, f64)>) = (0.0, None, None);
@@ -154,6 +156,7 @@ fn main() {
             "--every" => every = it.next().and_then(|n| n.parse().ok()).unwrap_or(1).max(1),
             "--quiet" => quiet = true,
             "--census" => census = true,
+            "--no-oracle" => no_oracle = true,
             "--window" => window = it.next().and_then(|n| n.parse().ok()).unwrap_or(0),
             "--save" => {
                 let n = it.next().and_then(|n| n.parse().ok()).unwrap_or(0);
@@ -171,7 +174,7 @@ fn main() {
         }
     }
     let Some(path) = path else {
-        eprintln!("usage: replay FILE.jsonl [--spec SPEC] [--every N] [--quiet] [--census] [--window N] [--save N FILE] [--life S] [--gap S] [--pause N:S]");
+        eprintln!("usage: replay FILE.jsonl [--spec SPEC] [--every N] [--quiet] [--census] [--no-oracle] [--window N] [--save N FILE] [--life S] [--gap S] [--pause N:S]");
         std::process::exit(2);
     };
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
@@ -190,6 +193,9 @@ fn main() {
         std::process::exit(2);
     });
     cur.window(window);
+    let (inp, hit_p, wr_p) = price_sheet();
+    cur.cache_pricing(inp, hit_p, wr_p, None);
+    cur.cache_ttl(life);
     println!("{} requests from {path}", requests.len());
     println!(" req  msgs  raw≈tok  view  viewtok  kept  nudge stats changed");
     let mut prev_stats: Vec<(String, i64)> = Vec::new();
@@ -414,6 +420,12 @@ fn main() {
     let mut fair = None;
     let mut fair_sent = 0;
     let mut fair_optimum = None;
+    let times: Vec<f64> = requests
+        .iter()
+        .enumerate()
+        .map(|(i, r)| gap.map_or(r.now, |g| g * i as f64) + pause.map_or(0.0, |(n, s)| (i / n) as f64 * s))
+        .collect();
+    if !no_oracle {
     for (chunk, digest, what) in [
         (0, Digest::No, "whole results"),
         (1, Digest::No, "results down to the lines used later"),
@@ -421,7 +433,7 @@ fn main() {
         (1, Digest::Evidence, "results the agent has written or acted on down to the lines used later"),
     ] {
         let (or, per, loss) = [false, true]
-            .map(|b| oracle(&requests, b, chunk, digest))
+            .map(|b| oracle(&requests, b, chunk, digest, life, &times))
             .map(|(m, h, per, loss)| (dollars(m, h), per, loss))
             .into_iter()
             .fold((f64::MAX, Vec::new(), Loss::default()), |a, b| if b.0 < a.0 { b } else { a });
@@ -474,6 +486,7 @@ fn main() {
             fair_optimum = Some((lo, hi, pieces.coarse));
         }
     }
+    }
     if let Some(fair) = fair {
         println!(
             "fair oracle (reference: digested, lines used later): {fair:.4} $; this view {now:.4} $ is {:+.4} $ ({:+.1}%) from it; sends {fair_sent} tokens",
@@ -509,7 +522,7 @@ fn main() {
         for chunk in [2, 4, 8, 16, 32, 64] {
             let or = [false, true]
                 .map(|b| {
-                    let (m, h, _, _) = oracle(&requests, b, chunk, Digest::No);
+                    let (m, h, _, _) = oracle(&requests, b, chunk, Digest::No, life, &times);
                     dollars(m, h)
                 })
                 .into_iter()
