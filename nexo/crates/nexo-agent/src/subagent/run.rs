@@ -479,9 +479,10 @@ impl Run {
         let window = limits.context_window.map(u64::from);
         let compact = crate::prompt::is_compact(window);
         let share = compact.then(|| nexo_core::tool::mcp_share(window));
+        let mut unlocked: Vec<String> = Vec::new();
         let mut specs: Vec<_> = self
             .tools
-            .specs_with(compact, share)
+            .specs_unlocked(compact, share, &unlocked)
             .into_iter()
             .filter(|s| !crate::prompt::left_out(window, &s.name))
             .collect();
@@ -860,6 +861,7 @@ impl Run {
                     }
                 } else {
                     let seen = &messages;
+                    let locked = &unlocked;
                     // the hooks and permission asks of the group's calls come one at a time, in order, as in the main
                     // turn; only their runs overlap
                     let gate = tokio::sync::Mutex::new(());
@@ -867,6 +869,8 @@ impl Run {
                     let runs = calls[i..end].iter().map(|(id, name, a)| async move {
                         if name == "recall" {
                             crate::recall::answer(seen, a)
+                        } else if let Some(skill) = self.tools.locked_by(name, locked) {
+                            ToolOutput::error(format!("`{name}` is not available yet: load skill {skill} first"))
                         } else {
                             self.call(id, name, a, ctx, say, gate).await
                         }
@@ -878,8 +882,29 @@ impl Run {
                 i = end;
             }
             let mut results = vec![];
-            for ((id, name, _), out) in calls.into_iter().zip(outs) {
-                let out = out.unwrap_or_else(interrupted);
+            for ((id, name, a), out) in calls.into_iter().zip(outs) {
+                let mut out = out.unwrap_or_else(interrupted);
+                if name == "skill" && !out.is_error {
+                    let skill = self
+                        .tools
+                        .get("skill")
+                        .zip(a.get("name").and_then(|n| n.as_str()))
+                        .and_then(|(t, n)| t.named_skill(n))
+                        .map(|s| s.name.clone());
+                    if let Some(skill) = skill {
+                        out.content.push_str(&self.tools.reveal_note(&skill, &unlocked));
+                        if !self.tools.revealed(&skill, &[]).is_empty() && !unlocked.contains(&skill) {
+                            unlocked.push(skill);
+                            // the tools it reveals go after the ones already offered
+                            for s in self.tools.specs_unlocked(compact, share, &unlocked) {
+                                if !crate::prompt::left_out(window, &s.name) && !specs.iter().any(|o| o.name == s.name)
+                                {
+                                    specs.push(s);
+                                }
+                            }
+                        }
+                    }
+                }
                 let out = match self.tools.get(&name) {
                     Some(t) if out.is_error => nexo_core::tool::with_schema(t.as_ref(), &short, out),
                     _ => out,

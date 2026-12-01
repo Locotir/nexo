@@ -1,5 +1,5 @@
 //! Agent Skills: a folder with a `SKILL.md` (front matter `name`, `description`, optional
-//! `allowed-tools`) and any files it refers to. The format is shared with Claude Code and Codex, so a
+//! `allowed-tools`, `mcp-servers`) and any files it refers to. The format is shared with Claude Code and Codex, so a
 //! team's skills work here as they are. Only the name and description go to the model, as a short
 //! list; the body is loaded when a skill is used (the `skill` tool, or `/name` in the TUI).
 //!
@@ -42,6 +42,8 @@ pub struct Skill {
     pub dir: PathBuf,
     /// Tools the skill asks to use freely. Kept for display; nexo's permission rules still decide.
     pub allowed_tools: Vec<String>,
+    /// MCP servers (or single `mcp__server__tool` names) whose tools stay hidden until this skill is loaded.
+    pub mcp: Vec<String>,
     /// Where it was found, as shown to the person (`.claude/skills`, `~/.agents/skills`).
     pub source: String,
 }
@@ -142,14 +144,19 @@ fn field(front: &str, key: &str) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
-/// The tool names of `allowed-tools`: a comma or space separated line, `[a, b]`, or a `- a` list.
-fn tool_list(front: &str) -> Vec<String> {
-    let Some(raw) = field(front, "allowed-tools") else { return Vec::new() };
+/// The names listed under `key`: a comma or space separated line, `[a, b]`, or a `- a` list.
+fn list_field(front: &str, key: &str) -> Vec<String> {
+    let Some(raw) = field(front, key) else { return Vec::new() };
     raw.trim_matches(['[', ']'])
         .split(|c: char| c == ',' || c.is_whitespace())
-        .map(|t| t.trim_matches(['-', '"', '\'']).to_string())
+        .map(|t| t.trim_matches(['-', '"', '\'', '[', ']']).to_string())
         .filter(|t| !t.is_empty())
         .collect()
+}
+
+/// The tool names of `allowed-tools`.
+fn tool_list(front: &str) -> Vec<String> {
+    list_field(front, "allowed-tools")
 }
 
 /// A skill name the model can pass back and a person can type after `/`.
@@ -177,6 +184,7 @@ fn load(dir: &Path, source: &str) -> Option<Skill> {
         description,
         dir: dir.to_path_buf(),
         allowed_tools: tool_list(front),
+        mcp: list_field(front, "mcp-servers"),
         source: source.to_string(),
     })
 }
@@ -305,6 +313,7 @@ fn add_builtins(found: &mut Vec<Skill>) {
                 description: b.description.into(),
                 dir: PathBuf::new(),
                 allowed_tools: Vec::new(),
+                mcp: Vec::new(),
                 source: "builtin".into(),
             });
         }
@@ -566,6 +575,7 @@ mod tests {
                 description: "d ".repeat(300),
                 dir: PathBuf::from("/x"),
                 allowed_tools: vec![],
+                mcp: vec![],
                 source: String::new(),
             })
             .collect();
@@ -615,6 +625,7 @@ mod tests {
             description: "Use this when the person wants the long and careful steps of a certain kind of job.".into(),
             dir: PathBuf::from("/s"),
             allowed_tools: vec![],
+            mcp: vec![],
             source: String::new(),
         };
         let all: Vec<Skill> = (0..20).map(skill).collect();
@@ -626,5 +637,26 @@ mod tests {
         }
         assert!(c.contains("- also: skill-"), "{c}");
         assert_eq!(compact_listing(&all[..1]), "- skill-00: Use this when the person wants the long...");
+    }
+
+    #[test]
+    fn mcp_servers_parse_in_three_formats_and_default_to_none() {
+        let one = |front: &str| list_field(front, "mcp-servers");
+        assert_eq!(one("mcp-servers: a, b c"), ["a", "b", "c"]);
+        assert_eq!(one("mcp-servers: [a, \"b\"]"), ["a", "b"]);
+        assert_eq!(one("mcp-servers:\n  - a\n  - mcp__b__tool"), ["a", "mcp__b__tool"]);
+        assert!(one("name: x").is_empty());
+        assert!(one("mcp-servers:").is_empty());
+        let d = tempfile::tempdir().unwrap();
+        write(
+            d.path(),
+            ".nexo/skills/x/SKILL.md",
+            "---\nname: x\nunknown-key: [q]\nmcp-servers: [srv]\nallowed-tools: read\n---\nB\n",
+        );
+        let home = tempfile::tempdir().unwrap();
+        let found = discover_in(d.path(), home.path(), &home.path().join(".nexo"), false);
+        let x = find(&found, "x").unwrap();
+        assert_eq!((x.mcp.clone(), x.allowed_tools.clone()), (vec!["srv".to_string()], vec!["read".to_string()]));
+        assert!(find(&found, "debug").is_none_or(|s| s.mcp.is_empty()));
     }
 }

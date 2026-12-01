@@ -152,6 +152,8 @@ impl Runtime {
         if !mounted_projects.is_empty() {
             emit(&events, AgentEvent::ProjectsMounted { slugs: mounted_projects.clone() });
         }
+        // a resumed session has its bound MCP tools again: the skills it loaded stay loaded
+        let unlocked = tools.unlocked_from(&history);
         let history = crate::history::History::new(history);
         if replay {
             emit(&events, AgentEvent::HistoryCleared);
@@ -263,6 +265,7 @@ impl Runtime {
             noticed: HashSet::new(),
             mcp_short: Vec::new(),
             mcp_told: String::new(),
+            unlocked,
             checked_in: false,
             held: false,
             reply_boost: 1,

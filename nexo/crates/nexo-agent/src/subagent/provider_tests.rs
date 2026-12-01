@@ -489,6 +489,7 @@ fn session_tools() -> ToolSet {
             description: "Use when the person asks for something of this kind and wants the steps spelled out for it, with the usual checks and the files it touches.".into(),
             dir: std::path::PathBuf::from("/skills"),
             allowed_tools: vec![],
+            mcp: vec![],
             source: ".claude/skills".into(),
         })
         .collect();

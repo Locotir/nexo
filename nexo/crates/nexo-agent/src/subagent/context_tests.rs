@@ -366,6 +366,7 @@ async fn explicit_skill_is_private_and_failures_stop_the_worker() {
         description: "test".into(),
         dir: folder,
         allowed_tools: vec![],
+        mcp: vec![],
         source: "test".into(),
     };
     let mut tools = ToolSet::new();
@@ -408,6 +409,7 @@ async fn explicit_skill_requires_profile_tool_and_fits_window() {
         description: "test".into(),
         dir: folder,
         allowed_tools: vec![],
+        mcp: vec![],
         source: "test".into(),
     };
     let mut tools = ToolSet::new();
@@ -456,6 +458,7 @@ async fn symlinked_skill_is_refused_before_model_request() {
         description: "test".into(),
         dir: folder,
         allowed_tools: vec![],
+        mcp: vec![],
         source: "test".into(),
     };
     let mut tools = ToolSet::new();
@@ -576,6 +579,7 @@ async fn worktree_skill(tracked: bool) {
         description: "test".into(),
         dir: folder,
         allowed_tools: vec![],
+        mcp: vec![],
         source: ".nexo/skills".into(),
     };
     let mut tools = ToolSet::new();

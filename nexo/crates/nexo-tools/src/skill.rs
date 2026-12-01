@@ -63,6 +63,10 @@ impl Tool for SkillTool {
         Some(if compact { skills::compact_listing(&self.skills) } else { skills::listing(&self.skills) })
     }
 
+    fn skill_mcp(&self) -> Vec<(String, Vec<String>)> {
+        self.skills.iter().filter(|s| !s.mcp.is_empty()).map(|s| (s.name.clone(), s.mcp.clone())).collect()
+    }
+
     fn named_skill(&self, name: &str) -> Option<&Skill> {
         skills::find(&self.skills, name)
     }
@@ -221,6 +225,7 @@ mod tests {
                 description: "Work with PDFs".into(),
                 dir,
                 allowed_tools: vec![],
+                mcp: vec![],
                 source: ".claude/skills".into(),
             }))
             .collect()

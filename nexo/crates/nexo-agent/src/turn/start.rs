@@ -980,7 +980,7 @@ pub(super) fn offered(st: &State) -> Vec<nexo_core::provider::ToolSpec> {
     let window = window_of(&st.limits);
     // in a small window the MCP tools are held to their share of this model's window
     let compact = prompt::is_compact(window);
-    let specs = st.tools.specs_with(compact, compact.then(|| nexo_core::tool::mcp_share(window)));
+    let specs = st.tools.specs_unlocked(compact, compact.then(|| nexo_core::tool::mcp_share(window)), &st.unlocked);
     specs
         .into_iter()
         .map(|mut s| {
@@ -1007,7 +1007,7 @@ pub(super) fn offered(st: &State) -> Vec<nexo_core::provider::ToolSpec> {
 fn mcp_offered_short(st: &mut State) {
     let window = window_of(&st.limits);
     let short = if prompt::is_compact(window) {
-        st.tools.mcp_shortened(true, nexo_core::tool::mcp_share(window))
+        st.tools.without_gated().mcp_shortened(true, nexo_core::tool::mcp_share(window))
     } else {
         None
     };

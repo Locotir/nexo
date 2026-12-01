@@ -88,6 +88,7 @@ fn a_skill_is_a_command_that_sends_its_instructions_and_is_listed() {
         description: "fix lint".into(),
         dir,
         allowed_tools: vec![],
+        mcp: vec![],
         source: ".claude/skills".into(),
     }];
     a.set_skills(skills);
@@ -407,6 +408,7 @@ fn a_skill_shadowed_by_a_command_file_comes_back_when_the_file_is_deleted() {
         description: "fix lint".into(),
         dir: skill_dir,
         allowed_tools: vec![],
+        mcp: vec![],
         source: ".claude/skills".into(),
     }]);
     let cmds = proj.path().join(".nexo/commands");
@@ -465,6 +467,7 @@ fn colliding_skills_get_discoverable_aliases_without_stealing_names() {
                 description: "test".into(),
                 dir,
                 allowed_tools: vec![],
+                mcp: vec![],
                 source: "external".into(),
             }
         })

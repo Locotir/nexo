@@ -15,6 +15,7 @@ use crate::message::{ImageSource, Message};
 use crate::provider::ToolSpec;
 
 pub mod catalog;
+mod gate;
 mod short;
 pub use short::{mcp_share, with_schema, McpShortened, MCP_SMALL_TOKENS};
 
@@ -355,6 +356,10 @@ pub trait Tool: Send + Sync {
     /// The MCP server this tool belongs to, when it is a server's tool.
     fn server(&self) -> Option<&str> {
         None
+    }
+    /// For the `skill` tool: each skill that binds MCP tools, as (skill name, servers or tool names).
+    fn skill_mcp(&self) -> Vec<(String, Vec<String>)> {
+        Vec::new()
     }
     fn kind(&self) -> ToolKind;
     /// The kind of this call, where `args` change it (a sub-agent that may write is a write);

@@ -285,6 +285,7 @@ fn a_chip_paste_that_starts_with_a_command_goes_to_the_model() {
         description: "fix lint".into(),
         dir,
         allowed_tools: vec![],
+        mcp: vec![],
         source: ".claude/skills".into(),
     }]);
     let text = long("/lint-fix");

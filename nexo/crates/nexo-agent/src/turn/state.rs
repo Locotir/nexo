@@ -178,6 +178,8 @@ pub(super) struct State {
     /// schema), and what the person was last told of it.
     pub(super) mcp_short: Vec<String>,
     pub(super) mcp_told: String,
+    /// The skills loaded in this session that bind MCP tools, in the order they were loaded; only grows.
+    pub(super) unlocked: Vec<String>,
     /// A check-in was made for this request of the person (at most one; the person speaking opens it again).
     pub(super) checked_in: bool,
     /// The person stopped the session (Esc, Ctrl+C, a client's cancel) and has not written since: nothing starts by

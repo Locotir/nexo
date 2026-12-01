@@ -471,6 +471,12 @@ pub(super) async fn run_call(
                 emit(events, AgentEvent::ToolDone { id: id.into(), output: out.clone(), elapsed_ms: 0 });
                 return (result(&out), false);
             };
+            // an MCP tool a skill binds is not there until that skill is loaded
+            if let Some(skill) = tools.locked_by(name, &state.lock().await.unlocked) {
+                let out = ToolOutput::error(format!("`{name}` is not available yet: load skill {skill} first"));
+                emit(events, AgentEvent::ToolDone { id: id.into(), output: out.clone(), elapsed_ms: 0 });
+                return (result(&out), false);
+            }
             // a file a running sub-agent is changing is its own until it ends
             if tool.kind() == ToolKind::Write {
                 let claims = state.lock().await.claims.clone();
@@ -602,6 +608,22 @@ pub(super) async fn run_call(
             // a failed call to an MCP tool this agent was offered by name only carries its whole schema
             let out = if out.is_error && tool.server().is_some() {
                 nexo_core::tool::with_schema(tool.as_ref(), &state.lock().await.mcp_short, out)
+            } else {
+                out
+            };
+            // a skill that binds MCP tools reveals them: they join the next request, and this answer names them
+            let out = if name == "skill" && !out.is_error {
+                let mut out = out;
+                let skill =
+                    args.get("name").and_then(Value::as_str).and_then(|n| tool.named_skill(n)).map(|s| s.name.clone());
+                if let Some(skill) = skill {
+                    let mut st = state.lock().await;
+                    out.content.push_str(&tools.reveal_note(&skill, &st.unlocked));
+                    if !tools.revealed(&skill, &[]).is_empty() && !st.unlocked.contains(&skill) {
+                        st.unlocked.push(skill);
+                    }
+                }
+                out
             } else {
                 out
             };
