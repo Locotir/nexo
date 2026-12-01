@@ -210,6 +210,7 @@ mod repeat_watch;
 mod request_prefix;
 mod resume_and_rewind;
 mod scheduled_loop;
+mod script_nudge;
 mod session_commands;
 mod session_models;
 #[cfg(unix)]

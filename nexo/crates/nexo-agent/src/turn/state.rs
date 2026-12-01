@@ -75,6 +75,8 @@ pub(super) struct State {
     pub(super) time: super::time_report::Tracker,
     /// What `[agent] goal_todo_note` tells from: the open todo items and whether the model was told of them.
     pub(super) todo_note: super::todo_note::TodoNote,
+    /// What `[agent] script_nudge` tells from: the recent tool rounds of the turn and the patterns already told.
+    pub(super) script_nudge: super::script_nudge::ScriptNudge,
     /// The goal was set or resumed while a turn ran: that turn's reply says nothing about it, so its end does not
     /// judge the goal (see `goal_settle`).
     pub(super) goal_unread: bool,

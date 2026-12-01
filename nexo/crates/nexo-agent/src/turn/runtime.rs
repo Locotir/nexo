@@ -215,6 +215,7 @@ impl Runtime {
             goal_counts: GoalCounts::new(cost),
             time: super::time_report::Tracker::new(),
             todo_note: Default::default(),
+            script_nudge: Default::default(),
             goal_unread: false,
             goal_typed: false,
             goal_pending: None,

@@ -658,6 +658,17 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
             None
         };
         let mut results = results;
+        if !cancelled {
+            let mut st = state.lock().await;
+            if st.config.agent.script_nudge {
+                let asked: Vec<(String, Value)> = kept.iter().map(|(_, n, a)| (n.clone(), a.clone())).collect();
+                if let Some(note) = st.script_nudge.round(&asked, &results) {
+                    if let Some(Part::ToolResult { content, .. }) = results.last_mut() {
+                        content.push(Part::text(format!("\n\n{note}")));
+                    }
+                }
+            }
+        }
         if stop.is_some() && guard_answer {
             // the model is told, next to the outputs, that the tools are off: told nothing, it writes the next
             // call as text even when the protocol forbids calls (seen with DeepSeek, with or without tools)

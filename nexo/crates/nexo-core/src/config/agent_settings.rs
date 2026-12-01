@@ -66,6 +66,11 @@ pub struct AgentConfig {
     /// person they wait on them; when a `todo` call leaves items open while no goal runs, its result gets one line
     /// saying so, once per change. Text nexo adds to a result already sent: no request.
     pub goal_todo_note: bool,
+    /// On by default (`false` turns it off, and then nothing changes). When the same block of one to three tool
+    /// rounds (shell commands by their first words, file tools by file name; waits and polls do not count) has run
+    /// three times in a row in a turn with different outputs, the last result gets one line, once per pattern per
+    /// turn, saying to put it in one script that prints only what is needed. Text nexo adds to a result: no request.
+    pub script_nudge: bool,
     /// Retries on retryable provider errors.
     pub retries: u32,
     /// Tokens of context over which a conversation that has already paused more than 5 minutes between two
@@ -157,6 +162,7 @@ impl Default for AgentConfig {
             goal_check: true,
             time_report: true,
             goal_todo_note: true,
+            script_nudge: true,
             retries: 4,
             long_cache_over: 50_000,
             subagents: true,

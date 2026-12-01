@@ -86,6 +86,7 @@ pub(crate) use window_fit::message_overheads;
 // and the rule for which calls of one round may overlap
 pub(crate) use tools::is_pure_check;
 mod control_tool;
+mod script_nudge;
 mod state;
 mod stop;
 mod time_report;
