@@ -213,6 +213,7 @@ impl Runtime {
             goal_cost0: cost,
             goal_idle: GoalIdle::default(),
             goal_counts: GoalCounts::new(cost),
+            time: super::time_report::Tracker::new(),
             goal_unread: false,
             goal_typed: false,
             goal_pending: None,

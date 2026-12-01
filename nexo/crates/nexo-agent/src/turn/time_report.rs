@@ -1,0 +1,238 @@
+//! Opt-in time report (`[agent] time_report`): what a finished goal or todo list took and what cost most of it. It
+//! is measured from calls nexo already times and rides on the result of the call that finishes the work, so it
+//! costs no model request. Memory is bounded: aggregates and the three slowest steps.
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+const TOP: usize = 3;
+const REPEAT_KEYS: usize = 256;
+const LABEL_CHARS: usize = 48;
+
+/// `1d 2h 03m 04s`, `14m 05s`, `42s`: largest unit first, days only from one day.
+pub(super) fn fmt_duration(d: Duration) -> String {
+    let s = d.as_secs();
+    let (days, h, m, sec) = (s / 86_400, s % 86_400 / 3600, s % 3600 / 60, s % 60);
+    if days > 0 {
+        format!("{days}d {h}h {m:02}m {sec:02}s")
+    } else if h > 0 {
+        format!("{h}h {m:02}m {sec:02}s")
+    } else if m > 0 {
+        format!("{m}m {sec:02}s")
+    } else {
+        format!("{sec}s")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Step {
+    pub(super) label: String,
+    pub(super) took: Duration,
+    pub(super) failed: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Span {
+    pub(super) started: Instant,
+    calls: u32,
+    subagents: u32,
+    tool_time: Duration,
+    wait_time: Duration,
+    failed: u32,
+    failed_time: Duration,
+    top: Vec<Step>,
+    seen: HashMap<u64, u32>,
+    repeats: u32,
+}
+
+impl Span {
+    pub(super) fn new() -> Self {
+        Self {
+            started: Instant::now(),
+            calls: 0,
+            subagents: 0,
+            tool_time: Duration::ZERO,
+            wait_time: Duration::ZERO,
+            failed: 0,
+            failed_time: Duration::ZERO,
+            top: Vec::new(),
+            seen: HashMap::new(),
+            repeats: 0,
+        }
+    }
+
+    /// `waiting`: the call mostly waited on a background job (`jobs` with `wait`, `bash` with `wait_until`).
+    pub(super) fn record(&mut self, name: &str, summary: &str, key: u64, took: Duration, failed: bool, waiting: bool) {
+        self.calls += 1;
+        if name == "task" {
+            self.subagents += 1;
+        }
+        self.tool_time += took;
+        if waiting {
+            self.wait_time += took;
+        }
+        if failed {
+            self.failed += 1;
+            self.failed_time += took;
+        }
+        if self.seen.len() < REPEAT_KEYS || self.seen.contains_key(&key) {
+            let n = self.seen.entry(key).or_insert(0);
+            *n += 1;
+            if *n > 1 {
+                self.repeats += 1;
+            }
+        }
+        let body: String = summary.chars().take(LABEL_CHARS).collect::<String>().replace('\n', " ");
+        let label = if body.is_empty() || body.starts_with(name) { body.clone() } else { format!("{name} \"{body}\"") };
+        let label = if label.is_empty() { name.to_string() } else { label };
+        self.top.push(Step { label, took, failed });
+        self.top.sort_by(|a, b| b.took.cmp(&a.took));
+        self.top.truncate(TOP);
+    }
+
+    /// The report text. `total` is the span's length; `since_resume` says the span began before this process.
+    pub(super) fn report(&self, what: &str, total: Duration, since_resume: bool) -> String {
+        let mut out = format!(
+            "Time report: {what} in {} ({} tool calls, {} sub-agents).",
+            fmt_duration(total),
+            self.calls,
+            self.subagents
+        );
+        if since_resume {
+            out.push_str(" Steps below are since resume.");
+        }
+        if !self.top.is_empty() {
+            let steps: Vec<String> = self
+                .top
+                .iter()
+                .map(|s| format!("{} {}{}", s.label, fmt_duration(s.took), if s.failed { " (failed)" } else { "" }))
+                .collect();
+            out.push_str(&format!("\nSlowest: {}.", steps.join("; ")));
+        }
+        let pct = |d: Duration| if total.is_zero() { 0 } else { (d.as_secs_f64() / total.as_secs_f64() * 100.0).round() as u32 };
+        let model = total.saturating_sub(self.tool_time);
+        let mut parts = Vec::new();
+        if !self.wait_time.is_zero() {
+            parts.push(format!("waiting on jobs {} ({}%)", fmt_duration(self.wait_time), pct(self.wait_time)));
+        }
+        if self.failed > 0 {
+            parts.push(format!("{} failed calls ({})", self.failed, fmt_duration(self.failed_time)));
+        }
+        if self.repeats > 0 {
+            parts.push(format!("{} repeated identical calls", self.repeats));
+        }
+        parts.push(format!("model time {} ({}%)", fmt_duration(model), pct(model)));
+        out.push_str(&format!("\nCost most: {}.", parts.join("; ")));
+        out
+    }
+}
+
+/// What the agent session keeps for the report: one span for the goal, one for the todo list.
+#[derive(Debug, Clone)]
+pub(super) struct Tracker {
+    pub(super) goal: Span,
+    pub(super) todo: Span,
+    /// The list has items not done: its span is running.
+    todo_open: bool,
+}
+
+impl Tracker {
+    pub(super) fn new() -> Self {
+        Self { goal: Span::new(), todo: Span::new(), todo_open: false }
+    }
+
+    pub(super) fn record(&mut self, name: &str, summary: &str, key: u64, took: Duration, failed: bool, waiting: bool) {
+        self.goal.record(name, summary, key, took, failed, waiting);
+        if self.todo_open {
+            self.todo.record(name, summary, key, took, failed, waiting);
+        }
+    }
+
+    pub(super) fn goal_set(&mut self) {
+        self.goal = Span::new();
+    }
+
+    /// A `todo` call with `done` of `total` items done: Some(report) on the change from open to all done.
+    pub(super) fn todo_seen(&mut self, done: u16, total: u16) -> Option<String> {
+        if total == 0 {
+            self.todo_open = false;
+            return None;
+        }
+        if done < total {
+            if !self.todo_open {
+                self.todo = Span::new();
+                self.todo_open = true;
+            }
+            return None;
+        }
+        if !self.todo_open {
+            return None;
+        }
+        self.todo_open = false;
+        let total_time = self.todo.started.elapsed();
+        Some(self.todo.report("todo list done", total_time, false))
+    }
+}
+
+pub(super) fn call_key(name: &str, args: &serde_json::Value) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    name.hash(&mut h);
+    args.to_string().hash(&mut h);
+    h.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const S: fn(u64) -> Duration = Duration::from_secs;
+
+    #[test]
+    fn durations_use_the_largest_unit_first() {
+        assert_eq!(fmt_duration(S(42)), "42s");
+        assert_eq!(fmt_duration(S(845)), "14m 05s");
+        assert_eq!(fmt_duration(S(8045)), "2h 14m 05s");
+        assert_eq!(fmt_duration(S(86_400 + 7200 + 180 + 4)), "1d 2h 03m 04s");
+    }
+
+    #[test]
+    fn the_three_slowest_steps_are_kept_in_order() {
+        let mut s = Span::new();
+        for (i, secs) in [5u64, 50, 20, 70, 1].into_iter().enumerate() {
+            s.record("bash", &format!("cmd{i}"), i as u64, S(secs), i == 3, false);
+        }
+        let took: Vec<_> = s.top.iter().map(|t| t.took.as_secs()).collect();
+        assert_eq!(took, [70, 50, 20]);
+        assert!(s.top[0].failed);
+        assert!(s.report("goal met", S(300), false).contains("Slowest: bash \"cmd3\" 1m 10s (failed); bash \"cmd1\" 50s;"));
+    }
+
+    #[test]
+    fn the_breakdown_counts_waits_failures_repeats_and_model_time() {
+        let mut s = Span::new();
+        s.record("jobs", "jobs output", 1, S(60), false, true);
+        s.record("bash", "ls", 2, S(10), true, false);
+        s.record("bash", "ls", 2, S(10), false, false);
+        s.record("task", "task: x", 3, S(20), false, false);
+        let r = s.report("goal met", S(200), false);
+        assert!(r.contains("4 tool calls, 1 sub-agents"), "{r}");
+        assert!(r.contains("waiting on jobs 1m 00s (30%)"), "{r}");
+        assert!(r.contains("1 failed calls (10s)"), "{r}");
+        assert!(r.contains("1 repeated identical calls"), "{r}");
+        assert!(r.contains("model time 1m 40s (50%)"), "{r}");
+        assert!(r.lines().count() <= 10);
+    }
+
+    #[test]
+    fn a_todo_list_reports_once_on_the_change_to_all_done() {
+        let mut t = Tracker::new();
+        assert!(t.todo_seen(0, 2).is_none());
+        t.record("bash", "ls", 1, S(3), false, false);
+        assert!(t.todo_seen(1, 2).is_none());
+        let r = t.todo_seen(2, 2).expect("report");
+        assert!(r.starts_with("Time report: todo list done in"), "{r}");
+        assert!(r.contains("1 tool calls"), "{r}");
+        assert!(t.todo_seen(2, 2).is_none());
+        assert!(t.todo_seen(0, 3).is_none());
+        assert!(t.todo_seen(3, 3).is_some());
+    }
+}

@@ -55,6 +55,10 @@ pub struct AgentConfig {
     /// to work from as written (`CLEAR`: they stay as they are) or need restructuring (`REWRITE`: a brief with the sub-tasks
     /// in order and when it is done rides beside their words). A failed request changes nothing.
     pub goal_check: bool,
+    /// Off by default. On: the result of the `goal` call that marks the goal met, and of the `todo` call that
+    /// completes the whole list, ends with a short report of the time it took and what cost most of it (the
+    /// slowest steps, waits on jobs, failed calls, model time). It adds no request and nothing at other times.
+    pub time_report: bool,
     /// Retries on retryable provider errors.
     pub retries: u32,
     /// Tokens of context over which a conversation that has already paused more than 5 minutes between two
@@ -144,6 +148,7 @@ impl Default for AgentConfig {
             attach_budget: 6000,
             check_at_start: true,
             goal_check: true,
+            time_report: false,
             retries: 4,
             long_cache_over: 50_000,
             subagents: true,

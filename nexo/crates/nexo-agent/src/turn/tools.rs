@@ -403,6 +403,20 @@ pub(super) async fn run_one(
 ) -> (Part, bool) {
     let t0 = Instant::now();
     let done = run_call(state, events, tools, cwd, session_id, id, name, args, verdict, cancel).await;
+    if let Part::ToolResult { is_error, .. } = &done.0 {
+        let mut st = state.lock().await;
+        if st.config.agent.time_report && matches!(verdict, Verdict::Run) {
+            let nonzero = matches!(
+                st.session.outputs().get(id).map(|o| &o.display),
+                Some(ToolDisplay::Shell { exit_code: Some(c), .. }) if *c != 0
+            );
+            let waiting = (name == "jobs" && args.get("wait").and_then(Value::as_u64).is_some_and(|w| w > 0))
+                || (name == "bash" && args.get("wait_until").is_some());
+            let summary = summary_of(&st.tools, name, args);
+            let key = super::time_report::call_key(name, args);
+            st.time.record(name, &summary, key, t0.elapsed(), *is_error || nonzero, waiting);
+        }
+    }
     let audit = state.lock().await.audit.clone();
     if let Some(audit) = audit {
         let (provider, model, exit_code) = {
@@ -704,9 +718,14 @@ pub(super) async fn run_call(
                 }
             };
             emit(events, AgentEvent::ToolDone { id: id.into(), output: out.clone(), elapsed_ms });
+            let mut todo_report: Option<String> = None;
             if name == "todo" && !out.is_error {
                 if let Some((done, total)) = todo_counts(args) {
                     emit(events, AgentEvent::TodoChanged { done, total });
+                    let mut st = state.lock().await;
+                    if st.config.agent.time_report {
+                        todo_report = st.time.todo_seen(done, total);
+                    }
                 }
             }
             // PostToolUse hooks: their text (a note, or the reason of exit 2) goes to the model after the output
@@ -734,6 +753,9 @@ pub(super) async fn run_call(
                 },
                 None => out,
             };
+            if let Some(report) = todo_report {
+                sent.content = format!("{}\n\n{report}", sent.content);
+            }
             if !hook_notes.is_empty() {
                 sent.content = format!("{}\n\n[hook] {}", sent.content, hook_notes.join("\n[hook] "));
             }

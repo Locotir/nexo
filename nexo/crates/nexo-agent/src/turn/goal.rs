@@ -144,6 +144,7 @@ pub(super) async fn set_goal(state: &Shared, text: Option<String>) -> Option<Str
     st.goal_cost0 = st.cost;
     st.goal_idle = GoalIdle::default();
     st.goal_counts = GoalCounts::new(st.cost);
+    st.time.goal_set();
     // a new goal owes nothing to an earlier one; one set during a turn asks for its own request (see `on_set_goal`)
     st.goal_unread = false;
     st.goal_pending = None;

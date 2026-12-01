@@ -141,7 +141,18 @@ pub(super) async fn handle(rt: &mut Runtime, req: Request) {
                     ToolOutput::error("wait text must be 1–16000 bytes")
                 } else if action == "done" {
                     goal_to(&mut st, GoalState::Done, "goal met · /goal resume reopens it, /goal off clears it".into());
-                    ToolOutput::ok("goal met")
+                    let mut text = String::from("goal met");
+                    if st.config.agent.time_report {
+                        let resumed = st.goal_log.started_ms <= 0;
+                        let total = if resumed {
+                            st.time.goal.started.elapsed()
+                        } else {
+                            std::time::Duration::from_millis((nexo_core::mailbox::now_ms() - st.goal_log.started_ms).max(0) as u64)
+                        };
+                        text.push_str("\n");
+                        text.push_str(&st.time.goal.report("goal met", total, resumed));
+                    }
+                    ToolOutput::ok(text)
                 } else {
                     goal_to(&mut st, GoalState::Waiting, String::new());
                     ToolOutput::ok("goal waiting for the person")

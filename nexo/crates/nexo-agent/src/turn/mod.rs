@@ -88,6 +88,7 @@ pub(crate) use tools::is_pure_check;
 mod control_tool;
 mod state;
 mod stop;
+mod time_report;
 mod tools;
 mod ultracode;
 mod verify;

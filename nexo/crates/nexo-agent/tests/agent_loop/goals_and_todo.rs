@@ -970,3 +970,40 @@ async fn slow_goal_check_does_not_delay_the_turn() {
     assert!(text_of(&events).contains("working"));
     r.stop().await;
 }
+
+/// Runs three `todo` calls (open, all done, all done again) and gives what the model was sent as tool results.
+async fn todo_results(on: bool) -> String {
+    let dir = test_tmpdir().unwrap();
+    let open = json!({"items": [{"text": "a", "status": "done"}, {"text": "b", "status": "pending"}]});
+    let all = json!({"items": [{"text": "a", "status": "done"}, {"text": "b", "status": "done"}]});
+    let client = Scripted::new(vec![
+        Reply::Events(call("c1", "todo", open)),
+        Reply::Events(call("c2", "todo", all.clone())),
+        Reply::Events(call("c3", "todo", all)),
+        Reply::Events(text("ok")),
+    ]);
+    let todo_tools = tools().with(Arc::new(nexo_tools::todo::Todo::with_dir(dir.path().to_path_buf())));
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.agent.time_report = on;
+    let mut r = start_with(client.clone(), cfg, None, dir.path(), todo_tools).await;
+    r.until(|e| matches!(e, AgentEvent::ModelLimits { .. })).await;
+    r.send(AgentCommand::Submit { text: "plan".into(), attachments: vec![] });
+    r.turn().await;
+    let reqs = client.requests();
+    let last = reqs.last().expect("a request");
+    let s = format!("{:?}", last.messages);
+    r.stop().await;
+    s
+}
+
+#[tokio::test]
+async fn the_time_report_rides_once_on_the_todo_call_that_completes_the_list() {
+    let on = todo_results(true).await;
+    assert_eq!(on.matches("Time report: todo list done in").count(), 1, "{on}");
+}
+
+#[tokio::test]
+async fn without_time_report_a_todo_result_has_no_report() {
+    let off = todo_results(false).await;
+    assert!(!off.contains("Time report"), "{off}");
+}
