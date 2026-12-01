@@ -224,18 +224,14 @@ impl Tool for EditTool {
             let Some(p) = str_arg(&args, "path") else {
                 return ToolOutput::error("edit: `path` is required");
             };
-            let changes = match nexo_tools::edit::changes(&args) {
-                Ok(c) => c,
-                Err(e) => return ToolOutput::error(e),
-            };
             let path = resolve(&ctx.cwd, p);
             let shown = format!("{}{}", display_path(&ctx.cwd, &path), outside_note(&ctx.cwd, &path));
             let text = match self.0.read(&path).await {
                 Ok(t) => t,
                 Err(e) => return ToolOutput::error(format!("edit: cannot read {shown}: {e}")),
             };
-            let (edited, n) = match nexo_tools::edit::apply(&text, &changes, &shown) {
-                Ok(r) => r,
+            let (edited, n) = match nexo_tools::edit::resolve(&args, &text, &shown) {
+                Ok(r) => (r.edited, r.note),
                 Err(e) => return ToolOutput::error(e),
             };
             if let Err(e) = self.0.write(&path, &edited).await {

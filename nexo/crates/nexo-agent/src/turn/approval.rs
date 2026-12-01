@@ -21,23 +21,36 @@ pub(super) fn detail_of(name: &str, kind: ToolKind, args: &Value, cwd: &Path) ->
         ToolKind::Write => {
             let path = s("path").or_else(|| s("file_path")).unwrap_or_default();
             let file = if Path::new(&path).is_absolute() { PathBuf::from(&path) } else { cwd.join(&path) };
-            if let (Some(old), Some(new)) = (s("old_string"), s("new_string")) {
+            if let (Some(sym), Some(new), true) = (s("symbol"), s("new_string"), args.get("edits").is_none()) {
+                // the item as the file holds it now: what the edit would replace, not its name
+                let text = std::fs::read_to_string(&file).unwrap_or_default();
+                match nexo_tools::edit::resolve(args, &text, &path) {
+                    Ok(r) => {
+                        let old = r.changes.into_iter().next().map(|c| c.0).unwrap_or_default();
+                        let start_line = line_of(&text, &old);
+                        ToolDisplay::Diff { path, old, new, start_line }
+                    }
+                    Err(_) => ToolDisplay::List {
+                        items: vec![path, format!("- symbol {sym}"), format!("+ {}", first_line(&new))],
+                    },
+                }
+            } else if let (Some(old), Some(new)) = (s("old_string"), s("new_string")) {
                 // only the replaced text is shown: where it sits in the file numbers the diff
                 let start_line = line_in_file(&file, &old);
                 ToolDisplay::Diff { path, old, new, start_line }
             } else if args.get("files").is_some() {
                 // several files: each one with what it replaces (the paths alone when that cannot be read)
-                match replacements(args) {
+                match replacements(args, cwd) {
                     Some(items) => ToolDisplay::List { items },
                     None => ToolDisplay::List { items: nexo_core::tool::call_paths(args) },
                 }
             } else if args.get("edits").is_some() {
                 // several changes: the whole file as they would leave it
                 let old = std::fs::read_to_string(&file).unwrap_or_default();
-                match nexo_tools::edit::changes(args).and_then(|c| nexo_tools::edit::apply(&old, &c, &path)) {
-                    Ok((new, _)) => ToolDisplay::Diff { path, old, new, start_line: 1 },
+                match nexo_tools::edit::resolve(args, &old, &path) {
+                    Ok(r) => ToolDisplay::Diff { path, old, new: r.edited, start_line: 1 },
                     // a change that does not fit the file: what it asks for is still shown
-                    Err(_) => replacements(args).map_or(ToolDisplay::Plain, |items| ToolDisplay::List { items }),
+                    Err(_) => replacements(args, cwd).map_or(ToolDisplay::Plain, |items| ToolDisplay::List { items }),
                 }
             } else if let Some(content) = s("content") {
                 let old = std::fs::read_to_string(&file).unwrap_or_default();
@@ -105,15 +118,35 @@ fn first_line(text: &str) -> String {
 /// What a call of `edit` with `edits` or `files` replaces, as lines for the dialog: each file's path (with
 /// its number of changes) and, for each replacement, `- old` and `+ new`; after the first
 /// `REPLACEMENTS_SHOWN` a count of what is left. `None` when the call has nothing readable.
-pub(super) fn replacements(args: &Value) -> Option<Vec<String>> {
+pub(super) fn replacements(args: &Value, cwd: &Path) -> Option<Vec<String>> {
     let path_of = |v: &Value| {
         v.get("path").or_else(|| v.get("file_path")).and_then(Value::as_str).unwrap_or("(no path)").to_string()
     };
-    let files: Vec<(String, Vec<nexo_tools::edit::Change>)> = match args.get("files").and_then(Value::as_array) {
-        Some(list) => {
-            list.iter().map(|f| Some((path_of(f), nexo_tools::edit::changes(f).ok()?))).collect::<Option<Vec<_>>>()?
+    // one file's changes as (old, new) texts: a `symbol` change is its item's text in the file as it is now,
+    // or its name when the file does not hold it
+    let changes_of = |v: &Value| -> Option<Vec<nexo_tools::edit::Change>> {
+        let path = path_of(v);
+        let file = if Path::new(&path).is_absolute() { PathBuf::from(&path) } else { cwd.join(&path) };
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        if let Ok(r) = nexo_tools::edit::resolve(v, &text, &path) {
+            return Some(r.changes);
         }
-        None => vec![(path_of(args), nexo_tools::edit::changes(args).ok()?)],
+        let one = |c: &Value| -> Option<nexo_tools::edit::Change> {
+            let new = c.get("new_string").and_then(Value::as_str)?.to_string();
+            match (c.get("old_string").and_then(Value::as_str), c.get("symbol").and_then(Value::as_str)) {
+                (Some(old), _) => Some((old.to_string(), new, false)),
+                (None, Some(sym)) => Some((format!("symbol {sym}"), new, false)),
+                _ => None,
+            }
+        };
+        match v.get("edits").and_then(Value::as_array) {
+            Some(list) => list.iter().map(one).collect(),
+            None => one(v).map(|c| vec![c]),
+        }
+    };
+    let files: Vec<(String, Vec<nexo_tools::edit::Change>)> = match args.get("files").and_then(Value::as_array) {
+        Some(list) => list.iter().map(|f| Some((path_of(f), changes_of(f)?))).collect::<Option<Vec<_>>>()?,
+        None => vec![(path_of(args), changes_of(args)?)],
     };
     let total: usize = files.iter().map(|(_, c)| c.len()).sum();
     let mut items = Vec::new();
@@ -553,6 +586,29 @@ mod detail_tests {
         let whole = json!({"path": "a.rs", "content": "new"});
         assert_eq!(start_of(&detail_of("write", ToolKind::Write, &whole, d.path())), 1);
     }
+    #[test]
+    fn a_symbol_edit_preview_shows_the_items_real_text() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.rs"), "fn a() {}\n\nimpl P {\n    fn new() -> P {\n        P\n    }\n}\n")
+            .unwrap();
+        let new = "    fn new() -> P {\n        P { x: 1 }\n    }";
+        let call = json!({"path": "a.rs", "symbol": "P::new", "new_string": new});
+        match detail_of("edit", ToolKind::Write, &call, d.path()) {
+            ToolDisplay::Diff { old, new: n, start_line, .. } => {
+                assert_eq!(old, "    fn new() -> P {\n        P\n    }");
+                assert_eq!(n, new);
+                assert_eq!(start_line, 4);
+            }
+            other => panic!("not a diff: {other:?}"),
+        }
+        let many = json!({"files": [call]});
+        let items = items_of(detail_of("edit", ToolKind::Write, &many, d.path()));
+        assert!(
+            items.iter().all(|i| !i.contains("symbol")) && items.contains(&"- fn new() -> P { …".to_string()),
+            "{items:?}"
+        );
+    }
+
     fn items_of(d: ToolDisplay) -> Vec<String> {
         match d {
             ToolDisplay::List { items } => items,

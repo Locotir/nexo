@@ -1,7 +1,7 @@
 use nexo_core::{ToolContext, ToolDisplay, ToolOutput};
 use serde_json::Value;
 
-use super::apply::{apply, changes};
+use super::apply::{parse, resolve_raw, Raw};
 use super::miss::elsewhere;
 use super::show::{now_text, unified};
 use super::VERIFIED;
@@ -22,7 +22,7 @@ pub(super) struct Done {
 
 /// Applies the changes of one file and writes it; the error text when it cannot be done (nothing written).
 pub(super) async fn edit_file(p: &str, args: &Value, ctx: &ToolContext) -> Result<Done, String> {
-    let changes = changes(args)?;
+    let raws = parse(args)?;
     let path = resolve(&ctx.cwd, p);
     let shown = format!("{}{}", display_path(&ctx.cwd, &path), outside_note(&ctx.cwd, &path));
     if let Ok(m) = tokio::fs::metadata(&path).await {
@@ -33,7 +33,7 @@ pub(super) async fn edit_file(p: &str, args: &Value, ctx: &ToolContext) -> Resul
             return Err(format!("edit: {shown} is too large to edit here ({} MiB); use `bash`", m.len() >> 20));
         }
     }
-    if changes.iter().any(|c| c.0.starts_with(super::SYMBOL_MARK))
+    if raws.iter().any(|r| matches!(r, Raw::Symbol { .. }))
         && !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("rs"))
     {
         return Err(format!("edit: `symbol` currently supports Rust (.rs) files only; {shown} needs old_string"));
@@ -62,9 +62,11 @@ pub(super) async fn edit_file(p: &str, args: &Value, ctx: &ToolContext) -> Resul
             e.utf8_error().valid_up_to()
         )
     })?;
-    let (edited, note) = match apply(&text, &changes, &shown) {
-        Ok(r) => r,
+    let (edited, note) = match resolve_raw(&text, &raws, &shown) {
+        Ok(r) => (r.edited, r.note),
         Err(e) if e.contains("`old_string` not found") => {
+            let changes: Vec<_> =
+                raws.iter().filter_map(|r| if let Raw::Text(c) = r { Some(c.clone()) } else { None }).collect();
             let hint = elsewhere(&ctx.cwd, &path, &text, &changes).await.unwrap_or_default();
             return Err(format!("{e}{hint}"));
         }
@@ -144,7 +146,7 @@ pub(super) async fn run_files(args: &Value, ctx: &ToolContext) -> ToolOutput {
         let Some(p) = str_arg(f, "path") else {
             return ToolOutput::error(format!("edit: files[{}]: `path` is required", i + 1));
         };
-        if let Err(e) = changes(f) {
+        if let Err(e) = parse(f) {
             return ToolOutput::error(format!("edit: files[{}] ({p}): {}", i + 1, e.trim_start_matches("edit: ")));
         }
         entries.push((p, f));

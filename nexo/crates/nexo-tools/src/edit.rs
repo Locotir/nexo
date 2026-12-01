@@ -137,6 +137,6 @@ mod symbol_tests;
 #[cfg(test)]
 mod tests;
 
-pub use apply::{apply, changes, match_line_ends, Change, SYMBOL_MARK};
+pub use apply::{apply, match_line_ends, resolve, Change, Resolved};
 use run::{run_files, run_one};
 pub use show::{around, line_changes, now_text, unified, whole};

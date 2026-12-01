@@ -117,3 +117,34 @@ async fn a_symbol_and_an_old_string_change_share_one_call() {
         "fn a() -> i32 {\n    10\n}\nfn b() -> i32 {\n    20\n}\n"
     );
 }
+
+#[test]
+fn resolving_a_symbol_gives_the_items_real_text_not_a_marker() {
+    let new = "    pub fn new(x: i32) -> Self {\n        Point { x: 0 }\n    }";
+    let r = resolve(&json!({"symbol": "Point::new", "new_string": new}), SRC, "a.rs").unwrap();
+    assert_eq!(
+        r.changes,
+        vec![(
+            "    /// New.\n    pub fn new(x: i32) -> Self {\n        Point { x }\n    }".to_string(),
+            new.to_string(),
+            false
+        )]
+    );
+    assert!(r.edited.contains("Point { x: 0 }") && r.edited.contains("fn same(&self) {}"));
+    assert!(resolve(&json!({"symbol": "nope", "new_string": "x"}), SRC, "a.rs").is_err());
+}
+
+#[tokio::test]
+async fn a_file_changed_after_the_preview_is_refused_not_misapplied() {
+    let (d, c) = setup(SRC, "a.rs");
+    let path = d.path().join("a.rs");
+    c.seen.mark(&path);
+    // the preview: what the item is now
+    let before = resolve(&json!({"symbol": "add", "new_string": "fn add() {}"}), SRC, "a.rs").unwrap();
+    assert!(before.changes[0].0.contains("a + b"));
+    // the file moves on before the call runs
+    std::fs::write(&path, format!("{SRC}// changed elsewhere\n")).unwrap();
+    let out = Edit.run(json!({"path": "a.rs", "symbol": "add", "new_string": "fn add() {}"}), &c).await;
+    assert!(out.is_error && out.content.contains("changed since you last read it"), "{}", out.content);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{SRC}// changed elsewhere\n"));
+}

@@ -6,16 +6,49 @@ use crate::util::bool_arg;
 /// `text` with `changes` made in order, each on the text the ones before it left, and the note
 /// for the answer (" (3 changes)", " (4 occurrences)"); the error of the first that fails.
 pub fn apply(text: &str, changes: &[Change], shown: &str) -> Result<(String, String), String> {
+    let raws: Vec<Raw> = changes.iter().cloned().map(Raw::Text).collect();
+    resolve_raw(text, &raws, shown).map(|r| (r.edited, r.note))
+}
+
+/// The changes of a call made on `text`, with every `symbol` turned into the real text of its item.
+pub struct Resolved {
+    /// What each change replaces (the item's own text for a `symbol`), by what, and whether every occurrence goes.
+    pub changes: Vec<Change>,
+    /// The text with all of them made, and the note for the answer.
+    pub edited: String,
+    pub note: String,
+}
+
+/// What a call asks for, as written: a text to replace or a Rust item to replace whole.
+#[derive(Clone)]
+pub(super) enum Raw {
+    Text(Change),
+    Symbol { name: String, new: String },
+}
+
+/// The changes of `args` made on `text` (the file as it is now): the same list `apply` makes, with the
+/// `old` of a `symbol` change being the item's real text, so what is shown for approval is what goes.
+pub fn resolve(args: &Value, text: &str, shown: &str) -> Result<Resolved, String> {
+    resolve_raw(text, &parse(args)?, shown)
+}
+
+pub(super) fn resolve_raw(text: &str, raws: &[Raw], shown: &str) -> Result<Resolved, String> {
     let mut edited = text.to_string();
     let mut last = 0;
-    for (i, (old, new, all)) in changes.iter().enumerate() {
-        let done = match old.strip_prefix(SYMBOL_MARK) {
-            Some(name) => replace_symbol(&edited, name, new, shown).map(|t| (t, 1)),
-            None => replace(&edited, old, new, *all, shown),
+    let mut done_changes = Vec::new();
+    for (i, raw) in raws.iter().enumerate() {
+        let done = match raw {
+            Raw::Symbol { name, new } => replace_symbol(&edited, name, new, shown).map(|(t, old)| {
+                done_changes.push((old, new.clone(), false));
+                (t, 1)
+            }),
+            Raw::Text((old, new, all)) => replace(&edited, old, new, *all, shown).inspect(|_| {
+                done_changes.push((old.clone(), new.clone(), *all));
+            }),
         };
         match done {
             Ok((t, n)) => (edited, last) = (t, n),
-            Err(e) if changes.len() > 1 => {
+            Err(e) if raws.len() > 1 => {
                 // the near-miss lines are numbered in the text the earlier changes made, which is not on disk
                 let numbers = if i > 0 && (e.contains("The file has there:") || e.contains("; matches at lines ")) {
                     let suffix = if e.contains("The file has there:") {
@@ -32,32 +65,27 @@ pub fn apply(text: &str, changes: &[Change], shown: &str) -> Result<(String, Str
                 return Err(format!(
                     "edit: change {} of {}: {}; nothing was written{numbers}",
                     i + 1,
-                    changes.len(),
+                    raws.len(),
                     e.trim_start_matches("edit: ")
                 ));
             }
             Err(e) => return Err(e),
         }
     }
-    let note = match changes {
-        [(_, _, true)] => format!(" ({last} occurrences)"),
+    let note = match raws {
+        [Raw::Text((_, _, true))] => format!(" ({last} occurrences)"),
         [_] => String::new(),
-        _ => format!(" ({} changes)", changes.len()),
+        _ => format!(" ({} changes)", raws.len()),
     };
-    Ok((edited, note))
+    Ok(Resolved { changes: done_changes, edited, note })
 }
-
-/// What stands before the name in the `old` of a change made by `symbol` (so `Change` keeps its shape for
-/// the callers that list changes): `⟦symbol⟧ Type::method`.
-pub const SYMBOL_MARK: &str = "⟦symbol⟧ ";
 
 /// One change: the text to replace, what replaces it, and whether every occurrence goes.
 pub type Change = (String, String, bool);
 
-/// The changes asked for: the one `old_string`/`new_string` pair, or
-/// each entry of `edits`.
-pub fn changes(args: &Value) -> Result<Vec<Change>, String> {
-    let one = |v: &Value, at: &str| -> Result<Change, String> {
+/// The changes asked for, as written: the one `old_string`/`new_string` pair or `symbol`, or each entry of `edits`.
+pub(super) fn parse(args: &Value) -> Result<Vec<Raw>, String> {
+    let one = |v: &Value, at: &str| -> Result<Raw, String> {
         if let Some(sym) = v.get("symbol") {
             let Some(name) = sym.as_str().map(str::trim).filter(|n| !n.is_empty()) else {
                 return Err(format!("edit: {at}`symbol` must be a non-empty string"));
@@ -68,7 +96,7 @@ pub fn changes(args: &Value) -> Result<Vec<Change>, String> {
             let Some(new) = v.get("new_string").and_then(Value::as_str) else {
                 return Err(format!("edit: {at}`new_string` (the whole new item) is required with `symbol`"));
             };
-            return Ok((format!("{SYMBOL_MARK}{name}"), new.to_string(), false));
+            return Ok(Raw::Symbol { name: name.to_string(), new: new.to_string() });
         }
         let (Some(old), Some(new)) =
             (v.get("old_string").and_then(Value::as_str), v.get("new_string").and_then(Value::as_str))
@@ -81,7 +109,7 @@ pub fn changes(args: &Value) -> Result<Vec<Change>, String> {
         if old == new {
             return Err(format!("edit: {at}`old_string` and `new_string` are the same; the edit would change nothing"));
         }
-        Ok((old.to_string(), new.to_string(), bool_arg(v, "replace_all")))
+        Ok(Raw::Text((old.to_string(), new.to_string(), bool_arg(v, "replace_all"))))
     };
     match args.get("edits") {
         Some(Value::Array(list)) if !list.is_empty() => {
@@ -98,9 +126,10 @@ pub fn changes(args: &Value) -> Result<Vec<Change>, String> {
     }
 }
 
-/// `text` with the Rust item `name` replaced by `new`. The item is the whole lines from its first attribute or
-/// doc comment to its last line, as `read` shows it; the rest of the file stays as it was.
-pub(super) fn replace_symbol(text: &str, name: &str, new: &str, shown: &str) -> Result<String, String> {
+/// `text` with the Rust item `name` replaced by `new`, and the item's own text. The item is
+/// the whole lines from its first attribute or doc comment to its last line, as `read` shows it; the rest of the
+/// file stays as it was.
+pub(super) fn replace_symbol(text: &str, name: &str, new: &str, shown: &str) -> Result<(String, String), String> {
     let found = crate::rust_items::find(text, name)
         .map_err(|e| format!("edit: cannot parse {shown} as Rust: {e}; use old_string and new_string instead"))?;
     let (start, end) = match found.spans.as_slice() {
@@ -131,7 +160,7 @@ pub(super) fn replace_symbol(text: &str, name: &str, new: &str, shown: &str) -> 
     }
     let (_, new) = match_line_ends(text, "", new);
     let new = new.trim_end_matches(['\n', '\r']);
-    Ok(format!("{}{new}{}", &text[..from], &text[to..]))
+    Ok((format!("{}{new}{}", &text[..from], &text[to..]), text[from..to].to_string()))
 }
 
 /// `text` with `old` replaced by `new` (every occurrence with `all`), and how many there were.
