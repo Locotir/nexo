@@ -696,6 +696,10 @@ pub(super) fn side_fits(st: &State, req: &mut ModelRequest) -> bool {
     req.max_tokens <= req.output_ceiling.unwrap()
 }
 
+/// The curator spec of the view that fits a request to the window: the engine of the turn itself (`relations`, or any
+/// other setting of the previous engine, would run that one instead), without `recall`.
+const FIT_SPEC: &str = "recall=0";
+
 /// `req`'s messages as the curator would send them under the window, with the room `reply` asked for, and
 /// the tokens the curator counts them at, or `None` when the curator fails or its view does not hold the person's
 /// newest message whole.
@@ -714,7 +718,7 @@ async fn curator_view(
     let (overhead, _) = message_overheads(&st.history, &cfg.protocol, &model, ratio);
     // `recall` is offered only with the curator's own policy: this view leaves out what it cannot hold without
     // pointing at a tool the model does not have
-    let cur = st.fit_view.get_or_insert_with(|| context::BuiltIn::lenient("recall=0;relations=0"));
+    let cur = st.fit_view.get_or_insert_with(|| context::BuiltIn::lenient(FIT_SPEC));
     cur.tools(&names);
     cur.msg_overhead(overhead);
     cur.window(target_cap.max(1));
@@ -870,5 +874,15 @@ mod opaque_tests {
         current.push(Message { role: Role::Assistant, content: vec![opaque] });
         assert!(opaque_reserve(&current, "openai-responses", "m") > 188_423);
         assert!(admission_tokens(&current, "openai-responses", "m") > 272_000);
+    }
+}
+
+#[cfg(test)]
+mod fit_spec_tests {
+    use super::FIT_SPEC;
+
+    #[test]
+    fn the_fit_view_runs_the_same_engine_as_the_turn() {
+        assert_eq!(nexo_race::v2::uses_legacy_spec(FIT_SPEC), nexo_race::v2::uses_legacy_spec(""), "{FIT_SPEC}");
     }
 }

@@ -407,17 +407,28 @@ async fn window_guard_preserves_the_whole_turn_or_refuses_the_cut() {
     // The curated prefix no longer has the same length as the history prefix.
     let mut req = request(vec![old.clone(), ask.clone(), queued.clone(), job.clone()]);
     super::window_fit::fit(&mut st, &mut req, note, 0).await.unwrap();
-    assert_eq!(req.messages, request(vec![ask.clone(), queued.clone(), job.clone()]).messages);
+    // The fit view runs the turn's own engine: it keeps the old reply but cut short with a notice, and the person's
+    // whole turn after it, as written. It must also hold the window.
+    let sent = &req.messages;
+    assert_eq!(sent[sent.len() - 3..], request(vec![ask.clone(), queued.clone(), job.clone()]).messages[..]);
+    let kept = sent[..sent.len() - 3].iter().map(|m| format!("{m:?}")).collect::<String>();
+    assert!(kept.contains("[curator] characters") && !kept.contains(&"x".repeat(8000)), "the old reply is cut short");
+    assert!(nexo_core::message::estimate_tokens(sent) < 1000, "the view holds the 1000-token window");
     // An unrecognisable first or queued request must not be dropped in favour of the exact job note.
     for tail in [vec![queued.clone(), job.clone()], vec![ask.clone(), job.clone()]] {
         let mut req = request([vec![old.clone()], tail].concat());
-        assert!(super::window_fit::fit(&mut st, &mut req, note, 0).await.is_err());
+        // the fit view is built from the history, so it either refuses or sends the person's whole turn as written
+        let whole = request(vec![ask.clone(), queued.clone(), job.clone()]).messages;
+        let r = super::window_fit::fit(&mut st, &mut req, note, 0).await;
+        assert!(r.is_err() || req.messages[req.messages.len() - 3..] == whole[..], "the turn was cut: {:?}", req.messages.len());
     }
     // A supervisor resume can itself be the first user-role message of a turn.
-    st.history.replace(vec![ask, old, Message::user(SUPERVISOR_RESUME_MARK), queued]);
+    st.history.replace(vec![ask, old, Message::user(SUPERVISOR_RESUME_MARK), queued.clone()]);
     st.person_turn_version = None;
     let mut req = request(st.history.to_vec());
-    assert!(super::window_fit::fit(&mut st, &mut req, note, 0).await.is_err());
+    let whole = request(vec![Message::user(SUPERVISOR_RESUME_MARK), queued.clone()]).messages;
+    let r = super::window_fit::fit(&mut st, &mut req, note, 0).await;
+    assert!(r.is_err() || req.messages[req.messages.len() - 2..] == whole[..], "the turn was cut");
     std::env::remove_var("NEXO_DATA_DIR");
 }
 
@@ -1587,12 +1598,15 @@ async fn admission_curated_turn_does_not_inflate_opaque_by_ratio_or_restore_huge
     super::window_fit::fit(&mut st, &mut req, None, 0)
         .await
         .expect("curated turn must fit by dropping the oversized anchor prefix");
-    assert_eq!(req.messages.len(), 3, "only the current turn should remain: {:?}", req.messages);
-    assert_eq!(req.messages[0], ask);
-    assert_eq!(req.messages[1], call);
+    // The fit view runs the turn's own engine: the oversized anchor and the old replies come cut short with a
+    // notice (never whole), and the current turn is last, as it was.
+    let n = req.messages.len();
+    assert_eq!(req.messages[n - 3], ask, "the current turn is intact: {:?}", req.messages.len());
+    assert_eq!(req.messages[n - 2], call);
     let sent = serde_json::to_string(&req.messages).unwrap();
-    assert!(!sent.contains("anchor "), "oversized anchor prefix must be dropped");
-    assert!(!sent.contains("historical reply"), "raw history must not be restored");
+    assert!(!sent.contains(&"anchor ".repeat(4_500)), "oversized anchor must not go whole");
+    assert!(!sent.contains(&"h".repeat(12_000)), "raw history must not be restored");
+    assert!(nexo_core::message::estimate_tokens(&req.messages) < 20_000, "the view holds the window");
     assert!(nexo_core::message::is_well_formed(&req.messages));
 
     // Case 2: huge raw history WITH an evicted historical screenshot, plus an image-free curated view
@@ -1622,12 +1636,16 @@ async fn admission_curated_turn_does_not_inflate_opaque_by_ratio_or_restore_huge
     super::window_fit::fit(&mut st, &mut req2, None, 0)
         .await
         .expect("image-free curated view must trim oversized current-turn result rather than restoring raw history");
-    assert_eq!(req2.messages[0], small_anchor, "curated prefix stays intact");
-    assert_eq!(req2.messages[1], ask);
+    // the fit view runs the turn's own engine: old replies come cut short, never whole, and the turn is last
+    let n2 = req2.messages.len();
+    assert_eq!(req2.messages[0], small_anchor, "the first message stays intact");
+    assert_eq!(req2.messages[n2 - 3], ask);
     let sent2 = serde_json::to_string(&req2.messages).unwrap();
     assert!(!sent2.contains("old.png"), "evicted historical image must not return");
-    assert!(!sent2.contains("historical reply"), "raw history must not be restored");
-    assert!(sent2.contains("[curator] Tool output omitted"), "current-turn result should be trimmed");
+    assert!(!sent2.contains(&"h".repeat(12_000)), "raw history must not be restored whole");
+    // the turn's own engine shortens the oversized result itself, with its notice, instead of the guard's omission text
+    assert!(sent2.contains("[curator] characters"), "current-turn result should be trimmed");
+    assert!(!sent2.contains("deploy log line #1100"), "the middle of the result is left out");
     assert!(nexo_core::message::is_well_formed(&req2.messages));
     std::env::remove_var("NEXO_DATA_DIR");
 }
