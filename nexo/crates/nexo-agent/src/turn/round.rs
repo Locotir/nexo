@@ -662,10 +662,9 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
             let mut st = state.lock().await;
             if st.config.agent.script_nudge {
                 let asked: Vec<(String, Value)> = kept.iter().map(|(_, n, a)| (n.clone(), a.clone())).collect();
+                // next to the outputs, not inside one: the goal's progress check hashes the outputs
                 if let Some(note) = st.script_nudge.round(&asked, &results) {
-                    if let Some(Part::ToolResult { content, .. }) = results.last_mut() {
-                        content.push(Part::text(format!("\n\n{note}")));
-                    }
+                    results.push(Part::text(note));
                 }
             }
         }
