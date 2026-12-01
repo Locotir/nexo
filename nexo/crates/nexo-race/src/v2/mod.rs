@@ -253,22 +253,18 @@ struct CallInfo {
     recall_target: Option<usize>,
 }
 
+/// The place in the conversation (from 0) a recall names, the way `recall` itself reads it (`m00042`, `m42`, `42`,
+/// `#42` all mean the 42nd message), so what the model is told to ask for and what is marked recalled agree.
 fn parse_recall_target(args: Option<&Value>) -> Option<usize> {
     let obj = args?.as_object()?;
     for key in ["id", "message", "msg"] {
         if let Some(v) = obj.get(key) {
             if let Some(n) = v.as_u64() {
-                return usize::try_from(n).ok();
+                return usize::try_from(n).ok()?.checked_sub(1);
             }
             if let Some(s) = v.as_str() {
-                let t = s.trim();
-                if let Some(rest) = t.strip_prefix('m').or_else(|| t.strip_prefix('M')) {
-                    if let Ok(n) = rest.parse::<usize>() {
-                        return n.checked_sub(1);
-                    }
-                } else if let Ok(n) = t.parse::<usize>() {
-                    return Some(n);
-                }
+                let n = s.trim().trim_start_matches(['m', 'M', '#']);
+                return n.parse::<usize>().ok().and_then(|k| k.checked_sub(1));
             }
         }
     }
@@ -354,7 +350,9 @@ pub(crate) struct V2Engine {
     raw_msg_sizes: Vec<i64>,
     squeezed: FxHashMap<(usize, usize), String>,
     results: Vec<ToolResultMeta>,
-    recalled_msgs: FxHashSet<usize>,
+    /// Messages a `recall` brought back, with the turn it did: they stay as they are for `protect_turns`, then are
+    /// maskable like any other output.
+    recalled_msgs: FxHashMap<usize, usize>,
     pending_calls: FxHashMap<String, CallInfo>,
     #[serde(deserialize_with = "crate::snapshot::names_map")]
     pub(crate) stats: IndexMap<&'static str, i64>,
@@ -402,7 +400,7 @@ impl V2Engine {
             raw_msg_sizes: Vec::new(),
             squeezed: FxHashMap::default(),
             results: Vec::new(),
-            recalled_msgs: FxHashSet::default(),
+            recalled_msgs: FxHashMap::default(),
             pending_calls: FxHashMap::default(),
             stats: IndexMap::new(),
             has_recall,
@@ -642,7 +640,7 @@ impl V2Engine {
 
                     if let Some(target) = call.as_ref().and_then(|c| c.recall_target) {
                         if !is_error {
-                            self.recalled_msgs.insert(target);
+                            self.recalled_msgs.insert(target, turn);
                         }
                     }
 
@@ -970,6 +968,9 @@ impl V2Engine {
                         }
                         tail_blocks = 1;
                     }
+                } else {
+                    // the tail did not fit: counted, so a full window that loses it shows
+                    *self.stats.entry("tail_dropped").or_insert(0) += 1;
                 }
             }
         } else if self.cfg.mode == Mode::Auto && !self.carried_base.is_empty() {
@@ -1171,5 +1172,69 @@ mod v2_regression_tests {
         let serialized = serde_json::to_string(&view).unwrap();
         assert!(serialized.contains("project anchor"), "m0 must remain intact");
         assert!(serialized.contains("final user question"), "latest ask must remain intact");
+    }
+}
+
+#[cfg(test)]
+mod recall_name_tests {
+    use super::*;
+
+    #[test]
+    fn every_form_of_a_recall_name_picks_the_same_message() {
+        for name in ["m00042", "m42", "M42", "42", "#42", " 42 "] {
+            assert_eq!(parse_recall_target(Some(&serde_json::json!({ "message": name }))), Some(41), "{name}");
+        }
+        assert_eq!(parse_recall_target(Some(&serde_json::json!({ "id": 42 }))), Some(41));
+        assert_eq!(parse_recall_target(Some(&serde_json::json!({ "message": "m0" }))), None);
+    }
+}
+
+#[cfg(test)]
+mod recalled_leave_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn pressed(protect_turns: usize) -> V2Engine {
+        let mut engine = V2Engine::new(Config::parse(&format!("mode=mask;recall=0;protect_turns={protect_turns}")).unwrap());
+        engine.set_window(8_000);
+        // the output is ~1,800 tokens, so a 1,000 budget forces the cut
+        engine.set_budget(1_000);
+        let body: String = (0..400).map(|i| format!("line {i:04} payload={:08x}\n", i * 2654435761usize)).collect();
+        let mut msgs = vec![
+            json!({"role": "user", "content": "start"}),
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "bash", "input": {"command": "cat log"}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": body}]}),
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c2", "name": "recall", "input": {"message": "m3"}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c2", "content": "m00003 (bash) as it was"}]}),
+        ];
+        for i in 0..4 {
+            msgs.push(json!({"role": "assistant", "content": format!("answer {i}")}));
+            msgs.push(json!({"role": "user", "content": format!("next question {i}")}));
+        }
+        engine.sync_with_prefix(&msgs, 0);
+        let _ = engine.build_view(&msgs);
+        engine
+    }
+
+    #[test]
+    fn a_recalled_output_is_maskable_again_after_its_turns() {
+        let engine = pressed(1);
+        assert!(engine.planner.masked.contains_key(&(2, 0)), "the recalled output never became maskable");
+    }
+
+    #[test]
+    fn a_recalled_output_is_held_while_its_turns_last() {
+        let engine = pressed(10);
+        assert!(!engine.planner.masked.contains_key(&(2, 0)), "a fresh recall was masked");
+    }
+}
+
+#[cfg(test)]
+mod engine_choice_tests {
+    #[test]
+    fn working_set_keys_pick_the_previous_engine_and_recall_alone_does_not() {
+        assert!(super::uses_legacy_spec("target=10000;cap=20000;hard=30000"));
+        assert!(!super::uses_legacy_spec("recall=0"));
+        assert!(super::uses_legacy_spec("recall=0;relations=0"));
     }
 }

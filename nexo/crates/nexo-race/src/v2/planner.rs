@@ -145,7 +145,7 @@ impl MaskPlanner {
         msg_sizes: &[i64],
         results: &[ToolResultMeta],
         files: &FileVersionTable,
-        recalled_msgs: &crate::sorted::FxHashSet<usize>,
+        recalled_msgs: &crate::sorted::FxHashMap<usize, usize>,
         avg_growth_step: f64,
     ) -> EpochOutcome {
         let mut outcome = EpochOutcome::default();
@@ -203,7 +203,8 @@ impl MaskPlanner {
             if r.msg < self.evicted_until || r.msg == last_msg || self.masked.contains_key(&(r.msg, r.block)) {
                 continue;
             }
-            if recalled_msgs.contains(&r.msg) {
+            // a recalled output is held for the turns it was recalled for, then it ages like the rest
+            if recalled_msgs.get(&r.msg).is_some_and(|&t| current_turn.saturating_sub(t) < cfg.protect_turns.max(1)) {
                 continue;
             }
             let age_turns = current_turn.saturating_sub(r.turn);
