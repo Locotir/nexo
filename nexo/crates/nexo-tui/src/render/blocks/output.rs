@@ -30,6 +30,7 @@ pub(super) fn render_output(
     theme: &Theme,
     pad: &[Span<'static>],
     interpreted: bool,
+    with_command: bool,
     meta: &mut Meta,
 ) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
@@ -125,7 +126,9 @@ pub(super) fn render_output(
             }
         }
         ToolDisplay::Shell { command, stdout, stderr, .. } => {
-            lines.extend(command_lines(command, w, theme, pad));
+            if with_command {
+                lines.extend(command_lines(command, w, theme, pad));
+            }
             let first = lines.len();
             let text = if stderr.trim().is_empty() {
                 stdout.clone()

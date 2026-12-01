@@ -496,7 +496,7 @@ impl Block {
                         lines
                     }
                     (_, Some(out)) => {
-                        render_output(out, name, args, body_w, theme, &pad, o.interpreted, &mut body_meta)
+                        render_output(out, name, args, body_w, theme, &pad, o.interpreted, !*folded, &mut body_meta)
                     }
                     (_, None) => Vec::new(),
                 };
@@ -616,7 +616,8 @@ impl Block {
                         matches!(output, Some(ToolOutput { display: ToolDisplay::Shell { .. }, .. }))
                             && (!*folded || preview > 0)
                     };
-                    if !shows {
+                    // the command is for the expanded card; folded, the head says what the call does
+                    if !shows && !*folded {
                         let cmd = summary.lines().next().unwrap_or("");
                         let cmd = cmd
                             .strip_prefix(name.as_str())

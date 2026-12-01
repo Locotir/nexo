@@ -744,9 +744,12 @@ fn described(status: ToolStatus, folded: bool, output: Option<ToolOutput>) -> Bl
 fn a_call_with_a_description_shows_it_as_its_head_and_the_command_under_it() {
     let t = texts(&described(ToolStatus::Done, true, None).render(80, &Theme::dark(), opts()));
     assert!(t[0].contains("Reading the tool selection") && !t[0].contains("sed -n"), "{t:?}");
-    assert!(t[1].contains("$ cd /repo && sed -n 250,300p src/a.rs"), "{t:?}");
+    // folded, the command is not shown: it is one arrow away
+    assert_eq!(t.len(), 1, "{t:?}");
+    assert!(t.iter().all(|l| !l.contains("└ $") && !l.contains("$ cd") && !l.contains("sed -n")), "{t:?}");
     let t = texts(&described(ToolStatus::Running, true, None).render(80, &Theme::dark(), opts()));
-    assert!(t[0].contains("Reading the tool selection") && t[1].contains("$ cd /repo"), "{t:?}");
+    assert!(t[0].contains("Reading the tool selection"), "{t:?}");
+    assert!(t.iter().all(|l| !l.contains("$ cd") && !l.contains("sed -n")), "{t:?}");
     // open and running: the whole command already sits under the head, once
     let t = texts(&described(ToolStatus::Running, false, None).render(80, &Theme::dark(), opts()));
     assert_eq!(t.iter().filter(|l| l.contains("sed -n")).count(), 1, "{t:?}");
@@ -888,4 +891,41 @@ fn card_title_motion_uses_injected_time_and_keeps_finished_text_final() {
     let mut still = done();
     tool_title_fx(&mut still, Card::Done { since_ms: 0, ok: true }, Some(2700), &mono);
     assert_eq!(texts(&still), texts(&done()));
+}
+
+#[test]
+fn a_folded_shell_card_never_shows_the_command_but_the_expanded_one_does() {
+    let out = || {
+        ToolOutput::ok("x").with_display(ToolDisplay::Shell {
+            command: "cd /repo && cargo test --all".into(),
+            stdout: "ok".into(),
+            stderr: String::new(),
+            exit_code: Some(0),
+        })
+    };
+    let bare = |status, folded, output| {
+        let mut b = described(status, folded, output);
+        if let Block::Tool { args, summary, .. } = &mut b {
+            *args = serde_json::json!({"command": "cd /repo && cargo test --all"});
+            *summary = "bash: cd /repo && cargo test --all".into();
+        }
+        b
+    };
+    for (status, output) in [
+        (ToolStatus::Running, None),
+        (ToolStatus::Done, Some(out())),
+        (ToolStatus::Failed, Some(out())),
+    ] {
+        let t = texts(&bare(status, true, output).render(80, &Theme::dark(), opts()));
+        assert!(t[0].contains("sh ") && t[0].contains("cargo test"), "{t:?}");
+        assert!(t.iter().all(|l| !l.contains("└ $") && !l.contains("│ $")), "{t:?}");
+        // a failure keeps its short output preview; the others are the head alone
+        if status != ToolStatus::Failed {
+            assert_eq!(t.len(), 1, "{t:?}");
+        }
+    }
+    let t = texts(&bare(ToolStatus::Done, false, Some(out())).render(80, &Theme::dark(), opts()));
+    assert!(t.iter().any(|l| l.contains("$ cd /repo && cargo test --all")), "{t:?}");
+    let t = texts(&described(ToolStatus::Done, false, Some(out())).render(80, &Theme::dark(), opts()));
+    assert!(t.iter().any(|l| l.contains("$ cd /repo && cargo test --all")), "{t:?}");
 }
