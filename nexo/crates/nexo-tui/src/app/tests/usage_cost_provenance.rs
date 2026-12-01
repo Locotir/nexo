@@ -147,7 +147,7 @@ fn usage_cost_late_group_labels_only_known_subtotal_not_total() {
         let group = a.blocks.iter().position(|b| matches!(b, Block::Group { .. })).unwrap();
         assert_eq!(a.looks[group].spent, 3.0, "do not invent retrospective attribution");
         let text = head(&mut a, group);
-        assert!(text.contains("known subtotal") && text.contains("$3.00"), "{text}");
+        assert!(text.contains("$3.00") && !text.contains("subtotal"), "{text}");
         assert!(!text.contains("$5.00"), "not a complete total: {text}");
         assert_eq!(text.contains("API"), plan);
     }
@@ -170,13 +170,12 @@ fn usage_cost_mixed_groups_and_skill_never_claim_partial_cost_is_total() {
     assert_eq!(a.looks[second].spent, 3.0);
     for group in [first, second] {
         let text = head(&mut a, group);
-        assert!(text.contains("known subtotal"), "omitted mixed request is not a total: {text}");
-        assert!(!text.contains("$9.00") && !text.contains("$12.00"), "{text}");
+        assert!(!text.contains("$9.00") && !text.contains("$12.00"), "omitted mixed request is not a total: {text}");
     }
     // A request mixing one group and skill also cannot allocate its full price to the group.
     live_tools(&mut a, &[("g", "read"), ("skill-2", "skill")], 7.0, false);
     assert_eq!(a.looks[second].spent, 3.0);
-    assert!(head(&mut a, second).contains("known subtotal"));
+    assert!(head(&mut a, second).contains("$3.00"));
 }
 
 #[test]

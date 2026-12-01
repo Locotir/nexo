@@ -128,9 +128,9 @@ impl App {
         }
         let usd = if spent >= 1.0 { format!("${spent:.2}") } else { format!("${spent:.4}") };
         if plan {
-            format!(" · known subtotal ≈{usd} API")
+            format!(" · ≈{usd} API")
         } else {
-            format!(" · known subtotal {usd}")
+            format!(" · {usd}")
         }
     }
 
