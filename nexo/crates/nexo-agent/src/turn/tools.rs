@@ -723,10 +723,15 @@ pub(super) async fn run_call(
             };
             emit(events, AgentEvent::ToolDone { id: id.into(), output: out.clone(), elapsed_ms });
             let mut todo_report: Option<String> = None;
+            let mut todo_line: Option<String> = None;
             if name == "todo" && !out.is_error {
                 if let Some((done, total)) = todo_counts(args) {
                     emit(events, AgentEvent::TodoChanged { done, total });
                     let mut st = state.lock().await;
+                    if st.config.agent.goal_todo_note {
+                        let running = st.goal.is_some() && matches!(st.goal_state, GoalState::Active | GoalState::Waiting);
+                        todo_line = st.todo_note.todo_seen(args, running);
+                    }
                     if st.config.agent.time_report {
                         let task = args
                             .get("items")
@@ -769,6 +774,9 @@ pub(super) async fn run_call(
             };
             if let Some(report) = todo_report {
                 sent.content = format!("{}\n\n{report}", sent.content);
+            }
+            if let Some(line) = todo_line {
+                sent.content = format!("{}\n\n{line}", sent.content);
             }
             if !hook_notes.is_empty() {
                 sent.content = format!("{}\n\n[hook] {}", sent.content, hook_notes.join("\n[hook] "));

@@ -153,6 +153,12 @@ pub(super) async fn handle(rt: &mut Runtime, req: Request) {
                         let task = super::time_report::task_text(st.goal.as_deref().unwrap_or(""));
                         text.push_str(&st.time.goal.report(&format!("Goal \"{task}\" met"), total, resumed));
                     }
+                    if st.config.agent.goal_todo_note {
+                        if let Some(note) = st.todo_note.goal_done() {
+                            text.push_str("\n\n");
+                            text.push_str(&note);
+                        }
+                    }
                     ToolOutput::ok(text)
                 } else {
                     goal_to(&mut st, GoalState::Waiting, String::new());

@@ -89,6 +89,7 @@ mod control_tool;
 mod state;
 mod stop;
 mod time_report;
+mod todo_note;
 mod tools;
 mod ultracode;
 mod verify;

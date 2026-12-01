@@ -1013,3 +1013,84 @@ async fn without_time_report_a_todo_result_has_no_report() {
 fn the_time_report_is_on_by_default() {
     assert!(nexo_core::config::AgentConfig::default().time_report);
 }
+
+/// Runs the scripted calls (each a tool call, in order) under a goal when `goal`, and gives, per call, the
+/// tool result the model was sent.
+async fn note_results(calls: Vec<(&str, serde_json::Value)>, goal: bool, on: bool) -> Vec<String> {
+    let dir = test_tmpdir().unwrap();
+    let n = calls.len();
+    let mut replies: Vec<Reply> =
+        calls.into_iter().enumerate().map(|(i, (name, a))| Reply::Events(call(&format!("c{i}"), name, a))).collect();
+    replies.push(Reply::Events(text("ok")));
+    let client = Scripted::new(replies);
+    let todo_tools = tools().with(Arc::new(nexo_tools::todo::Todo::with_dir(dir.path().to_path_buf())));
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.agent.goal_todo_note = on;
+    cfg.agent.goal_check = false;
+    let mut r = start_with(client.clone(), cfg, None, dir.path(), todo_tools).await;
+    r.until(|e| matches!(e, AgentEvent::ModelLimits { .. })).await;
+    if goal {
+        r.send(AgentCommand::SetGoal { text: Some("work".into()), attachments: vec![] });
+    } else {
+        r.send(AgentCommand::Submit { text: "plan".into(), attachments: vec![] });
+    }
+    r.turn().await;
+    let reqs = client.requests();
+    // request i+1 carries the result of call i
+    let out = (1..=n).map(|i| format!("{:?}", reqs[i].messages.last().unwrap())).collect();
+    r.stop().await;
+    out
+}
+
+fn items(v: &[(&str, &str)]) -> serde_json::Value {
+    json!({"items": v.iter().map(|(t, s)| json!({"text": t, "status": s})).collect::<Vec<_>>()})
+}
+
+const NO_GOAL: &str = "[nexo] No goal is running and";
+
+#[tokio::test]
+async fn goal_done_with_open_todo_items_lists_them() {
+    let o = note_results(
+        vec![("todo", items(&[("a", "done"), ("fix the parser", "pending"), ("ship", "in_progress")])), ("goal", json!({"action": "done"}))],
+        true,
+        true,
+    )
+    .await;
+    println!("{}", o[1]);
+    assert!(o[1].contains("goal met") && o[1].contains("still has 2 open items: \\\"fix the parser\\\", \\\"ship\\\""), "{}", o[1]);
+    assert!(o[1].contains("resume the goal") && o[1].contains("wait on the person"), "{}", o[1]);
+    assert!(!o[0].contains(NO_GOAL), "a running goal is not nagged: {}", o[0]);
+}
+
+#[tokio::test]
+async fn goal_done_with_everything_done_has_no_note() {
+    let o = note_results(vec![("todo", items(&[("a", "done")])), ("goal", json!({"action": "done"}))], true, true).await;
+    assert!(o[1].contains("goal met") && !o[1].contains("open item"), "{}", o[1]);
+}
+
+#[tokio::test]
+async fn todo_with_open_items_and_no_goal_says_so_once_per_change() {
+    let two = items(&[("a", "pending"), ("b", "pending")]);
+    let ticked = items(&[("a", "done"), ("b", "pending")]);
+    let three = items(&[("a", "pending"), ("b", "pending"), ("c", "pending")]);
+    let o = note_results(vec![("todo", two.clone()), ("todo", two), ("todo", ticked), ("todo", three)], false, true).await;
+    println!("{}", o[0]);
+    assert!(o[0].contains("[nexo] No goal is running and 2 todo items are open; set a goal to keep working on them across turns, or leave it if they wait on the person."), "{}", o[0]);
+    assert!(!o[1].contains(NO_GOAL), "{}", o[1]);
+    assert!(!o[2].contains(NO_GOAL), "ticking one off is not a change: {}", o[2]);
+    assert!(o[3].contains("and 3 todo items"), "{}", o[3]);
+}
+
+#[tokio::test]
+async fn the_goal_todo_note_off_adds_nothing() {
+    let open = items(&[("a", "pending")]);
+    let o = note_results(vec![("todo", open), ("goal", json!({"action": "done"}))], true, false).await;
+    assert!(!o[0].contains("[nexo]") && !o[1].contains("open item"), "{o:?}");
+    let o = note_results(vec![("todo", items(&[("a", "pending")]))], false, false).await;
+    assert!(!o[0].contains(NO_GOAL), "{o:?}");
+}
+
+#[test]
+fn the_goal_todo_note_is_on_by_default() {
+    assert!(nexo_core::config::AgentConfig::default().goal_todo_note);
+}

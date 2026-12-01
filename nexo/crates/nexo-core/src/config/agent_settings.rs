@@ -61,6 +61,11 @@ pub struct AgentConfig {
     /// steps and where the time went. It is not the person's words; the model judges whether the time was unusual
     /// for the task. It adds no request and nothing at other times.
     pub time_report: bool,
+    /// On by default (`false` turns it off, and then nothing changes). When the model marks the goal met while the
+    /// todo list has items not done, the result lists them and says to resume the goal, set a new one, or tell the
+    /// person they wait on them; when a `todo` call leaves items open while no goal runs, its result gets one line
+    /// saying so, once per change. Text nexo adds to a result already sent: no request.
+    pub goal_todo_note: bool,
     /// Retries on retryable provider errors.
     pub retries: u32,
     /// Tokens of context over which a conversation that has already paused more than 5 minutes between two
@@ -151,6 +156,7 @@ impl Default for AgentConfig {
             check_at_start: true,
             goal_check: true,
             time_report: true,
+            goal_todo_note: true,
             retries: 4,
             long_cache_over: 50_000,
             subagents: true,
