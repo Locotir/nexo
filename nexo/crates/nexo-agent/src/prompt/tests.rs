@@ -759,3 +759,23 @@ fn prompt_instructs_to_understand_intent_never_demand_file_list_or_cite_internal
         assert!(p.contains(guidance), "intent-understanding guidance missing from prompt: {guidance}");
     }
 }
+
+#[test]
+fn skill_saving_guidance_needs_the_skill_and_a_writing_tool() {
+    let d = tempfile::tempdir().unwrap();
+    let cfg = AgentConfig { hermetic: true, ..AgentConfig::default() };
+    let vol = Volatile::capture(d.path(), &cfg);
+    let skill = || nexo_tools::skill::tool(nexo_core::skills::discover(d.path(), false)).unwrap();
+    let with = system_prompt_with(
+        d.path(),
+        &cfg,
+        &ToolSet::new().with(skill()).with(nexo_tools::builtin().get("write").unwrap().clone()),
+        None,
+        &vol,
+    );
+    assert!(with.contains("save it as a skill") && with.contains("<skill_catalog>"));
+    assert!(SKILL_SAVING.split_whitespace().count() <= 75);
+    let without = system_prompt_with(d.path(), &cfg, &ToolSet::new().with(skill()), None, &vol);
+    assert!(without.contains("<skill_catalog>") && !without.contains("save it as a skill"));
+    assert!(!system_prompt_with(d.path(), &cfg, &ToolSet::new(), None, &vol).contains("save it as a skill"));
+}
