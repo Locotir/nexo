@@ -99,10 +99,9 @@ fn cards_fold_and_unfold_with_status_duration_and_summary_at_two_sizes() {
         let folded = cards(&screen(&mut a, w, h));
         assert!(folded.contains("cargo test"), "{w}x{h} summary lost:\n{folded}");
         assert!(folded.contains("1.5s"), "{w}x{h} duration lost:\n{folded}");
-        assert!(
-            folded.contains("▸ sh") || folded.contains("✓") || folded.contains("ok"),
-            "{w}x{h} ok state lost:\n{folded}"
-        );
+        // a finished shell card ends on its own mark (✓ when tests pass); the shell's name differs by platform
+        let ok = folded.lines().find(|l| l.contains("cargo test")).unwrap_or_default().trim_start();
+        assert!(ok.starts_with("▸ ") || ok.starts_with("✓ "), "{w}x{h} ok state lost:\n{folded}");
         assert!(folded.contains("✗"), "{w}x{h} error state lost:\n{folded}");
         assert!(!folded.contains("line12"), "{w}x{h} the folded card shows the whole output:\n{folded}");
         // Ctrl+O toggles every body: whatever it does, twice brings the screen back
