@@ -327,12 +327,9 @@ impl MaskPlanner {
                 Some(rem) => (rem.saturating_sub(1) as f64).min(cfg.horizon_steps as f64),
                 None => cfg.horizon_steps as f64,
             };
-            let tier_saved = if tier_cliff > 0 && total > tier_cliff && sim_total <= tier_cliff {
-                r * (total as f64) * h
-            } else {
-                0.0
-            };
-            let s_keep = h * r * (sim_saved as f64) + tier_saved;
+            // No long-price term: `total > tier_cliff` makes the epoch forced (`over_tier`), so a voluntary
+            // epoch never sees the cliff passed. The tier only forces a cut; it is not a reason for an earlier one.
+            let s_keep = h * r * (sim_saved as f64);
             let total_cost = c_rewrite + c_risk;
             if s_keep < cfg.rewrite_margin * total_cost {
                 self.epochs_refused += 1;
