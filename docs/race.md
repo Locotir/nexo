@@ -50,11 +50,15 @@ spec asks for it (below).
      observed growth per step (at least 500 tokens). A refused cut is counted in `epochs_refused`.
    - `mode=mask` never makes a voluntary cut: it cuts only when forced.
 4. **What can be masked.** Tool results only, never the last message, never the first. In order of priority
-   (tier): 0 reads made out of date by a later edit or re-read of the same file; 1 outputs identical to a
-   later one; 2 older outputs; 3 (only when forced) recent outputs, failures and the latest read of a file
-   being edited. Oldest first inside a tier. A result is *recent* for `protect_turns` (2) turns and the last
-   `max(3 x protect_turns, 4)` results. A result smaller than `MIN_MASK_SAVING = 48` tokens over its stub is
-   left. A result the model recalled stays whole for `protect_turns` turns and then ages like the rest.
+   (tier): 0 reads made out of date by a later whole-file write or re-read of the same file, and reads a later
+   partial edit changed; 1 outputs identical to a later one; 2 older outputs; 3 (only when forced) recent
+   outputs, failures, the latest read of a file being edited and recalled outputs whose held turns are over.
+   Oldest first inside a tier. A read changed by a partial edit never starts a voluntary cut: it goes in a
+   forced cut, or with a cut made for other reasons when it comes after the first message that cut rewrites.
+   A result is *recent* for `protect_turns` (2) turns and the last `max(3 x protect_turns, 4)` results. A
+   result smaller than `MIN_MASK_SAVING = 48` tokens over its stub is left. A result the model recalled stays
+   whole for `protect_turns` turns; after that it can go only in a forced cut, never as the reason for a
+   voluntary one.
 5. **Emergency eviction.** If masking every eligible result still leaves the view over the budget or the
    ceiling, whole old messages leave, down to 0.85 of the cap, always on an assistant boundary so no tool
    call loses its result, and always keeping the person's latest request.
@@ -90,7 +94,8 @@ A masked result keeps its place in the conversation and its tool call. Its body 
 ```
 
 `m24355` is the 1-based position of the message in the history in five digits at least (`m00042`);
-`~3100t` is its size; the reason is one of `superseded by edit in mNNNNN`, `re-read in mNNNNN`,
+`~3100t` is its size; the reason is one of `superseded by edit in mNNNNN`, `file changed by the edit in mNNNNN`,
+`re-read in mNNNNN`,
 `identical output appears later` or `older tool output`. The `recall` part appears only when the `recall` tool
 is registered for the session (`recall=1`, the default).
 
@@ -128,8 +133,9 @@ noise folded) if that saves at least 64 tokens. The saving is counted in the sta
 
 ## State of files
 
-`FileVersionTable` follows every read and write of a path. A read is out of date when a later edit, write or
-full read of the same path exists (`status_of`, using the last write of any kind). The latest read of a file
+`FileVersionTable` follows every read and write of a path. A read is superseded when a later whole-file
+write or full read of the same path exists, and stale when only a later partial edit changed it (`status_of`,
+`ReadStatus::StaleByEdit`). The latest read of a file
 that was written is "active": it is held below the ceiling, with a re-read prior of `reread_prior x 2.5`
 (at most 0.25). Partial reads are not taken as the whole file.
 
@@ -169,7 +175,9 @@ turn's own engine. Nothing in a default session sets these keys.
 Three margins apply to the window, one over the other: the host keeps the view at 0.95 of the window divided
 by `ratio` (`view_window`); the engine forces a cut at 0.85 of that (`ceiling_frac`); and a forced cut lands
 at 0.70 of that ceiling (`FORCED_LAND_FRAC`). So a forced cut lands at about 0.60 of the host's window, and
-the largest view without a cut is about 0.85 of it. Whether these margins are right is not measured here.
+the largest view without a cut is about 0.85 of it. An offline replay A/B (five sessions,
+real windows) of a single owner of the margin, with the ceiling at 0.98 of the window, gave no fewer forgotten
+words and 2.8 % more cost, so the margins stay; that replay leaves out the host margin.
 
 ## Stats
 
@@ -190,6 +198,7 @@ sessions; the ledger is what holds a rule within one.
 
 - Whether a long real session ever reaches the provider-rejects fallback (`compact` after a refusal): not
   measured.
-- The stacked margins above have not been measured against alternatives.
+- The stacked margins above were compared only in the offline replay, without the host margin; live runs
+  are not measured.
 - The previous engine's documentation is no longer kept here; read `params.rs` and `engine.rs`.
 - Figures are in [`results.md`](results.md), with dates and commits.
