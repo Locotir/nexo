@@ -587,3 +587,17 @@ fn search_index_byte_budget_boundary() {
     let size = rows.capacity() * std::mem::size_of::<String>() + rows.iter().map(String::capacity).sum::<usize>();
     assert!(size <= 512);
 }
+
+#[test]
+fn a_heading_sweep_runs_only_on_arrival_and_never_with_animations_off() {
+    let (mut a, _rx) = app();
+    a.opts.animations = true;
+    a.theme = crate::theme::Theme::dark();
+    let i = a.push(Block::Assistant { text: "# T".into(), streaming: false, at: None, started: None, took_ms: None });
+    assert!(a.sweep_ms(i).is_some(), "a fresh block carries the light");
+    a.looks[i].born = None;
+    assert_eq!(a.sweep_ms(i), None, "a settled block never replays it");
+    let j = a.push(Block::Assistant { text: "# T".into(), streaming: false, at: None, started: None, took_ms: None });
+    a.opts.animations = false;
+    assert_eq!(a.sweep_ms(j), None, "animations off: static at once");
+}

@@ -52,7 +52,7 @@ fn emphasis_is_a_colour_not_italics_and_strong_text_stands_out() {
         }
     }
     assert_eq!(style_of(&t, "soft").fg, Some(t.info));
-    assert_eq!(style_of(&t, "loud").fg, Some(t.accent2));
+    assert_eq!(style_of(&t, "loud").fg, Some(t.strong));
     assert!(style_of(&t, "loud").add_modifier.contains(Modifier::BOLD));
     assert!(style_of(&Theme::mono(), "soft").add_modifier.contains(Modifier::BOLD));
 }
@@ -251,4 +251,30 @@ fn a_table_too_wide_for_the_screen_is_drawn_as_head_value_lines() {
     assert!(copy.starts_with("col01\tcol02"), "{copy:?}");
     assert!(copy.contains("value01\tvalue02"), "{copy:?}");
     assert!(copy.contains("value01b\tvalue02b"), "{copy:?}");
+}
+
+#[test]
+fn headings_bold_code_and_links_follow_the_new_hierarchy() {
+    let first = |theme: &Theme, md: &str, word: &str| {
+        render(md, 40, theme).iter().flat_map(|l| l.spans.clone()).find(|s| s.content.contains(word)).unwrap().style
+    };
+    let t = Theme::dark();
+    assert_eq!(first(&t, "# One", "One").fg, Some(t.h1));
+    assert_eq!(first(&t, "## Two", "Two").fg, Some(t.h2));
+    assert_eq!(first(&t, "### Three", "Three").fg, Some(t.strong));
+    assert_eq!(first(&t, "#### Four", "Four").fg, Some(t.strong));
+    assert_ne!(t.h1, t.h2);
+    assert_ne!(t.h1, t.accent2);
+    assert_ne!(first(&t, "a **b**", "b").fg, Some(t.accent2));
+    let code = first(&t, "a `cmd` b", "cmd");
+    assert_eq!(code.fg, Some(t.inline));
+    assert_eq!(code.bg, None, "inline code has no highlight");
+    let link = first(&t, "[x](http://a.b)", "x");
+    assert_eq!(link.fg, Some(t.accent));
+    assert!(link.add_modifier.contains(Modifier::UNDERLINED));
+    // mono: bold only, never a colour
+    let m = Theme::mono();
+    assert_eq!(first(&m, "# One", "One").fg, None);
+    assert!(first(&m, "## Two", "Two").add_modifier.contains(Modifier::BOLD));
+    assert_eq!(first(&m, "a `cmd`", "cmd").fg, None);
 }

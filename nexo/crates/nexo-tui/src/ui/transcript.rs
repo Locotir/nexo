@@ -74,6 +74,11 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
                 l = crate::fx_stream::band_in(l, &theme, t);
             }
         }
+        if let Some(ms) =
+            app.sweep_ms(bi).filter(|_| matches!(app.blocks[bi], crate::render::blocks::Block::Assistant { .. }))
+        {
+            l = crate::render::markdown::h1_sweep(l, &theme, ms);
+        }
         // The bracket occupies its own gutter, even on icon and empty rows.
         let lvl = glide.level(bi, now);
         if lvl > 0.0 && j < n {

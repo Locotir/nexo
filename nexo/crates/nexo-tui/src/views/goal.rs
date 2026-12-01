@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 
 use crate::app::Goal;
 use crate::modal::ModalOut;
-use crate::render::wrap::{truncate, width, wrap_plain};
+use crate::render::wrap::{width, wrap_plain};
 use crate::theme::Theme;
 
 #[derive(Debug, Clone)]
@@ -222,7 +222,11 @@ impl GoalView {
         if let Some(last) = &log.last {
             out.push(Line::default());
             out.push(head("last reply"));
-            out.push(Line::from(vec![Span::raw("  "), Span::raw(truncate(last, inner))]));
+            // rendered as the transcript renders a reply, wrapped under the indent
+            for mut l in crate::render::markdown::render(last, inner, theme) {
+                l.spans.insert(0, Span::raw("  "));
+                out.push(l);
+            }
         }
 
         // every stop, the newest first
@@ -370,6 +374,34 @@ mod tests {
             let out = v.key(KeyEvent::new(KeyCode::Char('r'), crossterm::event::KeyModifiers::NONE));
             assert_eq!(out == ModalOut::SendAndClose(AgentCommand::ResumeGoal), can);
         }
+    }
+
+    #[test]
+    fn a_goal_longer_than_the_width_wraps_and_its_last_word_shows() {
+        let g = Goal {
+            text: "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda omega".into(),
+            round: 1,
+            max: 5,
+            state: GoalState::Active,
+        };
+        let v = GoalView::new(g, GoalLog::default());
+        let lines = v.lines(30, &Theme::dark(), 0);
+        let t: Vec<String> = lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+        assert!(t.iter().any(|l| l.contains("omega")), "{t:?}");
+        assert!(t.iter().all(|l| width(l) <= 30), "{t:?}");
+    }
+
+    #[test]
+    fn the_last_reply_is_rendered_as_markdown() {
+        let mut l = log();
+        l.last = Some(
+            "Fixed **the parser** and `lexer` today, then a very long tail of words that must wrap onto more rows"
+                .into(),
+        );
+        let v = GoalView::new(goal(GoalState::Active), l);
+        let t = text(&v, 0);
+        assert!(!t.contains("**") && !t.contains('`'), "{t}");
+        assert!(t.contains("the parser") && t.contains("lexer") && t.contains("rows"), "{t}");
     }
 
     #[test]

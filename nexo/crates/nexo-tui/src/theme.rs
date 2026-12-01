@@ -24,8 +24,16 @@ pub struct Theme {
     pub dim2: Color,
     /// The person's bar, the prompt caret, links, markers.
     pub accent: Color,
-    /// Headings.
+    /// Purple-ish accent of badges and chips (no longer headings or strong words).
     pub accent2: Color,
+    /// `#` heading: gold.
+    pub h1: Color,
+    /// `##` heading: a softer gold.
+    pub h2: Color,
+    /// `###` headings and **bold**: brighter than `fg`, no hue.
+    pub strong: Color,
+    /// `inline code`: a warm tone, no background.
+    pub inline: Color,
     /// Inline code.
     pub code_fg: Color,
     pub user: Color,
@@ -198,7 +206,7 @@ impl Theme {
         }
     }
 
-    fn colours_mut(&mut self) -> [&mut Color; 29] {
+    fn colours_mut(&mut self) -> [&mut Color; 33] {
         [
             &mut self.bg,
             &mut self.bg_alt,
@@ -207,6 +215,10 @@ impl Theme {
             &mut self.dim2,
             &mut self.accent,
             &mut self.accent2,
+            &mut self.h1,
+            &mut self.h2,
+            &mut self.strong,
+            &mut self.inline,
             &mut self.code_fg,
             &mut self.user,
             &mut self.assistant,
@@ -354,20 +366,34 @@ impl Theme {
         }
     }
 
-    /// Inline code: tinted, on the code background.
+    /// Inline code: a warm tone on the plain ground (no highlight block).
     pub fn code_inline(&self) -> Style {
         if self.mono {
             Style::default().add_modifier(Modifier::BOLD)
         } else {
-            self.code_block().fg(self.code_fg)
+            Style::default().fg(self.inline)
         }
     }
 
-    pub fn heading(&self) -> Style {
+    /// A heading of `level` (1 is `#`): gold, softer gold, then bold foreground. Mono: bold only.
+    pub fn heading(&self, level: u8) -> Style {
+        if self.mono {
+            return Style::default().add_modifier(Modifier::BOLD);
+        }
+        let c = match level {
+            1 => self.h1,
+            2 => self.h2,
+            _ => self.strong,
+        };
+        Style::default().fg(c).add_modifier(Modifier::BOLD)
+    }
+
+    /// **Bold** words: brighter and heavier, the same hue as the text.
+    pub fn strong(&self) -> Style {
         if self.mono {
             Style::default().add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(self.accent2).add_modifier(Modifier::BOLD)
+            Style::default().fg(self.strong).add_modifier(Modifier::BOLD)
         }
     }
 

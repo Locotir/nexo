@@ -31,7 +31,7 @@ pub const MET_MS: u64 = 450;
 /// A checked item's mark pops in this long.
 pub const POP_MS: u64 = motion::POP_MS;
 /// A checked item's text wipes to its done colour in this long.
-pub const WIPE_MS: u64 = 300;
+pub const WIPE_MS: u64 = 350;
 /// A new to-do row fades in from the background in this long.
 pub const BORN_MS: u64 = 200;
 /// A task that starts takes the running colour in this long.
@@ -563,6 +563,42 @@ mod tests {
         );
         let mut end = settled.clone();
         row(&t, &mut end, 0, &rf, at(t0, WIPE_MS.max(POP_MS)));
+        assert_eq!(end, settled);
+    }
+
+    #[test]
+    fn the_strike_sweeps_over_a_done_row_and_its_text_stays_final() {
+        let t = Theme::dark();
+        let t0 = Instant::now();
+        let done = t.todo_done();
+        let settled = vec![Line::from(vec![Span::styled("● ", done), Span::styled("write the report", done)])];
+        let rf = RowFx {
+            text: "write the report".into(),
+            status: TodoStatus::Done,
+            from: TodoStatus::InProgress,
+            since: Some(t0),
+            born: None,
+        };
+        // only colour moves: the mark and the words are final from the first frame
+        for ms in [0, 20, 100, 175] {
+            let mut l = settled.clone();
+            row(&t, &mut l, 0, &rf, at(t0, ms));
+            assert_eq!(text(&l[0]), text(&settled[0]), "{ms} ms");
+        }
+        let struck = |l: &Line<'_>| -> usize {
+            l.spans
+                .iter()
+                .filter(|s| s.style.add_modifier.contains(Modifier::CROSSED_OUT))
+                .map(|s| s.content.chars().count())
+                .sum()
+        };
+        let total = "write the report".len();
+        let mut half = settled.clone();
+        row(&t, &mut half, 0, &rf, at(t0, 175));
+        let n = struck(&half[0]);
+        assert!(n > 0 && n < total, "partial strike: {n}");
+        let mut end = settled.clone();
+        row(&t, &mut end, 0, &rf, at(t0, WIPE_MS));
         assert_eq!(end, settled);
     }
 

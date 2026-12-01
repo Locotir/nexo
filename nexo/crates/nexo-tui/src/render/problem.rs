@@ -90,6 +90,48 @@ pub fn card(p: &Problem, count: u32, open: bool, w: usize, theme: &Theme) -> (Ve
     (out, conts)
 }
 
+/// The red of an error mark settles from bright to its colour in this long.
+pub const ERR_MS: u64 = 600;
+/// The short shake of a new error: three steps (1, 0, 1 column right) in this long.
+pub const SHAKE_MS: u64 = 150;
+
+/// How many columns a new error is pushed right `since_ms` after it arrived (0 or 1).
+pub fn shake_cols(since_ms: u64) -> usize {
+    if since_ms >= SHAKE_MS {
+        return 0;
+    }
+    usize::from(since_ms / (SHAKE_MS / 3) != 1)
+}
+
+/// The error colour `since_ms` after the error arrived: bright at first, easing to `theme.error`.
+pub fn error_colour(theme: &Theme, since_ms: u64) -> ratatui::style::Color {
+    let t = (since_ms as f32 / ERR_MS as f32).clamp(0.0, 1.0);
+    let bright = crate::motion::fade(theme, theme.error, theme.fg, 0.55);
+    crate::motion::fade(theme, bright, theme.error, crate::anim::ease_out(t as f64) as f32)
+}
+
+/// The arrival of an error card or notice, on lines of at most `w` columns: the error-coloured spans start
+/// bright, and the rows shift one column for a moment (only rows with a column to spare, so nothing wraps or
+/// changes height). A mono theme has no motion; after `ERR_MS` nothing changes.
+pub fn arrival_fx(lines: &mut [Line<'static>], since_ms: u64, w: usize, theme: &Theme) {
+    if theme.mono || since_ms >= ERR_MS.max(SHAKE_MS) {
+        return;
+    }
+    let colour = error_colour(theme, since_ms);
+    for l in lines.iter_mut() {
+        for s in l.spans.iter_mut().filter(|s| s.style.fg == Some(theme.error)) {
+            s.style = s.style.fg(colour);
+        }
+    }
+    if shake_cols(since_ms) == 1 {
+        for l in lines.iter_mut() {
+            if l.spans.iter().map(|s| width(&s.content)).sum::<usize>() < w {
+                l.spans.insert(0, Span::raw(" "));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +180,43 @@ mod tests {
             // the provider's own words are not on screen until it is opened
             assert!(!r.join("\n").contains("HTTP 401"), "{r:?}");
         }
+    }
+
+    #[test]
+    fn a_new_error_shakes_one_column_and_cools_to_its_colour() {
+        let theme = Theme::nexo();
+        let (base, _) = card(&sample(), 1, false, 100, &theme);
+        let plain = rows(&base);
+        let at = |ms: u64| {
+            let mut l = base.clone();
+            arrival_fx(&mut l, ms, 100, &theme);
+            l
+        };
+        assert_eq!(rows(&at(0))[0], format!(" {}", plain[0]));
+        assert_eq!(rows(&at(60)), plain, "the middle step is back at rest");
+        assert_eq!(rows(&at(110))[1], format!(" {}", plain[1]));
+        assert_eq!(rows(&at(150)), plain);
+        assert_ne!(at(0)[0].spans.iter().find(|s| s.content == "✗ ").unwrap().style.fg, Some(theme.error));
+        assert_eq!(at(0).len(), base.len());
+        // the colour cools monotonically towards the error colour and ends on it
+        assert_eq!(error_colour(&theme, ERR_MS), theme.error);
+        assert_ne!(error_colour(&theme, 100), error_colour(&theme, 400));
+        // still, equal to the card, once the effect is over
+        let done = at(ERR_MS);
+        assert_eq!(done, base);
+    }
+
+    #[test]
+    fn a_full_row_does_not_shake_and_a_mono_theme_stays_still() {
+        let theme = Theme::nexo();
+        let (base, _) = card(&sample(), 1, false, 100, &theme);
+        let mut l = base.clone();
+        arrival_fx(&mut l, 0, width(&rows(&base)[1]), &theme);
+        assert_eq!(rows(&l)[1], rows(&base)[1]);
+        let mono = Theme::mono();
+        let mut m = base.clone();
+        arrival_fx(&mut m, 0, 100, &mono);
+        assert_eq!(m, base);
     }
 
     #[test]

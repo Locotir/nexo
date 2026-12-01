@@ -867,8 +867,11 @@ fn context_help_remains_reachable_by_keyboard_after_the_selection() {
             }
         }
         assert!(reached_end && scroll(&a) > 0, "{w}x{h}: no real scroll boundary reached");
-        for term in ["parser rewrite", "old notes", "/context-live · map key", "Anchor", "Quote heat"] {
+        for term in ["parser rewrite", "old notes"] {
             assert!(seen.contains(term), "{w}x{h}: missing {term}\n{seen}");
+        }
+        for gone in ["map key", "Anchor", "Quote heat"] {
+            assert!(!seen.contains(gone), "{w}x{h}: legend text left: {gone}\n{seen}");
         }
         // Return through real keys and check that none of the initial data was lost.
         while scroll(&a) > 0 {

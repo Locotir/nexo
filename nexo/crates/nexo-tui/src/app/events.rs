@@ -375,7 +375,7 @@ impl App {
             }
         }
         // a block fades in as it arrives, and opens line by line
-        let settle = FADE_MS.max(OPEN_MS) as u128 + 50;
+        let settle = FADE_MS.max(OPEN_MS).max(crate::render::markdown::SWEEP_MS) as u128 + 50;
         let now = self.now();
         if self.looks.iter().any(|l| {
             l.born.is_some_and(|t| now.saturating_duration_since(t).as_millis() <= settle)
@@ -1037,6 +1037,14 @@ impl App {
                     look.ended = Some(now);
                 }
                 look.was_live = *streaming;
+            }
+            if on
+                && self.is_error_block(i)
+                && crate::motion::within(self.looks[i].born, now, crate::render::problem::ERR_MS + 30)
+            {
+                // the arrival of an error: a frame per tick until its red has settled
+                self.cache[i] = None;
+                any = true;
             }
             let look = self.looks[i];
             let moving = on

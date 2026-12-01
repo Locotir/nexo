@@ -311,6 +311,7 @@ impl App {
             let (start, end) = (self.offsets[i], self.offsets[i] + *h);
             let busy = self.blocks[i].is_live()
                 || self.looks.get(i).is_some_and(|l| {
+                    // the heading's light is laid on at draw time, so a far block may drop its lines meanwhile
                     l.born.is_some_and(|t| now.saturating_duration_since(t).as_millis() <= FADE_MS as u128 + 100)
                         || l.opened
                             .is_some_and(|(t, _)| now.saturating_duration_since(t).as_millis() <= OPEN_MS as u128 + 100)
@@ -508,6 +509,12 @@ impl App {
                         _ => None,
                     };
                     crate::render::blocks::tool_title_fx(&mut lines, card, elapsed, &self.theme);
+                }
+            }
+            if self.fx_on() && self.is_error_block(i) {
+                if let Some(t) = self.looks.get(i).and_then(|l| l.born) {
+                    let since = self.now().saturating_duration_since(t).as_millis() as u64;
+                    crate::render::problem::arrival_fx(&mut lines, since, width - indent, &self.theme);
                 }
             }
             if self.fx_on() {
@@ -761,6 +768,17 @@ impl App {
             }
             _ => n,
         }
+    }
+
+    /// Milliseconds since block `i` arrived while a heading's light may still cross it; None when it
+    /// is settled, arrived as history, or the motion is off (the heading is then gold at once).
+    pub fn sweep_ms(&self, i: usize) -> Option<u64> {
+        if !self.fx_on() {
+            return None;
+        }
+        let at = self.looks.get(i)?.born?;
+        let ms = self.now().saturating_duration_since(at).as_millis() as u64;
+        (ms < crate::render::markdown::SWEEP_MS).then_some(ms)
     }
 
     /// How far block `i` has faded in (1 once it is settled).
@@ -1210,6 +1228,14 @@ impl App {
 }
 
 impl App {
+    /// Whether block `i` is an error the person should notice: a problem card or an error notice.
+    pub(super) fn is_error_block(&self, i: usize) -> bool {
+        matches!(
+            self.blocks.get(i),
+            Some(Block::Problem { .. }) | Some(Block::Notice { level: nexo_core::agent::Level::Error, .. })
+        )
+    }
+
     /// The motion of the streaming reply and of the blocks around it, applied to freshly rendered lines (see
     /// `fx_stream`): colour only, never a line more or less.
     fn stream_fx(&self, i: usize, lines: &mut [Line<'static>], stamped: bool) {

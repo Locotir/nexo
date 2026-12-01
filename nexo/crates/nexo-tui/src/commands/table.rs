@@ -99,7 +99,7 @@ pub const COMMANDS: &[Spec] = &[
     spec("cost", "context and tools", 28, &["usage"], "", "window: tokens, cost, calls"),
     spec("explore", "session", 18, &[], "<phrase>", "search this session with RACE (preview)"),
     spec("sent", "context and tools", 27, &["request"], "", "window: last prepared request summary"),
-    spec("context", "context and tools", 25, &["ctx"], "[live]", "window: context estimates and map key"),
+    spec("context", "context and tools", 25, &["ctx"], "[live]", "window: context estimates"),
     spec("context-live", "context and tools", 26, &[], "", "selection map (not payload); key: /context"),
     spec("theme", "settings", 50, &[], "[name]", "change the colours"),
     spec("copy", "nexo", 52, &[], "[code]", "copy the last reply, or its code block"),

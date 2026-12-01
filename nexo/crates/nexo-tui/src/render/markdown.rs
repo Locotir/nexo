@@ -58,7 +58,12 @@ impl<'t> Renderer<'t> {
     fn base_style(&self) -> Style {
         let mut s = Style::default();
         if let Some(level) = self.heading {
-            s = s.patch(self.theme.heading());
+            let n = match level {
+                HeadingLevel::H1 => 1,
+                HeadingLevel::H2 => 2,
+                _ => 3,
+            };
+            s = s.patch(self.theme.heading(n));
             if level == HeadingLevel::H1 {
                 s = s.add_modifier(Modifier::UNDERLINED);
             }
@@ -78,7 +83,7 @@ impl<'t> Renderer<'t> {
         if self.bold > 0 {
             s = s.add_modifier(Modifier::BOLD);
             if plain && !self.theme.mono {
-                s = s.fg(self.theme.accent2);
+                s = s.fg(self.theme.strong);
             }
         }
         if self.strike > 0 {
@@ -264,3 +269,6 @@ pub use inline::*;
 
 #[cfg(test)]
 mod tests;
+
+mod sweep;
+pub use sweep::{h1_sweep, SWEEP_MS};

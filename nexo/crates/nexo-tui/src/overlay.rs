@@ -359,22 +359,10 @@ fn context_lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
     out
 }
 
-/// The live panel stays compact; its full, scrollable key lives in `/context`.
+/// The one line `/context` ends with: where the live map is.
 fn context_live_key(theme: &Theme, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![Line::from(Span::styled("/context-live · map key", theme.bold(theme.accent)))];
-    for text in [
-        "Colours identify message kinds: you, assistant reply, tool call, tool output. They are not a health score.",
-        "Cells: █ whole, ▒ shortened or stubbed, ░ parts recalled, · omitted, ? retention unknown. These are local alignment states, not provider acknowledgements.",
-        "Scale: up to the displayed estimated tokens per cell, rounded up separately for each message (at least one cell). The scale adapts to panel size; it is not a percentage of the model window.",
-        "Anchor (◆): the first-message memory area; RACE can rebuild it with standing rules, notes, pinned files and a map of older topics. It is not the full original history.",
-        "Topics: ● now = active, ◐ back = selected older content, ▭ card = topic summary, ○ = inactive, ? = unknown. Hidden topics still exist in history.",
-        "Selected originals counts original message estimates, not retained payload sizes. Shortened messages, recalled quotes and synthetic additions differ; RACE rows (F3) describe selection before final fitting.",
-        "Use /sent for the last prepared request summary after fitting, including system and tool definitions. Preparation does not confirm transmission or receipt; provider serialization may differ.",
-        "Quote heat (◇) marks a source message, not exact positions. Brightness is the topic's quoted tokens / estimated input, capped at 1%; unknown input has no heat scale.",
-    ] {
-        out.extend(crate::render::wrap::wrap_plain(text, w.max(1), theme.dim(), &[]));
-    }
-    out
+    let text = "/context-live keeps the map in the side panel, updating as you work.";
+    crate::render::wrap::wrap_plain(text, w.max(1), theme.dim(), &[])
 }
 
 #[cfg(test)]
@@ -382,26 +370,17 @@ mod context_live_key_tests {
     use super::*;
 
     #[test]
-    fn context_live_key_explains_selection_scale_and_anchor_at_narrow_widths() {
+    fn context_ends_with_one_line_about_context_live_and_no_legend() {
         let theme = Theme::pick("dark");
+        let lines = context_live_key(&theme, 200);
+        assert_eq!(lines.len(), 1);
+        let text = lines[0].to_string();
+        assert!(text.contains("/context-live"));
+        for gone in ["map key", "Anchor", "rounded up", "not a health score", "capped at 1%"] {
+            assert!(!text.contains(gone), "legend text left: {gone}");
+        }
         for w in [28, 80] {
-            let lines = context_live_key(&theme, w);
-            assert!(lines.iter().all(|l| l.width() <= w));
-            let text = lines.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
-            for term in [
-                "/context-live",
-                "Anchor",
-                "rounded up",
-                "not a health score",
-                "before final fitting",
-                "/sent",
-                "does not confirm transmission",
-                "capped at 1%",
-            ] {
-                // Wrapping may split the phrase between lines; normalize spaces.
-                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                assert!(text.contains(term), "missing {term}: {text}");
-            }
+            assert!(context_live_key(&theme, w).iter().all(|l| l.width() <= w));
         }
     }
 }
