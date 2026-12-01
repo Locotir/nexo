@@ -292,6 +292,7 @@ fn model_card_and_welcome_box() {
         cwd: "~/x".into(),
         branch: Some("main".into()),
         permission_mode: "ask".into(),
+        last: None,
     };
     let t = texts(&w.render(60, &Theme::nexo(), opts()));
     assert!(t[0].starts_with("╭──"));
@@ -377,8 +378,17 @@ fn the_banner_intro_never_jumps_and_ends_on_the_still_banner() {
     let places = ["~/work · main"; 4].into_iter().chain([long.as_str()]);
     for theme in [Theme::nexo(), Theme::mono()] {
         for (w, place) in [30, 44, 80, 120, 120].into_iter().zip(places.clone()) {
-            let at =
-                |ms| welcome(w, &theme, "deepseek/deepseek-flash", place, "auto", ms, nexo_core::config::Detail::Full);
+            let at = |ms| {
+                welcome(
+                    w,
+                    &theme,
+                    ("deepseek/deepseek-flash", place, "auto"),
+                    ms,
+                    nexo_core::config::Detail::Full,
+                    None,
+                    None,
+                )
+            };
             let still = at(None);
             let widths: Vec<usize> = still.iter().map(Line::width).collect();
             let mut ms = 0;
@@ -395,11 +405,11 @@ fn the_banner_intro_never_jumps_and_ends_on_the_still_banner() {
     let mid = texts(&welcome(
         80,
         &theme,
-        "m/m",
-        "~/work",
-        "auto",
+        ("m/m", "~/work", "auto"),
         Some(TYPE_TITLE.0 + 2 * TYPE_TITLE.1),
         nexo_core::config::Detail::Full,
+        None,
+        None,
     ));
     assert!(mid[1].contains("nex▍") && !mid[3].contains("~/work"), "{mid:?}");
 }
@@ -926,4 +936,17 @@ fn a_folded_shell_card_never_shows_the_command_but_the_expanded_one_does() {
     assert!(t.iter().any(|l| l.contains("$ cd /repo && cargo test --all")), "{t:?}");
     let t = texts(&described(ToolStatus::Done, false, Some(out())).render(80, &Theme::dark(), opts()));
     assert!(t.iter().any(|l| l.contains("$ cd /repo && cargo test --all")), "{t:?}");
+}
+
+#[test]
+fn the_start_screen_has_the_mascot_from_80_columns_only() {
+    let theme = Theme::nexo();
+    let at = |w, m| welcome(w, &theme, ("m/m", "~/work", "auto"), None, nexo_core::config::Detail::Full, None, m);
+    let with = at(100, Some((0, true)));
+    let without = at(100, None);
+    assert!(with.len() >= without.len());
+    assert_ne!(cells(&with), cells(&without), "the mascot is drawn at 100 columns");
+    assert_eq!(cells(&at(70, Some((0, true)))), cells(&at(70, None)), "none at 70 columns");
+    let mono = at(100, Some((0, false)));
+    assert!(mono.iter().all(|l| l.width() <= 100));
 }

@@ -450,6 +450,18 @@ pub enum AgentEvent {
     ProjectsMounted {
         slugs: Vec<String>,
     },
+    /// A work run's board changed (`seq` is the project's event sequence when it was read): the interface redraws its view.
+    Work {
+        slug: String,
+        seq: u64,
+    },
+    /// A work run (state running or paused) can be resumed: the interface offers a chip.
+    WorkResumable {
+        slug: String,
+        title: String,
+        done: u16,
+        total: u16,
+    },
     Shutdown,
 }
 

@@ -193,6 +193,8 @@ pub enum Block {
         cwd: String,
         branch: Option<String>,
         permission_mode: String,
+        /// The newest earlier session: its title and how long ago it was written (`3h`).
+        last: Option<(String, String)>,
     },
 }
 
@@ -760,12 +762,20 @@ impl Block {
                     &[Span::raw("  ")],
                 )
             }
-            Block::Welcome { provider, model, cwd, branch, permission_mode } => {
+            Block::Welcome { provider, model, cwd, branch, permission_mode, last } => {
                 let place = match branch {
                     Some(b) => format!("{cwd} · {b}"),
                     None => cwd.clone(),
                 };
-                welcome(w, theme, &format!("{provider}/{model}"), &place, permission_mode, o.intro_ms, o.detail)
+                welcome(
+                    w,
+                    theme,
+                    (&format!("{provider}/{model}"), &place, permission_mode),
+                    o.intro_ms,
+                    o.detail,
+                    last.as_ref(),
+                    Some((0, o.fx)),
+                )
             }
             Block::Shell { command, output, exit_code } => {
                 let mut lines = vec![Line::from(vec![

@@ -355,6 +355,8 @@ impl App {
             }
             Command::Cost => {
                 self.insights.invalidate();
+                // the window opens on what is known; the fresh figure follows without blocking
+                self.quota.want = Some(crate::quota_refresh::Why::Manual);
                 self.modal = Some(Modal::Info(Box::new(crate::overlay::Info::new(1).still(!self.opts.animations))))
             }
             Command::Context => {
@@ -475,6 +477,7 @@ impl App {
     /// Takes the latest reading of the current provider's plan (or, failing that, of the rate limits its
     /// host reported) from the store the providers fill. A reading that did not change costs nothing.
     pub fn sync_plan_usage(&mut self) {
+        self.sync_quota_requests();
         let now = self
             .opts
             .providers
@@ -485,6 +488,54 @@ impl App {
             self.plan_usage = now;
             self.dirty = true;
         }
+    }
+
+    /// Takes the answers of finished quota requests, then starts one when `/usage`, a turn end or the
+    /// five-minute clock asks and the rules allow (see `quota_refresh`). Does nothing outside a runtime.
+    fn sync_quota_requests(&mut self) {
+        use crate::quota_refresh as q;
+        let done: Vec<_> = std::mem::take(&mut *self.quota.inbox().lock().unwrap_or_else(|e| e.into_inner()));
+        let had = !done.is_empty();
+        for (name, out) in done {
+            self.quota.finish(Instant::now(), nexo_core::auth::now() as i64, &name, out);
+        }
+        if had {
+            self.dirty = true;
+        }
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        if self.quota.take_ticker() {
+            rt.spawn(async {
+                loop {
+                    tokio::time::sleep(q::TICK).await;
+                    nexo_providers::usage::changed().notify_one();
+                }
+            });
+        }
+        let Some(why) = self.quota.due_why(Instant::now()) else { return };
+        let Some((name, cfg)) =
+            self.opts.providers.iter().find(|(n, c)| *n == self.provider && c.login.is_some()).cloned()
+        else {
+            return;
+        };
+        if !self.quota.begin(Instant::now(), &name, why) {
+            return;
+        }
+        self.dirty = true;
+        let inbox = self.quota.inbox();
+        rt.spawn(async move {
+            let out =
+                match tokio::time::timeout(Duration::from_secs(20), nexo_providers::usage::fetch(&name, &cfg)).await {
+                    Ok(Ok(p)) => Ok(p.is_some()),
+                    Ok(Err(e)) => Err(q::Failure {
+                        rate_limited: e.kind == nexo_core::ErrorKind::RateLimit || e.status == Some(429),
+                        retry_after: e.retry_after,
+                        message: q::short_error(&e.message),
+                    }),
+                    Err(_) => Err(q::Failure { message: "timed out".into(), rate_limited: false, retry_after: None }),
+                };
+            inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name, out));
+            nexo_providers::usage::changed().notify_one();
+        });
     }
 
     /// A model works: the locked home gives way to the normal one (at once without animations).

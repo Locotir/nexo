@@ -189,6 +189,11 @@ impl Race {
         }
     }
 
+    /// The mask and recall events since the last call, for the session record (empty for the other engines).
+    pub fn take_events(&mut self) -> Vec<crate::events::MaskEvent> {
+        self.masking.as_mut().map(|m| m.take_events()).unwrap_or_default()
+    }
+
     /// Mark the next history as a compaction, retaining rules and standing facts that its summary omitted.
     /// Ordinary edits and rewinds must not call this method. Call it after each successful compaction,
     /// before the next view (including when the replacement happens to equal the old history).

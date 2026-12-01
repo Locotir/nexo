@@ -484,7 +484,8 @@ impl App {
                     let tagged = !matches!(status, ToolStatus::Failed | ToolStatus::Denied);
                     if let (true, Some(m), Some(head)) = (tagged, self.marks.get(id), lines.first_mut()) {
                         let cost = self.call_cost(id, *m);
-                        mark_head(head, *m, cost, width - indent, &self.theme);
+                        // one cell stays free at the right: the scrollbar sits there and the price must not touch it
+                        mark_head(head, *m, cost, (width - indent).saturating_sub(1), &self.theme);
                     }
                 }
             }

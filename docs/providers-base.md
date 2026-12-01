@@ -76,8 +76,9 @@ Rules that hold for every protocol:
 
 ### Stream events
 
-Every protocol's stream reduces to the same ten events, in this order of
-appearance:
+Every protocol's stream reduces to the same events, in this order of
+appearance (the code adds `ReasoningMeta` and `RedactedReasoning` for opaque
+reasoning data, and `RetriedUsage` for what a thrown-away attempt was billed):
 
 ```
 Start        { response_id?, model }
@@ -106,10 +107,14 @@ preset (or the models.dev catalogue). Reasoning tokens are part of output.
 
 ### Errors and retries
 
-* `429`, `500`, `502`, `503`, `529`/`overloaded_error`: retry with exponential
-  backoff (1 s, 2 s, 4 s, 8 s, 16 s; honour `retry-after`), at most 5 times.
-* `400` whose message names context length / token limit: not retryable; the
-  harness compacts the context and tries once more.
+* `408`, `429`, any `5xx` (`503`/`529`/`overloaded_error` as overloaded) and
+  network errors: retry with exponential backoff (1 s, 2 s, 4 s, 8 s, 16 s,
+  then 30 s, with up to a quarter more as jitter; honour `retry-after` up to
+  120 s, and a longer wait is not retried), at most `retries` times (4 by
+  default). A `429` that says the balance is empty is not retried.
+* `400`/`413`/`422` whose message names context length / token limit: not
+  retryable as such; under RACE the harness answers with a smaller view
+  (up to three times in one call), never a summary.
 * `401`/`403`: not retryable; report which key variable is missing.
 * A stream cut mid-way cannot be resumed: the whole request is retried if
   no `TextDelta` reached the user yet, else the partial message is kept and
@@ -258,7 +263,7 @@ A **vendor** is a preset:
 protocol = "openai-chat"              # or openai-responses | anthropic | gemini
 base_url = "https://api.deepseek.com"
 api_key_env = "DEEPSEEK_API_KEY"      # the key itself is never written to a file
-models = ["deepseek-chat", "deepseek-reasoner"]
+models = ["deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"]   # the last two are older names
 [providers.deepseek.pricing."deepseek-chat"]   # per million tokens, optional
 input = 0.28
 output = 0.42

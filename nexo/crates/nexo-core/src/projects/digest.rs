@@ -73,12 +73,12 @@ pub fn coordinator_digest(
             .nodes
             .iter()
             .enumerate()
-            .filter(|(_, n)| n.status != NodeStatus::Done)
+            .filter(|(_, n)| !n.status.is_resolved())
             .map(|(i, n)| {
                 let prio = match n.status {
                     NodeStatus::Waiting => 0,
-                    NodeStatus::Blocked => 1,
-                    NodeStatus::Working => 2,
+                    NodeStatus::Blocked | NodeStatus::Failed => 1,
+                    NodeStatus::Working | NodeStatus::Review => 2,
                     NodeStatus::Todo => {
                         if p.unresolved_deps(n).is_empty() {
                             3
@@ -86,7 +86,7 @@ pub fn coordinator_digest(
                             4
                         }
                     }
-                    NodeStatus::Done => 5,
+                    NodeStatus::Done | NodeStatus::Skipped => 5,
                 };
                 (prio, i)
             })
@@ -270,5 +270,19 @@ fn extract_terms(text: &str) -> HashSet<String> {
     text.split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
         .map(str::to_ascii_lowercase)
         .filter(|w| w.len() >= 3)
+        .collect()
+}
+
+/// Lines for the coordinator: closed work with what it delivered, so it is not planned again.
+/// Empty when nothing is closed. Each line is `id title: summary`.
+pub fn done_before(p: &Project, max_lines: usize) -> Vec<String> {
+    p.nodes
+        .iter()
+        .filter(|n| n.status.is_resolved() && n.kind != super::NodeKind::Group)
+        .take(max_lines)
+        .map(|n| {
+            let what = if n.summary.is_empty() { n.status.as_str().to_string() } else { n.summary.clone() };
+            format!("{} {}: {}", n.id, super::clamp_line(&n.title, 60), super::clamp_line(&what, 100))
+        })
         .collect()
 }

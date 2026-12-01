@@ -94,7 +94,7 @@ impl App {
             .map(|r| PickItem {
                 label: crate::palette::session_label(r, open == Some(r.id.as_str())),
                 value: r.id.clone(),
-                hint: String::new(),
+                hint: crate::palette::session_row_hint(r),
             })
             .collect()
     }

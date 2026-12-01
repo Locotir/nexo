@@ -42,14 +42,15 @@ const FIXED_32K: u64 = 2_550;
 /// measured 12 671.
 // Explicit task effort adds 100 measured wire characters.
 /// `symbol` on `edit` (a whole Rust item replaced by its name, in the top level and in each change) measured
-/// 160 more after trimming its text: 13 010.
-const SCHEMA_CEILING: usize = 13_010;
+/// 160 more after trimming its text: 13 010. The `lead` kind adds about 60 (its line in the short text of `task` and its
+/// name in the enum; estimated, not measured): 13 074.
+const SCHEMA_CEILING: usize = 13_074;
 /// The most characters `task` may take in a request with the nineteen kinds of [`OWN_KINDS`]: what it
 /// takes now, 5107 when it went out whole.
-const TASK_WITH_OWN_KINDS: usize = 2_088;
-/// What those kinds may add to the tools of a session, over [`SCHEMA_CEILING`]: `task` takes 819 of it
+const TASK_WITH_OWN_KINDS: usize = 2_152;
+/// What those kinds may add to the tools of a session, over [`SCHEMA_CEILING`]: `task` takes 883 of it
 /// with the two built-in kinds alone.
-const OWN_KINDS_BUDGET: usize = TASK_WITH_OWN_KINDS - 819;
+const OWN_KINDS_BUDGET: usize = TASK_WITH_OWN_KINDS - 883;
 
 fn map(list: &[(&str, ProviderConfig)]) -> BTreeMap<String, ProviderConfig> {
     list.iter().map(|(n, c)| (n.to_string(), c.clone())).collect()
@@ -418,7 +419,7 @@ fn the_default_tools_keep_under_their_schema_ceiling_with_the_rare_ones_still_of
     }
     assert_eq!(
         specs.iter().find(|s| s.name == "task").unwrap().parameters["properties"]["agent"]["enum"],
-        json!(["explore", "general", "research", "review", "plan"])
+        json!(["explore", "general", "research", "review", "plan", "lead"])
     );
 }
 
@@ -436,8 +437,9 @@ fn task_keeps_its_short_text_with_nineteen_kinds_of_the_persons_own() {
             "task takes {chars} characters, over {TASK_WITH_OWN_KINDS}: {}",
             task.description
         );
-        for name in
-            ["explore", "general", "research", "review", "plan"].into_iter().chain(OWN_KINDS.iter().map(|k| k.0))
+        for name in ["explore", "general", "research", "review", "plan", "lead"]
+            .into_iter()
+            .chain(OWN_KINDS.iter().map(|k| k.0))
         {
             assert!(task.description.contains(&format!("`{name}`")), "{name} is not named: {}", task.description);
         }
@@ -613,4 +615,67 @@ async fn invalid_task_effort_is_rejected_before_starting_a_job() {
         assert!(out.is_error && out.content.contains("`effort`"), "{out:?}");
         assert!(ctx.jobs.subs().list().is_empty());
     }
+}
+
+/// A `task` tool over every built-in tool, and the tools a lead gets.
+fn lead_tools() -> (SubAgent, ToolSet) {
+    let tools = nexo_tools::builtin();
+    let sub =
+        SubAgent::new(Arc::new(Mute), Target::new("p", cfg("m", &[]), "m"), &tools, Vec::new(), Default::default());
+    let set = named(&sub, LEAD);
+    (sub, set)
+}
+
+fn named(sub: &SubAgent, kind: &str) -> ToolSet {
+    sub.tools_for_launch(&sub.profiles.iter().find(|p| p.name == kind).unwrap().clone(), false)
+}
+
+#[test]
+fn only_the_lead_keeps_task_and_jobs() {
+    let (sub, lead) = lead_tools();
+    assert!(lead.get("task").is_some() && lead.get("jobs").is_some());
+    for kind in ["explore", "general"] {
+        assert!(named(&sub, kind).get("task").is_none(), "{kind}");
+    }
+    assert!(sub.profiles.iter().any(|p| p.name == LEAD));
+    assert!(sub.spec().description.contains("`lead`"));
+    assert!(sub.short.contains("`lead`"));
+}
+
+#[test]
+fn the_task_of_a_lead_does_not_offer_lead_and_its_worker_has_no_task() {
+    let (sub, lead) = lead_tools();
+    let spec = lead.get("task").unwrap().spec();
+    assert!(!spec.description.contains("`lead`"), "{}", spec.description);
+    assert!(!spec.parameters["properties"]["agent"]["enum"].to_string().contains("lead"));
+    // a worker is made from the same kinds: none of them has `task`
+    for p in sub.profiles.iter().filter(|p| p.name != LEAD) {
+        assert!(sub.tools_for_launch(p, false).get("task").is_none(), "{}", p.name);
+    }
+}
+
+#[tokio::test]
+async fn a_lead_starts_a_worker_but_not_another_lead() {
+    let (_, lead) = lead_tools();
+    let task = lead.get("task").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ToolContext::new(dir.path().into());
+    let out = task.run(json!({"prompt": "x", "agent": "lead", "background": true}), &ctx).await;
+    assert!(out.is_error && out.content.contains("cannot start another lead"), "{out:?}");
+    assert_eq!(ctx.jobs.list().len(), 0);
+}
+
+#[tokio::test]
+async fn the_fifth_concurrent_worker_of_a_lead_is_refused() {
+    let (sub, _) = lead_tools();
+    let lead = SubAgent { lead: true, ..sub };
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ToolContext::new(dir.path().into());
+    // four workers still at work
+    let held: Vec<_> = (0..LEAD_WORKERS).map(|i| ctx.jobs.start(JobKind::Agent, format!("w{i}"))).collect();
+    *lead.lead_workers.lock().await = held.iter().map(|j| j.id()).collect();
+    let out = lead.run(json!({"prompt": "x", "agent": "explore", "background": true}), &ctx).await;
+    assert!(out.is_error && out.content.contains("at most 4") && out.content.contains("jobs"), "{out:?}");
+    assert_eq!(ctx.jobs.list().len(), LEAD_WORKERS);
+    drop(held);
 }

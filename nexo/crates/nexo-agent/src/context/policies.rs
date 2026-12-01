@@ -244,6 +244,10 @@ impl ContextPolicy for BuiltIn {
         self.hint = Some(version);
     }
 
+    fn race_events(&mut self) -> Vec<nexo_race::events::MaskEvent> {
+        self.cur.take_events()
+    }
+
     fn recall(&self) -> bool {
         self.cur.recall()
     }

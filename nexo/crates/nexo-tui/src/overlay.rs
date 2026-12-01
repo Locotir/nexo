@@ -281,7 +281,11 @@ fn context_lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
     }
     let grid_w = cols * 2 - 1;
     let side_w = side.iter().map(Line::width).max().unwrap_or(0);
-    if w >= grid_w + 4 + side_w {
+    if num == 0 {
+        // nothing sent yet: a grid of empty cells says nothing
+        let window = if guessed { String::new() } else { format!(" · window {} tokens", fmt_k(den)) };
+        out.push(Line::from(Span::styled(format!("Nothing sent yet{window}"), theme.dim())));
+    } else if w >= grid_w + 4 + side_w {
         // wide: the legend beside the grid
         let n = grid.len().max(side.len());
         for i in 0..n {
@@ -359,6 +363,7 @@ fn context_lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
             out.extend(crate::render::wrap::wrap_plain(&text, w.max(20), theme.dim(), &[Span::raw("  ")]));
         }
     }
+    out.extend(cache_block(app, w));
     // what the status bar leaves out unless the cache lets a call down: the share served from it, session and last
     // call; wrapped under its label when the window is narrow
     if let Some(share) = (app.session_usage.cache_read * 100).checked_div(app.session_usage.total_input()) {
@@ -473,20 +478,22 @@ pub fn sparkline(values: &[u64], w: usize, t: f64) -> String {
 /// What is left of the subscription plan: each window with its bar, the share left and when it starts over.
 fn plan_lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
     let theme = &app.theme;
+    let now = nexo_core::auth::now() as i64;
+    let fresh = app.quota.status_line(now).map(|t| Line::from(Span::styled(t, theme.dim())));
     let Some(plan) = &app.plan_usage else {
         // nothing came back for this provider: one line, in the row the figures would have followed
-        return vec![Line::from(Span::styled(
-            format!("no plan or rate-limit figure from {}", app.provider),
-            theme.dim(),
-        ))];
+        let mut out =
+            vec![Line::from(Span::styled(format!("no plan or rate-limit figure from {}", app.provider), theme.dim()))];
+        out.extend(fresh);
+        return out;
     };
-    let now = nexo_core::auth::now() as i64;
     let mut out = vec![Line::default()];
     let mut head = plan.detail(now).remove(0);
     if !plan.is_limits() {
         head.push_str(" plan");
     }
     out.push(Line::from(Span::styled(head, theme.bold(theme.fg))));
+    out.extend(fresh);
     let cells = w.saturating_sub(40).clamp(8, 24);
     for m in &plan.meters {
         let share = m.left_pct() / 100.0;
@@ -753,4 +760,40 @@ mod tests {
         assert_eq!(i.tab, 0);
         assert_eq!(Info::new(9).tab, 2);
     }
+}
+
+/// The cache block of `/context`: the last request's hit rate and the last breaks, each with a bar of what was
+/// kept against what was rebuilt. Empty until a request was served from the cache.
+pub fn cache_block(app: &App, w: usize) -> Vec<Line<'static>> {
+    let theme = &app.theme;
+    let watch = &app.cache_watch;
+    let (true, Some(rate)) = (watch.any_cached, watch.last_rate) else { return Vec::new() };
+    let mut out = vec![Line::default()];
+    out.push(Line::from(vec![
+        Span::styled("cache   ", theme.dim()),
+        Span::raw(format!("last request {rate}% served from cache")),
+    ]));
+    if watch.breaks.is_empty() {
+        return out;
+    }
+    let now = app.now();
+    let bar_w = if w >= 60 { 12 } else { 6 };
+    for b in watch.breaks.iter().rev() {
+        let ago = nexo_providers::usage::short_span(now.saturating_duration_since(b.at).as_secs() as i64);
+        let total = (b.kept + b.rebuilt).max(1);
+        let kept = ((b.kept * bar_w as u64).div_ceil(total) as usize).min(bar_w);
+        let colour = if b.expiry() { theme.dim } else { theme.warn };
+        let cost = b.cost.map(|c| format!(" · +${c:.2}")).unwrap_or_default();
+        out.push(Line::from(vec![
+            Span::raw("        "),
+            Span::styled("█".repeat(kept), theme.style(theme.success)),
+            Span::styled("░".repeat(bar_w - kept), Style::default().fg(colour)),
+            Span::raw(format!(
+                " {ago} ago · {} · {} rebuilt{cost}",
+                b.cause.word(),
+                fmt_k(b.rebuilt).replace(".0k", "k")
+            )),
+        ]));
+    }
+    out
 }

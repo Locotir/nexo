@@ -383,5 +383,14 @@ pub enum AgentCommand {
     ProjectDelete {
         slug: String,
     },
+    /// Start a work run for `objective`: the coordinator plans it with the `work` tool.
+    WorkStart {
+        objective: String,
+    },
+    /// Control a work run: `action` is `resume`, `pause` or `stop`.
+    WorkControl {
+        slug: String,
+        action: String,
+    },
     Shutdown,
 }

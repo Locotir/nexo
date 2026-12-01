@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Window width from which the help's key groups go in two columns, and the columns between them.
+const HELP_TWO_COLUMNS_AT: usize = 112;
+const HELP_GAP: usize = 3;
+
 impl Modal {
     /// The body lines of a permission dialog at `w` columns.
     pub fn permission_lines(req: &PermissionRequest, w: usize, theme: &Theme) -> Vec<Line<'static>> {
@@ -152,26 +156,65 @@ impl Modal {
         let q = query.trim().to_lowercase();
         let hit = |s: &str| q.is_empty() || s.to_lowercase().contains(&q);
         let mut lines = Vec::new();
-        for (group, keys) in help_rows(cfg!(target_os = "macos")).iter() {
+        let table = help_rows(cfg!(target_os = "macos"));
+        // From a wide window the key groups sit in two columns; below that, in one.
+        let wide = w >= HELP_TWO_COLUMNS_AT;
+        let cw = if wide { (w - HELP_GAP) / 2 } else { w };
+        // the key column: the longest key of the whole table (so it does not move while filtering) plus two
+        let longest = table
+            .iter()
+            .flat_map(|(_, keys)| keys.iter())
+            .map(|(k, _)| crate::render::wrap::width(k))
+            .max()
+            .unwrap_or(0);
+        let key_col = (longest + 2).clamp(12, (cw / 2).max(12));
+        let mut groups: Vec<Vec<Line<'static>>> = Vec::new();
+        for (group, keys) in table.iter() {
             // a group's own name keeps all of it
             let all = hit(group);
             let keys: Vec<&(&str, &str)> = keys.iter().filter(|(k, d)| all || hit(k) || hit(d)).collect();
             if keys.is_empty() {
                 continue;
             }
-            if !lines.is_empty() {
-                lines.push(Line::default());
-            }
-            lines.push(Line::from(Span::styled(group.to_string(), bold)));
+            let mut g = vec![Line::from(Span::styled(group.to_string(), bold))];
             for (k, d) in keys {
-                lines.extend(two_columns(
+                g.extend(two_columns(
                     Span::styled(k.to_string(), theme.style(theme.accent)),
                     d,
                     &[],
-                    (w / 3).clamp(12, 19),
-                    w,
+                    key_col,
+                    cw,
                     theme,
                 ));
+            }
+            groups.push(g);
+        }
+        if wide && groups.len() > 1 {
+            let total: usize = groups.iter().map(|g| g.len() + 1).sum();
+            let mut left: Vec<Line<'static>> = Vec::new();
+            let mut right: Vec<Line<'static>> = Vec::new();
+            for g in groups {
+                let side = if left.len() < total / 2 { &mut left } else { &mut right };
+                if !side.is_empty() {
+                    side.push(Line::default());
+                }
+                side.extend(g);
+            }
+            for i in 0..left.len().max(right.len()) {
+                let mut spans = left.get(i).map(|l| l.spans.clone()).unwrap_or_default();
+                if let Some(r) = right.get(i).filter(|r| !r.spans.is_empty()) {
+                    let used: usize = spans.iter().map(|s| crate::render::wrap::width(&s.content)).sum();
+                    spans.push(Span::raw(" ".repeat((cw + HELP_GAP).saturating_sub(used))));
+                    spans.extend(r.spans.clone());
+                }
+                lines.push(Line::from(spans));
+            }
+        } else {
+            for g in groups {
+                if !lines.is_empty() {
+                    lines.push(Line::default());
+                }
+                lines.extend(g);
             }
         }
         let mut commands = crate::commands::COMMANDS

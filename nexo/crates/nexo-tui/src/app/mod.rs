@@ -30,6 +30,7 @@ use crate::theme::Theme;
 use crate::TuiOptions;
 
 mod blocks;
+pub mod cache_break;
 mod cmd_support;
 mod dispatch;
 mod events;
@@ -245,6 +246,8 @@ pub struct App {
     /// Cache evidence from main calls in the current provider/model segment only.
     cache_baseline: Option<(String, String, u64, bool)>,
     cache_miss_fresh: Option<u64>,
+    /// Cache breaks: what `/context` lists and the status bar plays.
+    pub cache_watch: cache_break::CacheWatch,
     pub context: Option<ContextInfo>,
     /// History-only estimate until the first authoritative context event.
     pub replay_history_tokens: Option<u64>,
@@ -399,6 +402,8 @@ pub struct App {
     /// What is left of the subscription plan the current provider is signed in with (None: it is on a
     /// key, or nothing has been read yet).
     pub plan_usage: Option<nexo_providers::usage::PlanUsage>,
+    /// When the plan quota is read again and how the last attempt went.
+    pub quota: crate::quota_refresh::Quota,
     branch_read: Option<Instant>,
     /// The system prompt as last shown (`/prompt`), the seed of the prompt file.
     pub system_prompt: Option<String>,
@@ -579,6 +584,7 @@ impl App {
             call_inputs: Vec::new(),
             cache_baseline: None,
             cache_miss_fresh: None,
+            cache_watch: Default::default(),
             context: None,
             replay_history_tokens: None,
             locked: false,
@@ -666,6 +672,7 @@ impl App {
             root: nexo_core::paths::is_root(),
             update_behind: None,
             plan_usage: None,
+            quota: crate::quota_refresh::Quota::new(Instant::now()),
             branch_read: None,
             system_prompt: None,
             edit_request: None,
@@ -761,6 +768,7 @@ impl App {
         self.call_inputs.clear();
         self.cache_baseline = None;
         self.cache_miss_fresh = None;
+        self.cache_watch.note(cache_break::CacheCause::Rewind);
         self.turn_cost_start = 0.0;
         self.pending_stamps.clear();
         self.unechoed.clear();

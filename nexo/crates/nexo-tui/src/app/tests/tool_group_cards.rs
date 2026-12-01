@@ -175,6 +175,25 @@ fn repeated_prefix_cost_is_an_undiscounted_estimate_not_a_cache_hit() {
 }
 
 #[test]
+fn the_cache_tag_leaves_the_last_cell_free_for_the_scrollbar() {
+    use crate::render::wrap::width;
+    let (mut a, _rx) = app();
+    a.handle_agent(AgentEvent::ToolCall {
+        id: "c1".into(),
+        name: "read".into(),
+        args: serde_json::json!({"path":"a.rs"}),
+        summary: "a.rs".into(),
+    });
+    a.handle_agent(AgentEvent::ToolStart { id: "c1".into() });
+    a.handle_agent(AgentEvent::ToolDone { id: "c1".into(), output: ToolOutput::ok("ok"), elapsed_ms: 5 });
+    a.marks.insert("c1".into(), CallMark::Sent);
+    let i = a.blocks.iter().position(|b| matches!(b, Block::Tool { .. })).unwrap();
+    let head: String = a.lines(i, 80)[0].spans.iter().map(|s| s.content.to_string()).collect();
+    assert!(head.trim_end().ends_with("● sent"), "{head}");
+    assert!(width(&head) < 80, "the tag stops one cell short of the edge: {} {head}", width(&head));
+}
+
+#[test]
 fn a_failed_call_card_carries_no_cache_tag() {
     let (mut a, _rx) = app();
     a.handle_agent(AgentEvent::ToolCall {

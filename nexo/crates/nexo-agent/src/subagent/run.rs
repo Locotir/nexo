@@ -357,6 +357,8 @@ pub(super) struct Run {
     pub(super) max_tokens: u32,
     /// Optional `(project_slug, node_id, recorded_report)` for automatic lifecycle + completion gate.
     pub(super) bound_node: Option<BoundNode>,
+    /// Lease token of a node claimed through a work run; heartbeats and the report carry it.
+    pub(super) lease: Option<String>,
 }
 
 impl Run {
@@ -370,7 +372,27 @@ impl Run {
         say: &(dyn Fn(String) + Send + Sync),
     ) -> Result<String, String> {
         let mut cut = None;
+        // a long tool call keeps the lease alive: one beat every 15 s, stopped when the rounds end
+        let beating = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        if let (Some((proj, nid, _)), Some(token)) = (&self.bound_node, &self.lease) {
+            let (proj, nid, token, beating) = (proj.clone(), nid.clone(), token.clone(), beating.clone());
+            tokio::spawn(async move {
+                while beating.load(std::sync::atomic::Ordering::Relaxed) {
+                    tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                    if !beating.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    let store = nexo_core::projects::ProjectStore::open_default();
+                    let _ = nexo_core::projects::work::heartbeat(&store, &proj, &nid, &token);
+                }
+            });
+        }
         let res = self.rounds(prompt, brief, ctx, say, &mut cut).await;
+        beating.store(false, std::sync::atomic::Ordering::Relaxed);
+        if let (Some((proj, nid, _)), Some(_)) = (&self.bound_node, &self.lease) {
+            let _ =
+                nexo_core::projects::work::set_job(&nexo_core::projects::ProjectStore::open_default(), proj, nid, None);
+        }
         // Layer A fallback: if a node-bound worker exited without calling `node_report` (crash, cancel,
         // budget/round limit, or model failure), mark the node Blocked so no zombie Working node remains.
         if let Some((ref proj, ref nid, ref recorded)) = self.bound_node {
@@ -684,6 +706,14 @@ impl Run {
                 if let Some(s) = &self.sub {
                     s.spent(&usage, cost);
                 }
+                // a leased work node carries what its worker spent, round by round
+                if let (Some((proj, nid, _)), Some(_), true) = (&self.bound_node, &self.lease, cost > 0.0) {
+                    let (proj, nid) = (proj.clone(), nid.clone());
+                    tokio::task::spawn_blocking(move || {
+                        let store = nexo_core::projects::ProjectStore::open_default();
+                        let _ = nexo_core::projects::work::add_cost(&store, &proj, &nid, cost);
+                    });
+                }
                 if got.is_ok() && !usage.is_empty() {
                     policy.usage(usage.cache_read, usage.total_input());
                     tok_ratio = crate::turn::learn_ratio(tok_ratio, sent_tokens, usage.total_input());
@@ -832,6 +862,10 @@ impl Run {
                     if name != "node_report" {
                         let _ =
                             nexo_core::projects::ProjectStore::open_default().touch_node_activity(proj, nid, &summary);
+                        if let Some(token) = &self.lease {
+                            let store = nexo_core::projects::ProjectStore::open_default();
+                            let _ = nexo_core::projects::work::heartbeat(&store, proj, nid, token);
+                        }
                     }
                 }
                 if let Some(s) = &self.sub {
@@ -1276,6 +1310,7 @@ mod late_login_guard_tests {
                 context: None,
                 max_tokens: 128,
                 bound_node: None,
+                lease: None,
             };
             let mut req = ModelRequest::new("m", "", vec![]);
             req.max_tokens = 128;

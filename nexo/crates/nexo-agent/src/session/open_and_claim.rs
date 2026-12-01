@@ -213,6 +213,8 @@ impl Session {
                     stop = None;
                 }
                 Ok(Line::Headless) => meta.headless = true,
+                // measurement events: not part of the history
+                Ok(Line::Race(_)) => {}
                 Ok(Line::Meta(_)) => {}
                 Err(_) => skipped += 1, // a cut line: whatever was being written when the process died
             }

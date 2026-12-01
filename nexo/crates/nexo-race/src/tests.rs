@@ -10,7 +10,7 @@ fn a_forgotten_word_is_a_number_an_identifier_or_other() {
     for id in ["tools/audit.py", "SPEC_EXAMPLES", "sulko_dolde1", "40114b", "deadbeef", "1.2.3a", "c1-200", "a.out"] {
         assert_eq!(word_kind(id), WordKind::Identifier, "{id}");
     }
-    for o in ["Ledgerpour", "Cargo", "fixture"] {
+    for o in ["Bluebook", "Cargo", "fixture"] {
         assert_eq!(word_kind(o), WordKind::Other, "{o}");
     }
 }

@@ -145,7 +145,11 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
         }
     }
     let plan_end = right.len();
-    if pieces.contains(&"tokens") && !lean && (area.width >= 80 || app.cost <= 0.0 || !pieces.contains(&"cost")) {
+    if pieces.contains(&"tokens")
+        && !lean
+        && (app.session_usage.total_input() + app.session_usage.output) > 0
+        && (area.width >= 80 || app.cost <= 0.0 || !pieces.contains(&"cost"))
+    {
         // a separator only between two pieces, never one left alone
         if !right.is_empty() {
             right.push(Seg { text: " ·".to_string(), style: base.fg(theme.border) });

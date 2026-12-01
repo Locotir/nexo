@@ -85,7 +85,7 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
         };
         // one cell right of the caret, so the caret never covers its first letter
         let ph = Rect { x: editor.x + 2, width: editor.width - 2, height: 1, ..editor };
-        f.render_widget(Paragraph::new(Span::styled(truncate(text, ph.width as usize), theme.dim2())), ph);
+        f.render_widget(Paragraph::new(Span::styled(truncate(text, ph.width as usize), theme.placeholder())), ph);
         if let Some(t) = tip_shown {
             let turn = app.turns_ended;
             app.hint_state.note_shown(t, turn);

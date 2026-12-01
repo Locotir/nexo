@@ -438,11 +438,19 @@ pub struct NodeReportTool {
     node_id: String,
     author: String,
     recorded: Arc<Mutex<Option<NodeReport>>>,
+    /// Lease token of a node claimed through a work run: the report is settled against it.
+    lease: Option<String>,
 }
 
 impl NodeReportTool {
     pub fn new(project: String, node_id: String, author: String, recorded: Arc<Mutex<Option<NodeReport>>>) -> Self {
-        Self { project, node_id, author, recorded }
+        Self { project, node_id, author, recorded, lease: None }
+    }
+
+    /// Settle the report under this lease token (work runs): `done` goes to review, a stale token is refused.
+    pub fn with_lease(mut self, token: String) -> Self {
+        self.lease = Some(token);
+        self
     }
 }
 
@@ -476,6 +484,20 @@ impl Tool for NodeReportTool {
                     "evidence": {
                         "type": "string",
                         "description": "Commit SHA, test command result, draft ID, or file path."
+                    },
+                    "evidence_items": {
+                        "type": "array",
+                        "description": "Optional proof you can show (max 8): command with exit, test, file, url, diff.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "kind": {"type": "string", "enum": ["command", "test", "file", "url", "diff", "note"]},
+                                "text": {"type": "string"},
+                                "path": {"type": "string"},
+                                "exit": {"type": "integer"}
+                            },
+                            "required": ["kind", "text"]
+                        }
                     },
                     "waiting_ask": {
                         "type": "string",
@@ -544,7 +566,25 @@ impl Tool for NodeReportTool {
             knowledge_proposals,
         };
         let store = ProjectStore::open_default();
-        match store.complete_node_report(&self.project, &self.node_id, &self.author, &report) {
+        let settled = match &self.lease {
+            Some(token) => {
+                let items = parse_evidence_items(&args, &self.author);
+                nexo_core::projects::work::settle(&store, &self.project, &self.node_id, token, &report, items)
+                    .and_then(|_| store.load(&self.project))
+                    .and_then(|p| {
+                        let node = p.node(&self.node_id).cloned().ok_or_else(|| "node vanished".to_string())?;
+                        let scribe = store.consolidate_proposals(
+                            &self.project,
+                            Some(&self.node_id),
+                            &self.author,
+                            &report.knowledge_proposals,
+                        )?;
+                        Ok((node, scribe))
+                    })
+            }
+            None => store.complete_node_report(&self.project, &self.node_id, &self.author, &report),
+        };
+        match settled {
             Ok((node, scribe)) => {
                 *self.recorded.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
                 let mut msg =
@@ -565,8 +605,62 @@ impl Tool for NodeReportTool {
     }
 }
 
+/// The optional `evidence_items` of a `node_report` call: at most 8, text cut to 300 chars.
+fn parse_evidence_items(args: &Value, author: &str) -> Vec<nexo_core::projects::Evidence> {
+    use nexo_core::projects::{Evidence, EvidenceKind};
+    let Some(items) = args.get("evidence_items").and_then(Value::as_array) else {
+        return vec![];
+    };
+    items
+        .iter()
+        .filter_map(|i| {
+            let text = i.get("text").and_then(Value::as_str)?.trim();
+            if text.is_empty() {
+                return None;
+            }
+            let kind = match i.get("kind").and_then(Value::as_str)? {
+                "command" => EvidenceKind::Command,
+                "test" => EvidenceKind::Test,
+                "file" => EvidenceKind::File,
+                "url" => EvidenceKind::Url,
+                "diff" => EvidenceKind::Diff,
+                "note" => EvidenceKind::Note,
+                _ => return None,
+            };
+            Some(Evidence {
+                kind,
+                text: text.chars().take(300).collect(),
+                path: i.get("path").and_then(Value::as_str).map(str::to_string),
+                exit: i.get("exit").and_then(Value::as_i64).map(|e| e as i32),
+                by: author.to_string(),
+                verified: None,
+                at: std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0),
+            })
+        })
+        .take(8)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn evidence_items_are_capped_and_cut() {
+        let long = "x".repeat(400);
+        let mut items =
+            vec![json!({"kind": "bogus", "text": "dropped"}), json!({"kind": "test", "text": long, "exit": 0})];
+        for _ in 0..10 {
+            items.push(json!({"kind": "note", "text": "n"}));
+        }
+        let got = parse_evidence_items(&json!({"evidence_items": items}), "agent:r");
+        assert_eq!(got.len(), 8);
+        assert_eq!(got[0].text.chars().count(), 300);
+        assert_eq!(got[0].exit, Some(0));
+        assert!(parse_evidence_items(&json!({}), "a").is_empty());
+    }
+
     use super::*;
     use nexo_core::message::Message;
     use nexo_core::stream::StreamEvent;

@@ -808,9 +808,9 @@ mod tests {
     #[test]
     fn a_live_group_shows_the_description_of_the_call_running_now() {
         let theme = Theme::dark();
-        let mut a = running("bash: ssh minipc docker ps", 5);
+        let mut a = running("bash: ssh server docker ps", 5);
         if let Block::Tool { args, .. } = &mut a {
-            *args = serde_json::json!({"command": "ssh minipc docker ps", "description": "Listing containers"});
+            *args = serde_json::json!({"command": "ssh server docker ps", "description": "Listing containers"});
         }
         let t = text(&header(&[done("bash"), a.clone()], true, 0, 100, &theme));
         assert!(t.contains("· Listing containers") && !t.contains("docker ps"), "{t}");
@@ -856,17 +856,17 @@ mod tests {
     #[test]
     fn a_live_group_shows_the_call_running_now_dim() {
         let theme = Theme::dark();
-        let m = [done("bash"), running("old call", 30), running("ssh minipc docker ps", 5)];
+        let m = [done("bash"), running("old call", 30), running("ssh server docker ps", 5)];
         let h = header(&m, true, 0, 100, &theme);
         let t = text(&h);
-        assert!(t.contains("Running 3 shell commands… · ssh minipc docker ps  "), "{t}");
+        assert!(t.contains("Running 3 shell commands… · ssh server docker ps  "), "{t}");
         assert!(t.ends_with('▸'), "{t}");
         let dim = h.spans.iter().find(|s| s.content.contains("docker ps")).unwrap();
         assert_eq!(dim.style, theme.dim());
         // open and quiet too
-        assert!(text(&header(&m, false, 0, 100, &theme)).contains("· ssh minipc docker ps"));
+        assert!(text(&header(&m, false, 0, 100, &theme)).contains("· ssh server docker ps"));
         let q = text(&header_for(&m, true, 0, 100, &theme, nexo_core::config::Detail::Quiet));
-        assert!(q.contains("· ssh minipc docker ps"), "{q}");
+        assert!(q.contains("· ssh server docker ps"), "{q}");
     }
 
     #[test]
@@ -918,7 +918,7 @@ mod tests {
     #[test]
     fn a_narrow_width_drops_the_call_before_the_time_and_the_chevron() {
         let theme = Theme::dark();
-        let mut a = running("ssh minipc docker ps --format json", 400);
+        let mut a = running("ssh server docker ps --format json", 400);
         if let Block::Tool { summary, .. } = &mut a {
             summary.push_str(" and more");
         }

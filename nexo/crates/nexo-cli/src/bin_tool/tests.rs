@@ -280,7 +280,7 @@ async fn an_unknown_flag_says_which_flags_the_op_takes() {
     assert!(!o.content.contains("tip:") && !o.content.contains("Usage"), "{}", o.content);
 }
 
-const T1D: &str = "/tmp/claude-1000/-home-lctr/0813d0c7-a644-4a6f-8cd3-c8c257f6635e/scratchpad/re-t5";
+const T1D: &str = "/tmp/claude-1000/-home-dev/0813d0c7-a644-4a6f-8cd3-c8c257f6635e/scratchpad/re-t5";
 
 /// t1d: `> funcs` printed clap's whole block (twice in one call).
 #[tokio::test]

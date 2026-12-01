@@ -254,6 +254,9 @@ struct CallInfo {
     command: Option<String>,
     partial: bool,
     recall_target: Option<usize>,
+    /// The `from` and `to` lines a recall asked for.
+    #[serde(default)]
+    recall_range: (Option<u64>, Option<u64>),
 }
 
 /// The place in the conversation (from 0) a recall names, the way `recall` itself reads it (`m00042`, `m42`, `42`,
@@ -270,6 +273,10 @@ fn kind_slot(k: Kind) -> usize {
         Kind::Search => 3,
         Kind::Other => 4,
     }
+}
+
+fn kind_name(k: Kind) -> &'static str {
+    ["read", "write", "exec", "search", "other"][kind_slot(k)]
 }
 
 fn meter_key(what: &str, k: Kind) -> &'static str {
@@ -375,6 +382,8 @@ pub(crate) struct MaskingEngine {
     raw_msg_sizes: Vec<i64>,
     squeezed: FxHashMap<(usize, usize), String>,
     results: Vec<ToolResultMeta>,
+    /// Positions in `results` of each message's outputs, so a recall does not scan the whole list.
+    results_by_msg: FxHashMap<usize, Vec<usize>>,
     /// Messages a `recall` brought back, with the turn it did: they stay as they are for `protect_turns`, then are
     /// maskable like any other output.
     recalled_msgs: FxHashMap<usize, usize>,
@@ -402,6 +411,15 @@ pub(crate) struct MaskingEngine {
     /// echoed by Anthropic and 1-byte/token opaque reserves), indexed by `msgs`. Skipped in snapshots.
     #[serde(skip)]
     extra_msg_tokens: Vec<i64>,
+    /// Views built so far, the events' clock. Not saved: it restarts with the curator.
+    #[serde(skip)]
+    rounds: u64,
+    /// The round each masked output was logged at (so a mask is written once).
+    #[serde(skip)]
+    logged: std::collections::HashMap<(usize, usize), u64>,
+    /// Mask and recall events not yet taken by the host (`take_events`); capped, never part of a view.
+    #[serde(skip)]
+    events: Vec<crate::events::MaskEvent>,
 }
 
 impl MaskingEngine {
@@ -425,6 +443,7 @@ impl MaskingEngine {
             raw_msg_sizes: Vec::new(),
             squeezed: FxHashMap::default(),
             results: Vec::new(),
+            results_by_msg: FxHashMap::default(),
             recalled_msgs: FxHashMap::default(),
             pending_calls: FxHashMap::default(),
             stats: IndexMap::new(),
@@ -443,12 +462,61 @@ impl MaskingEngine {
             carried_base: Vec::new(),
             pending_failure_triggers: Vec::new(),
             extra_msg_tokens: Vec::new(),
+            rounds: 0,
+            logged: std::collections::HashMap::new(),
+            events: Vec::new(),
         }
     }
 
     pub(crate) fn set_msg_overhead(&mut self, extra: &[i64]) {
         self.extra_msg_tokens.clear();
         self.extra_msg_tokens.extend_from_slice(extra);
+    }
+
+    fn push_event(&mut self, ev: crate::events::MaskEvent) {
+        if self.events.len() < 10_000 {
+            self.events.push(ev);
+        }
+    }
+
+    /// Events written since the last call, oldest first. They are for the session record only.
+    /// The first output of message `msg` (the first masked one when `masked`), found through the index.
+    fn result_of(&self, msg: usize, masked: bool) -> Option<&ToolResultMeta> {
+        self.results_by_msg
+            .get(&msg)?
+            .iter()
+            .filter_map(|&i| self.results.get(i))
+            .find(|r| !masked || self.planner.masked.contains_key(&(r.msg, r.block)))
+    }
+
+    pub(crate) fn take_events(&mut self) -> Vec<crate::events::MaskEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// One `mask` event for each output masked since the last time (nothing is cloned when none is).
+    fn log_new_masks(&mut self) {
+        let mut fresh = Vec::new();
+        for r in &self.results {
+            let key = (r.msg, r.block);
+            if self.logged.contains_key(&key) {
+                continue;
+            }
+            if let Some(stub) = self.planner.masked.get(&key) {
+                fresh.push(crate::events::MaskEvent {
+                    ev: "mask".to_string(),
+                    msg: r.msg,
+                    tool: Some(kind_name(r.kind.unwrap_or(Kind::Other)).to_string()),
+                    orig: Some(r.raw_tokens),
+                    stub: Some(stub.tokens),
+                    round: self.rounds,
+                    ..Default::default()
+                });
+                self.logged.insert(key, self.rounds);
+            }
+        }
+        for ev in fresh {
+            self.push_event(ev);
+        }
     }
 
     pub(crate) fn reset(&mut self) {
@@ -630,9 +698,23 @@ impl MaskingEngine {
                                 let (kind, path, command) = tools::classify(name, input);
                                 let partial = tools::partial_read(name, input);
                                 let recall_target = (name == "recall").then(|| parse_recall_target(input)).flatten();
+                                let line_arg = |k: &str| input.and_then(|i| i.get(k)).and_then(Value::as_u64);
+                                let recall_range = if recall_target.is_some() {
+                                    (line_arg("from"), line_arg("to"))
+                                } else {
+                                    (None, None)
+                                };
                                 self.pending_calls.insert(
                                     id.to_string(),
-                                    CallInfo { tool: name.to_string(), kind, path, command, partial, recall_target },
+                                    CallInfo {
+                                        tool: name.to_string(),
+                                        kind,
+                                        path,
+                                        command,
+                                        partial,
+                                        recall_target,
+                                        recall_range,
+                                    },
                                 );
                             }
                         }
@@ -666,7 +748,7 @@ impl MaskingEngine {
                     // The recall meter: a recall of an output that was masked, and a read of a file whose earlier read was.
                     if let Some(target) = call.as_ref().and_then(|c| c.recall_target) {
                         if !is_error && !self.recalled_msgs.contains_key(&target) {
-                            if let Some(k) = self.results.iter().find(|r| r.msg == target).and_then(|r| {
+                            if let Some(k) = self.result_of(target, false).and_then(|r| {
                                 self.planner
                                     .masked
                                     .contains_key(&(r.msg, r.block))
@@ -674,6 +756,27 @@ impl MaskingEngine {
                             }) {
                                 *self.stats.entry(meter_key("recalled", k)).or_insert(0) += 1;
                             }
+                        }
+                    }
+                    if let Some(c) = call.as_ref().filter(|c| c.recall_target.is_some() && !is_error) {
+                        let target = c.recall_target.unwrap_or(0);
+                        if let Some(r) = self.result_of(target, true) {
+                            // the sync runs before the view that counts this round
+                            let since =
+                                self.logged.get(&(r.msg, r.block)).map(|at| (self.rounds + 1).saturating_sub(*at));
+                            let ev = crate::events::MaskEvent {
+                                ev: "recall".to_string(),
+                                msg: target,
+                                at: Some(mi),
+                                tool: Some(kind_name(r.kind.unwrap_or(Kind::Other)).to_string()),
+                                round: self.rounds + 1,
+                                from: c.recall_range.0,
+                                to: c.recall_range.1,
+                                tokens: Some(est_str(body) + 8),
+                                since,
+                                ..Default::default()
+                            };
+                            self.push_event(ev);
                         }
                     }
                     if let Some(target) = call.as_ref().and_then(|c| c.recall_target) {
@@ -694,15 +797,18 @@ impl MaskingEngine {
                         }
                     }
                     let shell_fail = stub::shell_fail(kind, is_error, body);
+                    let preview = stub::preview(body);
 
                     // Update deterministic FileVersionTable on reads/writes/exec side-effects.
-                    // Even a failed write/edit conservatively marks the file as edited (an error
-                    // is not a rollback receipt), while only clean reads become current copies.
+                    // A failed full write conservatively marks the file as edited (an error is not a rollback
+                    // receipt); a failed surgical edit changed nothing. Only clean reads become current copies.
                     if kind == Kind::Write {
                         if let Some(p) = path.as_deref() {
                             let low = tool.to_ascii_lowercase();
                             let is_patch = low.contains("edit") || low.contains("patch") || low.contains("replace");
-                            if is_error || is_patch {
+                            if is_error && is_patch {
+                                // a failed edit left the file as it was: earlier reads stay current
+                            } else if is_error || is_patch {
                                 self.state.files.record_edit(p, mi);
                             } else {
                                 self.state.files.record_write(p, mi);
@@ -790,6 +896,7 @@ impl MaskingEngine {
                         self.state.ledger.ingest_text(mi, Authority::Tool, body);
                     }
 
+                    self.results_by_msg.entry(mi).or_default().push(self.results.len());
                     self.results.push(ToolResultMeta {
                         msg: mi,
                         block: bi,
@@ -804,6 +911,7 @@ impl MaskingEngine {
                         has_media,
                         shell: shell_fail,
                         kind: Some(kind),
+                        preview,
                     });
                 }
             }
@@ -834,6 +942,7 @@ impl MaskingEngine {
             return (view, total, None, 0);
         }
 
+        self.rounds += 1;
         let current_turn = self.msg_turns.last().copied().unwrap_or(0);
         // Include protocol-transmitted opaque reasoning tokens in the epoch budget so RACE accounts
         // for encrypted/signed thinking blobs (including historical turns echoed by Anthropic) before
@@ -876,6 +985,9 @@ impl MaskingEngine {
             *self.stats.entry("masked").or_insert(0) += outcome.newly_masked as i64;
             *self.stats.entry("evicted").or_insert(0) += outcome.newly_evicted_msgs as i64;
             *self.stats.entry("miss").or_insert(0) += outcome.predicted_miss_tokens;
+        }
+        if outcome.newly_masked > 0 {
+            self.log_new_masks();
         }
         self.stats.insert("epochs_refused", self.planner.epochs_refused);
         // the meter: outputs masked so far, by the kind of tool (a mask is never undone, so this is a count of the set)
@@ -1452,6 +1564,16 @@ mod shell_stub_tests {
     }
 
     #[test]
+    fn a_stub_carries_the_line_count_and_the_first_and_last_line() {
+        let e = engine(&history("test result: ok. 3 passed\n[exit code 0]", false));
+        let t = &e.planner.masked[&(2, 0)].text;
+        assert!(
+            t.contains("; 402 lines, first \"line 0000 payload=00000000\", last \"test result: ok. 3 passed\""),
+            "{t}"
+        );
+    }
+
+    #[test]
     fn the_stub_text_does_not_change_once_built() {
         let msgs = history("error: boom\n[exit code 2]", false);
         let mut e = engine(&msgs);
@@ -1462,6 +1584,29 @@ mod shell_stub_tests {
         e.sync_with_prefix(&more, 0);
         let _ = e.build_view(&more);
         assert_eq!(e.planner.masked[&(2, 0)].text, first);
+    }
+
+    #[test]
+    fn mask_and_recall_events_are_logged_and_change_no_prompt_byte() {
+        let first = history("ok\n[exit code 0]", false);
+        let mut a = engine(&first);
+        let ev = a.take_events();
+        assert!(ev.iter().any(|e| e.ev == "mask" && e.msg == 2 && e.orig.unwrap_or(0) > e.stub.unwrap_or(0)), "{ev:?}");
+        assert!(a.take_events().is_empty(), "taken once");
+        let mut msgs = first.clone();
+        msgs.push(json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c2", "name": "recall", "input": {"message": "m3", "from": 1, "to": 5}}]}));
+        msgs.push(
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c2", "content": "as it was"}]}),
+        );
+        let mut b = engine(&first);
+        a.sync_with_prefix(&msgs, 0);
+        b.sync_with_prefix(&msgs, 0);
+        let (va, ..) = a.build_view(&msgs);
+        let (vb, ..) = b.build_view(&msgs); // b never took its events
+        assert_eq!(serde_json::to_string(&va).unwrap(), serde_json::to_string(&vb).unwrap());
+        let ev = a.take_events();
+        let r = ev.iter().find(|e| e.ev == "recall").expect("a recall event");
+        assert_eq!((r.msg, r.from, r.to, r.since), (2, Some(1), Some(5), Some(1)), "{r:?}");
     }
 
     #[test]
@@ -1478,5 +1623,51 @@ mod shell_stub_tests {
         e.sync_with_prefix(&msgs, 0);
         let _ = e.build_view(&msgs);
         assert_eq!(e.stats.get("recalled_exec"), Some(&1), "{:?}", e.stats);
+    }
+}
+
+#[cfg(test)]
+mod edit_state_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn call(id: &str, name: &str, input: Value) -> Value {
+        json!({"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]})
+    }
+    fn result(id: &str, body: &str, is_error: bool) -> Value {
+        json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": body, "is_error": is_error}]})
+    }
+
+    #[test]
+    fn a_failed_edit_leaves_the_earlier_read_current() {
+        let mut engine = MaskingEngine::new(Config::parse("mode=mask;recall=0").unwrap());
+        let msgs = vec![
+            json!({"role": "user", "content": "go"}),
+            call("c1", "read", json!({"path": "a.rs"})),
+            result("c1", "fn a() {}", false),
+            call("c2", "edit", json!({"path": "a.rs"})),
+            result("c2", "old text not found", true),
+            json!({"role": "assistant", "content": "done"}),
+        ];
+        engine.sync_with_prefix(&msgs, 0);
+        let r = engine.results.iter().find(|r| r.kind == Some(Kind::Read)).expect("the read is recorded");
+        let st = engine.state.files.status_of("a.rs", r.msg, r.block, r.partial);
+        assert!(matches!(st, state::ReadStatus::Current), "{st:?}");
+    }
+
+    #[test]
+    fn a_recall_finds_its_output_through_the_index() {
+        let mut engine = MaskingEngine::new(Config::parse("mode=mask;recall=0").unwrap());
+        let msgs = vec![
+            json!({"role": "user", "content": "go"}),
+            call("c1", "read", json!({"path": "a.rs"})),
+            result("c1", "fn a() {}", false),
+            json!({"role": "assistant", "content": "done"}),
+        ];
+        engine.sync_with_prefix(&msgs, 0);
+        assert_eq!(engine.results_by_msg.get(&2).map(Vec::len), Some(1));
+        assert!(engine.result_of(2, false).is_some());
+        assert!(engine.result_of(2, true).is_none(), "nothing is masked yet");
+        assert!(engine.result_of(0, false).is_none());
     }
 }

@@ -63,7 +63,7 @@ impl ProjectStore {
         fs::create_dir_all(&self.root).map_err(|e| format!("could not create projects dir: {e}"))
     }
 
-    fn project_path(&self, slug: &str) -> PathBuf {
+    pub(crate) fn project_path(&self, slug: &str) -> PathBuf {
         self.root.join(format!("{slug}.json"))
     }
 
@@ -96,7 +96,7 @@ impl ProjectStore {
             .collect()
     }
 
-    fn with_lock<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    pub(crate) fn with_lock<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         self.ensure_root()?;
         let lock = self.lock_path();
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -146,7 +146,7 @@ impl ProjectStore {
         Ok(())
     }
 
-    fn bump_seq_and_log(
+    pub(crate) fn bump_seq_and_log(
         &self,
         project: &str,
         kind: &str,
@@ -171,13 +171,13 @@ impl ProjectStore {
         Ok(next)
     }
 
-    fn load_unlocked(&self, slug: &str) -> Result<Project, String> {
+    pub(crate) fn load_unlocked(&self, slug: &str) -> Result<Project, String> {
         let path = self.project_path(slug);
         let raw = fs::read_to_string(&path).map_err(|e| format!("project {slug:?} not found ({e})"))?;
         serde_json::from_str(&raw).map_err(|e| format!("corrupt project {slug:?}: {e}"))
     }
 
-    fn save_unlocked(&self, project: &Project) -> Result<(), String> {
+    pub(crate) fn save_unlocked(&self, project: &Project) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(project).map_err(|e| format!("serialize project: {e}"))?;
         self.write_atomic(&self.project_path(&project.slug), &bytes)
     }
@@ -245,6 +245,7 @@ impl ProjectStore {
                 rev: 1,
                 nodes: Vec::new(),
                 knowledge: Vec::new(),
+                work: None,
             };
             self.save_unlocked(&project)?;
             self.bump_seq_and_log(&slug, "project_created", None, Some(project.title.clone()))?;
@@ -368,6 +369,7 @@ impl ProjectStore {
                     waiting_ask: patch.waiting_ask.filter(|s| !s.trim().is_empty()).map(|s| clamp_line(&s, 240)),
                     updated_at: now,
                     rev: 1,
+                    ..Default::default()
                 };
                 p.nodes.push(node.clone());
                 node
@@ -739,7 +741,7 @@ impl ProjectStore {
                     out.push(InboxEntry::Node {
                         project_slug: p.slug.clone(),
                         project_title: p.title.clone(),
-                        node: n.clone(),
+                        node: Box::new(n.clone()),
                     });
                 }
             }
@@ -748,7 +750,7 @@ impl ProjectStore {
                     out.push(InboxEntry::Knowledge {
                         project_slug: p.slug.clone(),
                         project_title: p.title.clone(),
-                        entry: k.clone(),
+                        entry: Box::new(k.clone()),
                     });
                 }
             }

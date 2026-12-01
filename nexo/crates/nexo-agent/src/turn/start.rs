@@ -1355,6 +1355,11 @@ async fn view_with_map(st: &mut State, extra_tokens: u64, announce_map: bool) ->
     let mut view = match st.policy.view(system_tokens, &st.history).await {
         Ok(v) => {
             st.view_failed = false;
+            // what RACE masked or gave back goes to the session record only, after the view is built
+            let events = st.policy.race_events();
+            if !events.is_empty() {
+                st.session.record_race(events);
+            }
             v
         }
         Err(e) => {

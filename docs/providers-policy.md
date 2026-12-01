@@ -11,7 +11,7 @@ provider's own page.
 | What it does | Why it matters for the terms |
 |---|---|
 | Sits between the agent and the API, with **the user's own key**, and sends a shorter conversation | It is the user's own input, edited before it is sent. No key is shared, pooled or resold. |
-| Keeps nothing of its own on disk: the sessions nexo saves (`~/.nexo/sessions/`) hold the whole history, and what left the view is read back from there | Data stays on the user's machine. Nothing is sent to a third party. |
+| Keeps no copy of the conversation of its own: the sessions nexo saves (`~/.nexo/sessions/`) hold the whole history, and what left the view is read back from there (only RACE's state, no text, is saved beside the session as `<id>.jsonl.curator`) | Data stays on the user's machine. Nothing is sent to a third party. |
 | Uses a small fixed model shipped with the crate (`nexo/crates/nexo-race/data/model.json`: a logistic ranking of which parts of the context will be used again); nexo does not retrain it on the user's sessions | It is a classifier of the context, not a language model. It generates no text and does not imitate the provider's model. This is the one point that touches the "no competing models" clauses (below). |
 | Runs benchmarks: the same tasks with the whole history and with the curated one, and publishes the scores and costs | Ordinary use of the API. None of the terms read forbids publishing measurements of one's own application. |
 | Does not try to extract weights, system prompts or training data, and does not bypass safety filters or rate limits | Outside every "reverse engineering" and "circumvention" clause. |
@@ -27,20 +27,22 @@ provider's own page.
 
 ## Subscription sign-ins
 
-Besides API keys, `nexo auth login` can sign in to three subscriptions. Each one runs the vendor's own
+Besides API keys, `nexo auth login` can sign in to four subscriptions. Copilot and xAI run the vendor's
 device sign-in: nexo shows a web address and a code, the person approves on the vendor's site, and the
-tokens go to nexo's credential store on the user's machine. nexo signs in with a fixed client ID for each
-flow (`nexo/crates/nexo-providers/src/login.rs`).
+tokens go to nexo's credential store on the user's machine. `codex` reuses the Codex CLI login when there
+is one and otherwise signs in in the browser (PKCE, callback on localhost:1455); `--flow codex-device` is
+the device code, for a machine without a browser. nexo signs in with a fixed client ID for each flow
+(`nexo/crates/nexo-providers/src/login.rs` and `login/`).
 
 | Login | Subscription | Sign-in |
 |---|---|---|
 | `nexo auth login copilot` | GitHub Copilot | GitHub's device sign-in (github.com) |
-| `nexo auth login codex` | ChatGPT Plus, Pro or Team | OpenAI's device sign-in (auth.openai.com) |
+| `nexo auth login codex` | ChatGPT Plus, Pro or Team | the Codex CLI login if there is one, else OpenAI's browser sign-in (auth.openai.com); `--flow codex-device`: device code |
 | `nexo auth login xai` | SuperGrok / X Premium | xAI's device sign-in (auth.x.ai) |
+| `nexo auth login anthropic --flow claude` | Claude Code subscription (unofficial) | Claude Code's OAuth with PKCE (claude.ai), saved as `anthropic-oauth`; asks for explicit consent first, because Anthropic may treat it as against its terms |
 
 The terms of these subscriptions were not assessed here. Whether a plan allows use from a third-party
-tool is set by the vendor: check your plan's terms before you sign in. nexo has no sign-in for a
-Claude.ai subscription.
+tool is set by the vendor: check your plan's terms before you sign in.
 
 ## Summary of this reading
 

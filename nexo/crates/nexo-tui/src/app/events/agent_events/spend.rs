@@ -25,6 +25,9 @@ impl App {
                     && fresh >= crate::app::gauge::CACHE_MISS_FRESH)
                     .then_some(fresh)
             });
+            let key = format!("{}/{}", self.provider, self.model);
+            let now = self.now();
+            self.cache_watch.record(&key, input, cached, now);
             self.cache_baseline = Some((self.provider.clone(), self.model.clone(), input, cached > 0));
             self.last_call_input = call.total_input();
             self.last_call_cached = call.cache_read;

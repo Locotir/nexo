@@ -109,6 +109,15 @@ impl Runtime {
             tools.add(Arc::new(control_tool::ControlTool::new("monitor", control_tx)));
         }
         let plan = add_ask_tools(&mut tools, tools_enabled, headless, &asker);
+        // the coordinator's `work` tool: registered after the sub-agent snapshot, so workers never get it
+        if tools_enabled {
+            let cell = plan.clone();
+            let mode: crate::work_tool::ModeFn = Arc::new(move || cell.lock().unwrap_or_else(|e| e.into_inner()).mode);
+            tools.add(Arc::new(
+                crate::work_tool::WorkTool::new(mounted_mirror.clone(), (!headless).then(|| asker.clone()), mode)
+                    .with_config(config.work.clone()),
+            ));
+        }
         apply_title(&mut session, config.agent.session_title.as_deref(), &events);
         let bin_told = crate::bin_hint::told(&history);
         let dbg_told = crate::dbg_hint::told(&history);

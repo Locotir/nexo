@@ -2,8 +2,8 @@
 """Unix PTY smoke benchmark of the actual run loop; no Python packages.
 
 From the workspace root (with dependencies already cached for --offline):
-Build: CARGO_BUILD_JOBS=2 CARGO_TARGET_DIR=/home/lctr/build-cache/nexo-session-loop-target nice cargo build --offline --locked -p nexo-tui --example pty_latency
-Run: nice python3 crates/nexo-tui/tests/pty_latency.py /home/lctr/build-cache/nexo-session-loop-target/debug/examples/pty_latency
+Build: CARGO_BUILD_JOBS=2 CARGO_TARGET_DIR=target nice cargo build --offline --locked -p nexo-tui --example pty_latency
+Run: nice python3 crates/nexo-tui/tests/pty_latency.py target/debug/examples/pty_latency
 Measures paste and SGR mouse-motion injection -> Python recognition of the synchronized frame showing
 its marker / changed link style, including decoding, cell reconstruction and marker-search overhead;
 not pure TUI, frame-receipt or physical display latency. Reconstructs terminal

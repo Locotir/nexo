@@ -162,6 +162,16 @@ fn title_core(app: &App, avail: usize, policy: Option<&str>) -> Vec<Vec<Seg>> {
     // a chip only when the cache let the last call down (the share itself is in /context)
     let extra = |k: &Keep| {
         let mut g = Vec::new();
+        if let Some((b, ms)) = app.cache_watch.playing(app.now()).filter(|_| k.chip && app.fx_on_motion()) {
+            let style = if b.strength() == 0 { base.fg(theme.dim) } else { base.fg(theme.warn) };
+            let style = if b.strength() >= 2 { style.add_modifier(Modifier::BOLD) } else { style };
+            // the coloured sweep, one segment per cell run, then the label
+            for sp in crate::app::cache_break::bar_spans(b, ms, true, theme) {
+                g.push(Seg { text: sp.content.to_string(), style: base.patch(sp.style) });
+            }
+            g.push(Seg { text: format!(" {}", b.label()), style });
+            return g;
+        }
         if let Some(fresh) = app.cache_miss().filter(|_| k.chip) {
             g.push(Seg {
                 text: format!("cache miss · {} full price", fmt_k(fresh).replace(".0k", "k")),

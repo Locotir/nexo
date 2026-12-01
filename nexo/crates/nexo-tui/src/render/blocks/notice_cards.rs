@@ -188,7 +188,7 @@ pub(super) fn agent_line(run: &AgentRun, spinner: Option<usize>, theme: &Theme, 
 }
 
 pub(super) fn update_card(behind: u32, theme: &Theme, w: usize) -> Vec<Line<'static>> {
-    let edge = Style::default().fg(theme.accent2).add_modifier(Modifier::BOLD);
+    let edge = Style::default().fg(theme.warn).add_modifier(Modifier::BOLD);
     let text = Style::default().fg(theme.fg);
     let cmd = Style::default().fg(theme.accent).add_modifier(Modifier::BOLD);
     let s = if behind == 1 { "" } else { "s" };

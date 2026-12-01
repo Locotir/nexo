@@ -8,6 +8,14 @@ use serde_json::Value;
 /// Characters one answer carries at most; a longer message comes back in parts (`from`, `to`, and `skip` within one long line).
 pub const MAX_CHARS: usize = 60_000;
 
+/// A message longer than this many characters comes back as its head and tail when `recall` names no `from`, `to` or
+/// `skip`. About 4k tokens: in the measured sessions the recalls of 12k-character outputs were glances at one figure
+/// or name (a build, a listing), while the 40k-60k ones were comparisons that went on with a range anyway.
+pub const DIGEST_ABOVE: usize = 16_000;
+/// Characters of the head and of the tail a digest carries (about 3k tokens together).
+const DIGEST_HEAD: usize = 8_000;
+const DIGEST_TAIL: usize = 4_000;
+
 /// The place in the conversation (from 0) that a name like `m00042`, `m42` or `42` gives.
 pub fn index_of(name: &str) -> Option<usize> {
     let n = name.trim().trim_start_matches(['m', 'M', '#']);
@@ -67,6 +75,52 @@ fn outputs_at(history: &[Message], i: usize) -> Option<String> {
         .then(|| format!("\n(its output is m{:05}: recall that for what it printed)", i + 2))
 }
 
+struct Digest {
+    text: String,
+    head_n: usize,
+    /// The line (from 1) the tail starts at.
+    tail_from: usize,
+    omitted_chars: usize,
+}
+
+/// The first and last lines of a long output within [`DIGEST_HEAD`] and [`DIGEST_TAIL`] characters (less when `max` is
+/// smaller). `None` when the first line alone is longer than the head or when nothing would be left out, so the
+/// ordinary answer (whole, or in parts) applies.
+fn digest(lines: &[&str], max: usize) -> Option<Digest> {
+    let head_room = DIGEST_HEAD.min(max / 3 * 2);
+    let tail_room = DIGEST_TAIL.min(max / 3);
+    let mut head_n = 0;
+    let mut used = 0;
+    for l in lines {
+        if used + l.len() + 1 > head_room {
+            break;
+        }
+        used += l.len() + 1;
+        head_n += 1;
+    }
+    let mut tail_n = 0;
+    let mut used_tail = 0;
+    for l in lines.iter().rev() {
+        if used_tail + l.len() + 1 > tail_room || head_n + tail_n + 1 >= lines.len() {
+            break;
+        }
+        used_tail += l.len() + 1;
+        tail_n += 1;
+    }
+    if head_n == 0 || head_n + tail_n >= lines.len() {
+        return None;
+    }
+    let tail_from = lines.len() - tail_n + 1;
+    let omitted_chars = lines[head_n..tail_from - 1].iter().map(|l| l.len() + 1).sum();
+    let mut text = lines[..head_n].join("\n");
+    text.push_str(&format!("\n[... lines {}-{} left out ...]", head_n + 1, tail_from - 1));
+    if tail_n > 0 {
+        text.push('\n');
+        text.push_str(&lines[tail_from - 1..].join("\n"));
+    }
+    Some(Digest { text, head_n, tail_from, omitted_chars })
+}
+
 /// The answer to a `recall` call over the whole `history`.
 pub fn answer(history: &[Message], args: &Value) -> ToolOutput {
     answer_within(history, args, None)
@@ -122,6 +176,24 @@ pub fn answer_within(history: &[Message], args: &Value, room: Option<nexo_core::
         let tail = if end >= len && from >= total { outputs_at(history, i).unwrap_or_default() } else { String::new() };
         return ToolOutput::ok(format!("{head}\n{piece}{tail}"));
     }
+    let whole = args.get("from").is_none() && args.get("to").is_none() && args.get("skip").is_none();
+    if whole && text.len() > DIGEST_ABOVE.min(max) {
+        if let Some(d) = digest(&lines, max) {
+            let head = format!(
+                "m{:05}{what}, lines 1-{} and {}-{total} of {total}; lines {}-{} ({} characters) left out, recall with from={}, to={} for them{window}:",
+                i + 1,
+                d.head_n,
+                d.tail_from,
+                d.head_n + 1,
+                d.tail_from - 1,
+                d.omitted_chars,
+                d.head_n + 1,
+                d.tail_from - 1
+            );
+            let tail = outputs_at(history, i).unwrap_or_default();
+            return ToolOutput::ok(format!("{head}\n{}{tail}", d.text));
+        }
+    }
     let mut body = String::new();
     let mut last = from - 1;
     for l in lines.iter().take(to).skip(from - 1) {
@@ -167,6 +239,71 @@ mod tests {
                 is_error: false,
             }]),
         ]
+    }
+
+    fn long_history(rows: usize, width: usize) -> Vec<Message> {
+        let out: String = (1..=rows).map(|k| format!("{k:05} {}\n", "x".repeat(width))).collect();
+        let mut h = history();
+        h[2] = Message::tool_results(vec![Part::ToolResult {
+            call_id: "c1".into(),
+            name: Some("bash".into()),
+            content: vec![Part::text(out)],
+            is_error: false,
+        }]);
+        h
+    }
+
+    #[test]
+    fn a_long_output_without_a_range_comes_back_as_head_and_tail() {
+        let h = long_history(2_000, 50);
+        let o = answer(&h, &json!({"message": "m00003"}));
+        assert!(!o.is_error, "{}", o.content);
+        assert!(o.content.len() < 14_000, "{}", o.content.len());
+        assert!(o.content.contains("left out, recall with from="), "{}", &o.content[..300]);
+        assert!(o.content.contains("00001 xxx") && o.content.contains("02000 xxx"));
+        assert!(!o.content.contains("01000 xxx"));
+        // the range it names gives the middle
+        let mid = answer(&h, &json!({"message": "m00003", "from": 1000, "to": 1001}));
+        assert!(mid.content.contains("01000 xxx"));
+    }
+
+    #[test]
+    fn the_digest_starts_just_above_its_threshold_and_a_range_or_skip_turns_it_off() {
+        // rows of 9 characters ("NNNNN " + "xxx" + newline = 10 bytes): 1_600 rows is exactly the threshold
+        let at = long_history(1_600, 3);
+        let o = answer(&at, &json!({"message": "m00003"}));
+        assert!(o.content.contains(", as it was:"), "{}", &o.content[..200]);
+        let over = long_history(1_601, 3);
+        let o = answer(&over, &json!({"message": "m00003"}));
+        assert!(o.content.contains("left out"), "{}", &o.content[..200]);
+        let o = answer(&over, &json!({"message": "m00003", "from": 1}));
+        assert!(!o.content.contains("left out"));
+        let o = answer(&over, &json!({"message": "m00003", "skip": 1}));
+        assert!(!o.content.contains("left out"));
+    }
+
+    #[test]
+    fn short_empty_and_single_line_outputs_are_not_digested() {
+        let o = answer(&long_history(0, 0), &json!({"message": "m00003"}));
+        assert!(!o.is_error && !o.content.contains("left out"), "{}", o.content);
+        // one line longer than the threshold: the ordinary answer
+        let o = answer(&long_history(1, 20_000), &json!({"message": "m00003"}));
+        assert!(!o.content.contains("left out"), "{}", &o.content[..200]);
+    }
+
+    #[test]
+    fn the_digest_does_not_split_a_multibyte_character() {
+        let h = long_history(1_500, 40);
+        let mut h2 = h.clone();
+        h2[2] = Message::tool_results(vec![Part::ToolResult {
+            call_id: "c1".into(),
+            name: Some("bash".into()),
+            content: vec![Part::text((0..1_500).map(|k| format!("{k} {}\n", "é".repeat(40))).collect::<String>())],
+            is_error: false,
+        }]);
+        let o = answer(&h2, &json!({"message": "m00003"}));
+        assert!(o.content.contains("left out"));
+        assert!(o.content.contains("ééé"));
     }
 
     #[test]

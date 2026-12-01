@@ -184,7 +184,7 @@
       },
       {
         "name": "task",
-        "description": "Delegate a self-contained task; returns a short report. `explore`: read-only; `general` (default): edit. `research`: read-only, checks sources. `review`: read-only, reports findings. `plan`: read-only steps.\nCurrent session target: mock/m1. Auth and availability not checked.\nmock: models m1\ntask takes provider/model/effort; prefer the cheapest adequate target; honor the person's choice. Main turn checkpoint interval: 200 tool rounds; a checkpoint can reset the round count.",
+        "description": "Delegate a self-contained task; returns a short report. `explore`: read-only; `general` (default): edit. `research`: read-only, checks sources. `review`: read-only, reports findings. `plan`: read-only steps. `lead`: coordinates workers, verifies their reports.\nCurrent session target: mock/m1. Auth and availability not checked.\nmock: models m1\ntask takes provider/model/effort; prefer the cheapest adequate target; honor the person's choice. Main turn checkpoint interval: 200 tool rounds; a checkpoint can reset the round count.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -208,7 +208,8 @@
                 "general",
                 "research",
                 "review",
-                "plan"
+                "plan",
+                "lead"
               ]
             },
             "background": {
@@ -468,7 +469,7 @@
       },
       {
         "name": "task",
-        "description": "Delegate a self-contained task; returns a short report. `explore`: read-only; `general` (default): edit. `research`: read-only, checks sources. `review`: read-only, reports findings. `plan`: read-only steps.\nCurrent session target: mock/m1. Auth and availability not checked.\nmock: models m1\ntask takes provider/model/effort; prefer the cheapest adequate target; honor the person's choice. Main turn checkpoint interval: 200 tool rounds; a checkpoint can reset the round count.",
+        "description": "Delegate a self-contained task; returns a short report. `explore`: read-only; `general` (default): edit. `research`: read-only, checks sources. `review`: read-only, reports findings. `plan`: read-only steps. `lead`: coordinates workers, verifies their reports.\nCurrent session target: mock/m1. Auth and availability not checked.\nmock: models m1\ntask takes provider/model/effort; prefer the cheapest adequate target; honor the person's choice. Main turn checkpoint interval: 200 tool rounds; a checkpoint can reset the round count.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -492,7 +493,8 @@
                 "general",
                 "research",
                 "review",
-                "plan"
+                "plan",
+                "lead"
               ]
             },
             "background": {
@@ -783,7 +785,7 @@
       },
       {
         "name": "task",
-        "description": "Delegate a self-contained task; returns a short report. `explore`: read-only; `general` (default): edit. `research`: read-only, checks sources. `review`: read-only, reports findings. `plan`: read-only steps.\nCurrent session target: mock/m1. Auth and availability not checked.\nmock: models m1\ntask takes provider/model/effort; prefer the cheapest adequate target; honor the person's choice. Main turn checkpoint interval: 200 tool rounds; a checkpoint can reset the round count.",
+        "description": "Delegate a self-contained task; returns a short report. `explore`: read-only; `general` (default): edit. `research`: read-only, checks sources. `review`: read-only, reports findings. `plan`: read-only steps. `lead`: coordinates workers, verifies their reports.\nCurrent session target: mock/m1. Auth and availability not checked.\nmock: models m1\ntask takes provider/model/effort; prefer the cheapest adequate target; honor the person's choice. Main turn checkpoint interval: 200 tool rounds; a checkpoint can reset the round count.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -807,7 +809,8 @@
                 "general",
                 "research",
                 "review",
-                "plan"
+                "plan",
+                "lead"
               ]
             },
             "background": {
@@ -1116,7 +1119,7 @@
       },
       {
         "name": "task",
-        "description": "Delegate a self-contained task; returns a short report. `explore`: read-only; `general` (default): edit. `research`: read-only, checks sources. `review`: read-only, reports findings. `plan`: read-only steps.\nCurrent session target: mock/m1. Auth and availability not checked.\nmock: models m1\ntask takes provider/model/effort; prefer the cheapest adequate target; honor the person's choice. Main turn checkpoint interval: 200 tool rounds; a checkpoint can reset the round count.",
+        "description": "Delegate a self-contained task; returns a short report. `explore`: read-only; `general` (default): edit. `research`: read-only, checks sources. `review`: read-only, reports findings. `plan`: read-only steps. `lead`: coordinates workers, verifies their reports.\nCurrent session target: mock/m1. Auth and availability not checked.\nmock: models m1\ntask takes provider/model/effort; prefer the cheapest adequate target; honor the person's choice. Main turn checkpoint interval: 200 tool rounds; a checkpoint can reset the round count.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1140,7 +1143,8 @@
                 "general",
                 "research",
                 "review",
-                "plan"
+                "plan",
+                "lead"
               ]
             },
             "background": {

@@ -216,6 +216,9 @@ enum Line {
     Projects {
         slugs: Vec<String>,
     },
+    /// RACE masked an output or the model took one back (`nexo_race::events`). A record for measuring only: it is
+    /// never sent to the model and never changes the history. Old readers count it among the lines they skip.
+    Race(nexo_race::events::MaskEvent),
 }
 
 pub struct Session {

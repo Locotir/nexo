@@ -263,10 +263,10 @@ fn tab_labels(m: &MissionState, room: usize) -> Vec<(MissionTab, String)> {
 fn status_color(theme: &Theme, status: NodeStatus) -> Color {
     match status {
         NodeStatus::Done => theme.success,
-        NodeStatus::Working => theme.accent,
+        NodeStatus::Working | NodeStatus::Review => theme.accent,
         NodeStatus::Waiting => theme.warn,
-        NodeStatus::Blocked => theme.error,
-        NodeStatus::Todo => theme.dim,
+        NodeStatus::Blocked | NodeStatus::Failed => theme.error,
+        NodeStatus::Todo | NodeStatus::Skipped => theme.dim,
     }
 }
 
@@ -958,7 +958,9 @@ impl AgentsView {
         // Single vertical divider at 65% width (wide layout).
         let wide = inner.width >= 84;
         let split = wide.then(|| {
-            let lw = ((inner.width as f32) * 0.65) as u16;
+            // a big screen splits evenly: a detail pane of 70 columns beside a list of two rows wastes the width
+            let share = if inner.width >= 150 { 0.5 } else { 0.65 };
+            let lw = ((inner.width as f32) * share) as u16;
             inner.x + lw.clamp(36, inner.width.saturating_sub(28))
         });
 
@@ -1149,6 +1151,28 @@ impl AgentsView {
                     Span::styled(shown_title, title_style),
                     Span::styled(shown_meta, meta_style),
                 ]));
+            }
+            // a short list on a big screen leaves the pane mostly empty: say what it will hold and the keys to fill it
+            if m.graph_scroll == 0 && lines.len() + 4 <= h {
+                let key = theme.style(theme.accent);
+                let dim = theme.dim2();
+                lines.push(Line::default());
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "{} node{} · agents add more here as they work",
+                        rows.len(),
+                        if rows.len() == 1 { "" } else { "s" }
+                    ),
+                    dim,
+                )));
+                for (k, what) in [
+                    ("n", "add a node"),
+                    ("d", "mark the selected node done"),
+                    ("m", "mount the project in this session"),
+                    ("P", "start another project"),
+                ] {
+                    lines.push(Line::from(vec![Span::styled(format!("{k}  "), key), Span::styled(what, dim)]));
+                }
             }
             f.render_widget(Paragraph::new(lines), list_area);
         }
@@ -1519,25 +1543,83 @@ impl AgentsView {
             );
             return;
         }
-        let ctx = match m.tab {
+        let base: &[(&str, u8)] = &[("←→ tabs", 1), ("↑↓ move", 4), ("Enter open", 3), ("Esc close", 0)];
+        let ctx: &[(&str, u8)] = match m.tab {
             MissionTab::Graph => {
                 if m.selected_node().is_some_and(|n| n.status.needs_attention()) {
-                    "a approve · r reject · d done · p project · m mount · n node · P new project"
+                    &[
+                        ("a approve", 2),
+                        ("r reject", 2),
+                        ("d done", 5),
+                        ("p project", 6),
+                        ("m mount", 7),
+                        ("n node", 8),
+                        ("P new project", 9),
+                    ]
                 } else {
-                    "n new node · d done · p project · m mount · P new project"
+                    &[("n new node", 2), ("d done", 5), ("p project", 6), ("m mount", 7), ("P new project", 8)]
                 }
             }
-            MissionTab::Inbox => "a approve · r reject",
-            MissionTab::Knowledge => "n add card · a approve · x deprecate · f filter · s superseded · p project",
-            MissionTab::Sessions => "",
+            MissionTab::Inbox => &[("a approve", 2), ("r reject", 2)],
+            MissionTab::Knowledge => &[
+                ("n add card", 2),
+                ("a approve", 3),
+                ("x deprecate", 5),
+                ("f filter", 6),
+                ("s superseded", 7),
+                ("p project", 8),
+            ],
+            MissionTab::Sessions => &[],
         };
-        let hint =
-            format!("←→ tabs · ↑↓ move · Enter open · Esc close{}{ctx}", if ctx.is_empty() { "" } else { "  │  " });
-        let hint = hint.as_str();
+        let hint = fit_hints(base, ctx, foot.width as usize);
         f.render_widget(
-            Paragraph::new(Line::from(Span::styled(truncate(hint, foot.width as usize), theme.dim2()))),
+            Paragraph::new(Line::from(Span::styled(truncate(&hint, foot.width as usize), theme.dim2()))),
             foot,
         );
+    }
+}
+
+/// The key hints of the footer that fit in `room` cells: whole hints only, the least useful dropped first
+/// (the highest number), so a narrow window shows fewer hints and never half of one. `base` hints are the
+/// ones of every tab, `ctx` the ones of the tab in sight; they are shown in the order given.
+fn fit_hints(base: &[(&str, u8)], ctx: &[(&str, u8)], room: usize) -> String {
+    let mut keep_b = vec![true; base.len()];
+    let mut keep_c = vec![true; ctx.len()];
+    let build = |kb: &[bool], kc: &[bool]| {
+        let join = |items: &[(&str, u8)], keep: &[bool]| {
+            items.iter().zip(keep).filter(|(_, k)| **k).map(|((t, _), _)| *t).collect::<Vec<_>>().join(" · ")
+        };
+        let (b, c) = (join(base, kb), join(ctx, kc));
+        if c.is_empty() {
+            b
+        } else if b.is_empty() {
+            c
+        } else {
+            format!("{b}  │  {c}")
+        }
+    };
+    loop {
+        let text = build(&keep_b, &keep_c);
+        if width(&text) <= room {
+            return text;
+        }
+        // the kept hint with the highest number goes; the last of equals first
+        let mut worst: Option<(u8, bool, usize)> = None;
+        for (i, (_, p)) in base.iter().enumerate().filter(|(i, _)| keep_b[*i]) {
+            if *p > 0 && worst.is_none_or(|(w, _, _)| *p >= w) {
+                worst = Some((*p, true, i));
+            }
+        }
+        for (i, (_, p)) in ctx.iter().enumerate().filter(|(i, _)| keep_c[*i]) {
+            if *p > 0 && worst.is_none_or(|(w, _, _)| *p >= w) {
+                worst = Some((*p, false, i));
+            }
+        }
+        match worst {
+            Some((_, true, i)) => keep_b[i] = false,
+            Some((_, false, i)) => keep_c[i] = false,
+            None => return text,
+        }
     }
 }
 
@@ -1710,6 +1792,53 @@ mod tests {
             ModalOut::Close,
             "Esc closes the same"
         );
+    }
+
+    #[test]
+    fn the_footer_drops_whole_hints_by_priority_and_never_cuts_a_word() {
+        let base: &[(&str, u8)] = &[("←→ tabs", 1), ("↑↓ move", 4), ("Enter open", 3), ("Esc close", 0)];
+        let ctx: &[(&str, u8)] = &[("n new node", 2), ("d done", 5), ("P new project", 8)];
+        let full = fit_hints(base, ctx, 200);
+        assert_eq!(full, "←→ tabs · ↑↓ move · Enter open · Esc close  │  n new node · d done · P new project");
+        // the new project hint goes first, then done, and so on; the order of the rest stays
+        assert_eq!(
+            fit_hints(base, ctx, width(&full) - 1),
+            "←→ tabs · ↑↓ move · Enter open · Esc close  │  n new node · d done"
+        );
+        assert_eq!(fit_hints(base, ctx, 44), "←→ tabs · Esc close  │  n new node");
+        let tight = fit_hints(base, ctx, 20);
+        assert_eq!(tight, "Esc close", "the close key is the last to go");
+        for room in 0..120 {
+            let t = fit_hints(base, ctx, room);
+            assert!(width(&t) <= room || t == "Esc close", "{room}: {t}");
+            assert!(!t.contains('…'), "{room}: {t}");
+        }
+    }
+
+    #[test]
+    fn the_panel_footer_keeps_whole_hints_and_a_big_screen_gives_the_empty_pane_a_use() {
+        for (w, h) in [(100u16, 30u16), (200, 50)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut v = seeded(dir.path());
+            let screen = render_text(&mut v, w, h);
+            let rows: Vec<&str> = screen.lines().collect();
+            let foot = rows.iter().find(|r| r.contains("Esc close")).unwrap_or_else(|| panic!("{w}x{h}\n{screen}"));
+            assert!(!foot.contains('…'), "{w}x{h}: no hint is cut: {foot}\n{screen}");
+            // the tree has three nodes: the pane says what else it takes and the keys
+            assert!(screen.contains("add a node") && screen.contains("start another project"), "{w}x{h}\n{screen}");
+            let col = rows
+                .iter()
+                .find_map(|r| r.chars().position(|c| c == '┬').filter(|_| r.contains("├") || r.contains("┬")));
+            let col = col.unwrap_or_else(|| panic!("{w}x{h}: divider\n{screen}"));
+            if w >= 200 {
+                assert!(
+                    col <= usize::from(w) * 55 / 100,
+                    "{w}x{h}: the detail pane gets half the width, divider at {col}"
+                );
+            } else {
+                assert!(col > usize::from(w) * 60 / 100, "{w}x{h}: divider at {col}");
+            }
+        }
     }
 
     /// `NEXO_SHOW=1 cargo test show_the_panel -- --nocapture` prints the panel as text at 80 and 160 columns.

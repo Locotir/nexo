@@ -1594,7 +1594,7 @@ mod tests {
         for plain in ["ideas", "tests", "render", "add", "readme", "curator"] {
             assert!(ident_of(plain).is_none(), "{plain}");
         }
-        for ident in ["split_added", "pickIn", "StorePrep", "Foo::bar", "run()", "`add`", "nexo-tools"] {
+        for ident in ["split_added", "pickIn", "PageCache", "Foo::bar", "run()", "`add`", "nexo-tools"] {
             assert!(ident_of(ident).is_some(), "{ident}");
         }
         assert_eq!(ident_of("Foo::bar").unwrap().name, "bar");

@@ -11,7 +11,32 @@ fn permission_border(theme: &Theme, start: std::time::Instant, now: std::time::I
     crate::motion::fade(theme, theme.border, theme.accent, amount)
 }
 
+/// The screen rows the "Update ready" cards in sight take, across the transcript. A window over the
+/// transcript would slice such a card by its edge, so its rows are cleared while a window is open; the
+/// card is part of the transcript and is drawn again as soon as the window closes.
+pub(super) fn update_card_rows(app: &App, area: Rect) -> Vec<Rect> {
+    let t = app.transcript_area.intersection(area);
+    let top = app.view_top() as i64;
+    let mut rows = Vec::new();
+    for (i, b) in app.blocks.iter().enumerate() {
+        if !matches!(b, crate::render::blocks::Block::Update { .. }) {
+            continue;
+        }
+        let Some(&start) = app.offsets.get(i) else { continue };
+        let end = app.offsets.get(i + 1).copied().unwrap_or(app.total_lines);
+        let first = (start as i64 - top).max(0);
+        let last = (end as i64 - top).min(i64::from(t.height));
+        if last > first {
+            rows.push(Rect::new(t.x, t.y + first as u16, t.width, (last - first) as u16));
+        }
+    }
+    rows
+}
+
 pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
+    for r in update_card_rows(app, area) {
+        clear_bg(f, r, &app.theme);
+    }
     app.picker_rows.clear();
     app.modal_bar = None;
     if matches!(app.modal, Some(Modal::Agents(_))) {
@@ -49,10 +74,17 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let asked = match &*modal {
         Modal::Todo(v) => v.natural_width(),
         Modal::Goal(v) => v.natural_width(),
+        // the help takes two columns of keys on a wide screen
+        Modal::Help { .. } => 160,
         _ => 0,
     }
     .min(usize::from(u16::MAX)) as u16;
     let w = crate::dialog_size::max_width(area.width, asked);
+    // a short list of switches keeps label and value within one glance
+    let w = match &*modal {
+        Modal::Picker(p) if p.kind == PickKind::Settings => w.min(60),
+        _ => w,
+    };
     let max_h = area.height.saturating_sub(2);
     // laid out for the width it has now, so nothing is cut while it pops open
     let inner_w = pop_rect(Rect::new(0, 0, w, 3), pop).width.saturating_sub(4) as usize;
@@ -69,189 +101,191 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let mut pinned: Vec<Line<'static>> = Vec::new();
     // the goal window: which pinned row is its Resume button
     let mut goal_button: Option<usize> = None;
-    let (title, body, buttons): (String, Vec<Line<'static>>, Option<Buttons>) = match modal {
-        Modal::Permission(p) => {
-            let btn_h: u16 = if max_h < 9 { 1 } else { 2 };
-            // the command or diff keeps at least two lines; the rules take what is left, whole or not at all
-            let room = max_h.saturating_sub(2 + btn_h + 2) as usize;
-            let all = Modal::permission_rules(&p.req, &theme, true);
-            let n_rules = all.len().saturating_sub(1);
-            // quiet: the rules wait behind the first `a`; the first screen is the question and the three keys
-            // with no room to show a rule there is nothing to open: `a` then answers at once, as in full
-            p.rules_gated = quiet && room > 0;
-            pinned = if quiet && !p.rules_open {
-                Vec::new()
-            } else if all.len() < room {
-                // a blank line sets the rules apart from the command when there is room for it
-                std::iter::once(Line::default()).chain(all).collect()
-            } else if all.len() == room {
-                all
-            } else {
-                Modal::permission_rules(&p.req, &theme, false).into_iter().take(room).collect()
-            };
-            p.rules_shown = if pinned.len() > n_rules { n_rules } else { pinned.len() };
-            let mut lines = p.body(inner_w, &theme, false);
-            if lines.len() as u16 + pinned.len() as u16 + 2 + btn_h > max_h {
-                lines = p.body(inner_w, &theme, true);
-            }
-            let b = crate::modal::permission_buttons(inner_w.saturating_sub(1));
-            (crate::modal::permission_title(p.req.agent.as_deref(), &p.req.tool, inner_w), lines, Some(b))
-        }
-        Modal::Picker(p) => {
-            if p.kind == PickKind::Explore {
-                pinned = vec![Line::from(Span::styled("↑/↓ move · Enter jump · Esc close", theme.dim()))];
-            }
-            let mut lines = vec![
-                Line::from(vec![
-                    Span::styled("› ", theme.style(theme.accent)),
-                    Span::raw(p.query.clone()),
-                    Span::styled("▏", theme.dim()),
-                ]),
-                Line::default(),
-            ];
-            if p.ranked.is_empty() {
-                lines.push(Line::from(Span::styled("no match", theme.dim())));
-            }
-            for (i, &idx) in p.ranked.iter().enumerate() {
-                let it = &p.items[idx];
-                let armed = i == p.selected && p.armed.as_deref() == Some(it.value.as_str());
-                let hint = match (armed, p.kind) {
-                    (true, PickKind::Rewind) => "rewind to here? Enter again",
-                    (true, _) => "Del again delete · Esc keep",
-                    (false, _) => it.hint.as_str(),
-                };
-                // a picker that takes many shows which rows are ticked
-                let label_text = if p.multi {
-                    format!("{} {}", if p.ticked.contains(&it.value) { "[x]" } else { "[ ]" }, it.label)
+    let (title, body, buttons): (String, Vec<Line<'static>>, Option<Buttons>) =
+        match modal {
+            Modal::Permission(p) => {
+                let btn_h: u16 = if max_h < 9 { 1 } else { 2 };
+                // the command or diff keeps at least two lines; the rules take what is left, whole or not at all
+                let room = max_h.saturating_sub(2 + btn_h + 2) as usize;
+                let all = Modal::permission_rules(&p.req, &theme, true);
+                let n_rules = all.len().saturating_sub(1);
+                // quiet: the rules wait behind the first `a`; the first screen is the question and the three keys
+                // with no room to show a rule there is nothing to open: `a` then answers at once, as in full
+                p.rules_gated = quiet && room > 0;
+                pinned = if quiet && !p.rules_open {
+                    Vec::new()
+                } else if all.len() < room {
+                    // a blank line sets the rules apart from the command when there is room for it
+                    std::iter::once(Line::default()).chain(all).collect()
+                } else if all.len() == room {
+                    all
                 } else {
-                    it.label.clone()
+                    Modal::permission_rules(&p.req, &theme, false).into_iter().take(room).collect()
                 };
-                // a long label gives way, so the hint (a number, a time) is never the part that is cut
-                let label = truncate(
-                    &label_text,
-                    inner_w.saturating_sub(2 + if hint.is_empty() { 0 } else { width(hint) + 2 }).max(8),
-                );
-                let hint = truncate(hint, inner_w.saturating_sub(width(&label) + 4));
-                let pad = inner_w.saturating_sub(width(&label) + width(&hint) + 2);
-                // soft colour: a mode wears its own, a model its provider's hue (tones step per model of a provider)
-                let tone = match p.kind {
-                    PickKind::PermissionMode => nexo_core::permission::PermissionMode::parse(&it.value)
-                        .and_then(|m| crate::modal::tone::mode_look(&theme, m).1),
-                    PickKind::Model => crate::modal::tone::row_provider(&it.value).and_then(|prov| {
-                        let n = p.items[..idx]
-                            .iter()
-                            .filter(|o| crate::modal::tone::row_provider(&o.value) == Some(prov))
-                            .count();
-                        crate::modal::tone::model_tone(&theme, prov, n)
-                    }),
-                    _ => None,
-                };
-                let level = glide.level(i, now);
-                let selected_row = !armed && level >= 1.0;
-                let style = if armed {
-                    // the row about to go: it turns to the error colour and breathes
-                    let on = !app.opts.animations || (app.spinner / 3).is_multiple_of(2);
-                    Style::default().fg(theme.bg).bg(theme.error).add_modifier(if on {
-                        Modifier::BOLD
+                p.rules_shown = if pinned.len() > n_rules { n_rules } else { pinned.len() };
+                let mut lines = p.body(inner_w, &theme, false);
+                if lines.len() as u16 + pinned.len() as u16 + 2 + btn_h > max_h {
+                    lines = p.body(inner_w, &theme, true);
+                }
+                let b = crate::modal::permission_buttons(inner_w.saturating_sub(1));
+                (crate::modal::permission_title(p.req.agent.as_deref(), &p.req.tool, inner_w), lines, Some(b))
+            }
+            Modal::Picker(p) => {
+                if p.kind == PickKind::Explore {
+                    pinned = vec![Line::from(Span::styled("↑/↓ move · Enter jump · Esc close", theme.dim()))];
+                }
+                let mut lines = vec![
+                    Line::from(vec![
+                        Span::styled("› ", theme.style(theme.accent)),
+                        Span::raw(p.query.clone()),
+                        Span::styled("▏", theme.dim()),
+                    ]),
+                    Line::default(),
+                ];
+                if p.ranked.is_empty() {
+                    lines.push(Line::from(Span::styled("no match", theme.dim())));
+                }
+                for (i, &idx) in p.ranked.iter().enumerate() {
+                    let it = &p.items[idx];
+                    let armed = i == p.selected && p.armed.as_deref() == Some(it.value.as_str());
+                    let hint = match (armed, p.kind) {
+                        (true, PickKind::Rewind) => "rewind to here? Enter again",
+                        (true, _) => "Del again delete · Esc keep",
+                        (false, _) => it.hint.as_str(),
+                    };
+                    // a picker that takes many shows which rows are ticked
+                    let label_text = if p.multi {
+                        format!("{} {}", if p.ticked.contains(&it.value) { "[x]" } else { "[ ]" }, it.label)
                     } else {
-                        Modifier::empty()
-                    })
-                } else if level >= 1.0 {
-                    crate::modal::tone::selected_style(&theme)
-                } else if level > 0.0 {
-                    crate::motion::lit_style(&theme, Style::default().bg(theme.modal_bg), level)
-                } else if hovered == Some(i) {
-                    theme.hover()
+                        it.label.clone()
+                    };
+                    // a long label gives way, so the hint (a number, a time) is never the part that is cut
+                    let label = truncate(
+                        &label_text,
+                        inner_w.saturating_sub(2 + if hint.is_empty() { 0 } else { width(hint) + 2 }).max(8),
+                    );
+                    let hint = truncate(hint, inner_w.saturating_sub(width(&label) + 4));
+                    let pad = inner_w.saturating_sub(width(&label) + width(&hint) + 2);
+                    // soft colour: a mode wears its own, a model its provider's hue (tones step per model of a provider)
+                    let tone = match p.kind {
+                        PickKind::PermissionMode => nexo_core::permission::PermissionMode::parse(&it.value)
+                            .and_then(|m| crate::modal::tone::mode_look(&theme, m).1),
+                        PickKind::Model => crate::modal::tone::row_provider(&it.value).and_then(|prov| {
+                            let n = p.items[..idx]
+                                .iter()
+                                .filter(|o| crate::modal::tone::row_provider(&o.value) == Some(prov))
+                                .count();
+                            crate::modal::tone::model_tone(&theme, prov, n)
+                        }),
+                        _ => None,
+                    };
+                    let level = glide.level(i, now);
+                    let selected_row = !armed && level >= 1.0;
+                    let style = if armed {
+                        // the row about to go: it turns to the error colour and breathes
+                        let on = !app.opts.animations || (app.spinner / 3).is_multiple_of(2);
+                        Style::default().fg(theme.bg).bg(theme.error).add_modifier(if on {
+                            Modifier::BOLD
+                        } else {
+                            Modifier::empty()
+                        })
+                    } else if level >= 1.0 {
+                        crate::modal::tone::selected_style(&theme)
+                    } else if level > 0.0 {
+                        crate::motion::lit_style(&theme, Style::default().bg(theme.modal_bg), level)
+                    } else if hovered == Some(i) {
+                        theme.hover()
+                    } else {
+                        Style::default()
+                    };
+                    let label_style =
+                        if armed || level > 0.0 { style } else { crate::modal::tone::label_style(style, tone) };
+                    // the selected row of a toned picker keeps its hint as clear as the row; the others dim it
+                    let hint_style = crate::modal::tone::hint_style(&theme, style, selected_row)
+                        .patch(if selected_row { theme.on_chosen() } else { Style::default() });
+                    lines.push(Line::from(vec![
+                        Span::styled(format!(" {label}"), label_style),
+                        Span::styled(" ".repeat(pad), style),
+                        Span::styled(hint, hint_style),
+                        Span::styled(" ", style),
+                    ]));
+                }
+                let title = if p.kind == PickKind::Session && !p.items.is_empty() {
+                    format!(" {} · {} · Del delete ", p.title, p.items.len())
+                } else if p.multi && !p.ticked.is_empty() {
+                    format!(" {} · {} ticked ", p.title, p.ticked.len())
                 } else {
-                    Style::default()
+                    format!(" {} ", p.title)
                 };
-                let label_style =
-                    if armed || level > 0.0 { style } else { crate::modal::tone::label_style(style, tone) };
-                // the selected row of a toned picker keeps its hint as clear as the row; the others dim it
-                let hint_style = crate::modal::tone::hint_style(&theme, style, selected_row && tone.is_some());
-                lines.push(Line::from(vec![
-                    Span::styled(format!(" {label}"), label_style),
-                    Span::styled(" ".repeat(pad), style),
-                    Span::styled(hint, hint_style),
-                    Span::styled(" ", style),
-                ]));
+                (title, lines, None)
             }
-            let title = if p.kind == PickKind::Session && !p.items.is_empty() {
-                format!(" {} · {} · Del delete ", p.title, p.items.len())
-            } else if p.multi && !p.ticked.is_empty() {
-                format!(" {} · {} ticked ", p.title, p.ticked.len())
-            } else {
-                format!(" {} ", p.title)
-            };
-            (title, lines, None)
-        }
-        Modal::Help { query, .. } => {
-            // the filter sits pinned at the bottom, where the typing is
-            pinned = vec![Line::from(vec![
-                Span::styled("filter ", theme.dim()),
-                Span::styled(query.clone(), theme.style(theme.accent)),
-                Span::styled("▏", theme.dim()),
-            ])];
-            let (mut lines, at) = Modal::help_rows_lines(&theme, inner_w, query);
-            for &(idx, first, n) in &at {
-                help_rows.push((idx, first, n));
-                if hovered == Some(idx) {
-                    for l in &mut lines[first..first + n] {
-                        *l = l.clone().patch_style(theme.hover());
+            Modal::Help { query, .. } => {
+                // the filter sits pinned at the bottom, where the typing is
+                pinned = vec![Line::from(vec![
+                    Span::styled("filter ", theme.dim()),
+                    Span::styled(query.clone(), theme.style(theme.accent)),
+                    Span::styled("▏", theme.dim()),
+                ])];
+                let (mut lines, at) = Modal::help_rows_lines(&theme, inner_w.saturating_sub(2), query);
+                for &(idx, first, n) in &at {
+                    help_rows.push((idx, first, n));
+                    if hovered == Some(idx) {
+                        for l in &mut lines[first..first + n] {
+                            *l = l.clone().patch_style(theme.hover());
+                        }
                     }
                 }
+                (" help ".to_string(), lines, None)
             }
-            (" help ".to_string(), lines, None)
-        }
-        Modal::Jobs(v) => {
-            let title;
-            let lines;
-            (title, lines, pinned, job_rows, job_at) = v.modal_body(inner_w, &theme);
-            (title, lines, None)
-        }
-        Modal::Mcp(v) => {
-            let title;
-            let lines;
-            (title, lines, pinned, job_rows, job_at) = v.modal_body(inner_w, &theme);
-            (title, lines, None)
-        }
-        Modal::Chrome(v) => {
-            let (title, lines, rows) = v.modal_body(inner_w, &theme);
-            pinned = rows;
-            (title, lines, None)
-        }
-        Modal::Todo(v) => {
-            let (title, lines, rows, sel, starts, head) =
-                v.modal_body(inner_w, &theme, app.opts.animations, app.spinner, now);
-            pinned = rows;
-            todo_sel = sel;
-            todo_rows = starts;
-            todo_head = head;
-            (title, lines, None)
-        }
-        Modal::Goal(v) => {
-            let (title, lines, rows, button) = v.modal_body(inner_w, &theme, &gfx, now);
-            pinned = rows;
-            goal_button = button;
-            (title, lines, None)
-        }
-        Modal::Sent(v) => {
-            let (title, lines, rows) = v.modal_body(inner_w, &theme);
-            pinned = rows;
-            (title, lines, None)
-        }
-        Modal::Trust(t) => {
-            let (lines, rows) = trust_rows(t, inner_w, &theme);
-            pinned = rows;
-            (" trust this folder ".to_string(), lines, None)
-        }
-        Modal::Info(_) | Modal::Agents(_) | Modal::Question(_) => return,
-        Modal::Setup(s) => {
-            let (lines, at) = s.lines(inner_w, &theme, app.spinner, max_h < 12);
-            list_at = at;
-            (s.title(), lines, None)
-        }
-    };
+            Modal::Jobs(v) => {
+                let title;
+                let lines;
+                (title, lines, pinned, job_rows, job_at) = v.modal_body(inner_w, &theme);
+                (title, lines, None)
+            }
+            Modal::Mcp(v) => {
+                let title;
+                let lines;
+                (title, lines, pinned, job_rows, job_at) = v.modal_body(inner_w, &theme);
+                (title, lines, None)
+            }
+            Modal::Chrome(v) => {
+                let (title, lines, rows) = v.modal_body(inner_w, &theme);
+                pinned = rows;
+                (title, lines, None)
+            }
+            Modal::Todo(v) => {
+                let (title, lines, rows, sel, starts, head) =
+                    v.modal_body(inner_w, &theme, app.opts.animations, app.spinner, now);
+                pinned = rows;
+                todo_sel = sel;
+                todo_rows = starts;
+                todo_head = head;
+                (title, lines, None)
+            }
+            Modal::Goal(v) => {
+                let (title, lines, rows, button) = v.modal_body(inner_w, &theme, &gfx, now);
+                pinned = rows;
+                goal_button = button;
+                (title, lines, None)
+            }
+            Modal::Sent(v) => {
+                let (title, lines, rows) = v.modal_body(inner_w, &theme);
+                pinned = rows;
+                (title, lines, None)
+            }
+            Modal::Trust(t) => {
+                let (lines, rows) = trust_rows(t, inner_w, &theme);
+                pinned = rows;
+                (" trust this folder ".to_string(), lines, None)
+            }
+            Modal::Info(_) | Modal::Agents(_) | Modal::Question(_) => return,
+            Modal::Setup(s) => {
+                let (lines, at) = s.lines(inner_w, &theme, app.spinner, max_h < 12);
+                list_at = at;
+                (s.title(), lines, None)
+            }
+        };
     // the gap above the buttons goes first when the screen is short
     let button_h = match (buttons.is_some(), max_h < 9) {
         (false, _) => 0,

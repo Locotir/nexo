@@ -202,7 +202,7 @@ pub struct PermissionsConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ContextConfig {
-    /// `auto` or `curator` (the context curator built into nexo), `plain` (send
+    /// `auto`, `race` or `curator` (the RACE context engine built into nexo; `curator` is the old name), `plain` (send
     /// everything), `compact` (summarise when over the window). Keys this struct
     /// no longer has (`curator_command`, `curator_model`) are ignored.
     pub policy: String,

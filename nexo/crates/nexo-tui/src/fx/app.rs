@@ -7,6 +7,18 @@ use crate::fx_chrome;
 use crate::motion::{self, Counter};
 use crate::toast::Kind;
 
+/// The status bar values watched for a change (see `Fx::chg_src`).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ChgSrc {
+    pub provider: String,
+    pub model: String,
+    pub fast: bool,
+    pub effort: Option<String>,
+    pub mode: String,
+    pub branch: Option<String>,
+    pub cwd: std::path::PathBuf,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Fx {
     /// The pulses the work line shows for what happens (see `fx_pulse`).
@@ -73,6 +85,8 @@ pub struct Fx {
     /// tick (hashed) and when it last changed, so a new one shows in the curator label's highlight.
     /// Index 3 is the git branch and 4 the folder.
     pub chg_key: [Option<u64>; 5],
+    /// The plain values `chg_key` was hashed from: while they are equal the tick hashes nothing.
+    pub chg_src: Option<ChgSrc>,
     pub chg_at: [Option<Instant>; 5],
     /// When the locked home opened: the welcome card slides away.
     pub unlock_at: Option<Instant>,
@@ -178,6 +192,7 @@ impl App {
                 || self.home_moving(now)
                 || self.burst_moving(now)
                 || fx.ink.alive(now)
+                || self.cache_watch.playing(now).is_some_and(|(_, ms)| crate::app::cache_break::sweeping(ms))
                 || (fx.curator_delta.visible && fx.curator_delta.alive(now))
                 || fx.pulses.alive(now)
                 || fx.queue_seen.iter().any(|(_, t)| motion::within(Some(*t), now, motion::LIT_MS))
@@ -188,9 +203,8 @@ impl App {
         t_moving || c_moving || glow || mode || cmd || cut || changed || still || toasts
     }
 
-    /// Notices a new model, reasoning level or permission mode (the first look is not a change); true while
-    /// the highlight of one that just changed is still showing.
-    fn note_bar_changes(&mut self, now: Instant) -> bool {
+    /// The slow half of `note_bar_changes`: hashes the watched values and stamps what changed.
+    fn hash_bar_changes(&mut self, now: Instant) {
         use std::hash::{Hash, Hasher};
         let hash = |s: &str| {
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -212,6 +226,32 @@ impl App {
                 self.fx.chg_at[i] = Some(now);
             }
             self.fx.chg_key[i] = Some(k);
+        }
+        self.fx.chg_src = Some(ChgSrc {
+            provider: self.provider.clone(),
+            model: self.model.clone(),
+            fast: self.fast,
+            effort: self.effort.clone(),
+            mode: self.permission_mode.as_str().to_string(),
+            branch: self.branch.clone(),
+            cwd: self.cwd.clone(),
+        });
+    }
+
+    /// Notices a new model, reasoning level or permission mode (the first look is not a change); true while
+    /// the highlight of one that just changed is still showing.
+    fn note_bar_changes(&mut self, now: Instant) -> bool {
+        let same = self.fx.chg_src.as_ref().is_some_and(|c| {
+            c.fast == self.fast
+                && c.model == self.model
+                && c.provider == self.provider
+                && c.effort == self.effort
+                && c.mode == self.permission_mode.as_str()
+                && c.branch == self.branch
+                && c.cwd == self.cwd
+        });
+        if !same {
+            self.hash_bar_changes(now);
         }
         self.note_gauge(now);
         self.note_chips(now);

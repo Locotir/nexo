@@ -122,6 +122,8 @@ pub(super) async fn on_command(rt: &mut Runtime, cmd: AgentCommand) -> ControlFl
         AgentCommand::ProjectCreate { slug, title, goal } => project_create(&rt.state, slug, title, goal).await,
         AgentCommand::ProjectArchive { slug, archived } => project_archive(&rt.state, slug, archived).await,
         AgentCommand::ProjectDelete { slug } => project_delete(&rt.state, slug).await,
+        AgentCommand::WorkStart { objective } => super::work::start(rt, objective).await,
+        AgentCommand::WorkControl { slug, action } => super::work::control(rt, slug, action).await,
         AgentCommand::ListTrash => {
             // read on a blocking thread without the lock and awaited, as the tree is
             let read = tokio::task::spawn_blocking(|| {

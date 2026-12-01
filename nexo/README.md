@@ -89,9 +89,9 @@ More launch flags: `--cwd DIR`, `-w [NAME]` (work in a new git worktree on `nexo
 | `nexo audit` | the local audit log of tool calls and requests ([docs/AUDIT.md](docs/AUDIT.md)) |
 | `nexo --wire` / `nexo wire --open` | record every request to the model as sent, with its answer, and a live report of the context and window decisions ([docs/WIRE.md](docs/WIRE.md)) |
 | `nexo supervise` | watch long-running sessions and answer their hooks |
-| `nexo team` | lanes: named sessions that run on their own in the background ([docs/TEAM.md](docs/TEAM.md)) |
 | `nexo acp` | run as an Agent Client Protocol server for editors ([docs/ACP.md](docs/ACP.md)) |
 | `nexo team` | lanes: named sessions that run on their own in the background on a clock ([docs/TEAM.md](docs/TEAM.md)) |
+| `/work` | work mode: a plan of nodes carried out by parallel workers, with a live view ([docs/work.md](docs/work.md)) |
 
 ## In the interface
 
@@ -226,13 +226,14 @@ task matches. Run one yourself with `/skill-name [args]`; `/skills` lists what w
 
 **Sub-agents.** The model has a `task` tool: it hands a self-contained job to a sub-agent that works on
 its own and answers with a short report. Only the report enters the conversation, so a wide search costs
-one message. Three kinds come built in:
+one message. These kinds come built in (`review` and `plan` are read-only too):
 
 | Kind | Can do | For |
 |---|---|---|
 | `explore` | read, grep, glob, ls, web search; nothing outside the project | "where is X handled?", "what calls Y?" |
 | `research` | read-only; available search tools | find, contrast and cite sources |
 | `general` (default) | every tool but `task`; writes and commands ask the same permission as the main agent | a self-contained change or check |
+| `lead` | every tool, and the only kind with `task` and `jobs`: up to 4 workers at once (never another lead); it checks each report with a command of its own and answers per part verified / failed / unverified | a big job with several independent parts |
 
 Several `task` calls in one message run at once, also `general` ones that change files: a file one of
 them is changing is closed to the others until it ends, and the one turned away says so in its report
@@ -510,7 +511,7 @@ mode = "ask"                         # ask | accept-edits | plan | yolo | read-o
 allow = ["read", "grep", "glob", "bash(git status*)"]
 
 [context]
-policy = "auto"                      # auto | plain | race | compact
+policy = "auto"                      # auto | plain | race | curator | compact
 
 [mcp.filesystem]
 command = "npx"
@@ -838,7 +839,7 @@ the same on every request, so they stay in the cache, and a raw prompt file
 
 ```toml
 [context]
-policy = "race"                   # auto | plain | compact | race
+policy = "race"                   # auto | plain | race | curator | compact
 # curator_spec = "eoq=15000;ledger=10000"   # change the engine's settings
 # working_set = "10000/0/0"         # target/cap/hard tokens of the view (default: cost rule, ceiling at 95 % of the window)
 ```
@@ -862,15 +863,15 @@ did with that card's output:
 
 | Mark | Meaning | What it costs |
 |---|---|---|
-| `● cached` | sent whole, inside the part of the request that did not change since the call before, so the provider serves it from its prompt cache | about a tenth of the normal price |
-| `● full price` | sent whole, after the point where the request changed, so the provider reads it again | the normal input price |
+| `● same prefix` | sent whole, inside the start of the request that is the same as the call before; only a local guess that the provider's cache serves it, not a confirmed cache hit | not established |
+| `● sent` | sent whole, after the point where the request changed | its billed rate is not established |
 | `◐ trimmed` | sent shortened: RACE selected lines such as errors, results, and the first and last lines and left a note saying what was cut | less than whole |
 | `○` | set aside: not sent this time; the model did not see it in this call. It is still in the history, with its name, and nothing is lost. Every card of an answered request usually stands here, so it is the glyph alone | nothing |
-| `↺ recalled` | it had been set aside and came back, whole or in part, because the model asked for it (`recall`) or the work turned back to it | as `full price` for what came back |
+| `↺ recalled` | it had been set aside and came back, whole or in part, because the model asked for it (`recall`) or the work turned back to it | as `sent` for what came back |
 
 A card with no mark was not part of the last call's decision (for example it is still running).
 
-On `● cached` and `● full price` the card adds what that output cost in the last request (`0.00150 $`: its tokens at the cached or the full input price), when the model's input, output and cached prices are all known and the line has room for it; with a price missing, or on a narrow terminal, only the mark shows.
+On `● same prefix` and `● sent` the card adds an estimate of that output's cost in the last request (`~0.00150 $`: its tokens at the base input price, never a cache discount or a billed amount), when the model's input price is known and the line has room for it; with no price, or on a narrow terminal, only the mark shows.
 
 `/context` and `/status` add the sentence behind the label. Omitted messages have names such as `m00042`; when offered, `recall` retrieves text from session history, subject to its output limits and representation. RACE builds a limited view rather than replacing session history. Nexo attempts to fit requests within the known window by dropping or shortening history, but estimates and provider limits do not guarantee acceptance. A shortened output can retain its beginning and end with a cut marker. Configuration fallbacks are
 said, never silent: a `curator_spec` setting RACE cannot run or an

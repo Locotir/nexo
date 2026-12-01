@@ -19,6 +19,42 @@ const SCAN_HEAD: usize = 300;
 /// Lines looked at from the end of a long output (a traceback names its error last).
 const SCAN_TAIL: usize = 100;
 
+/// The longest first or last line a stub carries, in characters.
+const PREVIEW_CHARS: usize = 80;
+
+/// What a stub shows of any output, so the model can often skip the recall: how many lines it had and its first
+/// and last non-empty line. Read once when the output is indexed (like [`ShellFail`]), so the stub never changes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Preview {
+    pub(crate) lines: usize,
+    pub(crate) first: String,
+    /// `None` when the output has one non-empty line only.
+    pub(crate) last: Option<String>,
+}
+
+impl Preview {
+    /// The part of the stub before the recall hint: `; 214 lines, first "a", last "b"`.
+    pub(crate) fn describe(&self) -> String {
+        let n = if self.lines == 1 { "1 line".to_string() } else { format!("{} lines", self.lines) };
+        match &self.last {
+            Some(last) => format!("; {n}, first \"{}\", last \"{last}\"", self.first),
+            None => format!("; {n}: \"{}\"", self.first),
+        }
+    }
+}
+
+fn peek_line(l: &str) -> String {
+    clip_chars(&l.replace('"', "'").split_whitespace().collect::<Vec<_>>().join(" "), PREVIEW_CHARS)
+}
+
+/// The preview of an output body; `None` for an empty one or one with no visible text.
+pub(crate) fn preview(body: &str) -> Option<Preview> {
+    let mut nonempty = body.lines().filter(|l| !l.trim().is_empty() && !is_exit_marker(l));
+    let first = nonempty.next()?;
+    let last = nonempty.next_back();
+    Some(Preview { lines: body.lines().count(), first: peek_line(first), last: last.map(peek_line) })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ShellFail {
     pub(crate) exit: Option<i64>,
@@ -134,6 +170,37 @@ mod tests {
         assert!(shell_fail(Kind::Exec, false, "error: this is only text\n[exit code 0]").is_none());
         assert!(shell_fail(Kind::Exec, false, "all good").is_none());
         assert!(shell_fail(Kind::Read, true, "error: x").is_none());
+    }
+
+    #[test]
+    fn the_preview_has_the_line_count_and_the_first_and_last_line() {
+        let body = "\n  first   line \"q\"\nmiddle\n\ntest result: ok. 3 passed\n\n";
+        let p = preview(body).unwrap();
+        assert_eq!(p.lines, 6);
+        assert_eq!(p.describe(), "; 6 lines, first \"first line 'q'\", last \"test result: ok. 3 passed\"");
+        // deterministic
+        assert_eq!(preview(body), Some(p));
+    }
+
+    #[test]
+    fn the_preview_of_empty_single_line_and_exit_marker_outputs() {
+        assert!(preview("").is_none());
+        assert!(preview("\n  \n").is_none());
+        assert_eq!(preview("only\n").unwrap().describe(), "; 1 line: \"only\"");
+        let p = preview("built\n[exit code 0]").unwrap();
+        assert_eq!(p.describe(), "; 2 lines: \"built\"");
+    }
+
+    #[test]
+    fn the_preview_cuts_at_eighty_characters_without_splitting_a_character() {
+        let long = "é".repeat(200);
+        let p = preview(&format!("{long}\nz")).unwrap();
+        assert_eq!(p.first.chars().count(), PREVIEW_CHARS);
+        assert!(p.first.ends_with('…'));
+        let exact = "ü".repeat(PREVIEW_CHARS);
+        assert_eq!(preview(&exact).unwrap().first, exact);
+        let over = "ü".repeat(PREVIEW_CHARS + 1);
+        assert_eq!(preview(&over).unwrap().first.chars().count(), PREVIEW_CHARS);
     }
 
     #[test]

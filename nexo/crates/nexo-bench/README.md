@@ -66,7 +66,7 @@ The exit code is 0, or 2 when the budget cut a run or left runs undone.
 An arm is `[NAME@]POLICY[:k=v;k=v...]`:
 
 - `POLICY` is one of nexo's context policies: `plain` (send everything), `compact` (summarise when a
-  request reaches `at` input tokens) or `curator` (the built-in curator);
+  request reaches `at` input tokens) or `curator` (RACE, the built-in context engine; the arm keeps its old name);
 - the `k=v` pairs after `:` are checked before anything runs:
 
 | policy | parameters | default |

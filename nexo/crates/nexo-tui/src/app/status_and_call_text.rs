@@ -23,6 +23,11 @@ pub fn status_life(level: Level) -> u64 {
     }
 }
 
+/// Whether a flash of this age is in the last `STATUS_FADE_MS` of its life, where its colour changes every frame.
+pub fn status_fading(age: std::time::Duration, level: Level) -> bool {
+    age.as_millis() as u64 + STATUS_FADE_MS >= status_life(level)
+}
+
 /// `+n −m` (or `+n -m`) in a tool's text, as an edit tool reports it.
 pub fn parse_counts(text: &str) -> Option<(usize, usize)> {
     let i = text.find('+')?;
@@ -206,4 +211,18 @@ pub fn last_code_block(text: &str) -> Option<String> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod fading_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_flash_asks_for_frames_only_in_its_last_fade() {
+        let life = status_life(Level::Info);
+        assert!(!status_fading(Duration::from_millis(0), Level::Info));
+        assert!(!status_fading(Duration::from_millis(life - STATUS_FADE_MS - 1), Level::Info));
+        assert!(status_fading(Duration::from_millis(life - STATUS_FADE_MS), Level::Info));
+    }
 }

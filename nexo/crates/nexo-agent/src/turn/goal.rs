@@ -25,6 +25,9 @@ pub(super) fn full_system(st: &State) -> String {
         };
         base = format!("{base}\n\n{directive}");
     }
+    if let Some(work) = super::work::coordinator_prompt(&st.mounted_projects) {
+        base = format!("{base}\n\n{work}");
+    }
     // the task list is not here: a change in it would change the system text and with it the cached
     // conversation after it. It rides on each request instead (`todo_note`). Goal words are fixed for its life.
     with_goal(&base, goal_words(st), st.goal_log.brief.as_deref())
@@ -422,12 +425,8 @@ pub(super) fn emit_goal(st: &State) {
     if st.goal.is_some() {
         emit(&st.events, AgentEvent::GoalLog(goal_log(st)));
     }
-    let event = AgentEvent::Goal {
-        text: goal_words(st).map(str::to_string).or_else(|| st.goal.clone()),
-        round: st.goal_round,
-        max: goal_rounds(),
-        state: st.goal_state.clone(),
-    };
+    let text = goal_words(st).map(str::to_string).or_else(|| st.goal.clone());
+    let event = AgentEvent::Goal { text, round: st.goal_round, max: goal_rounds(), state: st.goal_state.clone() };
     emit(&st.events, event);
 }
 

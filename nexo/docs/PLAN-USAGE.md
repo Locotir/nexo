@@ -14,7 +14,13 @@ provider that runs on a key: there is no plan to read.
   name `plan` to move or remove it.
 - **`/usage`** (alias of `/cost`): the Usage tab starts with the plan, one bar
   per window with the share used, the requests used and granted when the plan
-  counts them, and when it starts over.
+  counts them, and when it starts over. Opening it asks the provider for a fresh
+  reading without blocking: the window shows the last figures at once, marked
+  `refreshing…`, then the new ones with their age; on an error it keeps the last
+  figures with their age and the error in one line. The quota is also read when a
+  turn ends if the last read is older than 60 s and every 5 minutes while a
+  session is open, never more than once per 30 s per provider, backing off on 429
+  (`quota_refresh.rs`). None of it reaches the model.
 - **`nexo usage`**: the same, headless, for every subscription login in the
   credential store. Exit 1 when there is none.
 - **`nexo -p ... --output-format json`**: the `result` object gets a

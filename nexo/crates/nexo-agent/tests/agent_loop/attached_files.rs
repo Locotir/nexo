@@ -665,7 +665,7 @@ async fn a_goal_of_business_work_gets_paths_and_heads_not_the_small_files_or_a_c
     thirty_files(d.path());
     let mine = format!("# project ideas\n{}", "an idea of mine\n".repeat(500));
     std::fs::write(d.path().join("IDEAS_T4.md"), &mine).unwrap();
-    let store = o.path().join("StorePrep");
+    let store = o.path().join("ShopDocs");
     for dir in ["docs", "build", ".venv", "research/ideas"] {
         std::fs::create_dir_all(store.join(dir)).unwrap();
     }

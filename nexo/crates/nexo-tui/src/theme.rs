@@ -79,6 +79,25 @@ pub const NAMES: &[&str] = &[
     "tokyo-night",
 ];
 
+fn luminance(c: Color) -> Option<f64> {
+    let Color::Rgb(r, g, b) = c else { return None };
+    let f = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    Some(0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b))
+}
+
+/// The WCAG contrast ratio of two RGB colours; None when either is not RGB (a mapped or reset colour).
+pub fn contrast_ratio(a: Color, b: Color) -> Option<f64> {
+    let (x, y) = (luminance(a)?, luminance(b)?);
+    Some((x.max(y) + 0.05) / (x.min(y) + 0.05))
+}
+
 /// `a` moved `t` (0..1) of the way to `b`: the steps of a fade or a shimmer.
 /// Colours that are not RGB (a mapped theme) switch half way.
 pub fn mix(a: Color, b: Color, t: f32) -> Color {
@@ -329,8 +348,50 @@ impl Theme {
         if self.mono {
             Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
         } else {
-            Style::default().fg(self.accent).bg(self.selection_bg).add_modifier(Modifier::BOLD)
+            // the accent when it reads on the band, else the plain text colour
+            let fg = match contrast_ratio(self.accent, self.selection_bg) {
+                Some(r) if r < 4.5 => self.chosen_text(),
+                _ => self.accent,
+            };
+            Style::default().fg(fg).bg(self.selection_bg).add_modifier(Modifier::BOLD)
         }
+    }
+
+    /// Text on the band of a chosen row (descriptions, values): the plain text colour, which reads on it.
+    pub fn on_chosen(&self) -> Style {
+        if self.mono {
+            Style::default()
+        } else {
+            Style::default().fg(self.chosen_text())
+        }
+    }
+
+    /// The text colour for the band of a chosen row: `fg`, or black or white when `fg` does not reach 4.5:1 on it.
+    fn chosen_text(&self) -> Color {
+        match contrast_ratio(self.fg, self.selection_bg) {
+            Some(r) if r < 4.5 => {
+                let (w, b) = (Color::Rgb(255, 255, 255), Color::Rgb(0, 0, 0));
+                if contrast_ratio(w, self.selection_bg) >= contrast_ratio(b, self.selection_bg) {
+                    w
+                } else {
+                    b
+                }
+            }
+            _ => self.fg,
+        }
+    }
+
+    /// The hint of an empty input: between the ground and the text colour, and at least 4.5:1 on the ground.
+    pub fn placeholder(&self) -> Style {
+        if self.mono {
+            return Style::default().add_modifier(Modifier::DIM);
+        }
+        let soft = mix(self.bg, self.fg, 0.65);
+        let fg = match contrast_ratio(soft, self.bg) {
+            Some(r) if r < 4.5 => self.fg,
+            _ => soft,
+        };
+        Style::default().fg(fg)
     }
 
     pub fn highlight(&self) -> Style {

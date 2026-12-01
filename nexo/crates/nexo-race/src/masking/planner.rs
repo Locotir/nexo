@@ -17,7 +17,7 @@ use serde_json::Value;
 
 use crate::json::est_str;
 use crate::msg::get_str;
-use crate::sorted::FxHashMap;
+use crate::sorted::{FxHashMap, FxHashSet};
 
 use super::state::{FileVersionTable, ReadStatus};
 use super::Config;
@@ -49,6 +49,9 @@ pub(crate) struct ToolResultMeta {
     pub(crate) shell: Option<super::stub::ShellFail>,
     #[serde(default)]
     pub(crate) kind: Option<crate::tools::Kind>,
+    /// Line count and first and last non-empty line of the output, read once when it is indexed, for its stub.
+    #[serde(default)]
+    pub(crate) preview: Option<super::stub::Preview>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -125,8 +128,9 @@ fn format_stub(meta: &ToolResultMeta, reason: &str, has_recall: bool) -> MaskStu
     let target = meta.path.as_deref().map(|p| format!("{} {}", meta.tool, p)).unwrap_or_else(|| meta.tool.clone());
     let recall_hint = if has_recall { format!("; recall m{:05}", meta.msg + 1) } else { String::new() };
     let what = meta.shell.as_ref().map(super::stub::ShellFail::describe).unwrap_or_default();
+    let peek = meta.preview.as_ref().map(super::stub::Preview::describe).unwrap_or_default();
     let text = format!(
-        "[curator] m{:05} ({target}{}, ~{}t, {reason}{what}{recall_hint})",
+        "[curator] m{:05} ({target}{}, ~{}t, {reason}{what}{peek}{recall_hint})",
         meta.msg + 1,
         meta.shell.as_ref().and_then(|f| f.exit).map(|c| format!(", exit {c}")).unwrap_or_default(),
         meta.raw_tokens
@@ -212,6 +216,9 @@ impl MaskPlanner {
         let total_results = results.len();
         let recent_results = (cfg.protect_turns * 3).max(4);
         let mut cands = Vec::new();
+        // Outputs of one tool-results message are masked as one batch (the model recalls them together): when any
+        // output of a message is held back (recent, recalled, failed, active file), its older siblings are held too.
+        let mut held: FxHashSet<usize> = FxHashSet::default();
         for (r_idx, r) in results.iter().enumerate() {
             if r.msg < self.evicted_until || r.msg == last_msg || self.masked.contains_key(&(r.msg, r.block)) {
                 continue;
@@ -220,15 +227,21 @@ impl MaskPlanner {
             // person (or the model) fetched it on purpose: it is let go only when a cut is forced anyway (last, tier 3),
             // never as the reason for a voluntary one, which would rewrite the cache to hide what was just asked for.
             let recalled_released = match recalled_msgs.get(&r.msg) {
-                Some(&t) if current_turn.saturating_sub(t) < cfg.protect_turns.max(1) => continue,
+                Some(&t) if current_turn.saturating_sub(t) < cfg.protect_turns.max(1) => {
+                    held.insert(r.msg);
+                    continue;
+                }
                 Some(_) => true,
                 None => false,
             };
             let age_turns = current_turn.saturating_sub(r.turn);
             let age_results = total_results.saturating_sub(1).saturating_sub(r_idx);
             let is_recent = age_turns < cfg.protect_turns && age_results < recent_results;
-            let read_status =
-                r.path.as_deref().map_or(ReadStatus::Current, |p| files.status_of(p, r.msg, r.block, r.partial));
+            // only a read has a read state: an edit's diff is not "superseded by a read" of the file it changed
+            let read_status = match r.path.as_deref() {
+                Some(p) if r.kind == Some(crate::tools::Kind::Read) => files.status_of(p, r.msg, r.block, r.partial),
+                _ => ReadStatus::Current,
+            };
             let is_dup = r.body_hash != 0 && latest_hash.get(&r.body_hash).is_some_and(|&pos| pos != (r.msg, r.block));
 
             let (tier, p_reuse, reason) = match read_status {
@@ -238,14 +251,17 @@ impl MaskPlanner {
                 ReadStatus::Current if is_dup => (1u8, 0.005, "identical output appears later".to_string()),
                 ReadStatus::Current => {
                     if is_recent && !forced {
+                        held.insert(r.msg);
                         continue;
                     }
                     if r.failed && age_turns < cfg.protect_turns.max(1) && age_results < recent_results && !forced {
+                        held.insert(r.msg);
                         continue;
                     }
                     let active_file = r.path.as_deref().is_some_and(|p| files.is_active_file(p));
                     if active_file && !forced {
                         // Latest intact read of an actively edited file stays protected below ceiling.
+                        held.insert(r.msg);
                         continue;
                     }
                     let tier = if !is_recent && !active_file && !r.failed && !recalled_released { 2u8 } else { 3u8 };
@@ -255,6 +271,7 @@ impl MaskPlanner {
             };
 
             if tier == 3 && !forced {
+                held.insert(r.msg);
                 continue;
             }
             let stub = format_stub(r, &reason, has_recall);
@@ -265,6 +282,9 @@ impl MaskPlanner {
             let stale = matches!(read_status, ReadStatus::StaleByEdit(_));
             cands.push(Candidate { msg: r.msg, block: r.block, tier, p_reuse, saving: saving.max(1), stub, stale });
         }
+
+        // Superseded and duplicate outputs (tiers 0 and 1) go whatever their siblings do; the older ones follow the batch.
+        cands.retain(|c| c.tier < 2 || !held.contains(&c.msg));
 
         // Strict priority: Tier 0 (superseded) -> Tier 1 (dup) -> Tier 2 (old) -> Tier 3 (emergency),
         // oldest message first within each tier so prefix cuts stay compact and deterministic.
@@ -298,14 +318,17 @@ impl MaskPlanner {
         let mut sim_total = total;
         let mut sim_saved = 0i64;
         let mut sim_first = usize::MAX;
+        let mut last_chosen_msg: Option<usize> = None;
         for c in &cands {
-            if forced && land_target > 0 && sim_total <= land_target && c.tier >= 3 {
+            // never stop inside a message: its outputs are one batch
+            if forced && land_target > 0 && sim_total <= land_target && c.tier >= 3 && last_chosen_msg != Some(c.msg) {
                 break;
             }
             if c.stale && !forced {
                 continue;
             }
             chosen.push(c);
+            last_chosen_msg = Some(c.msg);
             sim_total -= c.saving;
             sim_saved += c.saving;
             sim_first = sim_first.min(c.msg);

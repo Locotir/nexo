@@ -509,8 +509,8 @@ mod tests {
             ("goal", json!({"action":"done"}), "done", "⚑"),
             (
                 "goal",
-                json!({"action":"set","text":"Seguir con LVRA sin parar ni preguntar (dueño en el gimnasio)"}),
-                "set · Seguir con LVRA sin parar ni preguntar…",
+                json!({"action":"set","text":"Seguir con esto sin parar ni preguntar (vuelvo en una horita)"}),
+                "set · Seguir con esto sin parar ni preguntar…",
                 "⚑",
             ),
             ("goal", json!({"action":"wait","text":"choose"}), "wait · choose", "⚑"),

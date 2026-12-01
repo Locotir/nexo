@@ -128,11 +128,11 @@ fn chars(spans: &[Span]) -> usize {
 pub(super) fn welcome(
     w: usize,
     theme: &Theme,
-    model: &str,
-    place: &str,
-    permissions: &str,
+    (model, place, permissions): (&str, &str, &str),
     intro_ms: Option<u64>,
     detail: nexo_core::config::Detail,
+    last: Option<&(String, String)>,
+    mascot: Option<(u64, bool)>,
 ) -> Vec<Line<'static>> {
     // 72 columns, more when the folder or the model would be cut short and the terminal has room
     let want = (width(place).max(width(model) + width(permissions) + 3) + width(LOGO[0]) + 3).clamp(72, 104);
@@ -211,5 +211,93 @@ pub(super) fn welcome(
         lines.push(row(type_in(vec![Span::styled(truncate(hint, inner), theme.dim())], TYPE_HINT)));
     }
     lines.push(Line::from(Span::styled(format!("╰{}╯", "─".repeat(inner + 2)), border)));
+    if detail == nexo_core::config::Detail::Full && w >= 30 {
+        let mut keys = start_keys(w, inner + 4, theme, last, &type_in);
+        if let Some((ms, motion)) = mascot {
+            beside_mascot(&mut keys, w, inner + 4, ms, motion, theme);
+        }
+        lines.extend(keys);
+    }
+    lines
+}
+
+/// The pixel mascot at the right edge of the start-key rows, from 80 columns; it is skipped when it would
+/// touch the text. Static here: it blinks only when the block is drawn again (the intro clock or a resize).
+fn beside_mascot(keys: &mut Vec<Line<'static>>, w: usize, card_w: usize, ms: u64, motion: bool, theme: &Theme) {
+    let col = card_w.min(w).saturating_sub(crate::fx::mascot::W + 1);
+    if w < 80 || col < 42 {
+        return;
+    }
+    let art = crate::fx::mascot::lines(crate::fx::mascot::Mood::Idle, ms, motion, theme);
+    while keys.len() < 1 + art.len() {
+        keys.push(Line::default());
+    }
+    for (i, a) in art.into_iter().enumerate() {
+        let l = &mut keys[1 + i];
+        let used: usize = l.spans.iter().map(|s| width(&s.content)).sum();
+        if used >= col {
+            continue;
+        }
+        l.spans.push(Span::raw(" ".repeat(col - used)));
+        l.spans.extend(a.spans);
+    }
+}
+
+/// `42s`, `7m`, `2h`, `3d`: one unit, rounded down.
+pub fn age(secs: u64) -> String {
+    match secs {
+        0..=59 => format!("{secs}s"),
+        60..=3599 => format!("{}m", secs / 60),
+        3600..=86399 => format!("{}h", secs / 3600),
+        _ => format!("{}d", secs / 86400),
+    }
+}
+
+/// Under the banner card: the keys that start things, and the last session. From 80 columns a small table;
+/// narrower, one line of the three that matter.
+fn start_keys(
+    w: usize,
+    card_w: usize,
+    theme: &Theme,
+    last: Option<&(String, String)>,
+    type_in: &dyn Fn(Vec<Span<'static>>, (u64, u64)) -> Vec<Span<'static>>,
+) -> Vec<Line<'static>> {
+    let room = card_w.min(w).saturating_sub(2);
+    let mut lines = vec![Line::default()];
+    if w < 80 {
+        let t = truncate("type to ask · / commands · ? help", room);
+        lines.push(Line::from(type_in(vec![Span::raw("  "), Span::styled(t, theme.dim())], TYPE_HINT)));
+        return lines;
+    }
+    const KEY_COL: usize = 12;
+    let rows: [(&str, &str); 4] = [
+        ("type", "ask anything · Enter sends"),
+        ("/", "commands"),
+        ("Ctrl+Space", "command palette (Alt+P)"),
+        ("?", "all keys and commands"),
+    ];
+    for (k, d) in rows {
+        let pad = " ".repeat(KEY_COL.saturating_sub(width(k)));
+        let spans = vec![
+            Span::raw("  "),
+            Span::styled(k.to_string(), theme.style(theme.accent)),
+            Span::raw(pad),
+            Span::styled(truncate(d, room.saturating_sub(KEY_COL)), theme.dim()),
+        ];
+        lines.push(Line::from(type_in(spans, TYPE_HINT)));
+    }
+    if let Some((title, ago)) = last {
+        let title = if title.trim().is_empty() { "untitled" } else { title.trim() };
+        let tail = format!("  {ago} ago");
+        let t = truncate(title, room.saturating_sub(KEY_COL + width(&tail)));
+        let spans = vec![
+            Span::raw("  "),
+            Span::styled("/resume".to_string(), theme.style(theme.accent)),
+            Span::raw(" ".repeat(KEY_COL.saturating_sub(7))),
+            Span::raw(t),
+            Span::styled(tail, theme.dim()),
+        ];
+        lines.push(Line::from(type_in(spans, TYPE_HINT)));
+    }
     lines
 }

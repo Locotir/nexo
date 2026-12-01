@@ -709,3 +709,32 @@ fn progress_animation_frame_and_typing_latency() {
     report("pulse-frame", CARDS, &mut draws);
     report("pulse-type", CARDS, &mut keys);
 }
+
+#[test]
+fn idle_tick_with_live_block_among_history() {
+    let cwd = tempfile::tempdir().unwrap();
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let opts = TuiOptions { cwd: cwd.path().into(), animations: true, home_stars: false, ..Default::default() };
+    let mut a = App::new(opts, tx);
+    a.theme = nexo_tui::theme::Theme::nexo();
+    a.unlock();
+    a.drop_banner();
+    for i in 0..CARDS {
+        a.push(Block::User { text: format!("history {i}"), at: None });
+    }
+    a.handle_agent(AgentEvent::TurnStart { turn: 1 });
+    a.handle_agent(AgentEvent::ToolCall {
+        id: "bench".into(),
+        name: "bash".into(),
+        args: serde_json::json!({}),
+        summary: String::new(),
+    });
+    a.handle_agent(AgentEvent::ToolStart { id: "bench".into() });
+    let mut term = Term::new(TestBackend::new(100, 36)).unwrap();
+    draw_frame(&mut term, &mut a).unwrap();
+    let mut ticks = Vec::with_capacity(N);
+    for i in 0..N {
+        ticks.push(frame(&mut a, &mut term, |a| a.tick_frame(i % 2 == 0)));
+    }
+    report("idle-tick", CARDS, &mut ticks);
+}

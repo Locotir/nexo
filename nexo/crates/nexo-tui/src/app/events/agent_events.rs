@@ -157,6 +157,7 @@ impl App {
             AgentEvent::Compacted { after_tokens, .. } => {
                 self.last_call_input = 0;
                 self.last_call_cached = 0;
+                self.cache_watch.note(crate::app::cache_break::CacheCause::History);
                 if let Some(c) = &mut self.context {
                     c.view_tokens = u64::from(after_tokens);
                     c.history_tokens = u64::from(after_tokens);
@@ -166,6 +167,7 @@ impl App {
             AgentEvent::ProjectsMounted { slugs } => {
                 self.mounted_projects = slugs;
             }
+            AgentEvent::Work { .. } | AgentEvent::WorkResumable { .. } => {}
             // handled before this match (see `handle_sub`)
             AgentEvent::Sub { .. }
             | AgentEvent::SubDelta { .. }

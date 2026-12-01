@@ -179,6 +179,7 @@ impl App {
         if let Some(Modal::Mcp(v)) = &mut self.modal {
             v.set_servers(servers.clone());
         }
+        self.cache_watch.note(crate::app::cache_break::CacheCause::Tools);
         self.set_mcp(servers);
         self.dirty = true;
     }

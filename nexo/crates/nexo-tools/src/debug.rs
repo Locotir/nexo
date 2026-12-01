@@ -492,7 +492,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let t = Debug::in_dir(&dir.path().join("state"));
         let cwd = std::path::PathBuf::from("/tmp/t1d");
-        let d = "/tmp/claude-1000/-home-lctr/0813d0c7-a644-4a6f-8cd3-c8c257f6635e/scratchpad/re-t5/t1d";
+        let d = "/tmp/claude-1000/-home-dev/0813d0c7-a644-4a6f-8cd3-c8c257f6635e/scratchpad/re-t5/t1d";
         // the two calls of the t1d trial
         for c in [
             format!("cd {d} && printf '0 0 A\\n1048576 0 B\\n' > /tmp/crash.in && run ./paint < /tmp/crash.in; cont"),

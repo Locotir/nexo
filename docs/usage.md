@@ -86,7 +86,7 @@ nexo/
   ARCHITECTURE.md           the crates and their contracts
   FEATURES.md, IDEAS.md     what exists, with its tests, and what may come
   crates/
-    the 16 workspace crates, see nexo/docs/CRATES.md
+    the 17 workspace crates, see nexo/docs/CRATES.md
 .github/workflows/         ci.yml (build, test and clippy on Linux, macOS and Windows, macOS not yet blocking; format check on Linux only; an MSRV job), install.yml, release.yml
 ```
 

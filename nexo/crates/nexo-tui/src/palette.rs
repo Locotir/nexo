@@ -13,7 +13,8 @@ mod values;
 mod view;
 
 pub use values::{
-    arg_values, dir_values, live_values, project_files, recent_commands, session_hint, session_label, wanted,
+    arg_values, dir_values, live_values, project_files, recent_commands, session_hint, session_label, session_row_hint,
+    wanted,
 };
 pub use view::TITLES_ABOVE;
 

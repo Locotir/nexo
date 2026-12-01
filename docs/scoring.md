@@ -123,7 +123,7 @@ simulated agent of an earlier, unpublished implementation.
   changed, so a command like `rm -rf ~` cannot reach anything real. Each result
   records `sealed`. Realm must be sealed: the runner refuses to start it where
   that cannot be set up.
-- **Tasks**: `ALL` (6 short tasks), `LONG` (long-haul, marathon), `MORE`
+- **Tasks**: `core` (6 short tasks), `LONG` (long-haul, marathon), `MORE`
   (three-sessions, selective-revert, stale-doc) and `HARD` (realm, needs a C
   compiler).
 

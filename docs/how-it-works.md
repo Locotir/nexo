@@ -122,7 +122,7 @@ The default spec (`D_SPEC` in the crate), with a default for every value; a test
 to it:
 
 ```
-threshold=0.02;head=turn;recall=1;link=0.5;rule=rent;birth=squeeze;eoq=16000;ledger=6000;notes=3000;rules=2000;pin=4000;protect=12;directives=0;nudge=0;close=2;ahead=0.25;margin=2.25;dedup=3;live=1;lead=1;aim=1;follow=1;brief=1;digest=1;hold=1;asked=3;fresh=1;still=32000;sup=1;named=64000;mission=1;apart=8000;check=4000;every=4;ratio=0.1;least=0.0005;floor=0.6;cap=0;target=10000;hard=0;cut=age;cards=8;stale=1;pockets=0;epoch=1;life=3600;kept=0;lcalls=12;lahead=0.2;lmargin=1;trim=0;need=0;relations=1
+threshold=0.02;head=turn;recall=1;link=0.5;rule=rent;birth=squeeze;eoq=16000;ledger=6000;notes=3000;rules=2000;pin=4000;protect=12;directives=0;nudge=0;close=2;ahead=0.25;margin=2.25;dedup=3;live=1;lead=1;aim=1;follow=1;brief=1;digest=1;hold=1;asked=3;fresh=1;still=32000;sup=1;named=64000;mission=1;apart=8000;check=4000;every=4;ratio=0.1;least=0.0004;floor=0.6;cap=0;target=10000;hard=0;cut=age;cards=8;stale=1;pockets=0;epoch=1;life=3600;kept=0;lcalls=12;lahead=0.2;lmargin=1;trim=0;need=0;relations=1;segments=0
 ```
 
 | setting | default | what it sets |
@@ -136,7 +136,7 @@ threshold=0.02;head=turn;recall=1;link=0.5;rule=rent;birth=squeeze;eoq=16000;led
 | `nudge=N` | `0` | steps without a note (a `Finding:`/`Plan:` line or a `note` call) before RACE asks for one (0 turns it off) |
 | `close=N` | `2` | an answered request keeps only the request and its reply; the calls made for it leave by the rent rule |
 | `margin=M` | `2.25` | a cut (idle steps, unused outputs, the cap) is made only when what it saves is `M` times what rewriting the view behind it costs |
-| `named=1` | on | a step that read a file the latest request names stays |
+| `named=N` | `64000` | a step that read a file the latest request names stays, up to `N` tokens of such reads (at most half the view budget when there is one; 0: off) |
 | `mission=1` | on | a step that read a file the thread's first message lists stays until a request of the thread names that file, once a later request took up another file of that list |
 | `live=1` | on | outputs of the open request that no later message drew on go idle and leave when that pays |
 | `digest=1`, `hold=1` | on | what the agent has not yet written about is not idle and does not count toward the cap |
@@ -171,12 +171,12 @@ The ledger is where most of the moved-out knowledge survives, so what it keeps m
   how likely each name is to be taken again; the greedy pick fills the budget by worth per token.
 - **One form, four rows.** When a message holds many rows of the same shape (a table, a listing, the
   monsters of a game, the entries of a directory), the ledger keeps the first four and marks how many more
-  there were (`… +N rows of this form`). A signed number is still a number, so `L -3 K 19` and
+  there were (`… (+N more rows of the same form)`). A signed number is still a number, so `L -3 K 19` and
   `L 16 K 200` are one form.
 - **Noise stays out.** Hexdumps, bare data and what a binary says about itself (section names, format
   strings, library symbols, disassembly labels, pointers printed in decimal) are not worth their tokens
   and never enter.
-- **A file's body weighs a third.** The lines of a file the agent read or wrote are on disk, one read
+- **A file's body weighs 0.3.** The lines of a file the agent read or wrote are on disk, one read
   away, and the pins hold what it wrote; the ledger wants the file's name and shape, not its text.
 - **People weigh twice.** A line the person or the agent wrote weighs twice a tool's output.
 
@@ -189,11 +189,12 @@ Every tool card in the transcript ends its first line with what the last model c
 
 | Mark | Meaning |
 |---|---|
-| `● cached` | Sent whole, in the unchanged start of the request: the provider's prompt cache serves it at about a tenth of the price. |
-| `● full price` | Sent whole, after the point where the request changed: paid at the normal input price. |
+| `● same prefix` | Sent whole, in the start of the request that is the same as the last call's. Only a local guess that the provider's cache serves it, not a confirmed cache hit. |
+| `● sent` | Sent whole, after the point where the request changed. Its billed rate is not established. |
 | `◐ trimmed` | Sent shortened: errors, results and the first and last lines kept, with a note naming what was cut. |
-| `○ set aside` | Left out of this call. The model did not see it this time, but it stays in the history under its name: nothing is lost. |
+| `○` | Set aside: left out of this call (the glyph alone, no word). The model did not see it this time, but it stays in the history under its name: nothing is lost. |
 | `↺ recalled` | It had been set aside and came back, whole or in part, because the model asked for it (`recall`) or the work returned to it. |
+| `? unknown` | Whether the output was sent could not be established. |
 
 Set aside is RACE's main saving: the view stays small while the history keeps everything. Recalled is
 the proof that leaving something out is reversible.

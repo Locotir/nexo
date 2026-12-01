@@ -35,6 +35,8 @@ pub struct Config {
     pub web: WebConfig,
     /// How the `browser` tool starts its browser (`[browser]`).
     pub browser: BrowserConfig,
+    /// The workflow mode (`[work]`, see docs/work.md).
+    pub work: WorkConfig,
     /// Behaviour of the built-in tools (`[tools]`).
     pub tools: ToolsConfig,
     /// What nexo reads of other coding agents' files (`[compat]`).
@@ -546,3 +548,5 @@ mod trust;
 pub use trust::*;
 mod team_settings;
 pub use team_settings::*;
+mod work_settings;
+pub use work_settings::*;

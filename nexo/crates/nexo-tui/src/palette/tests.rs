@@ -370,20 +370,19 @@ fn a_session_row_says_how_much_how_long_ago_and_where_only_when_elsewhere() {
 }
 
 #[test]
-fn a_resume_row_leads_with_the_title_then_the_day_and_the_other_folder() {
-    use crate::palette::session_label;
-    let day = 1_794_960_000_000; // 2026-11-18 00:00:00 UTC
+fn a_resume_row_leads_with_the_title_and_keeps_the_day_and_folder_in_its_hint() {
+    use crate::palette::{session_label, session_row_hint};
     let here = nexo_core::agent::SessionRow {
         id: "20261118-here".into(),
         title: "Make resume list the session title first".into(),
         here: true,
-        updated_ms: day,
+        updated_ms: 1_794_960_000_000, // 2026-11-18 00:00:00 UTC
         ..Default::default()
     };
     let away = nexo_core::agent::SessionRow {
         id: "20261102-away".into(),
-        title: "Ledgerpour export".into(),
-        cwd: "/work/meshpeek".into(),
+        title: "Bluebook export".into(),
+        cwd: "/work/inkwell".into(),
         updated_ms: 1_793_577_600_000, // 2026-11-02 00:00:00 UTC
         ..Default::default()
     };
@@ -395,18 +394,17 @@ fn a_resume_row_leads_with_the_title_then_the_day_and_the_other_folder() {
     };
     let bare = nexo_core::agent::SessionRow { id: "20261110-9f3a".into(), ..Default::default() };
     let titled = session_label(&here, false);
-    assert!(titled.starts_with("Make resume list the session title first"));
-    assert!(titled.contains("2026-11-18"));
-    assert!(!titled.contains("20261118-here"));
-    assert!(!titled.contains("this session"));
+    assert_eq!(titled, "Make resume list the session title first");
+    assert_eq!(session_row_hint(&here), "2026-11-18", "a session of this folder does not repeat it");
     let other = session_label(&away, false);
-    assert!(other.starts_with("Ledgerpour export"));
-    assert!(other.contains("2026-11-02") && other.contains("meshpeek"));
-    assert!(!other.contains("20261102-away"));
+    assert_eq!(other, "Bluebook export");
+    let hint = session_row_hint(&away);
+    assert!(hint.starts_with("inkwell") && hint.ends_with("2026-11-02"), "the day ends the hint: {hint}");
     assert!(
         session_label(&open, true).starts_with("Already open notes")
             && session_label(&open, true).contains("this session")
     );
+    assert_eq!(session_row_hint(&open), "", "no stamp, no day");
     let untitled = session_label(&bare, false);
     assert!(untitled.starts_with("untitled 20261110-9f3a"), "{untitled}");
 }

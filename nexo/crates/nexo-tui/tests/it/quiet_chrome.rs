@@ -371,3 +371,66 @@ fn a_window_with_no_room_for_a_rule_does_not_hide_a_step_behind_a() {
         "`a` answers at once when no rule can be drawn: {before:?}"
     );
 }
+
+#[test]
+fn the_start_screen_lists_the_keys_under_the_card_and_collapses_when_narrow() {
+    for (w, h) in [(100u16, 30u16), (200, 50)] {
+        let (mut a, _rx) = app(Detail::Full);
+        let text = render(&mut a, w, h).join("\n");
+        for want in ["type", "ask anything", "commands", "Ctrl+Space", "all keys and commands"] {
+            assert!(text.contains(want), "{w}x{h}: {want}\n{text}");
+        }
+        assert!(!text.contains("ago"), "no earlier session, no last-session row\n{text}");
+    }
+    let (mut a, _rx) = app(Detail::Full);
+    let text = render(&mut a, 70, 24).join("\n");
+    assert!(text.contains("type to ask · / commands · ? help"), "{text}");
+    assert!(!text.contains("Ctrl+Space"), "{text}");
+    let (mut q, _rx) = app(Detail::Quiet);
+    assert!(!render(&mut q, 100, 30).join("\n").contains("Ctrl+Space"));
+}
+
+#[test]
+fn the_start_screen_names_the_last_session() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
+    let opts = TuiOptions {
+        cwd: PathBuf::from("/tmp/project"),
+        provider: "deepseek".into(),
+        model: "deepseek-chat".into(),
+        models: vec![("deepseek".into(), "deepseek-chat".into())],
+        theme: "dark".into(),
+        animations: false,
+        detail: Detail::Full,
+        session_id: Some("20261027-120000-ab12".into()),
+        sessions: vec![nexo_core::agent::SessionRow {
+            id: "20261026-090000-cd34".into(),
+            title: "fix the parser".into(),
+            cwd: PathBuf::from("/tmp/project"),
+            here: true,
+            messages: 4,
+            updated_ms: now - 3 * 3_600_000,
+        }],
+        ..TuiOptions::default()
+    };
+    let mut a = App::new(opts, tx);
+    a.root = false;
+    let text = render(&mut a, 100, 30).join("\n");
+    assert!(text.contains("/resume") && text.contains("fix the parser") && text.contains("3h ago"), "{text}");
+}
+
+#[test]
+fn the_help_key_column_fits_the_longest_key_and_goes_two_columns_when_wide() {
+    for (w, h) in [(100u16, 30u16), (70, 24)] {
+        let (mut a, _rx) = app(Detail::Full);
+        a.modal = Some(Modal::Help { scroll: 0, query: String::new() });
+        let rows = render(&mut a, w, h);
+        let line = rows.iter().find(|r| r.contains("Ctrl+J / Alt+Enter")).unwrap_or_else(|| panic!("{rows:?}"));
+        assert!(line.contains("Ctrl+J / Alt+Enter  new line"), "{w}: two spaces before the text: {line}");
+    }
+    let (mut a, _rx) = app(Detail::Full);
+    a.modal = Some(Modal::Help { scroll: 0, query: String::new() });
+    let rows = render(&mut a, 200, 50);
+    let stop = rows.iter().find(|r| r.contains("Stop") && r.contains("Write")).unwrap_or_else(|| panic!("{rows:?}"));
+    assert!(stop.find("Stop").unwrap() < stop.find("Write").unwrap(), "{stop}");
+}

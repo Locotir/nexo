@@ -379,12 +379,12 @@ mod tilde_tests {
 
     #[test]
     fn a_sibling_folder_that_shares_the_home_prefix_is_not_shortened() {
-        assert_eq!(tilde_in("/home/lctr-old/x", Some("/home/lctr")), "/home/lctr-old/x");
+        assert_eq!(tilde_in("/home/dev-old/x", Some("/home/dev")), "/home/dev-old/x");
     }
 
     #[test]
     fn a_home_with_a_trailing_slash_still_gives_a_slash_after_the_tilde() {
-        assert_eq!(tilde_in("/home/lctr/x", Some("/home/lctr/")), "~/x");
-        assert_eq!(tilde_in("/home/lctr/x", Some("/home/lctr")), "~/x");
+        assert_eq!(tilde_in("/home/dev/x", Some("/home/dev/")), "~/x");
+        assert_eq!(tilde_in("/home/dev/x", Some("/home/dev")), "~/x");
     }
 }

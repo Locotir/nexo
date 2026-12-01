@@ -249,11 +249,13 @@ fn copy_detail(path: &Path, out: &mut impl Write) -> anyhow::Result<(Usage, f64,
     const USAGE: &[u8] = br#"{"type":"usage""#;
     const MODEL: &[u8] = br#"{"type":"model""#;
     const CONTEXT: &[u8] = br#"{"type":"context""#;
+    const RACE: &[u8] = br#"{"type":"race""#;
     let (mut total, mut cost, mut context) = (Usage::default(), 0.0, None);
     let Ok(file) = File::open(path) else { return Ok((total, cost, context)) };
     for line in BufReader::new(file).split(b'\n').map_while(Result::ok) {
         let line = line.trim_ascii();
-        if !line.starts_with(USAGE) && !line.starts_with(MODEL) && !line.starts_with(CONTEXT) {
+        if !line.starts_with(USAGE) && !line.starts_with(MODEL) && !line.starts_with(CONTEXT) && !line.starts_with(RACE)
+        {
             continue;
         }
         match serde_json::from_slice::<Line>(line) {
@@ -261,7 +263,7 @@ fn copy_detail(path: &Path, out: &mut impl Write) -> anyhow::Result<(Usage, f64,
                 total += usage;
                 cost += cost_usd;
             }
-            Ok(Line::Model { .. }) => {}
+            Ok(Line::Model { .. }) | Ok(Line::Race(_)) => {}
             Ok(Line::Context(c)) => context = Some(c),
             _ => continue,
         }

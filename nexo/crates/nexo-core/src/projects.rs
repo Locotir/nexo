@@ -8,16 +8,21 @@
 //! context hydration.
 
 pub mod digest;
+pub mod ledger;
 pub mod store;
 #[cfg(test)]
 mod tests;
+pub mod work;
+#[cfg(test)]
+mod work_tests;
 
 use serde::{Deserialize, Serialize};
 
-pub use digest::{coordinator_digest, worker_node_package};
+pub use digest::{coordinator_digest, done_before, worker_node_package};
+pub use ledger::{Ledger, LedgerEntry};
 pub use store::ProjectStore;
 
-/// Maximum length of a node summary (mirrors LVRA's compact card contract).
+/// Maximum length of a node summary, short enough for a one-line card.
 pub const SUMMARY_MAX_CHARS: usize = 140;
 /// Maximum length of a node or project title.
 pub const TITLE_MAX_CHARS: usize = 80;
@@ -38,6 +43,12 @@ pub enum NodeStatus {
     Waiting,
     Blocked,
     Done,
+    /// Worker reported done; the coordinator has not verified it yet (work mode).
+    Review,
+    /// Verification failed on the last allowed attempt (work mode).
+    Failed,
+    /// Dropped by the coordinator with a reason (work mode).
+    Skipped,
 }
 
 impl NodeStatus {
@@ -48,6 +59,9 @@ impl NodeStatus {
             NodeStatus::Waiting => "waiting",
             NodeStatus::Blocked => "blocked",
             NodeStatus::Done => "done",
+            NodeStatus::Review => "review",
+            NodeStatus::Failed => "failed",
+            NodeStatus::Skipped => "skipped",
         }
     }
 
@@ -56,8 +70,11 @@ impl NodeStatus {
             "todo" | "pending" | "open" => Some(NodeStatus::Todo),
             "working" | "in_progress" | "running" | "active" => Some(NodeStatus::Working),
             "waiting" | "approval" | "needs_approval" => Some(NodeStatus::Waiting),
+            // `failed` stays a worker-facing alias of `blocked`; `NodeStatus::Failed` is set only by `work::verify`.
             "blocked" | "failed" | "error" => Some(NodeStatus::Blocked),
             "done" | "completed" | "closed" => Some(NodeStatus::Done),
+            "review" => Some(NodeStatus::Review),
+            "skipped" => Some(NodeStatus::Skipped),
             _ => None,
         }
     }
@@ -70,16 +87,129 @@ impl NodeStatus {
             NodeStatus::Waiting => "◉",
             NodeStatus::Blocked => "✗",
             NodeStatus::Todo => "○",
+            NodeStatus::Review => "◑",
+            NodeStatus::Failed => "✖",
+            NodeStatus::Skipped => "⊘",
         }
     }
 
     pub fn needs_attention(self) -> bool {
-        matches!(self, NodeStatus::Waiting | NodeStatus::Blocked)
+        matches!(self, NodeStatus::Waiting | NodeStatus::Blocked | NodeStatus::Failed)
+    }
+
+    /// `Done` or `Skipped`: a dependency in this state no longer holds its dependents back.
+    pub fn is_resolved(self) -> bool {
+        matches!(self, NodeStatus::Done | NodeStatus::Skipped)
+    }
+
+    /// No further work happens on the node unless the coordinator replans it.
+    pub fn is_terminal(self) -> bool {
+        matches!(self, NodeStatus::Done | NodeStatus::Skipped | NodeStatus::Failed)
     }
 }
 
-/// One node in a project's progress DAG.
+/// What a node is, in work mode. Plain projects only use `Task`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeKind {
+    /// Normal worker node.
+    #[default]
+    Task,
+    /// Folds its children (`parent_id`); its status is derived from them.
+    Group,
+    /// Runs `check` only, no model: the coordinator runs it and calls `verify`.
+    Check,
+    /// Waits for the person (post a tweet, give an env var name).
+    Human,
+    /// Root of a run (reserved; the board itself does not store one).
+    Goal,
+}
+
+impl NodeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NodeKind::Task => "task",
+            NodeKind::Group => "group",
+            NodeKind::Check => "check",
+            NodeKind::Human => "human",
+            NodeKind::Goal => "goal",
+        }
+    }
+}
+
+/// Claim fencing: only the holder of `token` may write a report or heartbeat for the node.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lease {
+    /// 16 hex characters.
+    pub token: String,
+    pub owner: String,
+    /// Unix seconds; the lease is expired when `until < now`.
+    pub until: u64,
+}
+
+/// What a piece of evidence is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvidenceKind {
+    Command,
+    Test,
+    File,
+    Url,
+    Diff,
+    #[default]
+    Note,
+    /// What a cancelled or crashed worker left behind.
+    Partial,
+}
+
+impl EvidenceKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EvidenceKind::Command => "command",
+            EvidenceKind::Test => "test",
+            EvidenceKind::File => "file",
+            EvidenceKind::Url => "url",
+            EvidenceKind::Diff => "diff",
+            EvidenceKind::Note => "note",
+            EvidenceKind::Partial => "partial",
+        }
+    }
+}
+
+/// One shown-not-told proof attached to a node.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Evidence {
+    #[serde(default)]
+    pub kind: EvidenceKind,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit: Option<i32>,
+    /// Who produced it: `coordinator`, `agent:<run>`, `person`, `system`.
+    #[serde(default)]
+    pub by: String,
+    /// `None` until the coordinator re-ran the check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified: Option<bool>,
+    #[serde(default)]
+    pub at: u64,
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
+fn is_task(k: &NodeKind) -> bool {
+    *k == NodeKind::Task
+}
+
+/// One node in a project's progress DAG.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoardNode {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +239,41 @@ pub struct BoardNode {
     pub updated_at: u64,
     #[serde(default)]
     pub rev: u64,
+    // Work mode fields. All optional on disk so older project files load unchanged.
+    #[serde(default, skip_serializing_if = "is_task")]
+    pub kind: NodeKind,
+    /// What done means for this node (<= 600 chars), shown to the worker.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub spec: String,
+    /// The command, test, file or URL the coordinator re-runs to verify (<= 300 chars).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+    /// Profile name; `None` means the coordinator chooses at launch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// 0 before the first claim.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub attempt: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease: Option<Lease>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence_items: Vec<Evidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub tokens: u64,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub cost_micros: u64,
+    /// First 12 hex of sha256(title | spec | deps); see `work::fingerprint`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fingerprint: String,
+    /// Job number of the live worker, for the view and kill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<u32>,
 }
 
 /// The three persistent knowledge kinds that do not live in Git.
@@ -198,7 +363,7 @@ pub struct KnowledgeProposal {
 }
 
 /// Mandatory structured completion report submitted by a worker via `node_report`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeReport {
     pub status: NodeStatus,
     pub summary: String,
@@ -229,6 +394,125 @@ pub struct Project {
     pub nodes: Vec<BoardNode>,
     #[serde(default)]
     pub knowledge: Vec<KnowledgeEntry>,
+    /// Present when the project is a work run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<WorkMeta>,
+}
+
+/// Lifecycle of a work run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkState {
+    Planning,
+    #[default]
+    Running,
+    Paused,
+    Stopped,
+    Done,
+    Failed,
+}
+
+impl WorkState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WorkState::Planning => "planning",
+            WorkState::Running => "running",
+            WorkState::Paused => "paused",
+            WorkState::Stopped => "stopped",
+            WorkState::Done => "done",
+            WorkState::Failed => "failed",
+        }
+    }
+
+    /// The run can still change: not stopped, done or failed.
+    pub fn is_live(self) -> bool {
+        matches!(self, WorkState::Planning | WorkState::Running | WorkState::Paused)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConstraintKind {
+    #[default]
+    Allow,
+    Deny,
+}
+
+/// A red line of a run, shown in the approval modal and injected into every worker package.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Constraint {
+    #[serde(default)]
+    pub kind: ConstraintKind,
+    pub text: String,
+}
+
+/// Limits of a run. 0 means "no limit" for cost and tokens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkBudget {
+    #[serde(default)]
+    pub max_cost_micros: u64,
+    #[serde(default)]
+    pub max_tokens: u64,
+    #[serde(default = "default_max_workers")]
+    pub max_workers: u8,
+    #[serde(default = "default_max_attempts")]
+    pub max_attempts: u8,
+}
+
+fn default_max_workers() -> u8 {
+    4
+}
+
+fn default_max_attempts() -> u8 {
+    2
+}
+
+impl Default for WorkBudget {
+    fn default() -> Self {
+        Self {
+            max_cost_micros: 0,
+            max_tokens: 0,
+            max_workers: default_max_workers(),
+            max_attempts: default_max_attempts(),
+        }
+    }
+}
+
+/// What a run has used so far.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkSpend {
+    #[serde(default)]
+    pub tokens: u64,
+    #[serde(default)]
+    pub cost_micros: u64,
+    #[serde(default)]
+    pub coordinator_rounds: u64,
+}
+
+/// Work mode data of a project.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkMeta {
+    pub objective: String,
+    #[serde(default)]
+    pub state: WorkState,
+    #[serde(default)]
+    pub session: String,
+    #[serde(default)]
+    pub created_at: u64,
+    #[serde(default)]
+    pub ended_at: Option<u64>,
+    #[serde(default)]
+    pub constraints: Vec<Constraint>,
+    #[serde(default)]
+    pub budget: WorkBudget,
+    #[serde(default)]
+    pub spent: WorkSpend,
+    /// Bumped by every replan.
+    #[serde(default)]
+    pub plan_rev: u32,
+    /// Working directory the run was started in; empty when unknown.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cwd: String,
 }
 
 /// Compact summary row for `/project` picker and `/panel` headers.
@@ -251,8 +535,8 @@ pub struct ProjectSummary {
 /// One cross-project action item shown in `/panel`'s `Inbox` tab.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InboxEntry {
-    Node { project_slug: String, project_title: String, node: BoardNode },
-    Knowledge { project_slug: String, project_title: String, entry: KnowledgeEntry },
+    Node { project_slug: String, project_title: String, node: Box<BoardNode> },
+    Knowledge { project_slug: String, project_title: String, entry: Box<KnowledgeEntry> },
 }
 
 impl InboxEntry {
@@ -301,10 +585,10 @@ impl Project {
         let mut blocked_nodes = 0;
         for n in &self.nodes {
             match n.status {
-                NodeStatus::Done => done_nodes += 1,
-                NodeStatus::Working => working_nodes += 1,
+                NodeStatus::Done | NodeStatus::Skipped => done_nodes += 1,
+                NodeStatus::Working | NodeStatus::Review => working_nodes += 1,
                 NodeStatus::Waiting => waiting_nodes += 1,
-                NodeStatus::Blocked => blocked_nodes += 1,
+                NodeStatus::Blocked | NodeStatus::Failed => blocked_nodes += 1,
                 NodeStatus::Todo => {}
             }
         }
@@ -340,11 +624,7 @@ impl Project {
 
     /// Unresolved `depends_on` node IDs (dependencies that are not `Done`).
     pub fn unresolved_deps(&self, node: &BoardNode) -> Vec<String> {
-        node.depends_on
-            .iter()
-            .filter(|dep| self.node(dep).is_none_or(|d| d.status != NodeStatus::Done))
-            .cloned()
-            .collect()
+        node.depends_on.iter().filter(|dep| self.node(dep).is_none_or(|d| !d.status.is_resolved())).cloned().collect()
     }
 
     /// Computed completion percentage for a node: explicit `progress` if set, otherwise percentage of
@@ -363,7 +643,7 @@ impl Project {
             for child in &self.nodes {
                 if child.parent_id.as_deref() == Some(cur) && seen.insert(child.id.as_str()) {
                     total += 1;
-                    if child.status == NodeStatus::Done {
+                    if child.status.is_resolved() {
                         done += 1;
                     }
                     stack.push(child.id.as_str());

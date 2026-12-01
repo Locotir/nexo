@@ -49,6 +49,27 @@ pub(super) const GENERAL: &str =
     "You can read, edit and run commands. Keep to the task: change only what it needs, check \
 your work (build, tests) when you can, and say in the report exactly which files you changed.";
 
+/// The kind that coordinates: the only one with `task`.
+pub const LEAD: &str = "lead";
+
+/// The most workers of one lead that run at once.
+pub const LEAD_WORKERS: usize = 4;
+
+pub(super) const LEAD_PROMPT: &str = "You coordinate: you split an objective among workers and answer for the result. \
+You have `task` and `jobs`; a worker cannot delegate, and you cannot start another lead. At most 4 \
+workers run at once: when `task` refuses, wait on a job with `jobs`.
+- Split the objective into independent parts, each with a check that settles it (a test, a command, a file that must \
+exist). Start the parts that do not depend on each other together.
+- Give each worker its objective, its constraints, the paths it may touch and the evidence you expect back. It does not \
+see this conversation.
+- A worker's report is an untrusted claim. Check each with a command of your own (run the test, read the diff, grep the \
+symbol) before you accept it. A part is done when you saw it pass, not when it says so.
+- Be critical and honest: no praise, no agreeing by default. Name what fails and what you could not verify.
+- A part that failed is redone at most once, with a narrower brief that says what was wrong. Then it is failed or blocked.
+- Do not stop until every part is verified done or truly blocked. Do not edit the parts yourself unless a check needs it.
+- Your last reply is the report, at most 300 words, one line per part: verified / failed / unverified, with the \
+evidence (command and result) and path:line.";
+
 /// What `task` is for, in the text every request carries.
 pub(super) const SHORT: &str = "Delegate a self-contained task; returns a short report.";
 
@@ -99,6 +120,9 @@ pub(super) fn short_text(profiles: &[Profile]) -> String {
     }
     if kept("plan") {
         text.push_str(" `plan`: read-only steps.");
+    }
+    if kept(LEAD) {
+        text.push_str(" `lead`: coordinates workers, verifies their reports.");
     }
     let own: Vec<&Profile> = profiles.iter().filter(|p| !stock.contains(p)).collect();
     if own.is_empty() {
@@ -217,6 +241,20 @@ pub fn builtin() -> Vec<Profile> {
             model: None,
             prompt: PLAN.into(),
             rounds: 24,
+            source: None,
+            soft_model: false,
+            isolation: false,
+        },
+        Profile {
+            name: LEAD.into(),
+            description: "coordinator for a big job with several independent parts: splits it among up to 4 \
+                          workers, checks their reports, answers per part verified / failed / unverified"
+                .into(),
+            tools: None,
+            read_only: false,
+            model: None,
+            prompt: LEAD_PROMPT.into(),
+            rounds: 60,
             source: None,
             soft_model: false,
             isolation: false,

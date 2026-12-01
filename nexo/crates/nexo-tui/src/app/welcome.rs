@@ -10,7 +10,20 @@ impl App {
             cwd: crate::ui::short_path(&self.cwd.to_string_lossy()),
             branch: self.branch.clone(),
             permission_mode: self.permission_mode.as_str().to_string(),
+            last: self.last_session(),
         }
+    }
+
+    /// The newest session other than this one, as its title and age, for the start screen.
+    fn last_session(&self) -> Option<(String, String)> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as i64;
+        let row = self
+            .opts
+            .sessions
+            .iter()
+            .find(|r| r.updated_ms > 0 && Some(r.id.as_str()) != self.opts.session_id.as_deref())?;
+        let secs = (now - row.updated_ms).max(0) as u64 / 1000;
+        Some((row.title.clone(), crate::render::blocks::age(secs)))
     }
 
     /// The banner of an empty transcript.

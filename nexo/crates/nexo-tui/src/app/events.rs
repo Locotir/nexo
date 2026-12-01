@@ -352,26 +352,32 @@ impl App {
             self.pump_resume_load();
         }
         let mut any = false;
-        let mut live = false;
-        for i in 0..self.blocks.len() {
-            if self.blocks[i].is_live() {
-                if let Block::Agent(run) = &self.blocks[i] {
-                    // The face and model shimmer change paint, not wrapping or height. Retain
-                    // the measured height so off-screen runs need not be rendered every beat.
-                    if let Some((_, _, lines, meta)) = &mut self.cache[i] {
+        // One walk finds the blocks that move by themselves; the passes below visit only those.
+        let live_ix: Vec<usize> = (0..self.blocks.len()).filter(|&i| self.blocks[i].is_live()).collect();
+        let live = !live_ix.is_empty();
+        // What a live block shows changes on the beat (spinner, shimmer, caret) or, with animations off, at the
+        // once-a-second tick (its clock). A tick between two beats keeps the wrapped lines it has. A reply that
+        // streams is repainted every frame (its ink settles per frame).
+        let repaint = beat || !self.opts.animations;
+        for &i in &live_ix {
+            if let Block::Agent(run) = &self.blocks[i] {
+                if !repaint {
+                    continue;
+                }
+                // The face and model shimmer change paint, not wrapping or height. Retain
+                // the measured height so off-screen runs need not be rendered every beat.
+                if let Some((_, _, lines, meta)) = &mut self.cache[i] {
+                    *lines = None;
+                    *meta = Default::default();
+                }
+                if let Some(card) = self.task_card_for_run(&run.id) {
+                    if let Some((_, _, lines, meta)) = &mut self.cache[card] {
                         *lines = None;
                         *meta = Default::default();
                     }
-                    if let Some(card) = self.task_card_for_run(&run.id) {
-                        if let Some((_, _, lines, meta)) = &mut self.cache[card] {
-                            *lines = None;
-                            *meta = Default::default();
-                        }
-                    }
-                } else {
-                    self.cache[i] = None;
                 }
-                live = true;
+            } else if repaint || matches!(self.blocks[i], Block::Assistant { .. }) {
+                self.cache[i] = None;
             }
         }
         // a block fades in as it arrives, and opens line by line
@@ -427,13 +433,15 @@ impl App {
             let settle = crate::motion::RAIL_MS.max(crate::motion::POP_MS) + 30;
             // a group is live while one of its calls is: its line shows the spinner and the clock
             let mut live_groups: Vec<usize> = Vec::new();
-            for i in 0..self.blocks.len() {
-                if self.blocks[i].is_live() {
+            for &i in &live_ix {
+                if self.blocks.get(i).is_some_and(Block::is_live) {
                     if let Some(m) = self.group_of(i) {
                         if live_groups.last() != Some(&m) {
                             live_groups.push(m);
                         }
-                        self.cache[m] = None;
+                        if repaint {
+                            self.cache[m] = None;
+                        }
                     }
                 }
             }
@@ -538,13 +546,14 @@ impl App {
         if any || live || self.busy || self.job_chips_live() || self.context_wait || self.resume_load.is_some() {
             self.dirty = true;
         }
-        if let Some((_, t)) = &self.status {
-            if self.now().saturating_duration_since(*t).as_millis() >= status_life(self.status_level) as u128 {
+        if let Some(t) = self.status.as_ref().map(|(_, t)| *t) {
+            if self.now().saturating_duration_since(t).as_millis() >= status_life(self.status_level) as u128 {
                 self.status = None;
                 self.dirty = true;
             }
-            // a message fades out: every frame of it is drawn (with animations off, only its end)
-            if self.opts.animations {
+            // a message fades out: every frame of it is drawn (with animations off, only its end). Before
+            // the fade nothing about it changes, so it asks for no frame.
+            if self.opts.animations && status_fading(self.now().saturating_duration_since(t), self.status_level) {
                 self.dirty = true;
             }
         }

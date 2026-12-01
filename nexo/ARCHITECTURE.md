@@ -17,12 +17,19 @@ nexo-cli         the `nexo` binary: wires config → providers → tools → age
 nexo-bench       `nexo bench`: agent tasks run against a real model under several context policies, scored and summed up
 nexo-bin         compiled programs read as bytes (ELF, PE, Mach-O, JVM, .NET, WebAssembly): map, functions, disassembly, pseudo-C, references; never run
 nexo-dbg         the debugger behind the `debug` tool and `nexo dbg` (Linux and Windows x86-64): run, break, step, memory, system calls
+nexo-binmagic    the cheap first-bytes check of whether a file is a program `nexo bin` reads
+nexo-http        the TLS client, PKCE and form helpers the providers and tools share
+nexo-relay       the wire between the agent and the browser extension
+nexo-browser     native browser control: drives Chrome, Chromium or Edge over the DevTools Protocol
+nexo-browser-host the native-messaging host of the Chrome extension
+nexo-supervise   `nexo supervise`: watches long-running sessions and answers their hooks
+nexo-api         `nexo api`: turns captured web traffic (a HAR file) into the API behind it
 ```
 
 Dependency direction: `core ← providers, tools, agent, tui ← cli`. The TUI
-depends on **core only** (it is driven through the channels of
-`nexo_core::agent`); the agent depends on core, providers, tools and
-the curator (which depends on no other nexo crate); `nexo-bin` depends on no
+is driven through the channels of `nexo_core::agent`; its `Cargo.toml` lists core, agent, race, supervise and
+providers (the exact graph is in [docs/CRATES.md](docs/CRATES.md)); the agent depends on core, providers, tools,
+supervise and the curator (which depends on no other nexo crate); `nexo-bin` depends on no
 other nexo crate and `nexo-dbg` only on it, and the tools use both; the benchmark drives the
 agent the way the binary does, and the binary depends on everything. Nothing depends upward or sideways. A crate that needs
 a type another crate owns asks for it to move into core.
@@ -439,7 +446,7 @@ pricing parser, and `TestBackend` snapshots of the layout.
 `nexo` (TUI in the current directory), `nexo -p "prompt"` (headless: prints
 the reply; `--json` prints every AgentEvent as a JSON line), `--provider`,
 `--model`, `--cwd`, `--resume <id>` / `--continue`, `--permission-mode`,
-`--context auto|plain|curator|compact`, `--yolo`; subcommands `bench` (run the
+`--context auto|plain|race|curator|compact`, `--yolo`; subcommands `bench` (run the
 benchmark: `--upstream`, `--model`, `--key`, `--tasks`, `--arms`, `--repeats`,
 `--max-steps`, `--budget`, `--out`; see the README), `providers` (list
 presets and configured ones, which have a key), `models [provider]

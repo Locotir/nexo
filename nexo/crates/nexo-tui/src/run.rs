@@ -30,6 +30,46 @@ async fn refresh_plans(providers: Vec<(String, nexo_core::ProviderConfig)>) {
     }
 }
 
+/// The startup splash: under 600 ms, any key ends it (a printable one is handed back to be typed). Read on this
+/// thread before the key reader starts, so the two never compete for the terminal.
+fn play_splash(term: &mut terminal::Term, app: &App) -> Option<crossterm::event::Event> {
+    use crossterm::event::{Event, KeyCode, KeyEventKind};
+    use ratatui::layout::{Alignment, Rect};
+    use ratatui::widgets::{Clear, Paragraph};
+    let t0 = Instant::now();
+    loop {
+        let ms = t0.elapsed().as_millis() as u64;
+        if !crate::fx::splash::alive(ms, false) {
+            return None;
+        }
+        let line = crate::fx::splash::line(ms, &app.theme);
+        let drawn = term.terminal.draw(|f| {
+            let a = f.area();
+            f.render_widget(Clear, a);
+            f.render_widget(
+                Paragraph::new(line).alignment(Alignment::Center),
+                Rect::new(a.x, a.y + a.height / 2, a.width, a.height.min(1)),
+            );
+        });
+        if drawn.is_err() {
+            return None;
+        }
+        let wait = Duration::from_millis(crate::fx::splash::TICK_MS.min(16));
+        if crossterm::event::poll(wait).unwrap_or(false) {
+            return match crossterm::event::read() {
+                Ok(Event::Key(k))
+                    if k.kind != KeyEventKind::Release
+                        && matches!(k.code, KeyCode::Char(_))
+                        && !k.modifiers.contains(crossterm::event::KeyModifiers::CONTROL) =>
+                {
+                    Some(Event::Key(k))
+                }
+                _ => None,
+            };
+        }
+    }
+}
+
 /// Takes the terminal until the person quits or the agent shuts down.
 pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()> {
     // Drop the report after the terminal, including on early errors.
@@ -45,12 +85,21 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
     }
     // what is left of each subscription plan: read now and every ten minutes, and on every response
     let plans = tokio::spawn(refresh_plans(app.opts.providers.clone()));
+    // the splash: only with motion on, on a terminal, and not when a session is being resumed
+    let resuming = app.opts.session_id.is_some() || app.opts.prompt.is_some();
+    if crate::fx::splash::wanted(app.opts.animations, std::io::IsTerminal::is_terminal(&std::io::stdout()), resuming) {
+        if let Some(key) = play_splash(&mut term, &app) {
+            event::handle(&mut app, key);
+        }
+        app.dirty = true;
+    }
     let mut events = Keys::spawn();
     let mut hangup = Hangup::new();
     let mut pacer = frame::Pacer::new(Instant::now(), app.opts.animations);
     frame_report.draw(|| frame::draw_synced(&mut term.terminal, &mut app))?;
     app.dirty = false;
-    let mut title = String::new();
+    // what the window title was built from: the title is rebuilt only when one of these changes
+    let mut title_key: Option<(bool, usize, String)> = None;
     let mut tab = crate::tab_progress::Tab::new(app.opts.tab_progress, &|k| std::env::var(k).ok());
     // a paste coming as keys, in pieces: its text so far and when the last piece came
     let mut pasting: Option<(String, Instant)> = None;
@@ -177,10 +226,11 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
             app.dirty = false;
             frame_report.draw(|| frame::draw_synced(&mut term.terminal, &mut app))?;
         }
-        let now = app.terminal_title();
-        if now != title {
-            let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::SetTitle(&now));
-            title = now;
+        let frames = crate::render::blocks::SPINNER.len();
+        let step = if app.busy { app.spinner % frames } else { 0 };
+        if !title_key.as_ref().is_some_and(|(b, st, t)| *b == app.busy && *st == step && *t == app.session_title) {
+            let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::SetTitle(&app.terminal_title()));
+            title_key = Some((app.busy, step, app.session_title.clone()));
         }
         // the tab's progress, once nothing waits to be drawn; written only when the state changes
         if !app.dirty {

@@ -43,7 +43,7 @@ pub struct Args {
     /// OS sandbox for the bash tool: off | workspace-write | read-only
     #[arg(long, value_name = "MODE", env = "NEXO_SANDBOX", value_parser = sandbox_mode_arg)]
     pub sandbox: Option<String>,
-    /// Context policy: auto | plain | curator | compact (auto is the curator, built in)
+    /// Context policy: auto | plain | race | curator | compact (auto is RACE, built in; curator is its old name)
     #[arg(long, value_name = "POLICY", value_parser = context_policy_arg)]
     pub context: Option<String>,
     /// Race settings for this run, over [context] curator_spec (`eoq=32000;dedup=0`)

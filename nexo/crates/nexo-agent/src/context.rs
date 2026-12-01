@@ -58,6 +58,10 @@ pub trait ContextPolicy: Send {
     /// as the last view's, with no fewer messages, says only appends happened. Optional; without it
     /// the policy compares the whole history.
     fn history_version(&mut self, _version: u64) {}
+    /// The mask and recall events since the last call, for the session record only (never part of a request).
+    fn race_events(&mut self) -> Vec<nexo_race::events::MaskEvent> {
+        Vec::new()
+    }
     /// The tail `view` has not seen, so its serialization can run off the runtime. The default is
     /// the whole history.
     fn fresh_tail<'a>(&self, history: &'a [Message]) -> &'a [Message] {

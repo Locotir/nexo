@@ -274,13 +274,13 @@ fn the_macos_ways_to_wipe_a_machine_are_catastrophic() {
 }
 
 /// The floor resolves what a name points at, so the written form does not matter: the home folder is the same
-/// folder as `$HOME/.`, `~/x/..` or `/home/lctr`, and `~/.*` is everything in it.
+/// folder as `$HOME/.`, `~/x/..` or `/home/dev`, and `~/.*` is everything in it.
 #[test]
 fn a_delete_of_the_home_folder_is_catastrophic_however_it_is_written() {
-    let home = Some(Path::new("/home/lctr"));
+    let home = Some(Path::new("/home/dev"));
     for cmd in [
-        "rm -rf /home/lctr",
-        "rm -rf /home/lctr/",
+        "rm -rf /home/dev",
+        "rm -rf /home/dev/",
         "rm -rf $HOME/.",
         "rm -rf ${HOME}/",
         "rm -rf ~/.*",
@@ -295,9 +295,9 @@ fn a_delete_of_the_home_folder_is_catastrophic_however_it_is_written() {
         "find ~ -delete",
         "find / -delete",
         "find $HOME -type f -exec rm {} +",
-        "find /home/lctr -type f -exec shred -u {} ;",
+        "find /home/dev -type f -exec shred -u {} ;",
         "chmod -R 000 ~",
-        "chown -R root /home/lctr",
+        "chown -R root /home/dev",
         "chmod -R 777 /",
         "shred -u ~",
     ] {
@@ -307,7 +307,7 @@ fn a_delete_of_the_home_folder_is_catastrophic_however_it_is_written() {
         "rm -rf ./build",
         "rm -rf build",
         "rm -rf ~/proj/target",
-        "rm -rf /home/lctr/proj",
+        "rm -rf /home/dev/proj",
         "rm -rf /usr/local/share/x",
         "rm -rf $TMP",
         "rm file",
@@ -335,7 +335,7 @@ fn a_delete_of_the_home_folder_is_catastrophic_when_the_home_folder_is_unknown()
 
 #[test]
 fn tools_that_erase_or_repartition_a_disk_are_catastrophic() {
-    let home = Some(Path::new("/home/lctr"));
+    let home = Some(Path::new("/home/dev"));
     for cmd in [
         "shred -n1 /dev/sda",
         "wipefs -a /dev/nvme0n1",
@@ -379,7 +379,7 @@ fn tools_that_erase_or_repartition_a_disk_are_catastrophic() {
 
 #[test]
 fn quoted_command_text_is_not_a_local_disk_redirect() {
-    let nginx = r#"ssh -i ~/.ssh/ssh-key-2025-06-07.key -o BatchMode=yes -o ConnectTimeout=15 root@locotir.net 'nginx -T 2>/dev/null | grep -n -A 14 -B 8 -E "server_name .*locotir.net|location /downloads|alias .*downloads" | head -160'"#;
+    let nginx = r#"ssh -i ~/.ssh/deploy.key -o BatchMode=yes -o ConnectTimeout=15 root@example.net 'nginx -T 2>/dev/null | grep -n -A 14 -B 8 -E "server_name .*example.net|location /downloads|alias .*downloads" | head -160'"#;
     for cmd in [
         nginx,
         r#"ssh host 'cat /etc/example 2>/dev/null; cat /usr/local/example'"#,
@@ -454,7 +454,7 @@ fn real_disk_redirects_still_hit_the_floor() {
 
 #[test]
 fn a_shell_started_with_a_group_of_flags_hands_its_script_to_the_floor() {
-    let home = Some(Path::new("/home/lctr"));
+    let home = Some(Path::new("/home/dev"));
     assert!(catastrophic_in("bash -lc 'rm -rf ~'", home).is_some());
     assert!(catastrophic_in("sh -ec 'rm -rf /'", home).is_some());
     assert!(catastrophic_in("bash -lc 'make test'", home).is_none());
@@ -464,44 +464,44 @@ fn a_shell_started_with_a_group_of_flags_hands_its_script_to_the_floor() {
 /// folder deletes the home folder, the same line in a project deletes the project.
 #[test]
 fn a_relative_name_is_judged_by_the_folder_the_command_runs_in() {
-    let home = Some(Path::new("/home/lctr"));
+    let home = Some(Path::new("/home/dev"));
     let at = |cmd: &str, cwd: &str| catastrophic_at(cmd, home, Some(Path::new(cwd)));
     for (cmd, cwd) in [
-        ("rm -rf .", "/home/lctr"),
-        ("rm -rf ./", "/home/lctr"),
-        ("rm -rf ./*", "/home/lctr"),
-        ("rm -rf *", "/home/lctr"),
-        ("rm -rf .*", "/home/lctr"),
-        ("rm -rf ..", "/home/lctr/proj"),
-        ("rm -rf ../..", "/home/lctr/proj/src"),
+        ("rm -rf .", "/home/dev"),
+        ("rm -rf ./", "/home/dev"),
+        ("rm -rf ./*", "/home/dev"),
+        ("rm -rf *", "/home/dev"),
+        ("rm -rf .*", "/home/dev"),
+        ("rm -rf ..", "/home/dev/proj"),
+        ("rm -rf ../..", "/home/dev/proj/src"),
         ("rm -rf *", "/"),
         ("rm -rf .", "/etc"),
-        ("find . -delete", "/home/lctr"),
-        ("find -delete", "/home/lctr"),
-        ("chmod -R 000 .", "/home/lctr"),
-        ("bash -lc 'rm -rf *'", "/home/lctr"),
+        ("find . -delete", "/home/dev"),
+        ("find -delete", "/home/dev"),
+        ("chmod -R 000 .", "/home/dev"),
+        ("bash -lc 'rm -rf *'", "/home/dev"),
         // a `cd` moves where the next command runs
         ("cd ~ && rm -rf *", "/work/proj"),
         ("cd && rm -rf .", "/work/proj"),
-        ("cd /home/lctr; rm -rf ./", "/work/proj"),
-        ("cd .. && rm -rf *", "/home/lctr/proj"),
+        ("cd /home/dev; rm -rf ./", "/work/proj"),
+        ("cd .. && rm -rf *", "/home/dev/proj"),
         ("(cd ~; rm -rf *)", "/work/proj"),
     ] {
         assert!(at(cmd, cwd).is_some(), "{cmd} in {cwd}");
     }
     for (cmd, cwd) in [
-        ("rm -rf build", "/home/lctr"),
-        ("rm -rf *.o", "/home/lctr"),
-        ("rm -rf ./target", "/home/lctr"),
-        ("rm -rf *", "/home/lctr/proj"),
-        ("rm -rf .", "/home/lctr/proj"),
-        ("rm -rf ../x", "/home/lctr/proj"),
-        ("find . -delete", "/home/lctr/proj"),
-        ("cd proj && rm -rf *", "/home/lctr"),
+        ("rm -rf build", "/home/dev"),
+        ("rm -rf *.o", "/home/dev"),
+        ("rm -rf ./target", "/home/dev"),
+        ("rm -rf *", "/home/dev/proj"),
+        ("rm -rf .", "/home/dev/proj"),
+        ("rm -rf ../x", "/home/dev/proj"),
+        ("find . -delete", "/home/dev/proj"),
+        ("cd proj && rm -rf *", "/home/dev"),
         ("cd ~/proj && rm -rf .", "/work"),
         // a folder that cannot be told is not judged
-        ("cd - && rm -rf *", "/home/lctr"),
-        ("cd $DIR && rm -rf *", "/home/lctr"),
+        ("cd - && rm -rf *", "/home/dev"),
+        ("cd $DIR && rm -rf *", "/home/dev"),
     ] {
         assert!(at(cmd, cwd).is_none(), "{cmd} in {cwd}");
     }
@@ -515,7 +515,7 @@ fn a_relative_name_is_judged_by_the_folder_the_command_runs_in() {
 /// person's rules. One that tests nothing, or only everything, is a wipe.
 #[test]
 fn a_filtered_find_is_left_to_the_rules_and_an_unfiltered_one_is_catastrophic() {
-    let home = Some(Path::new("/home/lctr"));
+    let home = Some(Path::new("/home/dev"));
     for cmd in [
         "find ~ -type f -delete",
         "find ~ -name '*' -delete",
@@ -546,17 +546,17 @@ fn a_filtered_find_is_left_to_the_rules_and_an_unfiltered_one_is_catastrophic() 
 /// out. Folders the machine does not boot without are not on the list for a permission change.
 #[test]
 fn a_permission_change_is_catastrophic_only_where_it_can_lock_the_person_out() {
-    let home = Some(Path::new("/home/lctr"));
+    let home = Some(Path::new("/home/dev"));
     for cmd in [
         "chown -R root ~",
-        "chown -R other:other /home/lctr",
+        "chown -R other:other /home/dev",
         "chmod -R go-rwx ~",
         "chmod -R 755 ~",
         "chmod -R -w ~",
         "chmod -R a+rwx ~",
         "chown -R $USER /",
         "chown -R $USER /etc",
-        "chown -R lctr /home",
+        "chown -R dev /home",
         "chmod -R u+rwX /usr",
     ] {
         assert!(catastrophic_in(cmd, home).is_some(), "{cmd}");
@@ -564,7 +564,7 @@ fn a_permission_change_is_catastrophic_only_where_it_can_lock_the_person_out() {
     for cmd in [
         "chown -R $USER ~",
         "chown -R ${USER}:${USER} ~/*",
-        "chown -R lctr:lctr ~",
+        "chown -R dev:dev ~",
         "chown -R $(id -un) ~",
         "chown -R $(whoami) $HOME",
         "chmod -R u+rwX ~",
@@ -582,7 +582,7 @@ fn a_permission_change_is_catastrophic_only_where_it_can_lock_the_person_out() {
 /// Only disks and volumes count as disks: a terminal, a serial port, `kmsg` or `shm` is not.
 #[test]
 fn only_disk_and_volume_nodes_count_as_a_disk() {
-    let home = Some(Path::new("/home/lctr"));
+    let home = Some(Path::new("/home/dev"));
     for cmd in [
         "cp x /dev/vg0/root",
         "echo x > /dev/mapper/vg-home",

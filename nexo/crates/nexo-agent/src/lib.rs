@@ -50,6 +50,7 @@ pub mod share;
 mod share_tool;
 pub mod subagent;
 mod turn;
+pub mod work_tool;
 pub mod workflow;
 
 use std::path::PathBuf;

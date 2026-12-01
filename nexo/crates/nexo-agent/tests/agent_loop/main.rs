@@ -55,6 +55,11 @@ impl Scripted {
     fn requests(&self) -> Vec<ModelRequest> {
         self.requests.lock().unwrap().clone()
     }
+
+    /// Queues more replies after the ones given at the start.
+    fn push(&self, more: Vec<Reply>) {
+        self.replies.lock().unwrap().extend(more);
+    }
 }
 
 #[async_trait]
@@ -224,6 +229,7 @@ mod sub_agents;
 mod sub_setup_stall;
 mod tool_rounds;
 mod ultracode;
+mod work;
 
 fn data_dir() -> PathBuf {
     static DIR: OnceLock<std::path::PathBuf> = OnceLock::new();

@@ -136,7 +136,27 @@ pub(super) async fn run_tools(
                 );
             }
         } else if stopped {
-            for (j, (id, name, _)) in calls.iter().enumerate().take(end).skip(i) {
+            for (j, (id, name, args)) in calls.iter().enumerate().take(end).skip(i) {
+                // `recall` only reads the history: a failed sibling does not cancel it
+                if name == "recall" {
+                    let (part, c) = run_one(
+                        state,
+                        events,
+                        &tools,
+                        &cwd,
+                        &session_id,
+                        id,
+                        name,
+                        args,
+                        &verdicts[j].0,
+                        verdicts[j].1,
+                        cancel,
+                    )
+                    .await;
+                    results[j] = Some(part);
+                    cancelled |= c;
+                    continue;
+                }
                 let out = ToolOutput::error(NOT_RUN);
                 results[j] = Some(Part::ToolResult {
                     call_id: id.clone(),

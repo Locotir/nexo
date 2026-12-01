@@ -848,7 +848,7 @@ async fn a_stop_typed_as_a_goal_round_ends_leaves_the_goal_waiting() {
 #[tokio::test]
 async fn first_erroneous_brief_cannot_replace_goal_even_after_reopen() {
     let dir = test_tmpdir().unwrap();
-    let original = "Take over Agent Bots on gzor.es";
+    let original = "Take over the billing service on example.com";
     let unrelated = json!({"want":"Fix Race", "why":"context", "how":"edit code", "done":"tests"});
     let client =
         Scripted::new(vec![Reply::Events(call("g1", "goal_brief", unrelated)), Reply::Events(text("GOAL WAIT"))]);
@@ -880,19 +880,19 @@ async fn reopening_legacy_brief_with_original_never_injects_it_as_goal() {
     let d = test_tmpdir().unwrap();
     data_dir();
     let mut s = nexo_agent::session::Session::create(d.path(), "mock", "m1").unwrap();
-    s.record_goal(Some("Take over Agent Bots")).unwrap();
+    s.record_goal(Some("Take over the billing service")).unwrap();
     s.record_goal_text("Want: Fix Race\nWhy: context\nHow: edit\nDone when: tests", Default::default()).unwrap();
     let id = s.id().to_string();
     drop(s);
     let client = Scripted::new(vec![Reply::Events(text("ok"))]);
     let mut r = start(client.clone(), config(PermissionMode::Auto), Some(id), d.path()).await;
     let evs = r.until(|e| matches!(e, AgentEvent::Goal { .. })).await;
-    assert_eq!(goal_of(&evs).and_then(|g| g.0).as_deref(), Some("Take over Agent Bots"));
+    assert_eq!(goal_of(&evs).and_then(|g| g.0).as_deref(), Some("Take over the billing service"));
     assert!(last_goal_log(&evs).unwrap().brief.is_none());
     r.send(AgentCommand::Submit { text: "hello".into(), attachments: vec![] });
     r.turn().await;
     let reqs = client.requests();
-    assert!(reqs[0].system.contains("Take over Agent Bots"));
+    assert!(reqs[0].system.contains("Take over the billing service"));
     assert!(!reqs[0].system.contains("Race"));
     assert!(!last_text_part(&reqs[0]).unwrap_or_default().contains("Race"));
     r.stop().await;

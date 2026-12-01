@@ -2139,3 +2139,28 @@ fn trash_and_restore_preserve_compaction_slots_and_reject_conflicts() {
     assert_eq!(std::fs::read(slot).unwrap(), b"recovery");
     assert!(!bin.join(slot_name).exists());
 }
+
+#[test]
+fn race_events_are_written_and_a_reopened_session_ignores_them() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::create_in(d.path(), Path::new("/p"), "mock", "m1").unwrap();
+    s.append(&Message::user("one")).unwrap();
+    let ev = nexo_race::events::MaskEvent {
+        ev: "mask".into(),
+        msg: 2,
+        tool: Some("read".into()),
+        orig: Some(900),
+        stub: Some(50),
+        round: 3,
+        ..Default::default()
+    };
+    s.record_race(vec![ev.clone()]);
+    let text = std::fs::read_to_string(s.path()).unwrap();
+    assert_eq!(text.lines().filter(|l| l.starts_with(r#"{"type":"race""#)).count(), 1, "{text}");
+    assert_eq!(nexo_race::events::read_events(&text).masks, 1);
+    let path = s.path().to_path_buf();
+    drop(s);
+    let o = Session::open_path(&path).unwrap();
+    assert_eq!(o.messages().len(), 1);
+    assert_eq!(o.meta().messages, 1);
+}

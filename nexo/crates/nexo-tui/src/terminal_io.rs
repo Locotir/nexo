@@ -14,6 +14,10 @@ pub(crate) struct Keys {
     paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// How long the reader sleeps in `poll` when nothing comes. `poll` returns at once for a key, a paste or a
+/// resize, so this only bounds how soon the thread sees a pause or a closed channel: one wake a second at rest.
+const IDLE_POLL: Duration = Duration::from_millis(1000);
+
 impl Keys {
     pub(crate) fn spawn() -> Self {
         use std::sync::atomic::Ordering;
@@ -25,7 +29,7 @@ impl Keys {
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             }
-            let read = match crossterm::event::poll(Duration::from_millis(200)) {
+            let read = match crossterm::event::poll(IDLE_POLL) {
                 Ok(true) if !flag.load(Ordering::Acquire) => crossterm::event::read(),
                 Ok(_) => continue,
                 Err(e) => Err(e),

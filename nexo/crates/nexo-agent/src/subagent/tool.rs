@@ -7,9 +7,11 @@ impl Tool for SubAgent {
     }
 
     fn spec(&self) -> ToolSpec {
+        // a lead's own `task` does not offer `lead`: it cannot start another
+        let offered: Vec<&Profile> = self.profiles.iter().filter(|p| !(self.lead && p.name == LEAD)).collect();
         let kinds: Vec<String> =
-            self.profiles.iter().map(|p| format!("`{}`: {}", p.name, p.description.trim_end_matches('.'))).collect();
-        let names: Vec<&str> = self.profiles.iter().map(|p| p.name.as_str()).collect();
+            offered.iter().map(|p| format!("`{}`: {}", p.name, p.description.trim_end_matches('.'))).collect();
+        let names: Vec<&str> = offered.iter().map(|p| p.name.as_str()).collect();
         let together = if self.parallel {
             "Several task calls in one message run at the same time, also ones that change files: give \
              each its own files, as a file one of them is changing is closed to the others until it ends."

@@ -250,7 +250,7 @@ pub fn debug_fact(items: &[String], cwd: &str) -> String {
 mod tests {
     use super::*;
 
-    const DIR: &str = "/tmp/claude-1000/-home-lctr/0813d0c7-a644-4a6f-8cd3-c8c257f6635e/scratchpad/re-t5/t1d";
+    const DIR: &str = "/tmp/claude-1000/-home-dev/0813d0c7-a644-4a6f-8cd3-c8c257f6635e/scratchpad/re-t5/t1d";
 
     fn items(unit: &str) -> Vec<String> {
         debug_shell_items(unit)

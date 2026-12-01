@@ -177,6 +177,7 @@ async fn stop_hooks(
     .failures
 }
 
+#[derive(Clone)]
 pub struct SubAgent {
     client: Arc<dyn ModelClient>,
     target: Target,
@@ -201,6 +202,11 @@ pub struct SubAgent {
     max_tokens: u32,
     mounted_projects: crate::project_tool::MountedProjects,
     launch_gate: Arc<tokio::sync::RwLock<()>>,
+    /// This is the `task` tool of a `lead`: it refuses another lead and keeps at most [`LEAD_WORKERS`] workers running.
+    lead: bool,
+    /// The job ids of the workers this lead started. Held while a worker is counted and registered, so two calls
+    /// at once cannot both take the last place.
+    lead_workers: Arc<tokio::sync::Mutex<Vec<u32>>>,
 }
 
 impl SubAgent {
@@ -241,6 +247,8 @@ impl SubAgent {
             max_tokens: nexo_core::config::DEFAULT_MAX_TOKENS,
             mounted_projects: Arc::new(std::sync::Mutex::new(Vec::new())),
             launch_gate: Arc::new(tokio::sync::RwLock::new(())),
+            lead: false,
+            lead_workers: Default::default(),
         }
     }
 
@@ -346,7 +354,11 @@ impl SubAgent {
 
     /// A clean start does not offer the shared-memory tools, even to custom profiles.
     fn tools_for_launch(&self, profile: &Profile, start_clean: bool) -> ToolSet {
-        let all = self.tools_for(profile);
+        let mut all = self.tools_for(profile);
+        // a lead is the one kind that delegates: its `task` starts workers, never another lead, and counts its own
+        if profile.name == LEAD {
+            all.add(Arc::new(SubAgent { lead: true, lead_workers: Default::default(), ..self.clone() }));
+        }
         if !start_clean {
             return all;
         }
@@ -443,6 +455,11 @@ impl SubAgent {
                 .collect();
             return Err(format!("no sub-agent `{name}`; there are:\n{}", kinds.join("\n")));
         };
+        if self.lead && profile.name == LEAD {
+            return Err(
+                "a lead cannot start another lead: split the work among workers (`general`, `explore`) yourself".into(),
+            );
+        }
         let provider = match provider {
             None => None,
             Some(p) => match self.providers.get_key_value(p).or_else(|| {
@@ -503,6 +520,17 @@ impl SubAgent {
         // Serialize mode changes with the job registration itself. CancellationToken
         // has no shared lock with its cancel() operation: cancellation can still race
         // this registration; the executor must kill a newly registered job afterward.
+        let mut workers = if self.lead { Some(self.lead_workers.lock().await) } else { None };
+        if let Some(ids) = workers.as_mut() {
+            ids.retain(|id| ctx.jobs.get(*id).is_some_and(|j| j.status.running()));
+            if ids.len() >= LEAD_WORKERS {
+                return Err(format!(
+                    "{} workers are running: at most {LEAD_WORKERS} at once. Wait for one to end \
+                     (jobs {{\"action\": \"output\", \"id\": N, \"wait\": 60}}) and start this one then",
+                    ids.len()
+                ));
+            }
+        }
         let job = if let Some((_, _, permit, args)) = approved {
             permit.register(args, ctx, label.clone()).await?
         } else {
@@ -511,6 +539,10 @@ impl SubAgent {
             }
             ctx.jobs.start(JobKind::Agent, label.clone())
         };
+        if let Some(ids) = workers.as_mut() {
+            ids.push(job.id());
+        }
+        drop(workers);
         check()?;
         if let Some(snapshot) = &snapshot_check {
             snapshot.check_snapshot(ctx).await?;
@@ -586,6 +618,7 @@ impl SubAgent {
             max_tokens: self.max_tokens,
             label: own_words.lines().next().unwrap_or("").chars().take(60).collect(),
             bound_node: None,
+            lease: None,
         };
         let writes = self.can_write(&run.profile);
         // an isolated one works in a worktree of its own, on its own branch
@@ -625,14 +658,34 @@ impl SubAgent {
         let run_id = run.id.clone();
         if let Some((proj, nid)) = bound_node {
             let recorded = Arc::new(std::sync::Mutex::new(None::<nexo_core::projects::NodeReport>));
-            run.tools.add(Arc::new(crate::project_tool::NodeReportTool::new(
+            let store = nexo_core::projects::ProjectStore::open_default();
+            // A node of a work run is claimed under a lease: a done node is refused with its evidence, and
+            // only the holder of the token may report. Any other project keeps the plain claim.
+            let in_work_run = store.load(proj).map(|p| p.work.is_some()).unwrap_or(false);
+            let mut report_tool = crate::project_tool::NodeReportTool::new(
                 proj.to_string(),
                 nid.to_string(),
                 format!("agent:{run_id}"),
                 recorded.clone(),
-            )));
-            let store = nexo_core::projects::ProjectStore::open_default();
-            let _ = store.claim_node_working(proj, nid, &run_id, &run.label);
+            );
+            if in_work_run {
+                match nexo_core::projects::work::claim(&store, proj, nid, &run_id) {
+                    Ok(lease) => {
+                        report_tool = report_tool.with_lease(lease.token.clone());
+                        let _ = nexo_core::projects::work::set_job(&store, proj, nid, Some(id));
+                        run.lease = Some(lease.token);
+                    }
+                    Err(e) => {
+                        if let Some(wt) = isolated {
+                            let _ = tokio::task::spawn_blocking(move || worktree_note(&wt)).await;
+                        }
+                        return Err(format!("node {proj}/{nid} was not claimed: {e}"));
+                    }
+                }
+            } else {
+                let _ = store.claim_node_working(proj, nid, &run_id, &run.label);
+            }
+            run.tools.add(Arc::new(report_tool));
             run.bound_node = Some((proj.to_string(), nid.to_string(), recorded));
         }
         let subs = ctx.jobs.subs();

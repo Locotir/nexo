@@ -94,6 +94,7 @@ mod todo_note;
 mod tools;
 mod ultracode;
 mod verify;
+mod work;
 
 use hook_calls::*;
 use notices::*;
@@ -139,6 +140,7 @@ pub async fn run(ends: AgentEnds, setup: AgentSetup) -> anyhow::Result<()> {
     let mut rt = Runtime::build(events, setup).await?;
     let mut loop_tick = tokio::time::interval(Duration::from_secs(1));
     let mut prefer_loop = false;
+    let mut watch = work::Watch::default();
     loop {
         tokio::select! {
             cmd = commands.recv() => {
@@ -153,6 +155,7 @@ pub async fn run(ends: AgentEnds, setup: AgentSetup) -> anyhow::Result<()> {
             res = lifecycle::turn_ended(&mut rt.turn), if rt.turn.is_some() => lifecycle::on_turn_end(&mut rt, res).await,
             outcome = scheduled::wait_hook(&mut rt.loops), if scheduled::pending(&rt.loops) => scheduled::hook_done(&mut rt, outcome).await,
             _ = loop_tick.tick() => {
+                work::tick(&mut rt, &mut watch).await;
                 if drain_commands(&mut rt, &mut commands).await { break; }
                 if automatic_tick(&mut rt, &mut commands, &mut prefer_loop).await { break; }
             },

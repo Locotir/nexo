@@ -106,12 +106,30 @@ can tell what failed without recalling it:
 [curator] m24863 (bash, exit 101, ~688t, older tool output: "error[E0433]: failed to resolve: ..."; recall m24863)
 ```
 
+Every stub also carries a small preview of the output: its line count and its first and last non-empty line,
+each cut to 80 characters (quotes turned into `'`, runs of spaces into one), so the model can often skip the recall:
+
+```text
+[curator] m24870 (bash, ~3200t, older tool output; 214 lines, first "running 212 tests", last "test result: ok. 212 passed"; recall m24870)
+```
+
+An output with one non-empty line shows it once (`; 1 line: "..."`); an empty one shows no preview.
+
 The stub is built once, when the output is indexed, and never changes afterwards, so it does not break the
 cached prefix.
 
 The `recall` tool takes the name as `m42`, `m00042`, `42` or `#42`; they all mean the 42nd message, and the
 engine reads the same way when it marks a message as recalled (`parse_recall_target`). The message comes back
-as it was, whole.
+as it was, whole, when it is up to 16 000 characters (`DIGEST_ABOVE`, `recall.rs`). A longer one asked for
+without `from`, `to` or `skip` comes back as its first 8 000 and last 4 000 characters (whole lines) with the
+range left out and the `from`/`to` that brings it, so the model reads the middle only if it needs it. In the
+measured sessions 395 of 1136 recalls without a range returned at least 90 % of the original; the 12k-character
+ones were glances at a figure, and the 40k-60k ones were followed by ranges anyway. Asking with `from`, `to` or
+`skip` always gets exactly that.
+
+Outputs of one tool-results message are masked as one batch: if any output of the message is held back (recent,
+recalled, a young failure, an active file), its older-tier siblings are held too, and a forced cut does not stop
+in the middle of a message. Superseded and duplicate outputs still go on their own.
 
 ## What the call carries beyond the view
 
@@ -178,7 +196,7 @@ turn's own engine. Nothing in a default session sets these keys.
 | `directives` | `0` | 0/1 | inject curator system directives |
 | `ratio` | host's | 0 to 1 | cache read price over input price, for tests |
 
-`masking=1`, `masking=auto|mask|off` and `engine=masking` select the engine explicitly. The spellings
+`masking=1`, `masking=auto|mask|off` and `engine=masking` select the engine explicitly (`engine=default` and `engine=race` are accepted too).
 
 ## Margins that stack
 
@@ -198,6 +216,15 @@ fit). Per tool kind (`read`, `write`, `exec`, `search`, `other`) it counts `mask
 `recalled_<kind>` (masked outputs the model recalled), and `reread_masked` counts files read again after their
 read was masked. The host adds the real cache misses it saw.
 The TUI shows the masked and recalled counts per kind and the re-reads in `/context` while the policy is `curator`.
+
+The session record (`~/.nexo/sessions/*.jsonl`) also keeps one `{"type":"race",...}` line per mask and per recall, so
+window and A/B runs need no guesses. A `mask` line has `msg` (0-based index of the message, `m00042` is 41), `tool`
+(the kind), `orig` and `stub` (tokens before and after) and `round` (views built by the curator so far; it restarts
+when the curator is rebuilt). A `recall` line has `msg`, `at` (the message that holds the answer), `tool`, `round`,
+`tokens` (the answer), `from` and `to` when a line range was asked, and `since` (rounds since the mask). The lines
+are written after the view is built, never enter a request and change no byte of it; readers that do not know the
+type skip them. Read them with `cargo run -p nexo-bench --example race_events -- FILE...` (per file and total:
+masks, recalls, tokens saved, recalls per 1k tokens masked, mean rounds to a recall).
 
 ## Where rules are saved
 

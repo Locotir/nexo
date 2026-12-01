@@ -237,6 +237,7 @@ mod live_block_height;
 mod monitor_order;
 mod navigation;
 mod nexo_started_requests;
+mod notice_under_modal;
 mod opening;
 mod outside_click;
 mod pastes_questions_and_plans;

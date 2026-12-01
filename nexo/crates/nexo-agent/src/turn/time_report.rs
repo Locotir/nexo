@@ -42,7 +42,7 @@ const FILE_TOOLS: &[&str] = &["edit", "write"];
 
 const NAMING_FIELD: &[(&str, &str)] = &[("bash", "command"), ("task", "description")];
 
-/// `mcp__lvra__lv_knowledge` reads `lvra.lv_knowledge`; any other name stays.
+/// `mcp__notes__lookup` reads `notes.lookup`; any other name stays.
 fn short_name(name: &str) -> String {
     match name.strip_prefix("mcp__").and_then(|r| r.split_once("__")) {
         Some((server, tool)) if !server.is_empty() && !tool.is_empty() => format!("{server}.{tool}"),
@@ -572,7 +572,7 @@ mod tests {
 
     #[test]
     fn mcp_names_read_as_server_dot_tool() {
-        assert_eq!(label("mcp__lvra__lv_knowledge", &serde_json::json!({"q":1})), "lvra.lv_knowledge");
+        assert_eq!(label("mcp__notes__lookup", &serde_json::json!({"q":1})), "notes.lookup");
         assert_eq!(short_name("mcp__a__b__c"), "a.b__c");
         assert_eq!(short_name("mcp__x"), "mcp__x");
     }
@@ -592,9 +592,9 @@ mod tests {
     fn the_trial_report_reads_clean() {
         let mut s = Span::new();
         for (i, (n, a)) in [
-            ("bash", "cd /home/lctr/virtmgr-shared/AgentWorkspace/ios && ls"),
-            ("bash", "cd /home/lctr/virtmgr-shared/AgentWorkspace/ios && cat x"),
-            ("mcp__lvra__lv_knowledge", ""),
+            ("bash", "cd /home/dev/app/ios && ls"),
+            ("bash", "cd /home/dev/app/ios && cat x"),
+            ("mcp__notes__lookup", ""),
             ("read", ""),
             ("goal", ""),
         ]

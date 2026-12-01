@@ -427,15 +427,15 @@ fn the_resume_filter_finds_a_title_word_and_an_id_slice() {
         },
         nexo_core::agent::SessionRow {
             id: "20261102-away".into(),
-            title: "Ledgerpour export".into(),
-            cwd: "/work/meshpeek".into(),
+            title: "Bluebook export".into(),
+            cwd: "/work/inkwell".into(),
             ..Default::default()
         },
         nexo_core::agent::SessionRow { id: "20261110-9f3a".into(), ..Default::default() },
     ];
     a.run_command(Command::Sessions);
     assert!(matches!(rx.try_recv(), Ok(AgentCommand::ListSessions)));
-    for c in "Ledgerpour".chars() {
+    for c in "Bluebook".chars() {
         press(&mut a, KeyCode::Char(c));
     }
     let Some(Modal::Picker(p)) = &a.modal else { panic!("the picker stays") };
@@ -486,7 +486,7 @@ fn the_sessions_list_waits_for_the_disk_when_nothing_is_known_and_refreshes_an_o
     assert_eq!(p.items.len(), 2);
     assert!(p.items[0].label.starts_with("parser fix"), "{}", p.items[0].label);
     assert!(!p.items[0].label.contains("site"), "this folder's sessions do not repeat the folder");
-    assert!(p.items[1].label.starts_with("docs") && p.items[1].label.contains("site"), "{}", p.items[1].label);
+    assert!(p.items[1].label.starts_with("docs") && p.items[1].hint.contains("site"), "{}", p.items[1].hint);
     assert!(!p.items[1].label.contains("s2"), "a titled row does not show its id");
     // an open picker takes a later list in place
     a.handle_agent(AgentEvent::SessionList { sessions: vec![elsewhere] });
@@ -539,4 +539,63 @@ fn a_deleted_row_that_a_list_brought_back_leaves_the_open_picker() {
     let Some(Modal::Picker(p)) = &a.modal else { panic!("the picker stays open") };
     assert_eq!(p.items.len(), 1);
     assert_eq!(p.current().map(|i| i.value.as_str()), Some("s2"));
+}
+
+#[test]
+fn the_settings_window_stays_narrow_on_a_wide_terminal() {
+    let (mut a, _rx) = app();
+    a.opts.animations = false;
+    a.run_command(Command::Settings);
+    frame(&mut a, 200, 40);
+    let w = a.dialog_size.modal.drawn.width;
+    assert!(w > 0 && w <= 60, "{w}");
+}
+
+#[test]
+fn the_bar_watch_hashes_again_only_when_a_value_changes() {
+    let (mut a, _rx) = app();
+    a.tick_fx();
+    let src = a.fx.chg_src.clone();
+    assert!(src.is_some(), "the first tick records what it saw");
+    a.tick_fx();
+    assert_eq!(a.fx.chg_src, src, "nothing changed, nothing recorded again");
+    a.model = "other-model".into();
+    a.tick_fx();
+    assert_eq!(a.fx.chg_src.as_ref().map(|c| c.model.as_str()), Some("other-model"));
+}
+
+#[test]
+fn the_help_wraps_inside_the_width_it_is_given_and_loses_no_word() {
+    let th = crate::theme::Theme::dark();
+    for w in [74usize, 100, 116, 140] {
+        let lines = Modal::help_lines(&th, w, "");
+        for l in &lines {
+            let text = crate::render::markdown::text_of(l);
+            assert!(crate::render::wrap::width(&text) <= w, "{w}: {text}");
+        }
+    }
+}
+
+#[test]
+fn the_chosen_row_and_the_placeholder_read_on_every_theme() {
+    use crate::theme::{contrast_ratio, Theme};
+    for t in [
+        Theme::dark(),
+        Theme::light(),
+        Theme::catppuccin_mocha(),
+        Theme::gruvbox(),
+        Theme::nord(),
+        Theme::dracula(),
+        Theme::solarized_dark(),
+        Theme::tokyo_night(),
+    ] {
+        let sel = t.selection_bg;
+        let fg = t.on_chosen().fg.expect("text colour");
+        let r = contrast_ratio(fg, sel).expect("rgb");
+        assert!(r >= 4.5, "{}: description on the chosen row {r:.2}", t.name);
+        let cf = t.chosen().fg.expect("chosen colour");
+        assert!(contrast_ratio(cf, sel).expect("rgb") >= 4.5, "{}: chosen text", t.name);
+        let ph = t.placeholder().fg.expect("placeholder colour");
+        assert!(contrast_ratio(ph, t.bg).expect("rgb") >= 4.5, "{}: placeholder", t.name);
+    }
 }

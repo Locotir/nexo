@@ -10,6 +10,7 @@ pub mod sim;
 mod work;
 
 mod engine;
+pub mod events;
 mod evidence;
 pub mod explore;
 mod facts;

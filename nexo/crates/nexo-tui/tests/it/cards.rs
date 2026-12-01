@@ -189,10 +189,10 @@ fn the_blocks_hint_shows_only_when_there_is_a_block_to_step_into() {
 #[test]
 fn a_goal_card_header_names_the_tool_once() {
     let mut a = app();
-    let long = "Seguir con LVRA sin parar ni preguntar (dueño en el gimnasio)";
+    let long = "Seguir con esto sin parar ni preguntar (vuelvo en una horita)";
     for (i, (args, shown)) in [
         (serde_json::json!({"action":"done"}), "goal done"),
-        (serde_json::json!({"action":"set","text":long}), "goal set · Seguir con LVRA sin parar ni preguntar…"),
+        (serde_json::json!({"action":"set","text":long}), "goal set · Seguir con esto sin parar ni preguntar…"),
         (serde_json::json!({"action":"wait","text":"choose"}), "goal wait · choose"),
     ]
     .into_iter()
@@ -205,7 +205,7 @@ fn a_goal_card_header_names_the_tool_once() {
         let _ = shown;
     }
     let s = screen(&mut a, 100, 40);
-    for want in ["⚑ goal done", "⚑ goal set · Seguir con LVRA sin parar ni preguntar…", "⚑ goal wait · choose"]
+    for want in ["⚑ goal done", "⚑ goal set · Seguir con esto sin parar ni preguntar…", "⚑ goal wait · choose"]
     {
         assert!(s.contains(want), "missing {want:?}:\n{s}");
     }

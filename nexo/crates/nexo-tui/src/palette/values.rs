@@ -102,25 +102,31 @@ pub fn session_hint(row: &nexo_core::agent::SessionRow, now_ms: i64) -> String {
     parts.join(" · ")
 }
 
-/// The text of one `/resume` row. The title leads. The day, the other folder and `this session` follow it.
-/// An empty title leads with `untitled` and the id, so two unnamed sessions stay distinct.
+/// The label of one `/resume` row: the title, and `this session` after it for the open one. The title leads. An
+/// empty title leads with `untitled` and the id, so two unnamed sessions stay distinct. The day and the other
+/// folder go in [`session_row_hint`], which the list draws dim and flush right, so every row's columns line up.
 pub fn session_label(row: &nexo_core::agent::SessionRow, open: bool) -> String {
     let mut text =
         if row.title.trim().is_empty() { format!("untitled {}", row.id) } else { row.title.trim().to_string() };
-    if let Some(day) = calendar_day(row.updated_ms) {
-        text.push_str("  ");
-        text.push_str(&day);
-    }
-    if !row.here {
-        if let Some(name) = row.cwd.file_name().filter(|n| !n.is_empty()) {
-            text.push_str("  ");
-            text.push_str(&name.to_string_lossy());
-        }
-    }
     if open {
         text.push_str("  this session");
     }
     text
+}
+
+/// The hint of one `/resume` row: the other folder (a session of this folder does not repeat it), then the day.
+/// The day ends the hint, so it sits at the same column on every row. Empty when neither is known.
+pub fn session_row_hint(row: &nexo_core::agent::SessionRow) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if !row.here {
+        if let Some(name) = row.cwd.file_name().filter(|n| !n.is_empty()) {
+            parts.push(name.to_string_lossy().into_owned());
+        }
+    }
+    if let Some(day) = calendar_day(row.updated_ms) {
+        parts.push(day);
+    }
+    parts.join("  ")
 }
 
 /// `YYYY-MM-DD` in UTC from milliseconds since the epoch. `None` when the stamp is missing.

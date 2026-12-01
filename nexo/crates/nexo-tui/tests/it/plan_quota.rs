@@ -256,3 +256,43 @@ fn codex_multi_window_pace_is_independent_per_slot() {
     a.plan_usage = Some(p);
     assert!(!screen(&mut a, 180).contains('󰈸'));
 }
+
+#[test]
+fn usage_asks_for_a_fresh_quota_reading() {
+    use nexo_tui::quota_refresh::Why;
+    let mut a = app(Some("codex"));
+    assert_eq!(a.quota.want, None);
+    a.run_command(Command::Cost);
+    assert_eq!(a.quota.want, Some(Why::Manual));
+}
+
+#[test]
+fn the_end_of_a_turn_asks_for_a_reading_but_never_replaces_a_manual_one() {
+    use nexo_core::agent::{AgentEvent, TurnEnd};
+    use nexo_tui::quota_refresh::Why;
+    let mut a = app(Some("codex"));
+    a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
+    assert_eq!(a.quota.want, Some(Why::TurnEnd));
+    a.quota.want = Some(Why::Manual);
+    a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
+    assert_eq!(a.quota.want, Some(Why::Manual));
+}
+
+#[test]
+fn usage_shows_the_last_figures_marked_while_refreshing_and_with_their_age_on_error() {
+    use nexo_tui::quota_refresh::Failure;
+    use std::time::Instant;
+    let mut a = app(Some("codex"));
+    a.plan_usage = Some(plan(37.0, 12.0));
+    let now = nexo_core::auth::now() as i64;
+    let t = Instant::now();
+    a.quota.finish(t, now - 180, "p", Ok(true));
+    assert!(a.quota.begin(t + std::time::Duration::from_secs(100), "p", nexo_tui::quota_refresh::Why::Manual));
+    a.run_command(Command::Cost);
+    let s = screen(&mut a, 140);
+    assert!(s.contains("refreshing… (last read 3m ago)") && s.contains("63% left"), "{s}");
+    let fail = Failure { message: "HTTP 429".into(), rate_limited: true, retry_after: None };
+    a.quota.finish(t, now, "p", Err(fail));
+    let s = screen(&mut a, 140);
+    assert!(s.contains("read 3m ago · refresh failed: HTTP 429") && s.contains("63% left"), "{s}");
+}

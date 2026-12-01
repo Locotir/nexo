@@ -93,6 +93,7 @@ nexo --provider ollama --model qwen3:8b       # no key: a local model. --provide
 The status bar shows context use and cost, and you can click it. The screen stays quiet by default;
 `[ui] detail = "full"` brings back every figure and key hint. Each session reopens on its own provider and model.
 Pick a policy in `~/.nexo/config.toml`: `[context] policy = "race"` (`auto | plain | compact | race`).
+`[ui] tab_progress = "auto" | true | false` shows the turn (and the to-do count) as progress in the terminal tab or taskbar (OSC 9;4; auto: Windows Terminal, WezTerm, Ghostty 1.2+, iTerm2 3.6.6+, ConEmu). Shift+Enter is a new line where the terminal speaks the kitty keyboard protocol.
 
 ## Proof
 
@@ -142,7 +143,7 @@ On a tight 20k window, with tasks that need a detail buried in hidden history:
 
 **One long session, one run each: nexo solved it with 41% fewer input tokens and no compaction. Codex CLI did not solve it.**
 
-<picture> `[ui] tab_progress = "auto" | true | false` shows the turn (and the to-do count) as progress in the terminal tab or taskbar (OSC 9;4; auto: Windows Terminal, WezTerm, Ghostty 1.2+, iTerm2 3.6.6+, ConEmu). Shift+Enter is a new line where the terminal speaks the kitty keyboard protocol.
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-codex-dark.svg">
   <img alt="Long session, nexo against Codex CLI: nexo solved it, Codex CLI did not. Calls 27 against 42, input tokens 3.86M against 6.53M, list price 0.204 dollars against 0.272 dollars" src="docs/img/bench-codex.svg" width="860">
 </picture>

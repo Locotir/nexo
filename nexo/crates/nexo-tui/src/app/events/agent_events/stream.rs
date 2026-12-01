@@ -264,6 +264,8 @@ impl App {
         self.close_streaming();
         self.busy = false;
         self.prep = None;
+        // the turn used some of the plan: read it again when the last read is older than a minute
+        self.quota.want.get_or_insert(crate::quota_refresh::Why::TurnEnd);
         if matches!(reason, TurnEnd::Done) {
             self.turn_glow();
         }
@@ -351,6 +353,7 @@ impl App {
     }
 
     pub(super) fn on_system_prompt(&mut self, text: String) {
+        self.cache_watch.note(crate::app::cache_break::CacheCause::Prompt);
         self.system_prompt = Some(text.clone());
         self.push(Block::Shell { command: "system prompt".to_string(), output: text, exit_code: None });
     }

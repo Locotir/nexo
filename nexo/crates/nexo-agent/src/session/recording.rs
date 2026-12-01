@@ -357,6 +357,14 @@ impl Session {
         self.write(&Line::Stop { ts: now(), line: line.to_string() })
     }
 
+    /// Saves the mask and recall events of a view, one line each (no-op for none). A failure is dropped: the events
+    /// only serve measurement, and a session that cannot be written says so through its other writes.
+    pub fn record_race(&mut self, events: Vec<nexo_race::events::MaskEvent>) {
+        for e in events {
+            let _ = self.write(&Line::Race(e));
+        }
+    }
+
     /// Detached project slugs mounted on this session.
     pub fn mounted_projects(&self) -> &[String] {
         &self.mounted_projects
