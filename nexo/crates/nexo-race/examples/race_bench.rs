@@ -162,7 +162,7 @@ fn push_edit(h: &mut Vec<Value>, path: &str) {
     let id = format!("ed_{}", h.len());
     h.push(msg(
         "assistant",
-        json!([{"type":"tool_use","id":id,"name":"edit","input":{"path":path,"old_string":"v1","new_string":"v2"}}]),
+        json!([{"type":"tool_use","id":id,"name":"edit","input":{"path":path,"old_string":"v1","new_string":"w2"}}]),
     ));
     h.push(msg("user", json!([{"type":"tool_result","tool_use_id":id,"content":format!("Edited {path} cleanly.")}])));
 }
@@ -507,13 +507,13 @@ fn run_regime_a(kind: ArmKind) -> RegimeAResult {
             &format!("error[{err_code}]: compilation failed\nprocess exited with status 101"),
             true,
         );
-        let (v2, _tok, ov2, _eph) = a.view(HEAD_A, &h, 96.0);
-        if ov2 {
+        let (view2, _tok, over2, _eph) = a.view(HEAD_A, &h, 96.0);
+        if over2 {
             overflows += 1;
             total_steps += 4;
             continue;
         }
-        let txt2 = flatten_view_text(&v2);
+        let txt2 = flatten_view_text(&view2);
         if txt2.contains(expected_fix) {
             // Model immediately sees the masked fix on the failure round -> 1 recovery step!
             verified += 1;

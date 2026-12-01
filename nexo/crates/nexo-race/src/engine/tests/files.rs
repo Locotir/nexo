@@ -100,7 +100,7 @@ fn same_basename_in_two_dirs_keeps_both_writes_and_pins() {
     let pinned: Vec<&str> = e.pins.values().map(|p| p.1.as_str()).collect();
     assert_eq!(pinned, vec!["src/a/index.ts"]);
     // a write named by the file name alone reaches every file of that name
-    msgs.extend(step(7, "cd src && sed -i 's/v2/w2/' index.ts", "done"));
+    msgs.extend(step(7, "cd src && sed -i 's/old/new/' index.ts", "done"));
     msgs.extend(step(8, "cd src && sed -i 's/v3/w3/' main.ts", "done"));
     e.sync(&msgs);
     e.harvest(0, msgs.len());

@@ -70,9 +70,9 @@ fn read(history: &mut Vec<Value>, id: &str, path: &str, text: &str) {
 const CASES: &[(&str, &str, &str, &str, &str, &str)] = &[
     (
         "revision",
-        "audit/harbor-v1",
+        "audit/harbor-1",
         "Harbor valve limit revision 1: 41 units.",
-        "audit/harbor-v2",
+        "audit/harbor-2",
         "Harbor valve limit revision 2 corrects revision 1: 26 units, not 41 units.",
         "What is the current Harbor valve limit and its correction?",
     ),

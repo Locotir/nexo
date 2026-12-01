@@ -128,8 +128,8 @@ impl Session {
     }
 }
 
-const RATES_V1: &str = "pub const RATE_CENTS: i64 = 4521;\npub fn fee(n: i64) -> i64 {\n    n * RATE_CENTS / 100\n}\n";
-const RATES_V2: &str =
+const RATES_PREV: &str = "pub const RATE_CENTS: i64 = 4521;\npub fn fee(n: i64) -> i64 {\n    n * RATE_CENTS / 100\n}\n";
+const RATES_NEXT: &str =
     "pub const RATE_CENTS: i64 = 4377;\npub fn fee(n: i64) -> i64 {\n    (n * RATE_CENTS + 50) / 100\n}\n";
 
 fn heredoc(path: &str, body: &str) -> String {
@@ -151,11 +151,11 @@ fn the_anchor_does_not_promise_that_passages_come_back() {
 #[test]
 fn a_file_written_by_a_here_document_stays_in_the_anchor_as_last_written() {
     let mut s = Session::new();
-    s.push(bash(0, "", &heredoc("src/rates.rs", RATES_V1), ""));
+    s.push(bash(0, "", &heredoc("src/rates.rs", RATES_PREV), ""));
     for k in 1..30 {
         s.push(search(k));
     }
-    s.push(bash(30, "", &heredoc("src/rates.rs", RATES_V2), ""));
+    s.push(bash(30, "", &heredoc("src/rates.rs", RATES_NEXT), ""));
     for k in 31..90 {
         s.push(search(k));
     }
@@ -224,9 +224,9 @@ fn a_long_mixed_session_keeps_what_the_agent_needs() {
     let mut biggest = 0;
     for k in 0..160 {
         let step = match k {
-            3 => bash(k, "", &heredoc("src/rates.rs", RATES_V1), ""),
+            3 => bash(k, "", &heredoc("src/rates.rs", RATES_PREV), ""),
             5 => bash(k, said, "./bench.sh retries", "done"),
-            70 => bash(k, "", &heredoc("src/rates.rs", RATES_V2), ""),
+            70 => bash(k, "", &heredoc("src/rates.rs", RATES_NEXT), ""),
             _ if k % 4 == 0 => disassembly(k),
             _ if k % 7 == 0 => bash(k, "", "./check.sh 300", &format!("checked 300, mismatches {}", k % 5)),
             _ => search(k),

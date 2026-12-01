@@ -325,7 +325,7 @@ fn words_split_identifiers_and_keep_names() {
         assert!(t.contains(w), "{w}: {t:?}");
     }
     assert!(!t.contains("and"));
-    assert!(names("cfg.epoch_tokens json.dumps v2").contains("epoch_tokens"));
+    assert!(names("cfg.epoch_tokens json.dumps w2").contains("epoch_tokens"));
 }
 
 #[test]

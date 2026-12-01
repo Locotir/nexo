@@ -93,13 +93,13 @@ impl Default for Config {
 }
 
 /// Whether `spec` explicitly selects the masking engine (`masking=1`, `masking=auto|mask|off`, or
-/// `engine=masking`). The older spellings `v2=...` and `engine=v2` are accepted as aliases.
+/// `engine=masking`).
 pub fn is_masking_spec(spec: &str) -> bool {
     spec.split(';').map(str::trim).filter(|s| !s.is_empty()).any(|kv| {
         let Some((k, v)) = kv.split_once('=') else { return false };
         let (k, v) = (k.trim(), v.trim());
-        (matches!(k, "masking" | "v2") && matches!(v, "1" | "true" | "auto" | "mask" | "off"))
-            || (k == "engine" && matches!(v, "masking" | "v2"))
+        (matches!(k, "masking") && matches!(v, "1" | "true" | "auto" | "mask" | "off"))
+            || (k == "engine" && matches!(v, "masking"))
     })
 }
 
@@ -173,7 +173,7 @@ impl Config {
             };
             let (k, v) = (k.trim(), v.trim());
             match k {
-                "masking" | "v2" => {
+                "masking" => {
                     if matches!(v, "auto" | "mask" | "off") {
                         cfg.mode = parse_mode(v)?;
                     } else if !matches!(v, "1" | "true") {
@@ -181,7 +181,7 @@ impl Config {
                     }
                 }
                 "engine" => {
-                    if !matches!(v, "masking" | "v2" | "default" | "race") {
+                    if !matches!(v, "masking" | "default" | "race") {
                         return Err(format!("RACE selector engine expects default/race, not {v:?}"));
                     }
                 }
@@ -1113,15 +1113,15 @@ mod masking_regression_tests {
     }
 
     #[test]
-    fn old_selector_spelling_still_selects_the_masking_engine() {
-        for spec in ["v2=1", "v2=mask", "engine=v2", "masking=1", "masking=off", "engine=masking"] {
+    fn masking_selector_spellings_select_the_masking_engine() {
+        for spec in ["masking=1", "masking=off", "engine=masking"] {
             assert!(is_masking_spec(spec), "{spec}");
             assert!(!uses_legacy_spec(spec), "{spec}");
             assert!(Config::parse(spec).is_ok(), "{spec}");
         }
-        assert_eq!(Config::parse("v2=mask").unwrap().mode, Mode::Mask);
         assert_eq!(Config::parse("masking=mask").unwrap().mode, Mode::Mask);
-        assert!(Config::parse("v2=bogus").unwrap_err().contains("selector v2"));
+        assert!(Config::parse("masking=bogus").unwrap_err().contains("selector masking"));
+        assert!(!is_masking_spec("old=1") && Config::parse("old=1").is_err());
     }
 
     #[test]

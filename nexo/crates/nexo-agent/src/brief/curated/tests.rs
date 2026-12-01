@@ -4,7 +4,7 @@ use serde_json::json;
 #[test]
 fn words_and_terms_follow_the_curator() {
     let mut ws = vec![];
-    words("cfg.epoch_tokens json.dumps v2 src/parser.rs 2024 1999x 3.11.2 parseLine main.rs api.example.com", &mut ws);
+    words("cfg.epoch_tokens json.dumps w2 src/parser.rs 2024 1999x 3.11.2 parseLine main.rs api.example.com", &mut ws);
     for w in ["epoch_tokens", "src/parser.rs", "3.11.2", "parseLine", "main.rs", "api.example.com"] {
         assert!(ws.contains(&w), "{w}: {ws:?}");
     }

@@ -4,8 +4,8 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 // The documents and answer key are deliberately separate: neither is inferred from curator output.
-const V1: &str = "Article 7 (2023): The tenant must give 60 days notice. Article 8: Pets are allowed.";
-const V2: &str = "Article 7 (2024 amendment): The tenant must give 30 days notice. Article 8 remains unchanged.";
+const LEASE_2023: &str = "Article 7 (2023): The tenant must give 60 days notice. Article 8: Pets are allowed.";
+const LEASE_2024: &str = "Article 7 (2024 amendment): The tenant must give 30 days notice. Article 8 remains unchanged.";
 const STORY: &str =
     "In the first chapter Mara hid the silver key under the blue bench. Later she moved it to the red box.";
 const ANSWER_KEY: [(&str, &str); 4] = [
@@ -76,7 +76,7 @@ fn replay(window: u64, reverse_documents: bool) -> (Vec<bool>, usize, i64, Vec<b
     curator.window(window);
     let mut history =
         vec![json!({"role":"user","content":"Review the lease and the story. Keep the versions distinct."})];
-    let mut documents = [("lease/2023.txt", V1), ("lease/2024.txt", V2), ("story/chapter1.txt", STORY)];
+    let mut documents = [("lease/2023.txt", LEASE_2023), ("lease/2024.txt", LEASE_2024), ("story/chapter1.txt", STORY)];
     if reverse_documents {
         documents.reverse();
     }
@@ -137,7 +137,7 @@ fn legal_and_narrative_evidence_replay() {
 
 #[test]
 fn answer_key_rejects_wrong_version_and_partial_story() {
-    let old = [json!({"role":"user","content":V1})];
+    let old = [json!({"role":"user","content":LEASE_2023})];
     assert!(has(&old, ANSWER_KEY[0].1));
     assert!(!has(&old, ANSWER_KEY[1].1));
     assert!(!has(&[json!({"role":"user","content":"Mara hid the silver key under the blue bench."})], ANSWER_KEY[3].1));
@@ -155,7 +155,7 @@ fn answer_key_rejects_wrong_version_and_partial_story() {
 #[test]
 fn source_attribution_oracle_adversarial_controls() {
     let mut correct = Vec::new();
-    read(&mut correct, "doc", "lease/2023.txt", V1);
+    read(&mut correct, "doc", "lease/2023.txt", LEASE_2023);
     assert!(attributed(&correct, "lease/2023.txt", ANSWER_KEY[0].1));
     let mut swapped = correct.clone();
     swapped[0]["content"][0]["input"]["path"] = json!("lease/2024.txt");

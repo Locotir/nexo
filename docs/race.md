@@ -163,7 +163,6 @@ turn's own engine. Nothing in a default session sets these keys.
 | `ratio` | host's | 0 to 1 | cache read price over input price, for tests |
 
 `masking=1`, `masking=auto|mask|off` and `engine=masking` select the engine explicitly. The spellings
-`v2=...` and `engine=v2` from before the rename still parse and mean the same.
 
 ## Margins that stack
 
