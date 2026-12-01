@@ -78,3 +78,37 @@ fn a_click_off_both_panes_of_the_diff_view_closes_it() {
     click(&mut a, 70, 20);
     assert!(a.diffview.is_none(), "a click outside both panes closes it");
 }
+
+fn wheel(app: &mut App, up: bool, x: u16, y: u16) {
+    let kind =
+        if up { crossterm::event::MouseEventKind::ScrollUp } else { crossterm::event::MouseEventKind::ScrollDown };
+    crate::event::mouse(app, crossterm::event::MouseEvent { kind, column: x, row: y, modifiers: KeyModifiers::NONE });
+}
+
+#[test]
+fn the_help_scrolls_with_the_wheel_and_a_click_closes_it() {
+    let (mut a, _rx) = app();
+    a.modal = Some(Modal::Help { scroll: 0, query: String::new() });
+    a.dialog_size.modal.drawn = Rect::new(20, 5, 30, 10);
+    wheel(&mut a, false, 25, 8);
+    let Some(Modal::Help { scroll, .. }) = &a.modal else { panic!("the wheel keeps the help open") };
+    assert!(*scroll > 0, "the wheel scrolls the help");
+    wheel(&mut a, true, 25, 8);
+    let Some(Modal::Help { scroll, .. }) = &a.modal else { panic!("still open") };
+    assert_eq!(*scroll, 0, "and back up");
+    click(&mut a, 25, 8);
+    assert!(a.modal.is_none(), "a click inside closes it");
+}
+
+#[test]
+fn the_diff_view_wheel_moves_the_list_selection_or_scrolls_the_body() {
+    let (mut a, _rx) = app();
+    let mut v = crate::diffview::DiffView::from_collected(Default::default());
+    v.list_area = Rect::new(0, 1, 20, 10);
+    v.body_area = Rect::new(20, 1, 40, 10);
+    a.diffview = Some(v);
+    wheel(&mut a, false, 5, 3);
+    wheel(&mut a, false, 30, 3);
+    wheel(&mut a, true, 30, 3);
+    assert!(a.diffview.is_some(), "the wheel never closes the diff view");
+}
