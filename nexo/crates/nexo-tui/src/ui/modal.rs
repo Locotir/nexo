@@ -59,6 +59,7 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let mut list_at: Option<usize> = None;
     // the jobs window: the line each job starts at, and the one to keep in sight
     let mut job_rows: Vec<usize> = Vec::new();
+    let mut help_rows: Vec<(usize, usize, usize)> = Vec::new();
     let mut job_at = 0;
     // the todo window: where each task starts and how long it is, the selected one, the finished ones' header
     let mut todo_rows: Vec<(usize, usize)> = Vec::new();
@@ -191,7 +192,16 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                 Span::styled(query.clone(), theme.style(theme.accent)),
                 Span::styled("▏", theme.dim()),
             ])];
-            (" help ".to_string(), Modal::help_lines(&theme, inner_w, query), None)
+            let (mut lines, at) = Modal::help_rows_lines(&theme, inner_w, query);
+            for &(idx, first, n) in &at {
+                help_rows.push((idx, first, n));
+                if hovered == Some(idx) {
+                    for l in &mut lines[first..first + n] {
+                        *l = l.clone().patch_style(theme.hover());
+                    }
+                }
+            }
+            (" help ".to_string(), lines, None)
         }
         Modal::Jobs(v) => {
             let title;
@@ -374,6 +384,14 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                     app.picker_rows
                         .push((Rect::new(body_area.x, body_area.y + (l - scroll) as u16, body_area.width, 1), i));
                 }
+            }
+        }
+    }
+    for &(idx, first, n) in &help_rows {
+        for line in first..first + n {
+            if line >= scroll && line < scroll + body_h {
+                app.picker_rows
+                    .push((Rect::new(body_area.x, body_area.y + (line - scroll) as u16, body_area.width, 1), idx));
             }
         }
     }

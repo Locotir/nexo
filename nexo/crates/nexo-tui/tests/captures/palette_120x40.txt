@@ -21,19 +21,19 @@
     ◉ read tests/a.rs · 2 lines  12ms ▸
     ✎ edit src/lib.rs · +1 −1  3ms
  common ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
- /model          [name]                        switch model, or set one up
- /permissions    [ask|accept-edits|plan|yolo…  set the permission mode
- /resume         [session|tree|undelete]       pick a session, or `tree` for its forks
- /plan           [text|off]                    plan mode: reads only, plan to approve
- /ultracode      <task>                        plan a multi-agent task for approval
- /compact                                      replace the history with a summary
- /clear                                        start a new session here
- /help                                         keys and commands
- /effort         [level|default]               how much the model reasons
- session ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
- /fork                                         new session copied from an earlier point
- /rewind                                       go back to before a message (also Esc Esc)
-                                                     1/54                                                     43 more ↓
+ /help                                       keys and commands
+ /model        [name|effort|fast|pricing…    model, effort, fast mode, prices, sign-out
+ /permissions  [ask|accept-edits|plan|yolo…  set the permission mode
+ /resume       [session|tree|undelete]       pick a session, or `tree` for its forks
+ /session      [new|fork|rewind|undo…        sessions: new, fork, undo, rename, export
+ /plan         [text|off]                    plan mode: reads only, plan to approve
+ /ultracode    <task>                        plan a multi-agent task for approval
+ /compact                                    replace the history with a summary
+ /clear                                      start a new session here
+ /goal         [text|pause|resume|off]       keep working towards a goal across turns
+ /loop         <interval> <prompt>|list…     repeat a prompt in this session (min 60s)
+ /explore      <phrase>                      search this session with RACE (preview)
+                                                     1/23                                                     11 more ↓
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 › /
  ↑↓ choose · Tab complete · Enter run · PgUp/PgDn page · Esc close                                                10:00

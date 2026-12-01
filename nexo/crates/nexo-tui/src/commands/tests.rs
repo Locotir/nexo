@@ -4,6 +4,7 @@ use super::{
     closed_args, closest, fixed_args, grouped, lookup, names, parse, rank, takes_listed_args, Command, GoalArg,
     COMMANDS,
 };
+use super::table::{is_listed, parent_of, SUBS};
 use nexo_core::permission::PermissionMode;
 
 #[test]
@@ -227,7 +228,7 @@ fn the_old_names_of_repeated_commands_still_work_without_a_line_of_their_own() {
         assert!(lookup(old).is_some(), "/{old} no longer resolves");
         assert!(COMMANDS.iter().all(|s| s.name != old), "/{old} is a menu command");
     }
-    assert_eq!(COMMANDS.len(), 54, "the menu has grown or shrunk: update this on purpose");
+    assert_eq!(COMMANDS.len(), 55, "the menu has grown or shrunk: update this on purpose");
     for old in ["provider", "keys", "config", "yolo"] {
         assert!(!shown.contains(&old.to_string()), "/{old} still has its own line");
     }
@@ -240,12 +241,14 @@ fn first(q: &str) -> (&'static str, Option<&'static str>) {
 
 #[test]
 fn ranks_primary_names_before_aliases_before_fuzzy_matches() {
-    assert_eq!(first("ses"), ("resume", Some("sessions")), "an alias prefix finds its command");
+    assert_eq!(first("ses"), ("session", None), "a name prefix wins over an alias");
+    assert_eq!(first("sessions"), ("resume", Some("sessions")), "an alias finds its command");
     assert_eq!(first("re"), ("resume", None), "resume before rewind, by table order");
-    assert_eq!(rank("re").iter().map(|r| COMMANDS[r.index].name).take(2).collect::<Vec<_>>(), ["resume", "rewind"]);
+    assert_eq!(rank("re")[0].index, rank("resume")[0].index);
+    assert!(rank("rew").iter().any(|r| COMMANDS[r.index].name == "session"), "rewind lives under /session");
     assert_eq!(first("mo"), ("model", None));
     assert_eq!(first("mode"), ("model", None), "a primary-name prefix wins even over an exact alias");
-    assert_eq!(first("sys"), ("prompt", Some("system")), "an alias prefix beats a fuzzy name");
+    assert_eq!(first("sys"), ("memory", Some("system")), "an old alias finds the folder it moved into");
     assert_eq!(first("exi"), ("quit", Some("exit")));
     assert_eq!(first("q"), ("quit", None), "the name's own prefix, not the alias");
     assert_eq!(first("cmpct"), ("compact", None), "a fuzzy name still matches");
@@ -257,7 +260,7 @@ fn ranks_primary_names_before_aliases_before_fuzzy_matches() {
         tail.iter().any(|r| COMMANDS[r.index].name == "explore" && r.hits.is_empty()),
         "a description match lights no letters"
     );
-    assert_eq!(rank("").len(), COMMANDS.len());
+    assert_eq!(rank("").len(), 23);
     assert_eq!(rank("cmpct")[0].hits, vec![0, 2, 3, 5, 6], "the letters it matched");
     assert_eq!(rank("ses")[0].hits, vec![0, 1, 2], "in the alias it matched through");
     let names: Vec<_> = rank("c").iter().map(|r| COMMANDS[r.index].name).collect();
@@ -268,14 +271,10 @@ fn ranks_primary_names_before_aliases_before_fuzzy_matches() {
 }
 
 #[test]
-fn context_live_is_discoverable_without_knowing_its_name() {
-    assert!(names().iter().any(|n| n == "context-live"));
-    let s = COMMANDS.iter().find(|s| s.name == "context-live").unwrap();
-    assert!(s.description.contains("not payload"));
-    assert!(s.description.contains("/context"));
-    assert_eq!(first("context-l"), ("context-live", None));
+fn context_live_is_still_reachable() {
     assert_eq!(parse("/context-live"), Some(Command::ContextLive));
     assert_eq!(parse("/context live"), Some(Command::ContextLive));
+    assert_eq!(first("context-l"), ("context", Some("context-live")));
 }
 
 #[test]
@@ -297,12 +296,9 @@ fn team_opens_the_lanes_window_and_is_listed() {
 #[test]
 fn every_command_sits_in_one_group() {
     let g = grouped();
-    assert_eq!(g.len(), COMMANDS.len());
-    assert!(g.iter().all(|(name, _)| *name != "more"), "a command no group lists: {g:?}");
-    let mut slots: Vec<u8> = COMMANDS.iter().map(|s| s.slot).collect();
-    slots.sort_unstable();
-    assert_eq!(slots, (0..COMMANDS.len() as u8).collect::<Vec<_>>(), "every command has its own palette slot");
+    assert_eq!(g.len(), COMMANDS.iter().filter(|s| is_listed(s)).count());
     assert!(COMMANDS.iter().all(|s| !s.group.is_empty()), "a command has no group");
+    assert!(COMMANDS.iter().all(|s| is_listed(s) || parent_of(s.name).is_some()), "an old line with no folder");
 }
 
 #[test]
@@ -328,20 +324,69 @@ fn knows_which_arguments_it_can_list() {
 }
 
 #[test]
-fn the_palette_lists_every_command_in_this_exact_order_under_these_headings() {
+fn the_palette_lists_only_the_short_set_in_this_order() {
     let rows: Vec<String> = grouped().iter().map(|(g, i)| format!("{g}/{}", COMMANDS[*i].name)).collect();
-    let want = "\
-common/model common/permissions common/resume common/plan common/ultracode common/compact common/clear common/help common/effort \
-session/fork session/rewind session/undo session/rename session/msg session/export session/goal session/queue session/loop session/explore \
-model/logout model/fast model/pricing model/prompt model/memory model/budget \
-context and tools/context context and tools/context-live context and tools/sent context and tools/cost context and tools/tools context and tools/hooks \
-context and tools/mcp context and tools/chrome context and tools/skills context and tools/plugins context and tools/jobs \
-context and tools/panel context and tools/team context and tools/todo context and tools/diff context and tools/shared-memory context and tools/project context and tools/init \
-context and tools/review context and tools/commit context and tools/pr context and tools/status \
-settings/settings settings/sandbox settings/add-dir settings/theme \
-nexo/doctor nexo/copy nexo/quit";
-    // Headings hold spaces, so compare the joined text rather than splitting it.
+    let want = "common/help common/model common/permissions common/resume common/session common/plan common/ultracode \
+common/compact common/clear common/goal common/loop common/explore \
+context and tools/context context and tools/cost context and tools/status context and tools/tools context and tools/panel \
+context and tools/git context and tools/memory context and tools/project nexo/settings nexo/copy nexo/quit";
     assert_eq!(rows.join(" "), want);
+    assert_eq!(rank("").len(), 23);
+}
+
+#[test]
+fn every_old_name_still_runs_the_same_action_as_its_folder_word() {
+    for (parent, word, target) in SUBS {
+        assert!(lookup(parent).is_some_and(|s| is_listed(s)), "/{parent} is not listed");
+        let old = parse(&format!("/{target}"));
+        let new = parse(&format!("/{parent} {word}"));
+        assert!(!matches!(old, Some(Command::Unknown(_))), "/{target}");
+        // the bare old name and the folder word are the same action (a folder word takes the arguments too)
+        assert_eq!(old, new, "/{parent} {word} is not /{target}");
+        let old = parse(&format!("/{target} x y"));
+        let new = parse(&format!("/{parent} {word} x y"));
+        assert_eq!(old, new, "/{parent} {word} x y");
+        assert!(!is_listed(lookup(target).unwrap()) || *target == "clear" || *target == "resume", "/{target} is listed");
+        for a in lookup(target).unwrap().aliases {
+            assert_eq!(parse(&format!("/{a}")), parse(&format!("/{target}")), "/{a}");
+        }
+    }
+    assert_eq!(parse("/session"), Some(Command::Sessions));
+    assert_eq!(parse("/git"), Some(Command::Diff));
+    assert_eq!(parse("/model effort high"), Some(Command::Effort(Some("high".into()))));
+    assert_eq!(parse("/panel jobs kill 3"), Some(Command::Jobs(Some(Some(3)))));
+    assert_eq!(parse("/session new"), Some(Command::Clear));
+}
+
+#[test]
+fn old_names_are_found_in_the_palette_through_their_folder_but_not_listed() {
+    let shown = names_listed();
+    for old in ["effort", "fast", "budget", "doctor", "hooks", "mcp", "diff", "review", "fork", "export", "jobs", "theme"] {
+        assert!(!shown.contains(&old.to_string()), "/{old} is listed");
+        let r = rank(old);
+        assert!(!r.is_empty(), "/{old} finds nothing");
+        assert!(is_listed(&COMMANDS[r[0].index]), "/{old} lands on an unlisted line");
+    }
+    assert_eq!(COMMANDS[rank("effo")[0].index].name, "model");
+}
+
+#[test]
+fn a_folder_completes_its_words_and_every_listed_command_has_a_help_line() {
+    for folder in ["session", "git", "tools", "panel", "model", "settings", "cost", "status", "memory"] {
+        assert!(takes_listed_args(folder), "{folder}");
+        let words: Vec<_> = fixed_args(folder).iter().map(|(w, _)| *w).collect();
+        for (p, w, _) in SUBS.iter().filter(|(p, _, _)| *p == folder) {
+            assert!(words.contains(w), "/{p} does not offer {w}");
+        }
+        assert!(fixed_args(folder).iter().all(|(_, d)| !d.is_empty()), "/{folder} has a word with no help");
+    }
+    for s in COMMANDS.iter().filter(|s| is_listed(s)) {
+        assert!(!s.description.is_empty(), "/{} has no help line", s.name);
+    }
+}
+
+fn names_listed() -> Vec<String> {
+    COMMANDS.iter().filter(|s| is_listed(s)).map(|s| s.name.to_string()).collect()
 }
 
 #[test]
@@ -371,4 +416,37 @@ fn project_commands_and_aliases_are_recognized() {
         Some(Command::Project(Some("new nexo-race Nexo & RACE".into())))
     );
     assert_eq!(parse("/project off"), Some(Command::Project(Some("off".into()))));
+}
+
+#[test]
+fn every_name_and_alias_of_the_old_54_command_table_still_parses_and_resolves() {
+    // names and aliases of the table before the cleanup (54 commands), plus the hidden old names
+    let old: &[(&str, &[&str])] = &[
+        ("help", &["h", "?", "keys", "keybindings"]), ("model", &["m", "models", "provider", "providers", "login", "signin"]),
+        ("logout", &["signout"]), ("effort", &["reasoning", "think"]), ("fast", &[]),
+        ("permissions", &["permission", "mode", "approvals", "yolo"]), ("sandbox", &[]), ("add-dir", &["adddir"]),
+        ("plan", &["planning"]), ("ultracode", &[]), ("prompt", &["system"]), ("memory", &["instructions", "mem", "memory-shared", "share", "note", "remember"]),
+        ("pricing", &["price", "prices"]), ("loop", &[]), ("goal", &["g"]), ("compact", &[]), ("clear", &["new"]),
+        ("resume", &["sessions", "tree", "undelete", "restore"]), ("fork", &[]), ("rewind", &["back"]), ("undo", &["u"]),
+        ("init", &[]), ("review", &[]), ("commit", &[]), ("pr", &["pull-request"]), ("status", &["info", "config"]),
+        ("settings", &["mouse", "timestamps", "vim"]), ("doctor", &[]), ("tools", &[]), ("hooks", &[]), ("mcp", &[]),
+        ("chrome", &["browser"]), ("skills", &[]), ("plugins", &[]), ("budget", &["limit", "spend"]), ("jobs", &["bg"]),
+        ("export", &["save"]), ("rename", &["title", "name"]), ("msg", &["mail", "tell"]), ("diff", &[]),
+        ("panel", &["agents"]), ("cost", &["usage"]), ("explore", &[]), ("sent", &["request"]),
+        ("context", &["ctx", "live", "map", "context-live"]), ("theme", &[]), ("copy", &[]), ("quit", &["exit", "q"]),
+        ("shared-memory", &[]), ("project", &["projects", "proj"]), ("todo", &["tasks"]), ("team", &["lanes"]),
+        ("queue", &["queued"]),
+    ];
+    assert_eq!(old.len(), 53); // 54 old palette rows: context-live was one, tested with `context`
+    for (name, aliases) in old {
+        let base = parse(&format!("/{name}"));
+        assert!(!matches!(base, None | Some(Command::Unknown(_))), "/{name}: {base:?}");
+        assert!(lookup(name).is_some(), "/{name} does not resolve");
+        for a in *aliases {
+            let got = parse(&format!("/{a}"));
+            assert!(!matches!(got, None | Some(Command::Unknown(_))), "/{a}: {got:?}");
+            assert!(lookup(a).is_some(), "/{a} does not resolve");
+        }
+    }
+    assert_eq!(parse("/context-live"), parse("/context live"));
 }

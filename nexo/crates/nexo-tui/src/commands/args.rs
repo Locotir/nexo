@@ -2,7 +2,7 @@
 
 /// The argument values a command offers in the palette that never change:
 /// `(value, what it does)`. The model, effort and theme lists come from the app.
-pub fn fixed_args(name: &str) -> &'static [(&'static str, &'static str)] {
+fn base_args(name: &str) -> &'static [(&'static str, &'static str)] {
     match name {
         "permissions" => &[
             ("ask", "ask before writes and commands"),
@@ -42,10 +42,21 @@ pub fn fixed_args(name: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
+/// The fixed values of a command: its own, then its subcommands (`/git review`), each with what the old command says.
+pub fn fixed_args(name: &str) -> Vec<(&'static str, &'static str)> {
+    let mut out: Vec<(&'static str, &'static str)> = base_args(name).to_vec();
+    for (p, word, target) in super::table::SUBS {
+        if *p == name && !out.iter().any(|(v, _)| v == word) {
+            out.push((word, super::table::lookup(target).map_or("", |s| s.description)));
+        }
+    }
+    out
+}
+
 /// Whether the command's argument is one of a known set: Enter runs the
 /// selected value. Elsewhere the list is only a suggestion and Enter sends what was typed.
 pub fn closed_args(name: &str) -> bool {
-    matches!(name, "permissions" | "effort" | "theme" | "prompt" | "memory" | "copy" | "resume")
+    matches!(name, "permissions" | "effort" | "theme" | "prompt" | "memory" | "copy" | "resume" | "session" | "git" | "tools" | "panel")
 }
 
 /// Whether the palette offers values for the command's argument at all.

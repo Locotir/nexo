@@ -464,12 +464,15 @@ fn the_clock_keeps_beating_while_the_diff_view_reads_the_changes() {
 fn enter_on_a_command_that_needs_its_argument_waits_for_it() {
     let (mut a, mut rx) = app();
     a.session_title = "fix the parser".into();
-    a.input.set_text("/ren");
+    a.input.set_text("/ultra");
     a.refresh_palette();
     a.palette_accept(true);
-    assert_eq!(a.input.text(), "/rename ");
+    assert_eq!(a.input.text(), "/ultracode ");
     assert!(rx.try_recv().is_err() && !a.blocks.iter().any(|b| matches!(b, Block::Notice { .. })));
-    assert_eq!(a.palette.as_ref().and_then(|p| p.current()), Some("fix the parser"), "its list opens");
+    // an old name finds the folder it moved into
+    a.input.set_text("/ren");
+    a.refresh_palette();
+    assert_eq!(a.palette.as_ref().and_then(|p| p.current()), Some("session"));
 }
 
 #[test]

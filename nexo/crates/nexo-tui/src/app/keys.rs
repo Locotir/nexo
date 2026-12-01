@@ -512,6 +512,18 @@ impl App {
                 // save is confirmed (`ModelChanged`), never before
                 self.send(cmd)
             }
+            ModalOut::Command(name) => {
+                self.pop_window();
+                self.input.clear();
+                self.input.insert_paste(&format!("/{name}"));
+                if crate::commands::lookup(&name).is_some_and(|s| s.hint.starts_with('<')) {
+                    self.input.insert_paste(" ");
+                    self.refresh_palette();
+                } else {
+                    self.submit();
+                }
+                self.dirty = true;
+            }
             ModalOut::Copy(text) => match crate::clipboard::copy(&text) {
                 Ok(how) => self.flash_toast(&format!("copied ({how})")),
                 Err(e) => self.notice(Level::Warn, format!("copy failed: {e}")),

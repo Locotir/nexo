@@ -469,6 +469,8 @@ pub enum ModalOut {
     },
     /// The answer to the trust question; the modal closes.
     Trust(bool),
+    /// A command row of the help was picked: the help closes and the command runs, as from the palette.
+    Command(String),
 }
 
 impl From<SetupOut> for ModalOut {
@@ -925,7 +927,11 @@ impl Modal {
                 }
                 None => ModalOut::Nothing,
             },
-            Modal::Help { .. } => ModalOut::Close,
+            // a row of a command runs it (inserts it when it needs an argument); anywhere else closes
+            Modal::Help { .. } => match rows.iter().find(|(r, _)| contains(*r, x, y)) {
+                Some((_, i)) => ModalOut::Command(crate::commands::COMMANDS[*i].name.to_string()),
+                None => ModalOut::Close,
+            },
             Modal::Agents(a) => a.click(x, y),
             Modal::Jobs(j) => {
                 if let Some((_, i)) = rows.iter().find(|(r, _)| contains(*r, x, y)) {

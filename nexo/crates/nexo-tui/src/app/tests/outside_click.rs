@@ -112,3 +112,27 @@ fn the_diff_view_wheel_moves_the_list_selection_or_scrolls_the_body() {
     wheel(&mut a, true, 30, 3);
     assert!(a.diffview.is_some(), "the wheel never closes the diff view");
 }
+
+#[test]
+fn a_click_on_a_help_row_runs_the_command_like_enter_and_the_row_lights_on_hover() {
+    let (mut a, mut rx) = app();
+    a.opts.animations = false;
+    a.modal = Some(Modal::Help { scroll: 0, query: "compact".into() });
+    frame(&mut a, 120, 40);
+    let compact = crate::commands::COMMANDS.iter().position(|s| s.name == "compact").unwrap();
+    let (r, _) = *a.picker_rows.iter().find(|(_, i)| *i == compact).expect("the help row is clickable");
+    crate::event::mouse(
+        &mut a,
+        crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Moved,
+            column: r.x + 1,
+            row: r.y,
+            modifiers: KeyModifiers::NONE,
+        },
+    );
+    assert!(matches!(a.hover, crate::app::Hover::Picker(i) if i == compact), "the row under the pointer is hovered");
+    click(&mut a, r.x + 1, r.y);
+    assert!(a.modal.is_none(), "the help closes");
+    assert!(rx.try_recv().is_err(), "an empty chat has nothing to compact");
+    assert!(a.blocks.iter().any(|b| matches!(b, Block::Notice { .. })), "and /compact ran, as Enter on it would");
+}

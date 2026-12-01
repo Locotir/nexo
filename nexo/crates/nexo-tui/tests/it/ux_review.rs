@@ -135,7 +135,7 @@ fn the_command_menu_opens_on_the_common_commands() {
     key(&mut a, KeyCode::Char('/'), KeyModifiers::NONE);
     let s = draw(&mut a, 120, 34);
     let at = |w: &str| s.find(w).unwrap_or_else(|| panic!("{w} missing\n{s}"));
-    assert!(at("/model") < at("/fork") || !s.contains("/fork"), "{s}");
+    assert!(!s.contains("/fork") || at("/model") < at("/fork"), "{s}");
     assert!(at("/permissions") > 0);
 }
 

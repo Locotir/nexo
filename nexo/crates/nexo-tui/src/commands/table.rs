@@ -8,8 +8,6 @@ pub struct Spec {
     pub name: &'static str,
     /// The palette section it sits under when nothing is typed.
     pub group: &'static str,
-    /// Its place in the palette: sections list their commands in this order.
-    pub slot: u8,
     pub aliases: &'static [&'static str],
     pub hint: &'static str,
     pub description: &'static str,
@@ -18,111 +16,69 @@ pub struct Spec {
 const fn spec(
     name: &'static str,
     group: &'static str,
-    slot: u8,
     aliases: &'static [&'static str],
     hint: &'static str,
     description: &'static str,
 ) -> Spec {
-    Spec { name, group, slot, aliases, hint, description }
+    Spec { name, group, aliases, hint, description }
 }
 
 pub const COMMANDS: &[Spec] = &[
-    spec("help", "common", 7, &["h", "?"], "", "keys and commands"),
-    spec("model", "common", 0, &["m", "models"], "[name]", "switch model, or set one up"),
-    spec("logout", "model", 19, &["signout"], "[provider]", "forget a provider's stored key or sign-in"),
-    spec("effort", "common", 8, &["reasoning", "think"], "[level|default]", "how much the model reasons"),
-    spec("fast", "model", 20, &[], "[on|off]", "use the model's fast version, and back"),
-    spec(
-        "permissions",
-        "common",
-        1,
-        &["permission", "mode"],
-        "[ask|accept-edits|plan|yolo|read-only]",
-        "set the permission mode",
-    ),
-    spec("sandbox", "settings", 48, &[], "[off|workspace-write|read-only]", "run commands in an OS sandbox, on or off"),
-    spec("add-dir", "settings", 49, &["adddir"], "<folder>", "let the file tools use one more folder"),
-    spec("plan", "common", 3, &["planning"], "[text|off]", "plan mode: reads only, plan to approve"),
-    spec("ultracode", "common", 4, &[], "<task>", "plan a multi-agent task for approval"),
-    spec("prompt", "model", 22, &["system"], "[edit]", "show the system prompt; `edit` opens it"),
-    spec(
-        "memory",
-        "model",
-        23,
-        &["instructions"],
-        "[user|add <text>|share [id]]",
-        "edit the instructions the agent reads",
-    ),
-    spec(
-        "pricing",
-        "model",
-        21,
-        &["price", "prices"],
-        "[in=… out=… cache=… write=…]",
-        "the model's prices per million tokens",
-    ),
-    spec(
-        "loop",
-        "session",
-        17,
-        &[],
-        "<interval> <prompt>|list|cancel <id>",
-        "repeat a prompt in this session (min 60s)",
-    ),
-    spec("goal", "session", 15, &["g"], "[text|pause|resume|off]", "keep working towards a goal across turns"),
-    spec("compact", "common", 5, &[], "", "replace the history with a summary"),
-    spec("clear", "common", 6, &["new"], "", "start a new session here"),
-    spec("resume", "common", 2, &["sessions"], "[session|tree|undelete]", "pick a session, or `tree` for its forks"),
-    spec("fork", "session", 9, &[], "", "new session copied from an earlier point"),
-    spec("rewind", "session", 10, &["back"], "", "go back to before a message (also Esc Esc)"),
-    spec("undo", "session", 11, &["u"], "", "undo the last request and its file edits"),
-    spec("init", "context and tools", 42, &[], "", "have the agent write AGENTS.md"),
-    spec("review", "context and tools", 43, &[], "[base|commit|--staged]", "review the diff for bugs (no edits)"),
-    spec("commit", "context and tools", 44, &[], "[hint]", "commit the staged changes with a message"),
-    spec("pr", "context and tools", 45, &["pull-request"], "[base]", "push the branch and open a pull request"),
-    spec("status", "context and tools", 46, &["info"], "", "version, model, key, endpoint, session"),
-    spec("settings", "settings", 47, &[], "[mouse|timestamps|vim]", "a window: mouse, times, vim keys"),
-    spec("doctor", "nexo", 51, &[], "", "check the setup: files, provider, key"),
-    spec("tools", "context and tools", 29, &[], "", "the tools the model has, by kind"),
-    spec("hooks", "context and tools", 30, &[], "", "the hooks loaded, and where from"),
-    spec("mcp", "context and tools", 31, &[], "", "the MCP servers: state, tools, log in"),
-    spec("chrome", "context and tools", 32, &["browser"], "", "connect your own Chrome, Edge or Brave"),
-    spec("skills", "context and tools", 33, &[], "", "skills found; /skill-name runs one"),
-    spec("plugins", "context and tools", 34, &[], "", "the installed plugins and what each adds"),
-    spec("budget", "model", 24, &["limit", "spend"], "[dollars|off]", "what this session and today cost"),
-    spec("jobs", "context and tools", 35, &["bg"], "[kill [id]]", "the background jobs and their output"),
-    spec("export", "session", 14, &["save"], "[html|json] [path]", "save the chat as markdown, HTML or JSON"),
-    spec("rename", "session", 12, &["title", "name"], "<name>", "give this session a name"),
-    spec("msg", "session", 13, &["mail", "tell"], "<session> <text>", "write to another running session"),
-    spec("diff", "context and tools", 39, &[], "", "browse staged, unstaged and new files"),
-    spec("panel", "context and tools", 36, &[], "", "sub-agents, lanes and sessions: watch, act"),
-    spec("cost", "context and tools", 28, &["usage"], "", "window: tokens, cost, calls"),
-    spec("explore", "session", 18, &[], "<phrase>", "search this session with RACE (preview)"),
-    spec("sent", "context and tools", 27, &["request"], "", "window: last prepared request summary"),
-    spec("context", "context and tools", 25, &["ctx"], "[live]", "window: context estimates"),
-    spec("context-live", "context and tools", 26, &[], "", "selection map (not payload); key: /context"),
-    spec("theme", "settings", 50, &[], "[name]", "change the colours"),
-    spec("copy", "nexo", 52, &[], "[code]", "copy the last reply, or its code block"),
-    spec("quit", "nexo", 53, &["exit", "q"], "", "leave nexo"),
-    spec(
-        "shared-memory",
-        "context and tools",
-        40,
-        &[],
-        "[<id>|list|off|read|write]",
-        "other sessions' memory, shared notes",
-    ),
-    spec(
-        "project",
-        "context and tools",
-        41,
-        &["projects", "proj"],
-        "[new|list|off|archive|delete]",
-        "mount detached projects (DAG + vault)",
-    ),
-    spec("todo", "context and tools", 38, &["tasks"], "", "the todo list, every item with its state"),
-    spec("team", "context and tools", 37, &["lanes"], "", "the panel on its team lanes"),
-    spec("queue", "session", 16, &["queued"], "", "requests waiting for the turn to end"),
+    spec("help", "common", &["h", "?"], "", "keys and commands"),
+    spec("model", "common", &["m", "models"], "[name|effort|fast|pricing|logout]", "model, effort, fast mode, prices, sign-out"),
+    spec("permissions", "common", &["permission", "mode"], "[ask|accept-edits|plan|yolo|read-only]", "set the permission mode"),
+    spec("resume", "common", &["sessions"], "[session|tree|undelete]", "pick a session, or `tree` for its forks"),
+    spec("session", "common", &[], "[new|fork|rewind|undo|rename|export|msg|queue]", "sessions: new, fork, undo, rename, export"),
+    spec("plan", "common", &["planning"], "[text|off]", "plan mode: reads only, plan to approve"),
+    spec("ultracode", "common", &[], "<task>", "plan a multi-agent task for approval"),
+    spec("compact", "common", &[], "", "replace the history with a summary"),
+    spec("clear", "common", &["new"], "", "start a new session here"),
+    spec("goal", "common", &["g"], "[text|pause|resume|off]", "keep working towards a goal across turns"),
+    spec("loop", "common", &[], "<interval> <prompt>|list|cancel <id>", "repeat a prompt in this session (min 60s)"),
+    spec("explore", "common", &[], "<phrase>", "search this session with RACE (preview)"),
+    spec("context", "context and tools", &["ctx"], "[live]", "window: context estimates"),
+    spec("cost", "context and tools", &["usage"], "[budget|sent]", "window: tokens, cost; budget, last request"),
+    spec("status", "context and tools", &["info"], "[doctor]", "version, model, key; doctor checks setup"),
+    spec("tools", "context and tools", &[], "[hooks|mcp|skills|plugins|chrome]", "tools, hooks, MCP, skills, plugins, Chrome"),
+    spec("panel", "context and tools", &[], "[team|jobs|todo]", "sub-agents, team lanes, jobs, to-do"),
+    spec("git", "context and tools", &[], "[diff|review|commit|pr]", "diff, review, commit, pull request"),
+    spec("memory", "context and tools", &["instructions"], "[user|add <text>|share|init|prompt]", "instructions, notes, system prompt"),
+    spec("project", "context and tools", &["projects", "proj"], "[new|list|off|archive|delete]", "mount detached projects (DAG + vault)"),
+    spec("settings", "nexo", &[], "[mouse|timestamps|vim|sandbox|add-dir|theme]", "switches, sandbox, folders, colours"),
+    spec("copy", "nexo", &[], "[code]", "copy the last reply, or its code block"),
+    spec("quit", "nexo", &["exit", "q"], "", "leave nexo"),
+    spec("logout", "old", &["signout"], "[provider]", "forget a provider's stored key or sign-in"),
+    spec("effort", "old", &["reasoning", "think"], "[level|default]", "how much the model reasons"),
+    spec("fast", "old", &[], "[on|off]", "use the model's fast version, and back"),
+    spec("sandbox", "old", &[], "[off|workspace-write|read-only]", "run commands in an OS sandbox, on or off"),
+    spec("add-dir", "old", &["adddir"], "<folder>", "let the file tools use one more folder"),
+    spec("prompt", "old", &["system"], "[edit]", "show the system prompt; `edit` opens it"),
+    spec("pricing", "old", &["price", "prices"], "[in=… out=… cache=… write=…]", "the model's prices per million tokens"),
+    spec("fork", "old", &[], "", "new session copied from an earlier point"),
+    spec("rewind", "old", &["back"], "", "go back to before a message (also Esc Esc)"),
+    spec("undo", "old", &["u"], "", "undo the last request and its file edits"),
+    spec("init", "old", &[], "", "have the agent write AGENTS.md"),
+    spec("review", "old", &[], "[base|commit|--staged]", "review the diff for bugs (no edits)"),
+    spec("commit", "old", &[], "[hint]", "commit the staged changes with a message"),
+    spec("pr", "old", &["pull-request"], "[base]", "push the branch and open a pull request"),
+    spec("doctor", "old", &[], "", "check the setup: files, provider, key"),
+    spec("hooks", "old", &[], "", "the hooks loaded, and where from"),
+    spec("mcp", "old", &[], "", "the MCP servers: state, tools, log in"),
+    spec("chrome", "old", &["browser"], "", "connect your own Chrome, Edge or Brave"),
+    spec("skills", "old", &[], "", "skills found; /skill-name runs one"),
+    spec("plugins", "old", &[], "", "the installed plugins and what each adds"),
+    spec("budget", "old", &["limit", "spend"], "[dollars|off]", "what this session and today cost"),
+    spec("jobs", "old", &["bg"], "[kill [id]]", "the background jobs and their output"),
+    spec("export", "old", &["save"], "[html|json] [path]", "save the chat as markdown, HTML or JSON"),
+    spec("rename", "old", &["title", "name"], "<name>", "give this session a name"),
+    spec("msg", "old", &["mail", "tell"], "<session> <text>", "write to another running session"),
+    spec("diff", "old", &[], "", "browse staged, unstaged and new files"),
+    spec("sent", "old", &["request"], "", "window: last prepared request summary"),
+    spec("theme", "old", &[], "[name]", "change the colours"),
+    spec("shared-memory", "old", &[], "[<id>|list|off|read|write]", "other sessions' memory, shared notes"),
+    spec("todo", "old", &["tasks"], "", "the todo list, every item with its state"),
+    spec("team", "old", &["lanes"], "", "the panel on its team lanes"),
+    spec("queue", "old", &["queued"], "", "requests waiting for the turn to end"),
 ];
 
 /// Compatibility rewrites: `(old name, command, arguments put before the ones typed)`.
@@ -171,7 +127,70 @@ pub fn lookup(name: &str) -> Option<&'static Spec> {
     COMMANDS.iter().find(|s| s.name == name || s.aliases.contains(&name))
 }
 
-/// Command names for the palette (without the slash), in the table's order.
+/// Every command name (without the slash), in the table's order: the palette's rows are these, so the index of a
+/// name here is its index in `COMMANDS`. Only `is_listed` ones are shown.
 pub fn names() -> Vec<String> {
     COMMANDS.iter().map(|s| s.name.to_string()).collect()
+}
+
+/// The group of the commands that have no line of their own: they are a word of a listed command.
+pub const OLD: &str = "old";
+
+/// Subcommands: `(listed command, word after it, the command it stands for)`. `/git review` is `/review`;
+/// the old names keep their own table line, so both ways run the same action.
+pub const SUBS: &[(&str, &str, &str)] = &[
+    ("model", "effort", "effort"),
+    ("model", "fast", "fast"),
+    ("model", "pricing", "pricing"),
+    ("model", "logout", "logout"),
+    ("session", "new", "clear"),
+    ("session", "resume", "resume"),
+    ("session", "fork", "fork"),
+    ("session", "rewind", "rewind"),
+    ("session", "undo", "undo"),
+    ("session", "rename", "rename"),
+    ("session", "export", "export"),
+    ("session", "msg", "msg"),
+    ("session", "queue", "queue"),
+    ("cost", "budget", "budget"),
+    ("cost", "sent", "sent"),
+    ("status", "doctor", "doctor"),
+    ("tools", "hooks", "hooks"),
+    ("tools", "mcp", "mcp"),
+    ("tools", "skills", "skills"),
+    ("tools", "plugins", "plugins"),
+    ("tools", "chrome", "chrome"),
+    ("panel", "team", "team"),
+    ("panel", "jobs", "jobs"),
+    ("panel", "todo", "todo"),
+    ("git", "diff", "diff"),
+    ("git", "review", "review"),
+    ("git", "commit", "commit"),
+    ("git", "pr", "pr"),
+    ("memory", "init", "init"),
+    ("memory", "prompt", "prompt"),
+    ("memory", "shared", "shared-memory"),
+    ("settings", "sandbox", "sandbox"),
+    ("settings", "add-dir", "add-dir"),
+    ("settings", "theme", "theme"),
+];
+
+/// The command `word` stands for after the listed command `parent`.
+pub fn sub(parent: &str, word: &str) -> Option<&'static str> {
+    SUBS.iter().find(|(p, w, _)| *p == parent && w.eq_ignore_ascii_case(word)).map(|(_, _, c)| *c)
+}
+
+/// The listed command an old command is a word of (`effort` → `model`).
+pub fn parent_of(name: &str) -> Option<&'static str> {
+    SUBS.iter().find(|(_, _, c)| *c == name).map(|(p, _, _)| *p)
+}
+
+/// Whether the command has a line in the palette and the help.
+pub fn is_listed(s: &Spec) -> bool {
+    s.group != OLD
+}
+
+/// The words after a listed command, so a search for `review` finds `/git`.
+pub fn sub_words(parent: &str) -> impl Iterator<Item = &'static str> + '_ {
+    SUBS.iter().filter(move |(p, _, _)| *p == parent).map(|(_, w, _)| *w)
 }

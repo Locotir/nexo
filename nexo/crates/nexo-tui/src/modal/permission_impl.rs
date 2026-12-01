@@ -142,6 +142,12 @@ impl Modal {
     /// The help at `w` columns: keys and commands in two columns, the descriptions wrapped
     /// under their own column (a long command takes a line of its own).
     pub fn help_lines(theme: &Theme, w: usize, query: &str) -> Vec<Line<'static>> {
+        Self::help_rows_lines(theme, w, query).0
+    }
+
+    /// The help lines, and where each listed command sits: `(table index, first line, line count)`.
+    pub fn help_rows_lines(theme: &Theme, w: usize, query: &str) -> (Vec<Line<'static>>, Vec<(usize, usize, usize)>) {
+        let mut at: Vec<(usize, usize, usize)> = Vec::new();
         let bold = Style::default().add_modifier(Modifier::BOLD);
         let q = query.trim().to_lowercase();
         let hit = |s: &str| q.is_empty() || s.to_lowercase().contains(&q);
@@ -170,7 +176,9 @@ impl Modal {
         }
         let mut commands = crate::commands::COMMANDS
             .iter()
-            .filter(|s| hit(s.name) || hit(s.description) || s.aliases.iter().any(|a| hit(a)))
+            .enumerate()
+            .filter(|(_, s)| crate::commands::is_listed(s))
+            .filter(|(_, s)| hit(s.name) || hit(s.description) || s.aliases.iter().any(|a| hit(a)) || crate::commands::sub_words(s.name).any(|w| hit(w)))
             .peekable();
         if commands.peek().is_some() {
             if !lines.is_empty() {
@@ -178,7 +186,8 @@ impl Modal {
             }
             lines.push(Line::from(Span::styled("Commands", bold)));
         }
-        for s in commands {
+        for (idx, s) in commands {
+            let first = lines.len();
             let left = if s.hint.is_empty() { format!("/{}", s.name) } else { format!("/{} {}", s.name, s.hint) };
             let also = if s.aliases.is_empty() {
                 Vec::new()
@@ -194,11 +203,12 @@ impl Modal {
                 w,
                 theme,
             ));
+            at.push((idx, first, lines.len() - first));
         }
         if lines.is_empty() {
             lines.push(Line::from(Span::styled(format!("nothing matches \"{}\"", query.trim()), theme.dim())));
         }
-        lines
+        (lines, at)
     }
 }
 

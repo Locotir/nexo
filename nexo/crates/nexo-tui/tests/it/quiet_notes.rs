@@ -218,11 +218,11 @@ fn item5_the_tool_group_line_is_counts_only() {
     };
     let mut q = build(Detail::Quiet);
     let s = screen(&mut q, 100, 30);
-    assert!(s.contains("todo, 1 read, 1 edit +1 -1, 1 run"), "{s}");
+    assert!(s.contains("todo, 1 read, 1 edit, 1 run · +1 −1 in 1 file"), "{s}");
     assert!(!s.contains("Called") && !s.contains("shell command"), "{s}");
     let mut f = build(Detail::Full);
     let s = screen(&mut f, 100, 30);
-    assert!(s.contains("Called todo 1 time, read 1 file, made 1 edit +1 −1, ran 1 shell command"), "{s}");
+    assert!(s.contains("Called todo 1 time, read 1 file, made 1 edit, ran 1 shell command · +1 −1 in 1 file"), "{s}");
 }
 
 #[test]

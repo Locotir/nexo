@@ -2,7 +2,7 @@
 
 use nexo_core::permission::PermissionMode;
 
-use super::table::{hidden, lookup};
+use super::table::{hidden, lookup, sub};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -215,7 +215,17 @@ pub fn parse(line: &str) -> Option<Command> {
         typed = parent.to_string();
     }
     let Some(spec) = lookup(&typed) else { return Some(Command::Unknown(typed)) };
+    // `/git review x` is `/review x`: the first word names the old command it stands for
+    if let Some(a) = arg.as_deref() {
+        let (word, rest) = a.split_once(char::is_whitespace).map_or((a, ""), |(w, r)| (w, r.trim()));
+        if let Some(target) = sub(spec.name, word) {
+            return parse(&format!("/{target} {rest}"));
+        }
+    }
     Some(match spec.name {
+        // the folders of commands: alone they open the most used of their words
+        "session" => Command::Sessions,
+        "git" => Command::Diff,
         "help" => Command::Help,
         "loop" => Command::Loop(arg),
         "model" => Command::Model(arg),

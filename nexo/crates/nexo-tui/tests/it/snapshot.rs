@@ -300,7 +300,7 @@ fn modals_and_palette_draw_on_top() {
     let rows = draw(&mut a, 100, 30);
     let all = rows.join("\n");
     assert!(all.contains(" /model"));
-    assert!(all.contains("set one up"));
+    assert!(all.contains("sign-out"));
     assert!(rows[27].contains("› /mo"));
     // an alias: the command it stands for comes first, the alias shown dim beside it
     a.input.set_text("/ses");

@@ -137,7 +137,7 @@ runs all of them; the last column names the test function.
 | Side panel: goal, todo, changed files | ✅ | `the_panel_shows_the_goal_and_the_todo_list_above_the_files` |
 | Command palette with aliases | ✅ | `ranks_commands_and_moves_the_selection`, `an_alias_finds_its_command_first_and_tab_completes_the_primary_name` |
 | Help that fits any width | ✅ | `modals_and_palette_draw_on_top` |
-| A bell and a desktop notification when a long turn ends | ✅ | `a_long_turn_rings_when_it_ends_and_a_short_one_does_not`, `the_notification_is_the_bell_and_both_desktop_forms`; and in a real terminal: BEL, OSC 9 and OSC 777 written after a 2.8 s turn. The notification is shown by the terminals that take OSC 9 (iTerm2, WezTerm, kitty, Windows Terminal, foot) or OSC 777 (GNOME Terminal, Konsole); every terminal rings the bell |
+| A bell and a desktop notification when a long turn ends | ✅ | `an_unfocused_long_turn_notifies_once`, `the_notification_is_the_bell_and_both_desktop_forms`; and in a real terminal: BEL, OSC 9 and OSC 777 written after a 2.8 s turn. The notification is shown by the terminals that take OSC 9 (iTerm2, WezTerm, kitty, Windows Terminal, foot) or OSC 777 (GNOME Terminal, Konsole); every terminal rings the bell |
 | Copy to the clipboard (local, OSC 52 over SSH and tmux) | ✅ | `tries_the_tools_in_order_and_reports_the_one_that_took_the_text`, `osc52_is_base64_and_wrapped_for_tmux` |
 | `/copy code`: the last code block of the replies | ✅ | `the_last_code_block_is_found` |
 | A line typed fast (SSH, tmux) still sends on Enter; only multi-line bursts count as a paste | ✅ | `a_paste_that_comes_as_keys_is_one_draft_and_a_long_one_is_sent_whole` |

@@ -29,8 +29,8 @@ fn ranks_commands_and_moves_the_selection() {
     assert_eq!(p.current(), Some("model"));
     let (rows, sel) = p.rows(3);
     assert_eq!(sel, 0);
-    assert!(rows[0].hint.contains("set one up"));
-    assert_eq!(rows[0].args, "[name]");
+    assert!(rows[0].hint.contains("effort"));
+    assert_eq!(rows[0].args, "[name|effort|fast|pricing|logout]");
     assert_eq!(rows[0].alias, None);
     assert_eq!(rows[0].hits, vec![0, 1]);
 }
@@ -48,21 +48,8 @@ fn an_old_name_finds_its_command_and_tab_keeps_the_old_name() {
 }
 
 #[test]
-fn context_live_is_listed_and_completes_to_the_map_command() {
-    let p = Palette::commands("", 1);
-    assert!((0..p.len()).any(|i| p.row(i).label == "context-live"));
-    for q in ["context-live", "context-l"] {
-        let p = Palette::commands(q, 1);
-        assert_eq!(p.current(), Some("context-live"));
-        assert_eq!(p.choice(), Some("context-live"));
-        assert_eq!(p.row(0).alias, None);
-        assert!(p.row(0).hint.contains("not payload"));
-    }
-}
-
-#[test]
 fn an_alias_finds_its_command_first_and_tab_completes_the_primary_name() {
-    let p = Palette::commands("ses", 1);
+    let p = Palette::commands("sessions", 1);
     assert_eq!(p.current(), Some("resume"), "Tab completes to the primary name");
     let (rows, _) = p.rows(3);
     assert_eq!(rows[0].label, "resume");
@@ -70,8 +57,8 @@ fn an_alias_finds_its_command_first_and_tab_completes_the_primary_name() {
     let p = Palette::commands("re", 1);
     let (rows, _) = p.rows(3);
     let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
-    assert!(labels.starts_with(&["resume", "rewind"]), "{labels:?}");
-    assert!(rows.iter().take(2).all(|r| r.alias.is_none()));
+    assert!(labels.starts_with(&["resume"]), "{labels:?}");
+    assert!(rows[0].alias.is_none());
 }
 
 #[test]

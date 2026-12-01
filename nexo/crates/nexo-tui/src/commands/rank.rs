@@ -1,6 +1,6 @@
 //! Ranking for the palette: fuzzy matching of a query, the grouped listing and the closest name to a typo.
 
-use super::table::{COMMANDS, HIDDEN};
+use super::table::{is_listed, parent_of, COMMANDS, HIDDEN};
 
 /// Letters a query needs before an old name with no line of its own (`context-live`) finds its command.
 const HIDDEN_MIN: usize = 3;
@@ -32,7 +32,17 @@ pub fn rank(query: &str) -> Vec<Ranked> {
             .map(|(old, _, _)| *old)
     };
     let mut tiers: [Vec<Ranked>; 6] = Default::default();
+    let mut olds: Vec<Ranked> = Vec::new();
     for (index, s) in COMMANDS.iter().enumerate() {
+        if !is_listed(s) {
+            // an old name finds the command it is now a word of, named as the alias that matched
+            let old = std::iter::once(&s.name).chain(s.aliases.iter()).find(|a| a.starts_with(&q));
+            let parent = parent_of(s.name).and_then(|p| COMMANDS.iter().position(|c| c.name == p));
+            if let (Some(old), Some(p)) = (old, parent) {
+                olds.push(Ranked { index: p, via_alias: Some(old), hits: hits(&q, old) });
+            }
+            continue;
+        }
         if s.name.starts_with(&q) {
             tiers[0].push(Ranked { index, via_alias: None, hits: hits(&q, s.name) });
         } else if let Some(a) = s.aliases.iter().find(|a| a.starts_with(&q)) {
@@ -46,6 +56,16 @@ pub fn rank(query: &str) -> Vec<Ranked> {
         } else if in_description(&q, s.description) {
             tiers[5].push(Ranked { index, via_alias: None, hits: Vec::new() });
         }
+    }
+    // an old name beats a fuzzy or description match of its folder, never a name or alias prefix
+    for o in olds {
+        if tiers[..3].iter().flatten().any(|r| r.index == o.index) {
+            continue;
+        }
+        for t in &mut tiers[3..] {
+            t.retain(|r| r.index != o.index);
+        }
+        tiers[2].push(o);
     }
     tiers.into_iter().flatten().collect()
 }
@@ -82,8 +102,11 @@ pub fn hits(q: &str, s: &str) -> Vec<usize> {
 
 /// Every command once, by group: `(group, table index)`, in palette order.
 pub fn grouped() -> Vec<(&'static str, usize)> {
-    let mut out: Vec<(&'static str, usize)> = COMMANDS.iter().enumerate().map(|(i, s)| (s.group, i)).collect();
-    out.sort_by_key(|(_, i)| COMMANDS[*i].slot);
+    // the table lists each group's commands in the order of the palette
+    let mut out: Vec<(&'static str, usize)> =
+        COMMANDS.iter().enumerate().filter(|(_, s)| is_listed(s)).map(|(i, s)| (s.group, i)).collect();
+    let rank_of = |g: &str| ["common", "context and tools", "nexo"].iter().position(|x| *x == g).unwrap_or(9);
+    out.sort_by_key(|(g, i)| (rank_of(g), *i));
     out
 }
 
