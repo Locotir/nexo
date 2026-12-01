@@ -630,6 +630,11 @@ impl App {
         if unseen > self.unseen_before && self.opts.animations {
             self.unseen_at = Some(now);
         }
+        if unseen == 0 {
+            self.pill_in = None;
+        } else if self.unseen_before == 0 && self.fx_on() {
+            self.pill_in = Some(now);
+        }
         self.unseen_before = unseen;
         (self.scroll_fx.value_at(now).round().max(0.0) as usize).min(self.max_scroll(height))
     }
@@ -793,10 +798,19 @@ impl App {
         self.lines(i, width).get(line - off).map(crate::render::markdown::text_of)
     }
 
+    /// Starts the warm glow over a copied range (only with the motion on).
+    pub fn glow_copy(&mut self, mut sel: crate::select::Selection) {
+        if self.fx_on() {
+            sel.dragging = false;
+            self.copy_glow = Some((sel, self.now()));
+        }
+    }
+
     pub fn copy_selection(&mut self) {
         let Some(sel) = self.selection.clone() else { return };
         let text = self.selection_text().unwrap_or_default();
         let n = sel.lines();
+        self.glow_copy(sel.clone());
         // a selection is also the PRIMARY one, which a middle click pastes
         crate::clipboard::copy_primary(&text);
         match crate::clipboard::copy(&text) {

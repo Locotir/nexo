@@ -24,6 +24,8 @@ pub const STILL: Duration = Duration::from_secs(1);
 pub enum Load {
     /// Nothing moves.
     Idle,
+    /// Only a clock that shows seconds (the waiting line): one redraw a second.
+    Second,
     /// A spinner or a toast: one step per beat.
     Beat,
     /// A glide, a fade or a pulse: a frame every ~16 ms.
@@ -71,6 +73,7 @@ impl Pacer {
         }
         match (load, self.animations) {
             (Load::Idle, _) => SLOW,
+            (Load::Second, _) => STILL,
             (Load::Beat, true) => BEAT,
             (Load::Motion, true) => FRAME,
             (Load::Work, _) => FRAME,

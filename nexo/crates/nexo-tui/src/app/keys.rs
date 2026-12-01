@@ -148,6 +148,23 @@ impl App {
         });
     }
 
+    /// The glow over the lines of the last reply, after it was copied.
+    fn glow_last_reply(&mut self) {
+        if !self.fx_on() {
+            return;
+        }
+        let Some(i) = self.blocks.iter().rposition(|b| matches!(b, Block::Assistant { .. })) else { return };
+        let Some(&off) = self.offsets.get(i) else { return };
+        let width = self.last_width;
+        let n = self.lines(i, width).len();
+        if n == 0 {
+            return;
+        }
+        let mut sel = crate::select::Selection::new(crate::select::Pos { line: off, col: 0 });
+        sel.head = crate::select::Pos { line: off + n - 1, col: usize::MAX / 2 };
+        self.glow_copy(sel);
+    }
+
     /// Copies the last reply, or with `code` the last code block of the replies.
     pub fn copy_last(&mut self, code: bool) {
         let text = self.blocks.iter().rev().find_map(|b| match b {
@@ -157,7 +174,10 @@ impl App {
         });
         match text {
             Some(t) => match crate::clipboard::copy(&t) {
-                Ok(how) => self.flash_toast(&format!("copied ({how})")),
+                Ok(how) => {
+                    self.glow_last_reply();
+                    self.flash_toast(&format!("copied ({how})"));
+                }
                 Err(e) => self.notice(Level::Warn, format!("copy failed: {e}")),
             },
             None if code => self.flash("no code block to copy yet"),

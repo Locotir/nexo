@@ -132,6 +132,21 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                 );
                 let hint = truncate(hint, inner_w.saturating_sub(width(&label) + 4));
                 let pad = inner_w.saturating_sub(width(&label) + width(&hint) + 2);
+                // soft colour: a mode wears its own, a model its provider's hue (tones step per model of a provider)
+                let tone = match p.kind {
+                    PickKind::PermissionMode => nexo_core::permission::PermissionMode::parse(&it.value)
+                        .and_then(|m| crate::modal::tone::mode_look(&theme, m).1),
+                    PickKind::Model => crate::modal::tone::row_provider(&it.value).and_then(|prov| {
+                        let n = p.items[..idx]
+                            .iter()
+                            .filter(|o| crate::modal::tone::row_provider(&o.value) == Some(prov))
+                            .count();
+                        crate::modal::tone::model_tone(&theme, prov, n)
+                    }),
+                    _ => None,
+                };
+                let level = glide.level(i, now);
+                let selected_row = !armed && level >= 1.0;
                 let style = if armed {
                     // the row about to go: it turns to the error colour and breathes
                     let on = !app.opts.animations || (app.spinner / 3).is_multiple_of(2);
@@ -140,19 +155,23 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                     } else {
                         Modifier::empty()
                     })
-                } else if glide.level(i, now) >= 1.0 {
-                    theme.selection().add_modifier(Modifier::BOLD)
-                } else if glide.level(i, now) > 0.0 {
-                    crate::motion::lit_style(&theme, Style::default().bg(theme.modal_bg), glide.level(i, now))
+                } else if level >= 1.0 {
+                    crate::modal::tone::selected_style(&theme)
+                } else if level > 0.0 {
+                    crate::motion::lit_style(&theme, Style::default().bg(theme.modal_bg), level)
                 } else if hovered == Some(i) {
                     theme.hover()
                 } else {
                     Style::default()
                 };
+                let label_style =
+                    if armed || level > 0.0 { style } else { crate::modal::tone::label_style(style, tone) };
+                // the selected row of a toned picker keeps its hint as clear as the row; the others dim it
+                let hint_style = crate::modal::tone::hint_style(&theme, style, selected_row && tone.is_some());
                 lines.push(Line::from(vec![
-                    Span::styled(format!(" {label}"), style),
+                    Span::styled(format!(" {label}"), label_style),
                     Span::styled(" ".repeat(pad), style),
-                    Span::styled(hint, style.patch(theme.dim())),
+                    Span::styled(hint, hint_style),
                     Span::styled(" ", style),
                 ]));
             }

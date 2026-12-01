@@ -1,4 +1,4 @@
-//! The calm motions that cost almost nothing: the crest that rests between passes, the map flash that decays
+//! The calm motions that cost almost nothing: the map flash that decays
 //! on the beat, and the toast of a background job that ends.
 
 use super::*;
@@ -11,20 +11,18 @@ fn job(status: JobStatus) -> JobInfo {
 }
 
 #[test]
-fn the_work_line_asks_for_frames_only_while_the_crest_is_on_the_rule() {
+fn the_work_line_alone_asks_for_one_frame_a_second_and_never_motion() {
     let (mut a, _rx) = app();
     let t0 = a.opened + std::time::Duration::from_secs(10);
     a.busy = true;
     a.turn_started = Some(t0);
-    fx_at(&mut a, t0, 1000);
-    assert_eq!(a.load(), Load::Motion, "the pass: 2 s of every 2.6 s");
-    fx_at(&mut a, t0, 2300);
-    assert_eq!(a.load(), Load::Beat, "the rest: nothing moves but the spinner");
-    fx_at(&mut a, t0, 2700);
-    assert_eq!(a.load(), Load::Motion, "the next pass");
+    for ms in [1000, 1500, 2300, 2700, 9000] {
+        fx_at(&mut a, t0, ms);
+        assert_eq!(a.load(), Load::Second, "{ms} ms: only its clock changes");
+    }
     a.opts.animations = false;
     fx_at(&mut a, t0, 1000);
-    assert_eq!(a.load(), Load::Beat, "no crest without the motion");
+    assert_eq!(a.load(), Load::Second);
 }
 
 #[test]
@@ -99,25 +97,6 @@ fn a_toast_that_only_stays_asks_for_the_beat_and_one_that_moves_for_frames() {
     a.tick();
     a.tick();
     assert_eq!(a.load(), Load::Idle);
-}
-
-#[test]
-fn the_crest_steps_through_the_cube_on_256_colours_and_blends_on_true_colour() {
-    use ratatui::style::Color;
-    let mut th = crate::theme::Theme::nexo();
-    let secs = 1.0;
-    let lit = |spans: Vec<ratatui::text::Span<'static>>| {
-        let mut v: Vec<Color> = spans.iter().filter_map(|s| s.style.fg).collect();
-        v.dedup();
-        v
-    };
-    let rgb = lit(crate::ui::wave(&th, 60, secs));
-    assert!(rgb.len() >= 3 && rgb.iter().all(|c| matches!(c, Color::Rgb(..))), "{rgb:?}");
-    th.border = Color::Indexed(238);
-    th.accent = Color::Indexed(81);
-    th.degraded = true;
-    let ix = lit(crate::ui::wave(&th, 60, secs));
-    assert!(ix.len() >= 3 && ix.iter().all(|c| matches!(c, Color::Indexed(_))), "{ix:?}");
 }
 
 fn row_text(l: &ratatui::text::Line<'_>) -> String {

@@ -454,9 +454,11 @@ impl Block {
                 let (icon, istyle) = match status {
                     ToolStatus::Pending => ("○", theme.dim()),
                     ToolStatus::Running => (SPINNER[o.spinner % SPINNER.len()], theme.style(theme.accent)),
-                    ToolStatus::Done => ("✓", theme.style(theme.success)),
-                    ToolStatus::Failed => ("✗", theme.style(theme.error)),
-                    ToolStatus::Denied => ("⊘", theme.style(theme.warn)),
+                    done => {
+                        let tests =
+                            name == "bash" && matches!(output, Some(o) if super::summary::tests_passed(&o.content));
+                        super::summary::end_mark(name, *done, theme, tests)
+                    }
                 };
                 let elapsed = match (elapsed_ms, started, status) {
                     (Some(ms), _, _) => fmt_ms(*ms),
@@ -552,6 +554,13 @@ impl Block {
                 // not yet approved shows the command itself
                 let what = if matches!(status, ToolStatus::Pending) { None } else { what_of(args) };
                 let rest = what.as_deref().unwrap_or(rest);
+                // folded and finished, a known kind says it in plain words (`Asked you: ...`, `Plan 2/5`)
+                let said = if *folded && matches!(status, ToolStatus::Done) && what.is_none() {
+                    super::summary::headline(name, args)
+                } else {
+                    None
+                };
+                let rest = said.as_deref().unwrap_or(rest);
                 // a chevron says there is more behind the card, and which way it folds
                 let chevron = if running {
                     ""

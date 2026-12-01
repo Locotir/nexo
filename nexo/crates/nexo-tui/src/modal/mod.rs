@@ -1040,6 +1040,7 @@ pub fn contains(r: Rect, x: u16, y: u16) -> bool {
 
 mod permission_impl;
 mod permission_view;
+pub mod tone;
 
 pub use permission_view::*;
 

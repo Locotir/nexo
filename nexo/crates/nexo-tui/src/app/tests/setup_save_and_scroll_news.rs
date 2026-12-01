@@ -227,3 +227,79 @@ fn opening_or_selecting_a_block_never_makes_the_new_pill_count() {
     assert!(a.unseen() > 0);
     assert!(rows.iter().any(|r| r.contains(" new ")), "{rows:?}");
 }
+
+fn bg_at(a: &mut App, line: usize) -> Vec<Option<ratatui::style::Color>> {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+    term.draw(|f| crate::ui::draw(f, a)).unwrap();
+    let buf = term.backend().buffer();
+    (0..60).map(|x| buf[(x, line as u16)].style().bg).collect()
+}
+
+fn glow_setup(anim: bool) -> (App, std::time::Instant) {
+    let (mut a, _rx) = app();
+    a.opts.animations = anim;
+    let t0 = std::time::Instant::now();
+    a.fx.clock = Some(t0);
+    long_answer(&mut a, 0);
+    frame(&mut a, 60, 20);
+    a.scroll_to_line(0, false);
+    frame(&mut a, 60, 20);
+    (a, t0)
+}
+
+fn glow_sel() -> crate::select::Selection {
+    let mut s = crate::select::Selection::new(crate::select::Pos { line: 0, col: 0 });
+    s.head = crate::select::Pos { line: 0, col: 5 };
+    s.dragging = false;
+    s
+}
+
+#[test]
+fn a_copy_glows_warm_and_fades_out_in_half_a_second() {
+    let (mut a, t0) = glow_setup(true);
+    let row = a.transcript_area.y as usize;
+    let base = bg_at(&mut a, row);
+    a.glow_copy(glow_sel());
+    let at = |a: &mut App, ms| {
+        a.fx.clock = Some(t0 + std::time::Duration::from_millis(ms));
+        bg_at(a, row)
+    };
+    let g0 = at(&mut a, 0);
+    let g250 = at(&mut a, 250);
+    let g500 = at(&mut a, 500);
+    assert_ne!(g0, base, "lit at once");
+    assert_ne!(g0, g250, "and it fades");
+    assert_eq!(g500, base, "gone at 500 ms");
+}
+
+#[test]
+fn no_copy_glow_without_motion() {
+    let (mut a, _t0) = glow_setup(false);
+    a.glow_copy(glow_sel());
+    assert!(a.copy_glow.is_none());
+    let (mut b, _t0) = glow_setup(true);
+    b.theme.mono = true;
+    b.glow_copy(glow_sel());
+    assert!(b.copy_glow.is_none());
+}
+
+#[test]
+fn the_new_pill_slides_in_and_is_clickable_only_when_in_place() {
+    let (mut a, _rx) = app();
+    let t0 = std::time::Instant::now();
+    a.fx.clock = Some(t0);
+    long_answer(&mut a, 0);
+    frame(&mut a, 60, 20);
+    a.scroll_to_line(0, false);
+    frame(&mut a, 60, 20);
+    long_answer(&mut a, 100);
+    frame(&mut a, 60, 20);
+    assert!(a.unseen() > 0);
+    assert!(a.pill_in.is_some());
+    let moving = a.pill;
+    assert!(moving.width > 0, "visible and clickable at its drawn rect while sliding");
+    a.fx.clock = Some(t0 + std::time::Duration::from_millis(250));
+    frame(&mut a, 60, 20);
+    assert!(a.pill.width > 0, "in place and clickable");
+    assert!(a.pill.x > moving.x, "it slid in from the left");
+}

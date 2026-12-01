@@ -521,6 +521,8 @@ impl App {
         // the transcript glides, the thumb beats, a palette or a dialog pops open
         let now = self.now();
         if self.scroll_fx.moving(now)
+            || crate::motion::within(self.copy_glow.as_ref().map(|g| g.1), now, crate::ui::transcript::COPY_GLOW_MS)
+            || crate::motion::within(self.pill_in, now, crate::ui::transcript::PILL_IN_MS)
             || self.unseen_at.is_some_and(|t| now.saturating_duration_since(t).as_millis() <= anim::PULSE_MS as u128)
             || [self.palette_at, self.modal_at]
                 .iter()
@@ -553,15 +555,24 @@ impl App {
         use crate::frame::Load;
         // words waiting for the index come a slice per tick: a slow tick would leave the completions half built
         // the banner's intro moves from the first frame, before any tick has set `moving`
-        // the crest on the work line crosses the rule in 2 s: a frame every 16 ms while it is on the rule,
-        // the beat while it rests off it
         if self.words.pending() > 0 || self.resume_load.is_some() {
             // a resume still laying out asks for a tick every frame, animations or not: the cover must not crawl
             Load::Work
-        } else if self.moving || self.intro_running() || (self.busy && self.fx_on() && self.crest_on_rule()) {
+        } else if self.moving || self.intro_running() {
             Load::Motion
-        } else if self.busy
-            || self.map_flash_live()
+        } else if self.busy && !self.beat_needed() {
+            // only the waiting line is alive: its clock changes once a second, nothing else moves
+            Load::Second
+        } else if self.beat_needed() {
+            Load::Beat
+        } else {
+            Load::Idle
+        }
+    }
+
+    /// Something other than the waiting line asks for the beat.
+    fn beat_needed(&self) -> bool {
+        self.map_flash_live()
             || self.cut_fading()
             // a toast waits for its time on the beat; it asks for frames only while it moves
             || self.toasts.alive(self.now())
@@ -576,17 +587,6 @@ impl App {
             // the answer of the /diff collection is taken on a tick: an idle clock would hold it for seconds
             || self.diffview.as_ref().is_some_and(|v| v.loading)
             || self.tail_is_live()
-        {
-            Load::Beat
-        } else {
-            Load::Idle
-        }
-    }
-
-    /// The crest of the work line is crossing the rule now (not resting between two passes).
-    fn crest_on_rule(&self) -> bool {
-        let secs = self.turn_started.map_or(0.0, |t| self.now().saturating_duration_since(t).as_secs_f32());
-        crate::ui::crest_passing(secs)
     }
 
     /// A cell of the context map that just changed is still lit: it decays on the beat.

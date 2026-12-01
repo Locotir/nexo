@@ -18,8 +18,8 @@
     rust ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
     ▎ fn main() {}
 
-    ✓ read tests/a.rs · 2 lines  12ms ▸
-    ✓ edit src/lib.rs · +1 −1  3ms
+    ◉ read tests/a.rs · 2 lines  12ms ▸
+    ✎ edit src/lib.rs · +1 −1  3ms
  crates/nexo-bench/src/tasks/mod.rs                          crates/nexo-bench/src/task… · can't read: entity not found
  crates/nexo-bench/src/tasks/realm.rs
  crates/nexo-bench/src/tasks/small.rs

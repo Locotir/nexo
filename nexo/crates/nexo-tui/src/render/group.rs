@@ -303,7 +303,7 @@ pub(crate) fn clean_call_label(
 
 /// The latest call's clean single-line label and status: prefers the most recently started running
 /// call, falling back to the last tool call in the group while the model thinks between calls.
-fn latest_call_label(members: &[Block]) -> Option<(String, ToolStatus)> {
+fn latest_call_label(members: &[Block]) -> Option<(String, ToolStatus, String)> {
     struct CallRef<'a> {
         started: &'a Option<Instant>,
         idx: usize,
@@ -328,7 +328,15 @@ fn latest_call_label(members: &[Block]) -> Option<(String, ToolStatus)> {
         }
     }
     let picked = running.or(last)?;
-    clean_call_label(picked.name, picked.summary, picked.args, picked.status).map(|l| (l, picked.status))
+    clean_call_label(picked.name, picked.summary, picked.args, picked.status).map(|l| {
+        (
+            super::summary::headline(picked.name, picked.args)
+                .filter(|_| matches!(picked.status, ToolStatus::Done) && super::blocks::what_of(picked.args).is_none())
+                .unwrap_or(l),
+            picked.status,
+            picked.name.to_string(),
+        )
+    })
 }
 
 /// Compact single-line status for one folded tool call with a description during an active turn
@@ -445,15 +453,11 @@ pub fn header_with(
     // While the turn is actively working and the group is folded, replace the single line in place
     // with the latest tool call's clean description/summary rather than counts or stacked cards.
     if folded && live_headline {
-        if let Some((headline, last_status)) = latest_call_label(members) {
+        if let Some((headline, last_status, last_name)) = latest_call_label(members) {
             let (live_icon, live_style) = if live {
                 (SPINNER[spinner % SPINNER.len()], theme.style(theme.accent))
             } else {
-                match last_status {
-                    ToolStatus::Failed => ("✗", theme.style(theme.error)),
-                    ToolStatus::Denied => ("⊘", theme.style(theme.warn)),
-                    _ => ("✓", theme.style(theme.success)),
-                }
+                super::summary::end_mark(&last_name, last_status, theme, false)
             };
             let fixed = |sp: &str| 2 + width(&fails) + width(&denies) + width(sp) + width(chevron);
             let sp = if w.saturating_sub(fixed(spend)) < width(&headline).min(12) { "" } else { spend };

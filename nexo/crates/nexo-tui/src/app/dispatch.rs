@@ -155,7 +155,7 @@ impl App {
                 ]
                 .iter()
                 .map(|m| PickItem {
-                    label: m.as_str().to_string(),
+                    label: format!("{} {}", crate::modal::tone::mode_look(&self.theme, *m).0, m.as_str()),
                     value: m.as_str().to_string(),
                     hint: mode_hint(*m).to_string(),
                 })

@@ -217,10 +217,10 @@ fn the_layout_at_100_by_30() {
     assert!(all.contains("◆ I will read the test first."));
     assert!(all.contains("rust ─"));
     assert!(all.contains("fn main() {}"));
-    assert!(all.contains("✓ read tests/a.rs · 2 lines"), "{all}");
-    assert!(all.contains("✓ read tests/a.rs · 2 lines  12ms ▸"), "a finished read folds to its head: {all}");
+    assert!(all.contains("◉ read tests/a.rs · 2 lines"), "{all}");
+    assert!(all.contains("◉ read tests/a.rs · 2 lines  12ms ▸"), "a finished read folds to its head: {all}");
     assert!(!all.contains("│ 1│ fn a() {}"), "{all}");
-    assert!(all.contains("✓ edit src/lib.rs · +1 −1"));
+    assert!(all.contains("✎ edit src/lib.rs · +1 −1"));
     assert!(all.contains("- let x = 1;"));
     assert!(all.contains("+ let x = 2;"));
     assert!(all.contains("◇ compacted 2 messages"));
@@ -241,8 +241,8 @@ fn a_selected_block_has_a_bar_down_its_margin_in_every_theme() {
     let rows = draw(&mut a, 100, 30);
     // the steps of the turn sit under the reply, the result under its call
     let at = |rows: &[String], s: &str| rows.iter().position(|r| r.contains(s));
-    let read = at(&rows, "   ✓ read tests/a.rs").expect("read card indented");
-    assert!(rows[read + 1].starts_with("    ✓ edit src/lib.rs"), "one-line steps read as a list: {rows:#?}");
+    let read = at(&rows, "   ◉ read tests/a.rs").expect("read card indented");
+    assert!(rows[read + 1].starts_with("    ✎ edit src/lib.rs"), "one-line steps read as a list: {rows:#?}");
     assert!(rows.iter().any(|r| r == "    └ 1 + let x = 2;"), "{rows:#?}");
     a.select_last();
     for theme in ["nexo", "mono"] {
@@ -250,8 +250,8 @@ fn a_selected_block_has_a_bar_down_its_margin_in_every_theme() {
         let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
         draw_frame(&mut t, &mut a).unwrap();
         let rows = rows_of(t.backend().buffer());
-        let head = at(&rows, "✓ edit src/lib.rs").unwrap();
-        assert!(rows[head].starts_with("┏   ✓ edit"), "{theme}: {}", rows[head]);
+        let head = at(&rows, "✎ edit src/lib.rs").unwrap();
+        assert!(rows[head].starts_with("┏   ✎ edit"), "{theme}: {}", rows[head]);
         assert!(rows[head + 1].starts_with("┃   │ @@"), "{theme}: {}", rows[head + 1]);
         assert!(rows[head + 3].starts_with("┗   └ 1 + let x = 2;"), "{theme}: {}", rows[head + 3]);
         assert!(!rows[head + 4].starts_with('┃'), "the bar is the block's height: {}", rows[head + 4]);
@@ -382,7 +382,7 @@ fn the_panel_shows_the_goal_and_the_todo_list_above_the_files() {
     let files_row = rows.iter().position(|r| r.contains("│ changed files")).unwrap();
     assert!(goal_row < todo_row && todo_row < files_row);
     // the panel lists the tasks already, so the strip above the draft stays out
-    assert!(all.contains("✓ todo 3 items · 1/3 done") && !all.contains("to-do 1/3"), "the card, no strip: {all}");
+    assert!(all.contains("☰ todo Plan · 1/3 done") && !all.contains("to-do 1/3"), "the card, no strip: {all}");
     assert!(
         !rows[rows.len() - 2].contains("todo 1/3"),
         "the status bar does not repeat the count: {}",

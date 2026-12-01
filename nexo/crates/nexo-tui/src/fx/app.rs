@@ -211,7 +211,9 @@ impl App {
         self.note_chips(now);
         self.note_bar(now);
         self.note_welcome(now);
-        self.fx.chg_at.iter().any(|t| motion::within(*t, now, motion::CUT_MS + 100))
+        self.fx.chg_at.iter().enumerate().any(|(i, t)| {
+            motion::within(*t, now, if i < 2 { crate::ui::MODEL_FADE_MS + 50 } else { motion::CUT_MS + 100 })
+        })
     }
 
     /// Called when a turn ends.

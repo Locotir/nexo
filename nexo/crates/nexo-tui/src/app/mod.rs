@@ -453,6 +453,10 @@ pub struct App {
     pub scroll_fx: Tween,
     /// When lines last arrived out of sight: the thumb and the pill beat a moment.
     pub unseen_at: Option<Instant>,
+    /// A copy just made: its lines glow warm for `COPY_GLOW_MS`, then fade out.
+    pub copy_glow: Option<(crate::select::Selection, Instant)>,
+    /// When the "↓ new" pill began to slide in.
+    pub pill_in: Option<Instant>,
     unseen_before: usize,
     /// The last scroll came from the reader (wheel, keys, the bar), so it glides even
     /// when it is long.
@@ -684,6 +688,8 @@ impl App {
             pointer_pos: None,
             scroll_fx: Tween::new(0.0, anim::SCROLL_MS),
             unseen_at: None,
+            copy_glow: None,
+            pill_in: None,
             unseen_before: 0,
             wished: false,
             pill: Rect::default(),

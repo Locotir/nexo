@@ -160,7 +160,7 @@ fn a_tool_card_folds_after_the_limit_and_expands_on_toggle() {
     };
     let t = texts(&b.render(60, &Theme::dark(), opts()));
     let sh = nexo_core::shell::shell().label();
-    assert!(t[0].starts_with(&format!("✓ {sh} ls")), "{}", t[0]);
+    assert!(t[0].starts_with(&format!("▸ {sh} ls")), "{}", t[0]);
     assert!(t[0].contains("1.5s"));
     assert_eq!(t.len(), 1, "a finished card folds to its head: {t:?}");
     assert!(t[0].contains("· 10 lines") && t[0].ends_with('▸'), "{}", t[0]);
@@ -188,7 +188,7 @@ fn a_sub_agent_card_shows_a_robot_that_blinks_while_it_works() {
         texts(&b.render(60, &Theme::dark(), RenderOpts { spinner: beat, ..opts() }))[0].clone()
     };
     let done = card(ToolStatus::Done, 0);
-    assert!(done.starts_with("✓ [o_o] agent [explore]: map the parser"), "{done}");
+    assert!(done.starts_with("⇉ [o_o] agent [explore]: map the parser"), "{done}");
     assert!(card(ToolStatus::Running, 22).contains("[-_-] agent"), "it blinks while it works");
     assert!(card(ToolStatus::Done, 22).contains("[o_o] agent"), "and rests with open eyes");
 }
@@ -757,7 +757,7 @@ fn a_call_with_a_description_shows_it_as_its_head_and_the_command_under_it() {
     }
     let t = texts(&plain.render(80, &Theme::dark(), opts()));
     assert_eq!(t.len(), 1, "{t:?}");
-    assert!(t[0].contains("cd /repo"), "{t:?}");
+    assert!(t[0].contains("sh ls"), "{t:?}");
 }
 
 #[test]

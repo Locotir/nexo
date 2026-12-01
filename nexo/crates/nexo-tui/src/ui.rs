@@ -33,7 +33,7 @@ mod question;
 mod separator;
 mod side_panel;
 mod title_bar;
-mod transcript;
+pub(crate) mod transcript;
 
 use command_palette::*;
 pub use hints::*;
@@ -458,17 +458,9 @@ mod tests {
     use crate::theme::Theme;
 
     #[test]
-    fn the_wave_crosses_the_rule_and_keeps_its_width() {
-        let t = Theme::nexo();
-        for secs in [0.0, 0.7, 1.9, 2.3, 9.4] {
-            let spans = wave(&t, 40, secs);
-            let text: String = spans.iter().map(|s| s.content.as_ref()).collect();
-            assert_eq!(text, "─".repeat(40));
-        }
-        let lit = |secs: f32| wave(&t, 40, secs).iter().any(|s| s.style.fg != Some(t.border));
-        assert!((0..26).any(|i| lit(i as f32 * 0.1)), "the crest is lit somewhere along the way");
-        assert!(!lit(2.3), "it rests between passes");
-        assert!(wave(&t, 0, 3.0).is_empty());
+    fn the_wait_line_has_no_crest_and_a_fixed_glyph() {
+        assert_eq!(super::WAIT_GLYPH, "•");
+        assert!(!SPINNER.contains(&super::WAIT_GLYPH));
     }
 
     #[test]

@@ -1,5 +1,9 @@
 use super::*;
 
+/// How long the copy glow lasts, and how long the "new" pill takes to slide in.
+pub const COPY_GLOW_MS: u64 = 500;
+pub const PILL_IN_MS: u64 = 250;
+
 pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
     app.transcript_area = area;
     if area.height == 0 || area.width == 0 {
@@ -45,6 +49,7 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
     app.fx.block_sel.note(selected, now, on);
     let glide = app.fx.block_sel;
     let selection = app.selection.clone();
+    let now_fx = app.now();
     let mut out: Vec<Line<'static>> = Vec::with_capacity(height);
     let mut brackets = Vec::new();
     let mut line = scroll;
@@ -120,6 +125,19 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
                 l = style_cols(l, from, to.min(end), theme.highlight());
             }
         }
+        if let Some((s, at)) = &app.copy_glow {
+            if let Some((from, to)) = s.covers(line).filter(|_| crate::motion::within(Some(*at), now_fx, COPY_GLOW_MS))
+            {
+                let end = text_end(&l);
+                if from < end {
+                    let p = now_fx.saturating_duration_since(*at).as_millis() as f32 / COPY_GLOW_MS as f32;
+                    let amber = Color::Rgb(255, 184, 77);
+                    let warm = crate::motion::fade(&theme, amber, theme.accent, 0.3);
+                    let c = crate::motion::fade(&theme, warm, theme.bg, p);
+                    l = style_cols(l, from, to.min(end), Style::default().bg(c));
+                }
+            }
+        }
         // the person's message: its band is filled to the edge here, on screen only, so copying
         // its text never picks up the padding
         if j < n
@@ -168,7 +186,17 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
         let pill = format!(" ↓ {unseen} new ");
         let w = width(&pill) as u16;
         if area.width > w + 2 {
-            let r = Rect::new(area.x + area.width - w - 2, area.y + area.height - 1, w, 1);
+            let p = match app.pill_in.filter(|_| app.fx_on()) {
+                Some(at) => anim::ease_out(
+                    (app.now().saturating_duration_since(at).as_millis() as f64 / PILL_IN_MS as f64).min(1.0),
+                ),
+                None => 1.0,
+            };
+            // it slides in a few columns from the left, always visible; `app.pill` is what is drawn
+            let home = Rect::new(area.x + area.width - w - 2, area.y + area.height - 1, w, 1);
+            let room = home.x.saturating_sub(area.x).min(4) as f64;
+            let shift = ((1.0 - p) * room).round() as u16;
+            let r = Rect { x: home.x - shift, ..home };
             clear_bg(f, r, &theme);
             f.render_widget(Paragraph::new(Span::styled(pill, pill_style(&theme, app.hover == Hover::Pill, pulse))), r);
             app.pill = r;

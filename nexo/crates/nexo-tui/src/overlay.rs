@@ -18,7 +18,7 @@ pub const TABS: [&str; 3] = ["Context", "Usage", "Session"];
 /// The window grows open in this long.
 pub const OPEN_MS: u64 = 220;
 /// The figures of a tab fill in in this long.
-pub const FILL_MS: u64 = 650;
+pub const FILL_MS: u64 = 400;
 /// Cells of the context grid.
 pub const GRID_CELLS: usize = 100;
 
@@ -124,6 +124,41 @@ pub fn window_rect(area: Rect, body: usize) -> Rect {
 pub fn bar(share: f64, cells: usize) -> (String, String) {
     let (fill, rest) = crate::ui::gauge_cells(share, cells);
     (fill, "░".repeat(rest))
+}
+
+/// Four calm, distinct tones for the usage bars: sent, from cache, written, reasoning.
+pub fn usage_palette(theme: &Theme) -> [Color; 4] {
+    // the first four distinct tones of the theme (some themes share accent and info)
+    let cands = [theme.accent, theme.success, theme.h2, theme.info, theme.accent2, theme.warn, theme.error];
+    let mut out = [theme.accent; 4];
+    let mut n = 0;
+    for c in cands {
+        if n < 4 && !out[..n].contains(&c) {
+            out[n] = c;
+            n += 1;
+        }
+    }
+    out
+}
+
+/// A bar of `cells` cells filled to `share * t` (`t` already eased): one span per filled cell, each a
+/// step of a soft gradient from `base` to a lighter tone, the partial cell a fractional glyph, then
+/// the track in `dim2`. Mono: plain spans without colour.
+pub fn bar_spans(theme: &Theme, share: f64, cells: usize, base: Color, t: f64) -> Vec<Span<'static>> {
+    let (fill, rest) = bar(share * t, cells);
+    let track = "░".repeat(rest.chars().count());
+    if theme.mono {
+        return vec![Span::raw(fill), Span::raw(track)];
+    }
+    let light = mix(base, theme.strong, 0.35);
+    let n = cells.max(1) as f32;
+    let mut out: Vec<Span<'static>> = fill
+        .chars()
+        .enumerate()
+        .map(|(i, ch)| Span::styled(ch.to_string(), Style::default().fg(mix(base, light, i as f32 / n))))
+        .collect();
+    out.push(Span::styled(track, theme.dim2()));
+    out
 }
 
 /// The lines of tab `tab` at `w` columns; `t` (0..1) is how far its figures have filled in.
@@ -371,7 +406,7 @@ mod context_live_key_tests {
 
     #[test]
     fn context_ends_with_one_line_about_context_live_and_no_legend() {
-        let theme = Theme::pick("dark");
+        let theme = Theme::by_name("nexo").unwrap();
         let lines = context_live_key(&theme, 200);
         assert_eq!(lines.len(), 1);
         let text = lines[0].to_string();
@@ -420,7 +455,6 @@ fn plan_lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
     let cells = w.saturating_sub(40).clamp(8, 24);
     for m in &plan.meters {
         let share = m.left_pct() / 100.0;
-        let (fill, rest) = bar(share * t, cells);
         let colour = if m.used_pct >= 100.0 {
             theme.error
         } else if m.used_pct >= 80.0 {
@@ -433,19 +467,17 @@ fn plan_lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
             (None, Some(_)) => "has reset since".to_string(),
             (None, None) => String::new(),
         };
-        out.push(Line::from(vec![
-            Span::raw(format!("{:<9}", m.label)),
-            Span::styled(fill, Style::default().fg(colour)),
-            Span::styled(rest, theme.dim2()),
-            Span::styled(format!(" {:>3.0}% left  ", m.left_pct()), theme.style(colour)),
-            Span::styled(
-                match m.counts {
-                    Some((u, n)) => format!("{}/{n}  {when}", n.saturating_sub(u)),
-                    None => when,
-                },
-                theme.dim(),
-            ),
-        ]));
+        let mut spans = vec![Span::raw(format!("{:<9}", m.label))];
+        spans.extend(bar_spans(theme, share, cells, colour, t));
+        spans.push(Span::styled(format!(" {:>3.0}% left  ", m.left_pct()), theme.style(colour)));
+        spans.push(Span::styled(
+            match m.counts {
+                Some((u, n)) => format!("{}/{n}  {when}", n.saturating_sub(u)),
+                None => when,
+            },
+            theme.dim(),
+        ));
+        out.push(Line::from(spans));
     }
     if let Some(c) = &plan.credits {
         out.push(Line::from(Span::styled(format!("credits   {c}"), theme.dim())));
@@ -483,22 +515,20 @@ fn usage_lines(app: &App, w: usize, t: f64, period: Period) -> Vec<Line<'static>
         out.push(Line::default());
     }
     let input = u.total_input();
+    let pal = usage_palette(theme);
     let rows = [
-        ("sent", input, theme.accent),
-        ("  from cache", u.cache_read, theme.info),
-        ("written", u.output, theme.accent2),
-        ("  reasoning", u.reasoning, theme.dim),
+        ("sent", input, pal[0]),
+        ("  from cache", u.cache_read, pal[1]),
+        ("written", u.output, pal[2]),
+        ("  reasoning", u.reasoning, pal[3]),
     ];
     let max = rows.iter().map(|r| r.1).max().unwrap_or(0).max(1) as f64;
     let cells = w.saturating_sub(24).clamp(8, 30);
     for (label, n, c) in rows {
-        let (fill, rest) = bar(n as f64 / max * t, cells);
-        out.push(Line::from(vec![
-            Span::raw(format!("{label:<13}")),
-            Span::styled(format!("{:>7}  ", fmt_k(n)), theme.dim()),
-            Span::styled(fill, Style::default().fg(c)),
-            Span::styled(rest, theme.dim2()),
-        ]));
+        let mut spans =
+            vec![Span::raw(format!("{label:<13}")), Span::styled(format!("{:>7}  ", fmt_k(n)), theme.dim())];
+        spans.extend(bar_spans(theme, n as f64 / max, cells, c, t));
+        out.push(Line::from(spans));
     }
     if let Some(hit) = (u.cache_read * 100).checked_div(input) {
         out.push(Line::default());
@@ -533,11 +563,9 @@ fn usage_lines(app: &App, w: usize, t: f64, period: Period) -> Vec<Line<'static>
             ];
             if let Some(l) = limit.filter(|l| *l > 0.0) {
                 let share = (spent / l).min(1.0);
-                let (fill, rest) = bar(share * t, 12);
                 let c = theme.level_color((share * 100.0) as u64);
                 spans.push(Span::styled(format!(" / ${l:.2}  "), theme.dim()));
-                spans.push(Span::styled(fill, Style::default().fg(c)));
-                spans.push(Span::styled(rest, theme.dim2()));
+                spans.extend(bar_spans(theme, share, 12, c, t));
                 spans.push(Span::styled(format!(" {}%", (share * 100.0).round()), theme.dim()));
             }
             out.push(Line::from(spans));
@@ -622,6 +650,63 @@ mod tests {
         let r = window_rect(Rect::new(0, 0, 50, 20), 3);
         assert_eq!((r.width, r.height), (44, 10));
         assert_eq!(r.x, 3);
+    }
+
+    fn fg_of(sp: &Span) -> Option<Color> {
+        sp.style.fg
+    }
+
+    fn filled(spans: &[Span]) -> usize {
+        spans.iter().filter(|s| !s.content.contains('░') && !s.content.is_empty()).count()
+    }
+
+    #[test]
+    fn usage_bars_grow_and_settle_at_the_value() {
+        let th = Theme::by_name("nexo").unwrap();
+        let n = |t| filled(&bar_spans(&th, 0.5, 10, th.accent, t));
+        assert_eq!(n(0.0), 0);
+        assert!(n(0.5) < n(1.0));
+        assert_eq!(n(1.0), 5);
+    }
+
+    #[test]
+    fn usage_palette_is_four_distinct_colours() {
+        for name in crate::theme::NAMES.iter().filter(|n| **n != "mono") {
+            let p = usage_palette(&Theme::by_name(name).unwrap());
+            for i in 0..4 {
+                for j in i + 1..4 {
+                    assert_ne!(p[i], p[j], "{name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mono_bars_have_no_colour() {
+        let th = Theme::mono();
+        let b = bar_spans(&th, 0.7, 10, th.accent, 1.0);
+        assert!(b.iter().all(|s| fg_of(s).is_none() && s.style == Style::default()));
+    }
+
+    #[test]
+    fn gradient_bar_is_one_span_per_cell_and_still_equals_full() {
+        let th = Theme::by_name("nexo").unwrap();
+        let b = bar_spans(&th, 1.0, 8, th.accent, 1.0);
+        assert_eq!(b.len(), 9, "8 cells and an empty track");
+        assert_ne!(fg_of(&b[0]), fg_of(&b[7]));
+        let mut i = Info::new(1);
+        i.still = true;
+        assert_eq!(i.fill(), 1.0);
+        assert!(!i.animating());
+    }
+
+    #[test]
+    fn info_stops_animating_after_fill_ms() {
+        let mut i = Info::new(1);
+        let old = Instant::now() - std::time::Duration::from_millis(OPEN_MS.max(FILL_MS) + 200);
+        i.opened = old;
+        i.shown = old;
+        assert!(!i.animating());
     }
 
     #[test]

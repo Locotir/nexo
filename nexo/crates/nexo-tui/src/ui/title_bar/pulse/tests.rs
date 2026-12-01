@@ -356,3 +356,91 @@ fn signed_count_never_restarts_when_the_map_clock_outlives_it() {
         }
     }
 }
+
+mod model_fade {
+    use super::*;
+    use ratatui::style::Color;
+
+    fn fg_at(a: &mut App, t: Instant, ms: u64, label: &str) -> (Option<Color>, String) {
+        let b = bar(a, 120, t, ms);
+        let c = label_col(&b, label);
+        (b.content[c].fg.into(), text(&b))
+    }
+
+    /// An app that has seen its first model/effort, then changes one of them at `t`.
+    fn changed(theme: Theme, effort: bool) -> (App, Instant) {
+        let (mut a, t) = app(theme);
+        // the bar must list the model and the effort for their labels to be drawn
+        a.opts.status_line = vec!["model".into(), "effort".into(), "curator".into(), "mode".into()];
+        a.effort = Some("low".into());
+        a.tick_fx();
+        if effort {
+            a.effort = Some("high".into());
+        } else {
+            a.model = "model2".into();
+        }
+        a.tick_fx();
+        (a, t)
+    }
+
+    #[test]
+    fn the_model_settles_into_its_colour_and_the_text_never_changes() {
+        let (mut a, t) = changed(Theme::dark(), false);
+        assert!(a.fx.chg_at[0].is_some());
+        let own = a.theme.accent;
+        let (c0, t0) = fg_at(&mut a, t, 0, "mock/model2");
+        assert_ne!(c0, Some(own));
+        let mut prev = t0.clone();
+        // the ease-out is within one colour step of `own` by 349 ms, so only the text is checked there
+        for ms in [100, 200, 349] {
+            let (c, tx) = fg_at(&mut a, t, ms, "mock/model2");
+            if ms < 300 {
+                assert_ne!(c, Some(own), "{ms}");
+            }
+            assert_eq!(tx.len(), prev.len());
+            prev = tx;
+        }
+        for ms in [350, 2000] {
+            let (c, tx) = fg_at(&mut a, t, ms, "mock/model2");
+            assert_eq!(c, Some(own), "{ms}");
+            assert_eq!(tx, t0);
+        }
+    }
+
+    #[test]
+    fn the_effort_settles_into_accent2() {
+        let (mut a, t) = changed(Theme::dark(), true);
+        assert!(a.fx.chg_at[1].is_some());
+        let own = a.theme.accent2;
+        assert_ne!(fg_at(&mut a, t, 0, "◆ high").0, Some(own));
+        assert_eq!(fg_at(&mut a, t, 350, "◆ high").0, Some(own));
+        assert_eq!(fg_at(&mut a, t, 2000, "◆ high").0, Some(own));
+    }
+
+    #[test]
+    fn it_stops_asking_for_frames_after_the_fade() {
+        let (mut a, t) = changed(Theme::dark(), false);
+        a.fx.clock = Some(t + Duration::from_millis(100));
+        assert!(a.tick_fx());
+        a.fx.clock = Some(t + Duration::from_millis(400));
+        assert!(!a.tick_fx());
+    }
+
+    #[test]
+    fn without_animations_nothing_is_recorded() {
+        let (mut a, _) = app(Theme::dark());
+        a.opts.animations = false;
+        a.tick_fx();
+        a.model = "model2".into();
+        a.tick_fx();
+        assert!(a.fx.chg_at[0].is_none());
+    }
+
+    #[test]
+    fn mono_has_the_same_text_at_every_moment() {
+        let (mut a, t) = changed(Theme::mono(), false);
+        let a0 = fg_at(&mut a, t, 0, "mock/model2");
+        let a1 = fg_at(&mut a, t, 2000, "mock/model2");
+        assert_eq!(a0.1, a1.1);
+    }
+}

@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// A new model or reasoning level settles into its own colour in this long (colour only).
+pub const MODEL_FADE_MS: u64 = 350;
+
 /// The segments of the title bar, most important first within the drop
 /// order: `(model, mode[, goal], gauge, mem, branch, directory)`; when the
 /// bar does not fit, the directory goes first, then the branch, then the
@@ -29,10 +32,18 @@ fn title_core(app: &App, avail: usize, policy: Option<&str>) -> Vec<Vec<Seg>> {
     // a piece that just changed is green for a moment, then its own colour (the curator label's highlight)
     let lit = |i: usize, own: Color| {
         let now = app.now();
-        match app.fx.chg_at[i].filter(|t| crate::motion::within(Some(*t), now, crate::motion::CUT_MS)) {
+        let ms = if i < 2 { MODEL_FADE_MS } else { crate::motion::CUT_MS };
+        match app.fx.chg_at[i].filter(|t| crate::motion::within(Some(*t), now, ms)) {
             Some(at) => {
-                let t = now.saturating_duration_since(at).as_millis() as f32 / crate::motion::CUT_MS as f32;
-                crate::motion::fade(theme, theme.success, own, t)
+                let t = now.saturating_duration_since(at).as_millis() as f32 / ms as f32;
+                if i < 2 {
+                    // the model and the effort: a dim warm that settles into their own colour
+                    let start = crate::motion::fade(theme, theme.dim, theme.warn, 0.35);
+                    let e = 1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(2);
+                    crate::motion::fade(theme, start, own, e)
+                } else {
+                    crate::motion::fade(theme, theme.success, own, t)
+                }
             }
             None => own,
         }

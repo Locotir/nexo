@@ -68,6 +68,209 @@ pub fn classify(tool: &str) -> Class {
     Class { kind, what }
 }
 
+/// How an end mark is coloured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkRole {
+    Accent,
+    Dim,
+    Success,
+}
+
+/// One kind of tool call: what it is called in a folded card, its icon and how it ends.
+pub struct Kind {
+    pub id: &'static str,
+    pub icon: &'static str,
+    /// The glyph a finished, successful call ends with.
+    pub mark: &'static str,
+    pub role: MarkRole,
+    matches: fn(&str) -> bool,
+    head: fn(&str, &serde_json::Value) -> Option<String>,
+}
+
+fn arg<'a>(a: &'a serde_json::Value, k: &str) -> Option<&'a str> {
+    a.get(k).and_then(|v| v.as_str()).map(|s| s.lines().next().unwrap_or("").trim()).filter(|s| !s.is_empty())
+}
+
+fn with(prefix: &str, v: Option<&str>) -> Option<String> {
+    v.map(|v| format!("{prefix}{v}"))
+}
+
+fn plan_head(_: &str, a: &serde_json::Value) -> Option<String> {
+    let items = a.get("items")?.as_array()?;
+    let done = items.iter().filter(|i| i.get("status").and_then(|s| s.as_str()) == Some("done")).count();
+    Some(format!("Plan {done}/{}", items.len()))
+}
+
+fn mcp_parts(tool: &str) -> Option<(&str, &str)> {
+    tool.strip_prefix("mcp__").and_then(|r| r.split_once("__")).filter(|(s, t)| !s.is_empty() && !t.is_empty())
+}
+
+/// The one table of tool kinds. The first row that matches wins.
+pub const KINDS: &[Kind] = &[
+    Kind {
+        id: "ask_user",
+        icon: "?",
+        mark: "↳",
+        role: MarkRole::Accent,
+        matches: |t| t == "ask_user",
+        head: |_, a| with("Asked you: ", arg(a, "question")),
+    },
+    Kind {
+        id: "todo",
+        icon: "☰",
+        mark: "☰",
+        role: MarkRole::Accent,
+        matches: |t| t == "todo",
+        head: |t, a| plan_head(t, a).or(Some("Plan".into())),
+    },
+    Kind {
+        id: "task",
+        icon: "⇉",
+        mark: "⇉",
+        role: MarkRole::Accent,
+        matches: |t| t == "task",
+        head: |_, a| with("Sub-agent: ", arg(a, "description")),
+    },
+    Kind {
+        id: "jobs",
+        icon: "⚙",
+        mark: "●",
+        role: MarkRole::Dim,
+        matches: |t| t == "jobs",
+        head: |_, a| {
+            let act = arg(a, "action").unwrap_or("list");
+            match a.get("id").and_then(|v| v.as_i64()) {
+                Some(id) => Some(format!("Job {id} · {act}")),
+                None => Some(format!("Jobs · {act}")),
+            }
+        },
+    },
+    Kind {
+        id: "skill",
+        icon: "✦",
+        mark: "✦",
+        role: MarkRole::Accent,
+        matches: |t| t == "skill",
+        head: |_, a| with("Skill: ", arg(a, "name")),
+    },
+    Kind {
+        id: "web_search",
+        icon: "⌕",
+        mark: "⌕",
+        role: MarkRole::Dim,
+        matches: |t| t == "web_search",
+        head: |_, a| arg(a, "query").map(str::to_string),
+    },
+    Kind {
+        id: "web_fetch",
+        icon: "◎",
+        mark: "◎",
+        role: MarkRole::Dim,
+        matches: |t| t == "web_fetch",
+        head: |_, a| arg(a, "url").map(|u| u.split_once("://").map_or(u, |(_, r)| r).trim_end_matches('/').to_string()),
+    },
+    Kind {
+        id: "edit",
+        icon: "✎",
+        mark: "✎",
+        role: MarkRole::Accent,
+        matches: |t| t == "edit" || t == "write",
+        head: |_, a| arg(a, "path").map(str::to_string),
+    },
+    Kind {
+        id: "read",
+        icon: "◉",
+        mark: "◉",
+        role: MarkRole::Dim,
+        matches: |t| t == "read",
+        head: |_, a| arg(a, "path").map(str::to_string),
+    },
+    Kind {
+        id: "find",
+        icon: "⌕",
+        mark: "⌕",
+        role: MarkRole::Dim,
+        matches: |t| t == "grep" || t == "glob",
+        head: |_, a| arg(a, "pattern").map(str::to_string),
+    },
+    Kind {
+        id: "bash",
+        icon: "▸",
+        mark: "▸",
+        role: MarkRole::Dim,
+        matches: |t| t == "bash",
+        head: |_, a| arg(a, "command").map(str::to_string),
+    },
+    Kind {
+        id: "mcp",
+        icon: "◈",
+        mark: "◈",
+        role: MarkRole::Dim,
+        matches: |t| mcp_parts(t).is_some(),
+        head: |t, _| mcp_parts(t).map(|(s, n)| format!("{s}: {n}")),
+    },
+    Kind {
+        id: "goal",
+        icon: "⚑",
+        mark: "⚑",
+        role: MarkRole::Accent,
+        matches: |t| t == "goal" || t == "goal_brief",
+        head: |_, a| {
+            Some(match arg(a, "goal").or_else(|| arg(a, "text")).or_else(|| arg(a, "brief")) {
+                Some(g) => format!("Goal: {g}"),
+                None => "Goal".into(),
+            })
+        },
+    },
+];
+
+/// The row of `KINDS` for a tool, if it has one.
+pub fn kind_of(tool: &str) -> Option<&'static Kind> {
+    KINDS.iter().find(|k| (k.matches)(tool))
+}
+
+/// The folded headline of a call, if its kind has one.
+pub fn headline(tool: &str, args: &serde_json::Value) -> Option<String> {
+    let k = kind_of(tool)?;
+    (k.head)(tool, args)
+}
+
+/// Whether a command's output reads as a passing test run.
+pub fn tests_passed(output: &str) -> bool {
+    let o = output.to_lowercase();
+    (o.contains("test result: ok") || o.contains(" passed") || o.contains("tests pass")) && !o.contains("failed")
+}
+
+/// The glyph and style a call ends with. Failure is always `✗` in the error colour; a tool
+/// with no row keeps the green `✓`. `ok_tests` is true when a shell run's output shows passing tests.
+pub fn end_mark(
+    tool: &str,
+    status: crate::render::blocks::ToolStatus,
+    theme: &Theme,
+    ok_tests: bool,
+) -> (&'static str, Style) {
+    use crate::render::blocks::ToolStatus as S;
+    let plain = |c| if theme.mono { Style::default() } else { theme.style(c) };
+    match status {
+        S::Failed => ("✗", plain(theme.error)),
+        S::Denied => ("⊘", plain(theme.warn)),
+        S::Running | S::Pending => ("…", plain(theme.accent)),
+        S::Done => match kind_of(tool) {
+            None => ("✓", plain(theme.success)),
+            Some(k) if k.id == "bash" && ok_tests => ("✓", plain(theme.success)),
+            Some(k) => (
+                k.mark,
+                match k.role {
+                    MarkRole::Accent => plain(theme.accent),
+                    MarkRole::Success => plain(theme.success),
+                    MarkRole::Dim if theme.mono => Style::default(),
+                    MarkRole::Dim => theme.dim(),
+                },
+            ),
+        },
+    }
+}
+
 /// The short word a tool is counted under.
 pub fn kind_word(tool: &str) -> &'static str {
     classify(tool).kind
@@ -264,5 +467,50 @@ mod tests {
         let u2 = Usage { input: 150_000, output: 90, cache_read: 0, ..Default::default() };
         let b = plain(&summary_line(&Theme::dark(), &u2, 1.5, 125_000, &TurnTally::default(), 120));
         assert_eq!(width(&a), width(&b), "{a:?} vs {b:?}");
+    }
+
+    #[test]
+    fn every_kind_has_headline_and_mark() {
+        use crate::render::blocks::ToolStatus as S;
+        use serde_json::json;
+        let cases = [
+            ("ask_user", json!({"question":"Tabs?"}), "Asked you: Tabs?", "↳"),
+            ("todo", json!({"items":[{"text":"a","status":"done"},{"text":"b"}]}), "Plan 1/2", "☰"),
+            ("task", json!({"description":"map it"}), "Sub-agent: map it", "⇉"),
+            ("jobs", json!({"action":"output","id":3}), "Job 3 · output", "●"),
+            ("skill", json!({"name":"pdf"}), "Skill: pdf", "✦"),
+            ("web_search", json!({"query":"rust"}), "rust", "⌕"),
+            ("web_fetch", json!({"url":"https://a.b/c/"}), "a.b/c", "◎"),
+            ("edit", json!({"path":"a.rs"}), "a.rs", "✎"),
+            ("write", json!({"path":"b.rs"}), "b.rs", "✎"),
+            ("read", json!({"path":"a.rs"}), "a.rs", "◉"),
+            ("grep", json!({"pattern":"fn x"}), "fn x", "⌕"),
+            ("glob", json!({"pattern":"*.rs"}), "*.rs", "⌕"),
+            ("bash", json!({"command":"ls\nx"}), "ls", "▸"),
+            ("mcp__slack__post", json!({}), "slack: post", "◈"),
+            ("goal_brief", json!({}), "Goal", "⚑"),
+        ];
+        for theme in [Theme::dark(), Theme::mono()] {
+            for (tool, args, head, mark) in &cases {
+                assert_eq!(headline(tool, args).as_deref(), Some(*head), "{tool}");
+                let (m, st) = end_mark(tool, S::Done, &theme, false);
+                assert_eq!(m, *mark, "{tool}");
+                assert_eq!(width(m), 1, "{tool}");
+                assert_ne!(m, "✔");
+                if theme.mono {
+                    assert_eq!(st.fg, None, "{tool}");
+                }
+                let (f, fs) = end_mark(tool, S::Failed, &theme, true);
+                assert_eq!(f, "✗");
+                if !theme.mono {
+                    assert_eq!(fs.fg, Some(theme.error));
+                }
+            }
+        }
+        let d = Theme::dark();
+        assert_eq!(end_mark("bash", S::Done, &d, true).0, "✓");
+        assert_eq!(end_mark("mystery", S::Done, &d, false), ("✓", d.style(d.success)));
+        assert!(headline("mystery", &serde_json::json!({})).is_none());
+        assert!(tests_passed("test result: ok. 3 passed") && !tests_passed("1 failed, 2 passed"));
     }
 }

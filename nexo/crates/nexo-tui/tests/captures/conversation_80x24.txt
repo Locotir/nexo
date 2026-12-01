@@ -5,8 +5,8 @@
     rust ───────────────────────────────────────────────────────────────────── │
     ▎ fn main() {}                                                             │
                                                                                │
-    ✓ read tests/a.rs · 2 lines  12ms ▸                                        │
-    ✓ edit src/lib.rs · +1 −1  3ms                                             ┃
+    ◉ read tests/a.rs · 2 lines  12ms ▸                                        │
+    ✎ edit src/lib.rs · +1 −1  3ms                                             ┃
     │ @@ -1,1 +1,1 @@                                                          ┃
     │ 1 - let x = 1;                                                           ┃
     └ 1 + let x = 2;                                                           ┃

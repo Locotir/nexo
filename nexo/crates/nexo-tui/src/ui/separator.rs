@@ -1,5 +1,4 @@
 use super::*;
-use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) fn draw_separator(f: &mut Frame, app: &mut App, area: Rect) {
     if area.height == 0 {
@@ -104,7 +103,7 @@ pub(super) fn draw_separator(f: &mut Frame, app: &mut App, area: Rect) {
 
 /// The colour and the name a permission mode wears on the rule over the draft; none for the
 /// default (ask), which keeps the plain rule.
-pub fn mode_tint(theme: &Theme, mode: PermissionMode) -> Option<(ratatui::style::Color, &'static str)> {
+pub(crate) fn mode_tint(theme: &Theme, mode: PermissionMode) -> Option<(ratatui::style::Color, &'static str)> {
     match mode {
         PermissionMode::Ask => None,
         PermissionMode::AcceptEdits => Some((theme.warn, "✎ accept edits")),
@@ -245,21 +244,19 @@ fn rise_from_rule(line: Line<'static>, theme: &Theme, k: f32) -> Line<'static> {
     Line::from(spans).style(line.style)
 }
 
-/// `─ ⠴ Thinking… 3.7s · ↓ 120 tok · Esc interrupt ───`: what the agent is doing, with a
-/// light sweeping across the verb.
+/// The still mark in front of the wait verb.
+pub(crate) const WAIT_GLYPH: &str = "•";
+
+/// `─ • Thinking… 3.7s · ↓ 120 tok · Esc interrupt ───`: what the agent is doing. Nothing on it moves; only the
+/// clock and the token count change their text.
 pub fn activity_line(app: &App, verb: &str, w: usize) -> Line<'static> {
     let theme = &app.theme;
-    let frame = app.spinner;
     // the mode keeps its colour while the agent works
     let border = theme.style(rule_colour(theme, app.permission_mode));
     // Leave the tag untouched, even when the activity itself is longer than the available row.
     let room = rule_tag(app, w.min(u16::MAX as usize) as u16).map_or(w, |(x, _)| (x as usize).saturating_sub(1));
     let mut spans = if room >= 6 {
-        vec![
-            Span::styled("─ ", border),
-            Span::styled(SPINNER[frame % SPINNER.len()].to_string(), theme.bold(theme.accent)),
-            Span::raw(" "),
-        ]
+        vec![Span::styled("─ ", border), Span::styled(WAIT_GLYPH.to_string(), theme.bold(theme.accent)), Span::raw(" ")]
     } else {
         Vec::new()
     };
@@ -270,14 +267,8 @@ pub fn activity_line(app: &App, verb: &str, w: usize) -> Line<'static> {
     if width(&word) > word_room {
         word = truncate(&word, word_room);
     }
-    let n = word.graphemes(true).count() as f32;
-    // the light runs left to right, rests a moment, and starts again
-    let pos = (frame as f32 * 0.42) % (n + 10.0) - 3.0;
-    for (i, c) in word.graphemes(true).enumerate() {
-        let near = (1.0 - ((i as f32 - pos).abs() / 3.0)).max(0.0);
-        let colour = crate::motion::fade(theme, theme.accent, theme.fg, near);
-        spans.push(Span::styled(c.to_string(), Style::default().fg(colour).add_modifier(Modifier::BOLD)));
-    }
+    // one fixed style: nothing about the verb loops, so nothing pulls the eye while the agent works
+    spans.push(Span::styled(word.clone(), theme.bold(theme.accent)));
     let secs = app.turn_started.map(|t| app.now().saturating_duration_since(t).as_millis() as u64).unwrap_or(0);
     // Keep the complete activity first, then the interrupt hint, clock and token count.
     // Display the retained segments in their usual order, without partial hints or separators.
@@ -304,72 +295,9 @@ pub fn activity_line(app: &App, verb: &str, w: usize) -> Line<'static> {
     }
     let used: usize = spans.iter().map(|s| width(&s.content)).sum();
     let tail = w.saturating_sub(used);
-    if app.opts.animations && !theme.mono {
-        // the crest runs on the clock of the turn, not on the beat count: its speed does not follow the frame rate
-        let wave_secs = app.turn_started.map_or(0.0, |t| app.now().saturating_duration_since(t).as_secs_f32());
-        spans.extend(wave(theme, tail, wave_secs));
-    } else {
-        spans.push(Span::styled("─".repeat(tail), border));
-    }
+    // the rest of the rule stays plain: no crest, no breathing
+    spans.push(Span::styled("─".repeat(tail), border));
     Line::from(spans)
-}
-
-/// How long the crest takes to cross the rule, whatever its width.
-const WAVE_PASS_S: f32 = 2.0;
-/// The pause after a pass, before the next crest comes in.
-const WAVE_REST_S: f32 = 0.6;
-/// Cells from the front of the crest to its tail.
-const WAVE_WIDTH: f32 = 18.0;
-/// The peak light swells and settles over this many seconds (as the stars of the home screen breathe).
-const WAVE_BREATH_S: f32 = 3.2;
-/// The peak light stays between this share of the full glow and the whole of it.
-const WAVE_BREATH_LOW: f32 = 0.7;
-
-/// How far along the rule the middle of the crest is `secs` seconds into the turn, in cells counted from
-/// the left of a rule of `n` cells: it comes in from beyond the left edge, leaves beyond the right edge,
-/// and rests off the rule until the next pass. The speed is in cells per second of the clock, so it is the
-/// same at any frame rate; the pass takes `WAVE_PASS_S` at any width.
-fn wave_centre(n: usize, secs: f32) -> Option<f32> {
-    let t = secs.rem_euclid(WAVE_PASS_S + WAVE_REST_S);
-    (t < WAVE_PASS_S).then(|| {
-        let half = WAVE_WIDTH / 2.0;
-        -half + (n as f32 + WAVE_WIDTH) * t / WAVE_PASS_S
-    })
-}
-
-/// Whether the crest is on the rule `secs` seconds into the turn (the pass), not resting off it: the
-/// only time the work line needs a frame faster than the beat.
-pub(crate) fn crest_passing(secs: f32) -> bool {
-    secs.rem_euclid(WAVE_PASS_S + WAVE_REST_S) < WAVE_PASS_S
-}
-
-/// How lit the cell `d` cells from the middle of the crest is, 0..1: a raised cosine, nothing at the front
-/// and at the tail, the whole of it in the middle.
-fn wave_bell(d: f32) -> f32 {
-    let half = WAVE_WIDTH / 2.0;
-    if d.abs() >= half {
-        return 0.0;
-    }
-    0.5 * (1.0 + crate::fx_stars::cos(crate::fx_stars::PI * d / half))
-}
-
-/// A rule of `n` cells with a soft crest of light crossing it, `secs` seconds into the turn: the line under
-/// a working agent. Cells of the same colour share a span.
-pub fn wave(theme: &Theme, n: usize, secs: f32) -> Vec<Span<'static>> {
-    let centre = wave_centre(n, secs);
-    // the peak swells and settles slowly, never below `WAVE_BREATH_LOW`
-    let breath = 0.5 + 0.5 * crate::fx_stars::sin(secs * crate::fx_stars::TAU / WAVE_BREATH_S);
-    let peak = WAVE_BREATH_LOW + (1.0 - WAVE_BREATH_LOW) * breath;
-    let mut out: Vec<Span<'static>> = Vec::new();
-    for i in 0..n {
-        let glow = centre.map_or(0.0, |c| wave_bell(i as f32 + 0.5 - c) * peak);
-        let style = theme.style(crate::motion::fade(theme, theme.border, theme.accent, glow));
-        match out.last_mut() {
-            Some(last) if last.style == style => last.content.to_mut().push('─'),
-            _ => out.push(Span::styled("─".to_string(), style)),
-        }
-    }
-    out
 }
 
 /// The draft counter on the rule above the box, when it fits whole.
