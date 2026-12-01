@@ -17,6 +17,8 @@ use crate::sorted::{FxHashMap, FxHashSet};
 use crate::tools::Kind;
 
 const MAX_LEDGER_ENTRIES: usize = 160;
+/// Live entries from the person that a trim of the ledger keeps whatever else it drops.
+const MAX_PINNED_RULES: usize = 160;
 const MAX_FAILURES: usize = 12;
 const MAX_VALUE_CHARS: usize = 200;
 const MAX_HEADLINE_CHARS: usize = 160;
@@ -108,7 +110,8 @@ impl FileVersionTable {
                 return ReadStatus::SupersededByRead(rm);
             }
         }
-        if let Some(w) = slot.last_full_write_msg.filter(|&w| w > msg) {
+        // any write after the read, a surgical edit too, leaves what the read showed out of date
+        if let Some(w) = slot.last_write_msg.filter(|&w| w > msg) {
             return ReadStatus::SupersededByEdit(w);
         }
         if partial {
@@ -346,8 +349,24 @@ impl EntityStateLedger {
         // Bound total memory if a very long session emits hundreds of assignments.
         if self.entries.len() > MAX_LEDGER_ENTRIES * 2 {
             let keep_from = self.entries.len() - MAX_LEDGER_ENTRIES;
-            let kept: Vec<LedgerEntry> = self.entries.drain(keep_from..).collect();
-            self.entries = kept;
+            // what the person laid down outlives the tool facts that fill the ledger: their live entries are
+            // pinned (the latest `MAX_PINNED_RULES` of them), only the rest ages out
+            let mut pinned = MAX_PINNED_RULES;
+            let mut keep = vec![false; self.entries.len()];
+            for i in (0..self.entries.len()).rev() {
+                let e = &self.entries[i];
+                if i >= keep_from {
+                    keep[i] = true;
+                } else if pinned > 0 && e.authority == Authority::User && e.superseded_by.is_none() {
+                    keep[i] = true;
+                    pinned -= 1;
+                }
+            }
+            let mut i = 0;
+            self.entries.retain(|_| {
+                i += 1;
+                keep[i - 1]
+            });
             self.active.clear();
             for (i, e) in self.entries.iter().enumerate() {
                 if e.superseded_by.is_none() {
@@ -647,4 +666,30 @@ pub(crate) struct WorkingState {
     pub(crate) files: FileVersionTable,
     pub(crate) ledger: EntityStateLedger,
     pub(crate) failures: FailureGuard,
+}
+
+#[cfg(test)]
+mod audit_tests {
+    use super::*;
+
+    #[test]
+    fn an_edit_leaves_the_earlier_read_superseded() {
+        let mut t = FileVersionTable::default();
+        t.record_read("src/a.rs", 1, 0, false);
+        t.record_edit("src/a.rs", 3);
+        assert_eq!(t.status_of("src/a.rs", 1, 0, false), ReadStatus::SupersededByEdit(3));
+        t.record_read("src/a.rs", 5, 0, false);
+        assert_eq!(t.status_of("src/a.rs", 5, 0, false), ReadStatus::Current);
+    }
+
+    #[test]
+    fn a_rule_of_the_person_survives_tool_facts_filling_the_ledger() {
+        let mut l = EntityStateLedger::default();
+        l.record("handlers".into(), "never use unwrap in handlers".into(), 0, Authority::User);
+        for i in 1..=900 {
+            l.record(format!("k{i}"), format!("k{i}=v{i}"), i, Authority::Tool);
+        }
+        assert!(l.active_entries().any(|e| e.entity == "handlers"), "the rule was dropped");
+        assert!(l.entries.len() <= MAX_LEDGER_ENTRIES * 2 + 1);
+    }
 }
