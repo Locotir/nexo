@@ -15,7 +15,8 @@ pub(super) async fn elsewhere(
     text: &str,
     changes: &[Change],
 ) -> Option<String> {
-    let old = &changes.iter().find(|(old, _, _)| !text.contains(old.as_str()))?.0;
+    let old =
+        &changes.iter().find(|(old, _, _)| !old.starts_with(super::SYMBOL_MARK) && !text.contains(old.as_str()))?.0;
     let mut dir = tokio::fs::read_dir(path.parent()?).await.ok()?;
     let mut found: Vec<(std::path::PathBuf, usize)> = Vec::new();
     for _ in 0..SIBLINGS {

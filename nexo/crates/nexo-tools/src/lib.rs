@@ -31,6 +31,7 @@ pub mod program;
 pub mod project;
 pub mod read;
 pub mod recall;
+pub mod rust_items;
 pub mod sandbox;
 pub mod send;
 pub mod skill;

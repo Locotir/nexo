@@ -33,6 +33,11 @@ pub(super) async fn edit_file(p: &str, args: &Value, ctx: &ToolContext) -> Resul
             return Err(format!("edit: {shown} is too large to edit here ({} MiB); use `bash`", m.len() >> 20));
         }
     }
+    if changes.iter().any(|c| c.0.starts_with(super::SYMBOL_MARK))
+        && !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("rs"))
+    {
+        return Err(format!("edit: `symbol` currently supports Rust (.rs) files only; {shown} needs old_string"));
+    }
     let bytes = match tokio::fs::read(&path).await {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {

@@ -10,57 +10,11 @@ pub(super) fn read_symbol(
     text: &str,
     name: &str,
 ) -> ToolOutput {
-    use syn::spanned::Spanned;
-    use syn::visit::{self, Visit};
-    struct Find<'a> {
-        name: &'a str,
-        spans: Vec<(usize, usize)>,
-    }
-    impl<'ast> Visit<'ast> for Find<'_> {
-        fn visit_item(&mut self, item: &'ast syn::Item) {
-            let ident = match item {
-                syn::Item::Fn(i) => Some(&i.sig.ident),
-                syn::Item::Struct(i) => Some(&i.ident),
-                syn::Item::Enum(i) => Some(&i.ident),
-                syn::Item::Trait(i) => Some(&i.ident),
-                syn::Item::Mod(i) => Some(&i.ident),
-                syn::Item::Type(i) => Some(&i.ident),
-                syn::Item::Const(i) => Some(&i.ident),
-                syn::Item::Static(i) => Some(&i.ident),
-                syn::Item::Union(i) => Some(&i.ident),
-                syn::Item::Macro(i) => i.ident.as_ref(),
-                _ => None,
-            };
-            if ident.is_some_and(|i| i == self.name) {
-                self.add(item.span());
-            }
-            visit::visit_item(self, item);
-        }
-        fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
-            if item.sig.ident == self.name {
-                self.add(item.span());
-            }
-            visit::visit_impl_item_fn(self, item);
-        }
-        fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
-            if item.sig.ident == self.name {
-                self.add(item.span());
-            }
-            visit::visit_trait_item_fn(self, item);
-        }
-    }
-    impl Find<'_> {
-        fn add(&mut self, span: proc_macro2::Span) {
-            self.spans.push((span.start().line, span.end().line));
-        }
-    }
-    let file = match syn::parse_file(text) {
-        Ok(file) => file,
+    let found = match crate::rust_items::find(text, name) {
+        Ok(found) => found,
         Err(e) => return ToolOutput::error(format!("read: cannot parse {shown} as Rust: {e}; use line ranges")),
     };
-    let mut find = Find { name, spans: Vec::new() };
-    find.visit_file(&file);
-    match find.spans.as_slice() {
+    match found.spans.as_slice() {
         [] => ToolOutput::error(format!("read: symbol {name:?} not found in {shown}")),
         [(start, end)] => {
             let (start, end) = (*start, *end);

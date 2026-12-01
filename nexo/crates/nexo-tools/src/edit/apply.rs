@@ -9,7 +9,11 @@ pub fn apply(text: &str, changes: &[Change], shown: &str) -> Result<(String, Str
     let mut edited = text.to_string();
     let mut last = 0;
     for (i, (old, new, all)) in changes.iter().enumerate() {
-        match replace(&edited, old, new, *all, shown) {
+        let done = match old.strip_prefix(SYMBOL_MARK) {
+            Some(name) => replace_symbol(&edited, name, new, shown).map(|t| (t, 1)),
+            None => replace(&edited, old, new, *all, shown),
+        };
+        match done {
             Ok((t, n)) => (edited, last) = (t, n),
             Err(e) if changes.len() > 1 => {
                 // the near-miss lines are numbered in the text the earlier changes made, which is not on disk
@@ -43,6 +47,10 @@ pub fn apply(text: &str, changes: &[Change], shown: &str) -> Result<(String, Str
     Ok((edited, note))
 }
 
+/// What stands before the name in the `old` of a change made by `symbol` (so `Change` keeps its shape for
+/// the callers that list changes): `⟦symbol⟧ Type::method`.
+pub const SYMBOL_MARK: &str = "⟦symbol⟧ ";
+
 /// One change: the text to replace, what replaces it, and whether every occurrence goes.
 pub type Change = (String, String, bool);
 
@@ -50,6 +58,18 @@ pub type Change = (String, String, bool);
 /// each entry of `edits`.
 pub fn changes(args: &Value) -> Result<Vec<Change>, String> {
     let one = |v: &Value, at: &str| -> Result<Change, String> {
+        if let Some(sym) = v.get("symbol") {
+            let Some(name) = sym.as_str().map(str::trim).filter(|n| !n.is_empty()) else {
+                return Err(format!("edit: {at}`symbol` must be a non-empty string"));
+            };
+            if v.get("old_string").is_some() || v.get("replace_all").is_some() {
+                return Err(format!("edit: {at}give either `symbol` or `old_string`, not both"));
+            }
+            let Some(new) = v.get("new_string").and_then(Value::as_str) else {
+                return Err(format!("edit: {at}`new_string` (the whole new item) is required with `symbol`"));
+            };
+            return Ok((format!("{SYMBOL_MARK}{name}"), new.to_string(), false));
+        }
         let (Some(old), Some(new)) =
             (v.get("old_string").and_then(Value::as_str), v.get("new_string").and_then(Value::as_str))
         else {
@@ -76,6 +96,42 @@ pub fn changes(args: &Value) -> Result<Vec<Change>, String> {
         Some(_) => Err("edit: `edits` must be a list of {old_string, new_string} objects".into()),
         None => one(args, "").map(|c| vec![c]),
     }
+}
+
+/// `text` with the Rust item `name` replaced by `new`. The item is the whole lines from its first attribute or
+/// doc comment to its last line, as `read` shows it; the rest of the file stays as it was.
+pub(super) fn replace_symbol(text: &str, name: &str, new: &str, shown: &str) -> Result<String, String> {
+    let found = crate::rust_items::find(text, name)
+        .map_err(|e| format!("edit: cannot parse {shown} as Rust: {e}; use old_string and new_string instead"))?;
+    let (start, end) = match found.spans.as_slice() {
+        [] => {
+            let close = crate::rust_items::close(&found.names, name);
+            let hint = if close.is_empty() { String::new() } else { format!("; close: {}", close.join(", ")) };
+            return Err(format!("edit: symbol {name:?} not found in {shown}{hint}"));
+        }
+        [one] => *one,
+        spans => {
+            let ranges = spans.iter().take(20).map(|(a, b)| format!("{a}-{b}")).collect::<Vec<_>>().join(", ");
+            return Err(format!(
+                "edit: symbol {name:?} is ambiguous in {shown} ({} matches): lines {ranges}; qualify it (`Type::method`) or use old_string",
+                spans.len()
+            ));
+        }
+    };
+    let (mut from, mut to, mut at) = (0, text.len(), 0);
+    for (i, line) in text.split_inclusive('\n').enumerate() {
+        if i + 1 == start {
+            from = at;
+        }
+        if i + 1 == end {
+            to = at + line.trim_end_matches(['\n', '\r']).len();
+            break;
+        }
+        at += line.len();
+    }
+    let (_, new) = match_line_ends(text, "", new);
+    let new = new.trim_end_matches(['\n', '\r']);
+    Ok(format!("{}{new}{}", &text[..from], &text[to..]))
 }
 
 /// `text` with `old` replaced by `new` (every occurrence with `all`), and how many there were.

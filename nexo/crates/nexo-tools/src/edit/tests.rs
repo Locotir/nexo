@@ -413,7 +413,7 @@ async fn a_binary_file_is_refused_and_left_byte_identical() {
 fn the_schema_names_the_keys_of_a_change_and_of_a_file_entry() {
     let p = Edit.spec().parameters;
     let change = &p["properties"]["edits"]["items"];
-    assert_eq!(change["required"], json!(["old_string", "new_string"]));
+    assert_eq!(change["required"], json!(["new_string"]));
     assert_eq!(change["properties"]["replace_all"]["type"], "boolean");
     let file = &p["properties"]["files"]["items"];
     assert_eq!(file["required"], json!(["path"]));

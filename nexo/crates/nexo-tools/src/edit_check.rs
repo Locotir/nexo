@@ -350,6 +350,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_symbol_edit_gets_the_same_check() {
+        if !program_ok("cargo") {
+            return;
+        }
+        use nexo_core::{Tool, ToolContext};
+        let _on = SWITCH.lock().await;
+        let (d, f) = crate_with("pub fn a() -> u32 {\n    1\n}\n");
+        assert_eq!(report_within(&f, Duration::from_secs(120)).await, "");
+        let c = ToolContext::new(d.path().to_path_buf());
+        let args = serde_json::json!({"path": "src/lib.rs", "symbol": "a", "new_string": "pub fn a() -> u32 {\n    \"no\"\n}"});
+        let out = crate::edit::Edit.run(args, &c).await;
+        assert!(!out.is_error && out.content.contains("\ndiagnostics:\n"), "{}", out.content);
+    }
+
+    #[tokio::test]
     async fn a_check_that_runs_out_of_time_names_the_check_and_the_limit() {
         if !program_ok("cargo") {
             return;

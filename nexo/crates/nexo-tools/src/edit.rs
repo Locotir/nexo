@@ -31,9 +31,10 @@ impl Tool for Edit {
             "properties": {
                 "old_string": {"type": "string"},
                 "new_string": {"type": "string"},
-                "replace_all": {"type": "boolean"}
+                "replace_all": {"type": "boolean"},
+                "symbol": {"type": "string"}
             },
-            "required": ["old_string", "new_string"]
+            "required": ["new_string"]
         });
         // A file entry is `path` and its `edits`. (One entry also takes a single pair like the top level, but
         // saying so would repeat the pair in every request for a form `edits` already covers.)
@@ -47,13 +48,14 @@ impl Tool for Edit {
             description: "Replace `old_string` in a file with `new_string`. It must match \
                           exactly (indentation included) and occur once; add surrounding lines to make it \
                           unique, or set `replace_all` to change every occurrence (renames). Several changes to one file go in one call as \
-                          `edits`, applied in order; if one fails nothing is written. Several files: `files`. `check` runs a test or build after."
+                          `edits`, applied in order; if one fails nothing is written. `symbol` (a Rust item or method) replaces that whole item with `new_string` instead of `old_string`. Several files: `files`. `check` runs a test or build after."
                 .into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
                     "old_string": {"type": "string"},
+                    "symbol": {"type": "string", "description": "Exact Rust item or method name; one file."},
                     "new_string": {"type": "string", "description": "Empty to delete."},
                     "replace_all": {"type": "boolean"},
                     "edits": {"type": "array", "items": change},
@@ -68,6 +70,7 @@ impl Tool for Edit {
         Some(Compact {
             description: "Replace `old_string` with `new_string` in a file; it must match exactly and occur once, or set `replace_all`. `edits` or `files` for several.",
             params: &[
+                ("symbol", "Exact Rust item or method name, replaced whole by `new_string`"),
                 ("edits", "List of changes"),
                 ("files", "Instead of `path`: [{path, edits}]"),
                 ("check", "Command to run after"),
@@ -130,8 +133,10 @@ mod miss;
 mod run;
 mod show;
 #[cfg(test)]
+mod symbol_tests;
+#[cfg(test)]
 mod tests;
 
-pub use apply::{apply, changes, match_line_ends, Change};
+pub use apply::{apply, changes, match_line_ends, Change, SYMBOL_MARK};
 use run::{run_files, run_one};
 pub use show::{around, line_changes, now_text, unified, whole};
