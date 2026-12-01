@@ -1,6 +1,8 @@
+#[cfg(unix)]
 use super::*;
 
 /// Runs `n` calls of `echo -n <i>` (one shape, different outputs) and gives what the model was sent last.
+#[cfg(unix)]
 async fn sent_after(n: usize, cmd: &str, on: bool) -> String {
     let d = test_tmpdir().unwrap();
     let mut replies: Vec<Reply> = (0..n)
