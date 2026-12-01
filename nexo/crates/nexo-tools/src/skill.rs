@@ -10,6 +10,10 @@ use serde_json::{json, Value};
 
 pub struct SkillTool {
     skills: Arc<Vec<Skill>>,
+    /// Whether the person's own skill folders are read when looking again.
+    user: bool,
+    /// Where misses are logged; None means the default state folder.
+    log_dir: Option<std::path::PathBuf>,
     description: String,
     /// The same for a small window: the list shortened.
     compact: String,
@@ -17,12 +21,17 @@ pub struct SkillTool {
 
 /// The tool for `skills`; None when there are none, so the model is not offered an empty tool.
 pub fn tool(skills: Vec<Skill>) -> Option<Arc<dyn Tool>> {
+    tool_with(skills, true)
+}
+
+/// [`tool`], with `user` false when the person's skill folders must not be read (hermetic).
+pub fn tool_with(skills: Vec<Skill>, user: bool) -> Option<Arc<dyn Tool>> {
     if skills.is_empty() {
         return None;
     }
     let description = "Load a skill by name from the system prompt catalogue. Follow its instructions as applicable; files it mentions are relative to its folder (read them with `read`).".to_string();
     let compact = "Load a skill by name from the system prompt catalogue.".to_string();
-    Some(Arc::new(SkillTool { skills: Arc::new(skills), description, compact }))
+    Some(Arc::new(SkillTool { skills: Arc::new(skills), user, log_dir: None, description, compact }))
 }
 
 #[async_trait]
@@ -70,9 +79,26 @@ impl Tool for SkillTool {
         let Some(name) = args.get("name").and_then(Value::as_str) else {
             return ToolOutput::error("`name` is required: the skill's name from the list");
         };
-        let Some(skill) = skills::find(&self.skills, name) else {
-            let names: Vec<&str> = self.skills.iter().map(|s| s.name.as_str()).collect();
-            return ToolOutput::error(format!("no skill called `{name}`; the skills are: {}", names.join(", ")));
+        let fresh;
+        let skill = match skills::find(&self.skills, name) {
+            Some(s) => s,
+            None => match skills::rediscover_find(&ctx.cwd, self.user, name) {
+                Some(s) => {
+                    fresh = s;
+                    &fresh
+                }
+                None => {
+                    let dir = self.log_dir.clone().unwrap_or_else(|| nexo_core::paths::data_dir().join("state"));
+                    log_missing(&dir, name, &ctx.cwd);
+                    let names: Vec<&str> = self.skills.iter().map(|s| s.name.as_str()).collect();
+                    let near = closest(&names, name);
+                    let hint = if near.is_empty() { String::new() } else { format!(" Closest: {}.", near.join(", ")) };
+                    return ToolOutput::error(format!(
+                        "no skill called `{name}`; the skills are: {}.{hint}",
+                        names.join(", ")
+                    ));
+                }
+            },
         };
         if skill.source != "builtin" {
             let path = skill.file();
@@ -91,6 +117,70 @@ impl Tool for SkillTool {
             Err(e) => ToolOutput::error(format!("cannot read {}: {e}", skill.file().display())),
         }
     }
+}
+
+/// The log of names asked for and not found is cut to its newer half past this size.
+const LOG_CAP: u64 = 256 * 1024;
+
+/// Append one JSON line to `<dir>/missing-skills.jsonl`; every error is ignored.
+fn log_missing(dir: &std::path::Path, name: &str, cwd: &std::path::Path) {
+    use std::io::Write;
+    let _ = (|| -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let file = dir.join("missing-skills.jsonl");
+        if std::fs::metadata(&file).is_ok_and(|m| m.len() > LOG_CAP) {
+            let bytes = std::fs::read(&file)?;
+            let mut from = bytes.len() / 2;
+            while from < bytes.len() && bytes[from - 1] != b'\n' {
+                from += 1;
+            }
+            std::fs::write(&file, &bytes[from..])?;
+        }
+        let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let name: String = name.chars().take(200).collect();
+        let line = json!({"ts": ts, "name": name, "cwd": cwd.display().to_string()});
+        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(file)?;
+        writeln!(f, "{line}")
+    })();
+}
+
+/// Up to three names near `want`: prefix or substring matches first, then by edit distance.
+fn closest(names: &[&str], want: &str) -> Vec<String> {
+    let want = want.trim().trim_start_matches('/').to_lowercase();
+    if want.is_empty() {
+        return Vec::new();
+    }
+    let mut scored: Vec<(usize, usize, String)> = Vec::new();
+    for n in names {
+        let l = n.to_lowercase();
+        let tier = if l.starts_with(&want) || want.starts_with(&l) {
+            0
+        } else if l.contains(&want) || want.contains(&l) {
+            1
+        } else {
+            let d = edit_distance(&l, &want);
+            if d > want.chars().count().max(l.chars().count()) / 2 {
+                continue;
+            }
+            2
+        };
+        scored.push((tier, edit_distance(&l, &want), n.to_string()));
+    }
+    scored.sort();
+    scored.into_iter().take(3).map(|(_, _, n)| n).collect()
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            cur.push((prev[j] + usize::from(ca != *cb)).min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
 }
 
 #[cfg(test)]
@@ -200,6 +290,57 @@ mod tests {
         ] {
             assert!(out.content.contains(guard), "missing council guard: {guard}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_skill_created_after_the_tool_is_loaded_by_name() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = nexo_core::paths::canonical(d.path()).unwrap();
+        std::fs::create_dir_all(cwd.join(".git")).unwrap();
+        let t = tool_with(skills::discover(&cwd, false), false).unwrap();
+        let sk = cwd.join(".nexo/skills/laterx");
+        std::fs::create_dir_all(&sk).unwrap();
+        std::fs::write(sk.join("SKILL.md"), "---\nname: laterx\ndescription: Late one\n---\nLate body.\n").unwrap();
+        let out = t.run(json!({"name": "laterx"}), &ctx(&cwd)).await;
+        assert!(!out.is_error, "{}", out.content);
+        assert!(out.content.contains("Late body."));
+        assert!(!t.skill_catalog(false).unwrap().contains("laterx"));
+    }
+
+    #[test]
+    fn a_miss_writes_one_line_and_the_cap_keeps_whole_lines() {
+        let d = tempfile::tempdir().unwrap();
+        log_missing(d.path(), "ghost", std::path::Path::new("/w"));
+        let text = std::fs::read_to_string(d.path().join("missing-skills.jsonl")).unwrap();
+        assert_eq!(text.lines().count(), 1);
+        let v: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        assert_eq!(v["name"], "ghost");
+        assert_eq!(v["cwd"], "/w");
+        assert!(v["ts"].is_u64());
+        let big = format!("{}\n", json!({"ts": 1, "name": "x".repeat(150), "cwd": "/w"}));
+        std::fs::write(d.path().join("missing-skills.jsonl"), big.repeat(2000)).unwrap();
+        log_missing(d.path(), "last", std::path::Path::new("/w"));
+        let text = std::fs::read_to_string(d.path().join("missing-skills.jsonl")).unwrap();
+        assert!(text.len() < 256 * 1024 && text.lines().count() > 100);
+        assert!(text.lines().all(|l| serde_json::from_str::<Value>(l).is_ok()));
+        assert!(text.lines().last().unwrap().contains("last"));
+    }
+
+    #[tokio::test]
+    async fn the_error_lists_the_closest_names() {
+        let d = tempfile::tempdir().unwrap();
+        let mut t = SkillTool {
+            skills: Arc::new(make(d.path())),
+            user: false,
+            log_dir: Some(d.path().join("state")),
+            description: String::new(),
+            compact: String::new(),
+        };
+        let out = t.run(json!({"name": "pd"}), &ctx(d.path())).await;
+        assert!(out.is_error && out.content.contains("Closest: pdf"), "{}", out.content);
+        assert!(d.path().join("state/missing-skills.jsonl").exists());
+        t.log_dir = None;
+        assert_eq!(closest(&["alpha", "pdf", "research"], "resarch"), vec!["research".to_string()]);
     }
 
     #[test]

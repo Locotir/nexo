@@ -317,6 +317,21 @@ pub fn find<'a>(skills: &'a [Skill], name: &str) -> Option<&'a Skill> {
     skills.iter().find(|s| s.name.eq_ignore_ascii_case(name))
 }
 
+/// A skill created after startup: discover again and look `name` up. Built-ins are ignored (the
+/// startup snapshot already has them). Same roots, validation and limits as [`discover`].
+pub fn rediscover_find(cwd: &Path, user: bool, name: &str) -> Option<Skill> {
+    pick_external(discover(cwd, user), name)
+}
+
+/// [`rediscover_find`] over explicit folders, for tests.
+pub fn rediscover_find_in(cwd: &Path, home: &Path, nexo_dir: &Path, user: bool, name: &str) -> Option<Skill> {
+    pick_external(discover_in(cwd, home, nexo_dir, user), name)
+}
+
+fn pick_external(found: Vec<Skill>, name: &str) -> Option<Skill> {
+    find(&found, name).filter(|s| s.source != "builtin").cloned()
+}
+
 /// The list the model reads: one line per skill, at most [`MAX_LISTED`], descriptions cut to
 /// [`MAX_DESCRIPTION`]. Sorted by name, so it is the same text every request (the prompt cache holds).
 pub fn listing(skills: &[Skill]) -> String {

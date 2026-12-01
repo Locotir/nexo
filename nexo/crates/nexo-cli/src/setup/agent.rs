@@ -42,7 +42,9 @@ fn prompt_tools_with(cfg: &Config, cwd: &Path, kinds: impl FnOnce() -> Vec<nexo_
     if !nexo_tools::lsp::available(cwd) {
         tools.remove("diagnostics");
     }
-    if let Some(t) = nexo_tools::skill::tool(nexo_core::skills::discover(cwd, !cfg.agent.hermetic)) {
+    if let Some(t) =
+        nexo_tools::skill::tool_with(nexo_core::skills::discover(cwd, !cfg.agent.hermetic), !cfg.agent.hermetic)
+    {
         tools.add(t);
     }
     // as `nexo_agent` adds them to a session; the model named is the one `nexo` would start with
@@ -107,7 +109,9 @@ pub(super) async fn agent_setup_with(
     if !nexo_tools::lsp::available(cwd) {
         tools.remove("diagnostics");
     }
-    if let Some(t) = nexo_tools::skill::tool(nexo_core::skills::discover(cwd, !cfg.agent.hermetic)) {
+    if let Some(t) =
+        nexo_tools::skill::tool_with(nexo_core::skills::discover(cwd, !cfg.agent.hermetic), !cfg.agent.hermetic)
+    {
         tools.add(t);
     }
     if let Some(m) = &mail {
