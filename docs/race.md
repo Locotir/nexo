@@ -1,201 +1,196 @@
 # How RACE builds the view of a call
 
-Checked against `next` at `cdeb98a` (2026-11-09). The code is `nexo/crates/nexo-race` (the engine in
-`engine/`), driven by `BuiltIn` in `nexo/crates/nexo-agent/src/context.rs` and the turn loop in
-`nexo/crates/nexo-agent/src/turn/start.rs`. Constants below are the defaults of `D_SPEC` in `params.rs`.
-Diagrams show the mechanism; their numbers are illustrative, not measured.
+Checked against the code of `main` after the masking rename (2026-12-01). The running engine is the one in
+`nexo/crates/nexo-race/src/masking/` (`MaskingEngine`), driven by `BuiltIn` in
+`nexo/crates/nexo-agent/src/context.rs` and the turn loop in `nexo/crates/nexo-agent/src/turn/start.rs`.
+Constants are quoted with the file that holds them. Diagrams show the mechanism; their numbers are illustrative.
 
 ## Principles
 
-These are the design. A change that breaks one of them is a bug, whatever it saves.
+1. **RACE is never switched off.** `auto`, the default, is RACE. A setting it cannot run is left out and the
+   rest still applies (`BuiltIn::lenient`), with one line in the transcript. `plain` and `compact` exist as
+   choices for comparison; nothing picks them for you.
+2. **The history is never edited and nothing is rewritten by a model.** What the model sees is a view chosen by
+   rules over the history. What leaves the view stays on disk under a name (`m00042`) and `recall` brings it back.
+3. **The first message is never touched.** Neither is the person's prose, nor the agent's, below the emergency
+   ceiling. Only the bodies of tool results are replaced.
+4. **The cache prefix is stable.** Between cuts nothing before the end of the view changes. What is rebuilt for
+   each call (the tail) goes at the end of the last message.
+5. **Not forgetting ranks above cost** when a failure or a rule the person gave is at stake: the person's rules
+   outlive tool facts in the ledger.
 
-1. **RACE is never switched off.** `auto`, the default, is RACE. A setting it cannot run is
-   left out and the rest still applies (`BuiltIn::lenient`), with one line in the transcript. `plain` and
-   `compact` exist as choices for comparison; nothing picks them for you.
-2. **No sawtooth, no lossy summary.** The history is never edited and nothing is rewritten by a model.
-   The view is chosen by rules over the history, and what leaves stays on disk under a name
-   (`m00042`). The view does not fall at each new message: it grows at the end and is rewritten only
-   at an epoch, when that pays (below).
-3. **Every fact the call needs goes into each call.** What a request names is looked up in an index of
-   the whole history and put in the call (the tail, below). Facts the session settled, such as a
-   non-default path or port, come back whenever an action supposes the default.
-4. **The cache prefix is stable.** Between epochs nothing before the tail changes. What is rebuilt for
-   each call goes at the end of the last message.
-5. **The view may inflate when a request needs it.** A request that names more than the normal tail
-   holds gets its lines up to 99 % of the model's window for that one call. The hard ceiling of any view
-   is 95 % of the window.
-6. **Not forgetting ranks above cost.** When a rule would save money and lose a fact the agent used,
-   the fact wins. On 2026-11-09 the ceiling and a cost rule for rewrites were kept because they cut
-   forgotten words by 37.5 % (200 to 125) although replay cost rose 5.64 % (lab log, commits `c8e39dd`
-   and `00c9329`).
+## What runs by default
 
-The `compact` policy and a compaction after the provider rejects a request (`Lesson::Context` in the turn
-loop) still exist in the agent. RACE does not use them: it keeps the view under the window so the
-fallback should not fire. Whether it never fires in long real sessions is not measured here (Unknown).
+A normal session builds `Race::new("")`. An empty spec, or one with only the keys listed under "Settings",
+runs the masking engine. The previous engine (epochs, `target`, `cap`, topic cards, nudge) runs only when the
+spec asks for it (below).
 
-## One model call
+## One model call, in order
+
+1. **The host sets the window.** `view_window` (`turn/start.rs`) gives the engine
+   `room x 0.95 / ratio` estimated tokens once the provider's token count has been compared with the estimate
+   (`ratio`), and `room x 17/20` before any count. `room` is the model's window less the reply. After a
+   request the provider refused as too long with no number, the ceiling is three quarters of that request
+   (`refused_cap`). The host also gives the cache prices, the cache usage and the calls left
+   (`set_ratio`, `set_write_and_tier`, `set_left`).
+2. **New messages are indexed once** (`sync_with_prefix`, `ingest_message`): file reads and writes, failures,
+   facts of the ledger, the size of every message. Shell output over 400 bytes is squeezed at birth
+   (`birth_squeeze`, below), so the squeezed form is what the first call already sends.
+3. **The planner decides whether to cut** (`MaskPlanner::plan_epoch`, `planner.rs`):
+   - A cut is *forced* when the view is over the budget the host gave, or the total (system prompt plus view)
+     passes `ceiling_frac` of the window (0.85), or passes the long-context price cliff of the provider
+     (`long_above`, when the provider has one).
+   - A forced cut lands at `FORCED_LAND_FRAC = 0.70` of the effective ceiling (`planner.rs`), so about 30 %
+     of runway is left before the next cut.
+   - A cut that is not forced is *voluntary*. It is looked at only right before a model call (the history ends
+     in a user message) and only after 4,000 tokens of growth since the last landing. It happens only if the
+     saving over the next `horizon_steps` (12) calls, times `r` (the cache read price over the input price),
+     is at least `rewrite_margin` (1.15) times the cost of rewriting plus the risk that a removed output is
+     needed again. It also waits until the saving passes an order quantity, `sqrt(2 g C / r)`, with `g` the
+     observed growth per step (at least 500 tokens). A refused cut is counted in `epochs_refused`.
+   - `mode=mask` never makes a voluntary cut: it cuts only when forced.
+4. **What can be masked.** Tool results only, never the last message, never the first. In order of priority
+   (tier): 0 reads made out of date by a later edit or re-read of the same file; 1 outputs identical to a
+   later one; 2 older outputs; 3 (only when forced) recent outputs, failures and the latest read of a file
+   being edited. Oldest first inside a tier. A result is *recent* for `protect_turns` (2) turns and the last
+   `max(3 x protect_turns, 4)` results. A result smaller than `MIN_MASK_SAVING = 48` tokens over its stub is
+   left. A result the model recalled stays whole for `protect_turns` turns and then ages like the rest.
+5. **Emergency eviction.** If masking every eligible result still leaves the view over the budget or the
+   ceiling, whole old messages leave, down to 0.85 of the cap, always on an assistant boundary so no tool
+   call loses its result, and always keeping the person's latest request.
+6. **The view is built.** Masked results become stubs, squeezed outputs their squeezed text, then the tail is
+   added at the end of the last user message if it fits the budget. A tail that does not fit is dropped and
+   counted in `tail_dropped`.
 
 ```mermaid
 sequenceDiagram
     participant Host as agent loop
-    participant Cur as RACE
+    participant R as RACE (masking engine)
     participant LLM as Provider
 
-    Host->>Cur: window, prices, tools, then view(whole history)
-    Note over Cur: index only the new messages (lines by key, facts, steps)
-    Cur->>Cur: epoch due? (cost rule, ceiling)
-    alt epoch
-        Cur->>Cur: close answered requests, drop dead outputs, cut to target
-    else between epochs
-        Cur->>Cur: append only, bring back steps the request names
+    Host->>R: window, budget, prices, calls left, history
+    R->>R: index only the new messages, squeeze shell output
+    R->>R: forced cut? voluntary cut that pays?
+    alt cut
+        R->>R: stub old results (tiers 0 to 2, then 3 if forced), evict if still over
+    else no cut
+        R->>R: append only
     end
-    Cur->>Cur: tail: standing facts, lines the request names
-    Cur-->>Host: view, tokens, what moved
+    R->>R: tail: ledger, failures, historical evidence
+    R-->>Host: view, tokens, stats
     Host->>LLM: request
-    LLM-->>Host: reply
-    Host->>Cur: next call (the history grew at the end)
 ```
 
-The host gives RACE the model's window less the reply (`Race::window`), scaled by the ratio of
-provider tokens to estimated tokens it has learned, with 5 % to spare (`view_window` in `start.rs`), the
-cache prices (`Race::prices`) and the cache usage the provider reported (`Race::cached`). The
-RACE's own ceiling is 95 % of what the host gives (`CEILING` in `engine/window.rs`).
-`Engine::decide` makes every decision once per call; messages are indexed once, when they arrive.
+## What the model sees
 
-## The view over a session
+A masked result keeps its place in the conversation and its tool call. Its body becomes one line:
 
 ```text
- view tokens
- start  |            .'|              .'|
- of cut |         .'   |           .'   |
- target |  ____.'      |____    .'      |____
-        |  grows at   epoch   grows at  epoch
-        +--------------------------------------> model calls
+[curator] m24355 (read src/lib.rs, ~3100t, older tool output; recall m24355)
 ```
 
-Between two epochs the view only grows at its end, so the provider's cache keeps hitting. At an epoch
-the view is rewritten down to `target=10000` tokens in one batch. The epoch comes when keeping the extra
-tokens costs more than sending the new prefix once, or when the view reaches the ceiling. It does not come
-because a new message arrived.
+`m24355` is the 1-based position of the message in the history in five digits at least (`m00042`);
+`~3100t` is its size; the reason is one of `superseded by edit in mNNNNN`, `re-read in mNNNNN`,
+`identical output appears later` or `older tool output`. The `recall` part appears only when the `recall` tool
+is registered for the session (`recall=1`, the default).
 
-### When an epoch is due (`epoch_due`, `fire_point`)
-
-Keeping a token in the view costs `ratio` of an uncached token on every later call: the provider's cache
-price over its input price when the host gave it, else `ratio=0.1`. A rewrite lands on `L` tokens and sends
-that prefix without the cache once, at a price of `margin x L x (1 - ratio)` with `margin=2.25`. The calls
-still to come are `ahead=0.25` times the calls so far, at least 4. The rewrite starts once the extra
-tokens, times `ratio`, times those calls, exceed that price. Past a view of 100k tokens a quality term
-is added: each token past it costs a further 0.05 of an uncached token per call (a heuristic, not a
-measured price). With a free cache the rewrite never pays. With `ahead=0` it starts at twice the target.
-A fixed `cap` (off by default) replaces the cost rule with a trigger.
-
-An epoch also happens at once when the view passes the ceiling or the model's window, and for the first
-view of an engine. After an epoch that rewrote a message already sent, the view's size is stored, and the next
-epoch waits for growth past it by the room the cost rule gives. An epoch that changed nothing sent does not
-move that mark: the next look waits only for `check=4000` more tokens of growth.
-
-### What happens at an epoch
-
-All the work that waited happens together, so the cache is broken once:
-
-- Answered requests close (`close=2`): a request keeps its message and the agent's final reply; its tool
-  steps are weighed one by one by the rent rule, against the chance a later reply draws on them (the need
-  predictor in `data/model.json`).
-- Outputs the agent did not draw on go idle and leave when that pays (`live=1`). Exact copies, repeated
-  runs of lines, and reads made out of date by a later edit (`stale=1`) leave first.
-- The window cut (`window_cut`) takes the oldest results the sticky set does not hold, down to
-  `target`; past the ceiling the oldest sticky results leave too, as pointers, down to 90 % of it.
-- An output that went whole as the latest message (`fresh=1`) gets its pointers to repeated lines at the next
-  request when the rent they save over the calls ahead pays for sending that message again. Otherwise it keeps
-  going out as it was sent until a rewrite from it or from an earlier message happens anyway.
-
-What the agent is working from is the sticky set, decided by rules with no model: the request, the
-agent's own text and calls, the latest `file now` of each path, the last `check:`, the latest whole read
-of each path the agent changed or the person named, a `recall` result until the step after it, and what
-the agent has read and not yet written about (the latest `still=32000` tokens of it). Failing runs are
-kept up to 2,000 tokens, since the agent reports them.
-
-When the head and the protected tail alone do not fit the target, the economic-order-quantity cap
-(`eoq=16000`, `Engine::eoq_cap`) prices the cut instead of the target.
+The `recall` tool takes the name as `m42`, `m00042`, `42` or `#42`; they all mean the 42nd message, and the
+engine reads the same way when it marks a message as recalled (`parse_recall_target`). The message comes back
+as it was, whole.
 
 ## What the call carries beyond the view
 
-Nothing below changes the history or the cached prefix. It is built again for each call and put in the last
-message (`engine/tail.rs`).
+Built again for each call, never part of the cached prefix, and at most `evidence_tokens = 1200` tokens in all
+(less if the budget leaves less). It is added only in `mode=auto`, only if more than 40 tokens are available.
 
-- **Standing facts** (`standing.rs`). A line of the session's own words that overrides a default (a shell
-  rc that is not `~/.bashrc`, a database on another port, a folder not to touch) is kept by target: the stems
-  of its words, the base name of its paths and its ports. When the request, the agent's last words or the
-  inputs of its last calls hold a target, the fact goes into the tail as a `Standing:` line even though
-  nobody asked for it, because the action supposes the default. The table holds 200 facts and drops none for
-  budget; a later fact on the same subject replaces it and shows the old one as `antes:`.
-- **The index** (`index.rs`, `facts.rs`). Every line of every tool output and message is indexed by its
-  keys: words, numbers of any length, paths, versions and identifiers whole. A key weighs by how rare it is
-  in the session, so a number or a name few lines hold decides and a common word decides nothing. For the
-  person's latest request, the best lines that the view does not hold whole are put in the tail as a
-  `Recall` block, grouped by message name, at most 8 per key, 40 lines and 3,000 tokens. Only the text of
-  a line is read from the history; the index stores hashes and positions.
-- **Inflation** (`INFLATE_TO=0.99`). When the request names more than that holds (40 lines, or lines from
-  8 messages or more), it gets 4 times the lines per key and 10 times the total, up to 99 % of the
-  model's window, for that call only. The next call builds its tail from the normal limits again. This is
-  the only inflate rule in the code today.
-- **Steps the request names** (`named=16000`, `engine/named.rs`). A step that read a file the latest
-  request names stays, and one already out comes back as text at the end of the view. A file is told from
-  its neighbours by the parts of its name they do not share (`assembly-C.txt` next to `assembly-A.txt`).
-  A read that an epoch cut after it came back returns by a shared file name only when the request names
-  something of its own: a name many reads share (`service.conf` of every folder) would otherwise bring all
-  of them back on every request. A step brought back in a message that leaves with an epoch leaves with it.
-- **The `recall` tool** is offered unless `recall=0`. It brings a message back as it was by its name:
-  `m` and the 1-based index in five digits, so `m00042`.
-
-## What stays in the anchor
-
-The first message carries `[curator]` blocks, each within a budget: the person's rules (`rules=2000`,
-never dropped), the agent's notes (`notes=3000`), pinned files (`pin=4000`), the ledger (`ledger=6000`) and
-the map of requests that moved out. They are rewritten only at an epoch. [`how-it-works.md`](how-it-works.md)
-describes each.
-
-| Piece | Between epochs | At an epoch |
+| Section | Share of the tail | Content |
 |---|---|---|
-| System prompt and tools | Same every call | Same |
-| Anchor | Same | Rewritten if the blocks changed |
-| Person's messages and the agent's final replies | Stay | Stay |
-| Tool calls and outputs of answered requests | Stay | Leave by the rent rule, one line names what left |
-| Sticky set | Stays | Stays below the ceiling |
-| A step the request names | Comes back at the end, as text | Leaves again if no longer named |
-| Standing facts, indexed lines | In the tail, per call | Same |
-| Last 12 messages (`protect=12`) | Never cut | Never cut |
+| Ledger | 30 % | Active constraints, overrides and conflicts (`EntityStateLedger`) |
+| Failures | 20 % | Unresolved failures of the current turn, so the model changes approach |
+| Historical evidence | the rest | Quoted lines from earlier, now masked or evicted, that the request or a failure names (`TurnEvidence`) |
 
-The line that replaces a closed request names the calls that left, and the output names (`m00042, m00043;
-recall brings any of them back as it was`) when `recall` is offered.
+**Ledger.** It holds versioned facts (a path, a port, a decision, a correction) with the authority of their
+source: the person outranks tools, which outrank the agent. A later fact on the same subject supersedes the
+earlier one and shows the conflict. It keeps at most `MAX_LEDGER_ENTRIES = 160` entries; when it is trimmed,
+the person's live entries (up to `MAX_PINNED_RULES = 160`) go last, so a rule the person gave is not lost to
+tool facts. After a compaction, the person's rules are carried and shown on the summary message.
 
-## Topic cards
+**Failures** (`FailureGuard`): a run is a failure if the tool said so, or a shell or write output in its first
+8 KiB shows a non-zero exit, `FAILED`, `panicked at`, a Python traceback or `error[E...]`. At most
+`MAX_FAILURES = 12` are kept, and only those of the current turn are shown. A failing run also triggers a
+search of the history for related earlier lines in the same round.
 
-When the person changes topic, the old topic can be frozen as one card (`cards=8`) so the view holds its
-account in a few lines. The split is priced (`split_now`): the cache reads the other topics would cost,
-less the rewrite, less the chance they are needed again. The split happens only without epochs. With the
-default `epoch=1` it is not made, so cards do not appear in default sessions. They remain for `epoch=0`.
-If the agent asks twice for something a split left out, the view is whole again until the next change of
-topic.
+**Evidence** keeps what it found for every tool round of the turn (not only the first). Prose quoted is at
+most `PROSE_TOKENS = 400` tokens; at most `MAX_PINNED_POSTS = 32` lines stay pinned.
 
-## Nudge
+**Birth squeeze.** A successful shell output over 400 bytes is rewritten without loss (repeated lines and
+noise folded) if that saves at least 64 tokens. The saving is counted in the stat `birth_saved`.
 
-`nudge=0` is the default. With `nudge=N` RACE appends one request for `Finding:` and `Plan:` notes
-to the last tool result after N steps with no note, at most once per N steps, never inside the cached
-prefix (`NUDGE` and `NUDGE_SAID` in `engine.rs`). It is off because asking for notes early fixed wrong
-readings in measured runs (earlier implementation).
+## State of files
+
+`FileVersionTable` follows every read and write of a path. A read is out of date when a later edit, write or
+full read of the same path exists (`status_of`, using the last write of any kind). The latest read of a file
+that was written is "active": it is held below the ceiling, with a re-read prior of `reread_prior x 2.5`
+(at most 0.25). Partial reads are not taken as the whole file.
+
+## The previous engine
+
+It is `Engine` in `nexo-race/src/engine.rs`, with its own spec (`D_SPEC` in `params.rs`: `target`, `cap`,
+`hard`, `eoq`, `epoch`, `cards`, `nudge`, `ledger`, `notes`, `pin`, `rules` and so on). It is used when
+`uses_legacy_spec` is true: the spec has `engine=legacy`, `legacy=1` or `v1=1`, or any key of `D_SPEC` other
+than `recall`, `directives` and `ratio`. Examples: a `[context] working_set = "20000/40000/80000"` sets
+`target`, `cap` and `hard`, so it switches to the previous engine, and the transcript logs one line when it
+does (`policies.rs`). The window-fit view of the host (`window_fit.rs`, `FIT_SPEC = "recall=0"`) uses the
+turn's own engine. Nothing in a default session sets these keys.
+
+## Settings
+
+`[context] curator_spec` is a `key=value;key=value` string. These keys run the masking engine
+(`Config::parse`, `masking/mod.rs`); an unknown key is an error and `BuiltIn::lenient` then leaves it out.
+
+| Key | Default | Range | Meaning |
+|---|---|---|---|
+| `mode` | `auto` | `auto`, `mask`, `off` | `auto` is the full engine; `mask` cuts only when forced and adds no tail; `off` sends the history as it is |
+| `birth_squeeze` | `1` | 0/1 | squeeze shell output at birth |
+| `rewrite_margin` | 1.15 | 0.1 to 20 | factor on the cost of a voluntary cut |
+| `horizon_steps` | 12 | 1 to 200 | calls ahead a saving counts for |
+| `ceiling_frac` | 0.85 | 0.50 to 0.98 | share of the window that forces a cut |
+| `protect_turns` | 2 | 0 to 50 | recent turns whose results are not cut unless forced |
+| `evidence_tokens` | 1200 | 0 to 16000 | size of the tail |
+| `reread_prior` | 0.04 | 0 to 1 | chance an older output is read again |
+| `recall` | `1` | 0/1 | offer the `recall` tool |
+| `directives` | `0` | 0/1 | inject curator system directives |
+| `ratio` | host's | 0 to 1 | cache read price over input price, for tests |
+
+`masking=1`, `masking=auto|mask|off` and `engine=masking` select the engine explicitly. The spellings
+`v2=...` and `engine=v2` from before the rename still parse and mean the same.
+
+## Margins that stack
+
+Three margins apply to the window, one over the other: the host keeps the view at 0.95 of the window divided
+by `ratio` (`view_window`); the engine forces a cut at 0.85 of that (`ceiling_frac`); and a forced cut lands
+at 0.70 of that ceiling (`FORCED_LAND_FRAC`). So a forced cut lands at about 0.60 of the host's window, and
+the largest view without a cut is about 0.85 of it. Whether these margins are right is not measured here.
+
+## Stats
+
+The engine records, per session: `epochs` (cuts made), `epochs_refused` (voluntary cuts the cost rule
+refused), `masked` (results stubbed), `evicted` (messages evicted), `miss` (tokens of cache predicted lost by
+the cuts) and `miss_page`, `birth_saved` (tokens saved by the squeeze) and `tail_dropped` (tails that did not
+fit). The host adds the real cache misses it saw.
 
 ## Where rules are saved
 
-The `note` tool takes a `scope`. With `session` (the default) a `Rule:` line lives in the anchor for the
-session. With `global` it is also saved to `~/.nexo/prompt.md`, and with `project` to the project's
-instructions file, or `AGENTS.md` at the project root when there is none, dated, under
-`## Remembered by nexo` (`nexo-tools/src/note.rs`, `nexo_core::compat::rules_file`). The system prompt
-tells the model when to do it (`nexo-agent/src/prompt.rs`). These files are read into the prompt of later
-sessions; RACE's `rules` block is what holds a rule within one.
+The `note` tool takes a `scope`. With `session` (the default) a `Rule:` line lives for the session. With
+`global` it is also saved to `~/.nexo/prompt.md`, and with `project` to the project's instructions file, or
+`AGENTS.md` at the project root when there is none, dated, under `## Remembered by nexo`
+(`nexo-tools/src/note.rs`, `nexo_core::compat::rules_file`). These files are read into the prompt of later
+sessions; the ledger is what holds a rule within one.
 
 ## What is not confirmed here
 
-- Whether a long real session ever reaches the provider-rejects fallback: not measured.
-- The topic-card mechanism has not been re-measured since epochs became the default.
+- Whether a long real session ever reaches the provider-rejects fallback (`compact` after a refusal): not
+  measured.
+- The stacked margins above have not been measured against alternatives.
+- The previous engine's documentation is no longer kept here; read `params.rs` and `engine.rs`.
 - Figures are in [`results.md`](results.md), with dates and commits.
