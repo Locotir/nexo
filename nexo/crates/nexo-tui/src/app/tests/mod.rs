@@ -219,7 +219,6 @@ fn docs_server() -> nexo_core::agent::McpServerInfo {
 mod blocks_stream_and_replay;
 mod bursts;
 mod clean_motion;
-mod focus_notify;
 mod commands_and_mcp_window;
 mod commands_sessions_and_models;
 mod condense;
@@ -227,6 +226,7 @@ mod custom_commands_history_and_cost;
 mod doctor_answer;
 mod double_enter;
 mod effort_fx;
+mod focus_notify;
 mod frame_cost;
 mod goal_window_and_additions;
 mod goals_todo_strip_and_flashes;

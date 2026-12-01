@@ -420,7 +420,11 @@ async fn window_guard_preserves_the_whole_turn_or_refuses_the_cut() {
         // the fit view is built from the history, so it either refuses or sends the person's whole turn as written
         let whole = request(vec![ask.clone(), queued.clone(), job.clone()]).messages;
         let r = super::window_fit::fit(&mut st, &mut req, note, 0).await;
-        assert!(r.is_err() || req.messages[req.messages.len() - 3..] == whole[..], "the turn was cut: {:?}", req.messages.len());
+        assert!(
+            r.is_err() || req.messages[req.messages.len() - 3..] == whole[..],
+            "the turn was cut: {:?}",
+            req.messages.len()
+        );
     }
     // A supervisor resume can itself be the first user-role message of a turn.
     st.history.replace(vec![ask, old, Message::user(SUPERVISOR_RESUME_MARK), queued.clone()]);

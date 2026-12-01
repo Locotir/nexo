@@ -36,9 +36,7 @@ fn screen(a: &mut App, w: u16) -> Vec<String> {
     let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 24)).unwrap();
     crate::draw_frame(&mut t, a).unwrap();
     let b = t.backend().buffer();
-    (0..b.area.height)
-        .map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol().to_string()).collect::<String>())
-        .collect()
+    (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol().to_string()).collect::<String>()).collect()
 }
 
 fn line(rows: &[String]) -> String {

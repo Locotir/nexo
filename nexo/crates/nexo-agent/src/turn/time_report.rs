@@ -62,7 +62,10 @@ fn command_core(cmd: &str) -> &str {
         }
         let first = rest.split_whitespace().next().unwrap_or("");
         if let Some((k, _)) = first.split_once('=') {
-            if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !k.starts_with(|c: char| c.is_ascii_digit()) {
+            if !k.is_empty()
+                && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !k.starts_with(|c: char| c.is_ascii_digit())
+            {
                 rest = rest[first.len()..].trim_start();
             }
         }
@@ -76,7 +79,9 @@ fn command_core(cmd: &str) -> &str {
 fn file_label(name: &str, args: &serde_json::Value) -> String {
     let mut paths = nexo_core::tool::call_paths(args);
     if paths.is_empty() {
-        paths.extend(args.get("file_path").and_then(|v| v.as_str()).map(str::trim).filter(|p| !p.is_empty()).map(String::from));
+        paths.extend(
+            args.get("file_path").and_then(|v| v.as_str()).map(str::trim).filter(|p| !p.is_empty()).map(String::from),
+        );
     }
     match paths.as_slice() {
         [] => name.into(),
@@ -107,10 +112,12 @@ pub(super) fn label(name: &str, args: &serde_json::Value) -> String {
             (Some(d), _) => quoted(d),
             (None, Some((_, f))) => match text(f) {
                 // The first words of a command, not the whole script, without its `cd` and variables.
-                Some(c) if name == "bash" => match command_core(c).split_whitespace().take(3).collect::<Vec<_>>().join(" ") {
-                    w if w.is_empty() => "bash".into(),
-                    w => format!("bash {w}"),
-                },
+                Some(c) if name == "bash" => {
+                    match command_core(c).split_whitespace().take(3).collect::<Vec<_>>().join(" ") {
+                        w if w.is_empty() => "bash".into(),
+                        w => format!("bash {w}"),
+                    }
+                }
                 Some(c) => quoted(c),
                 None => name.into(),
             },
@@ -273,7 +280,13 @@ impl Span {
         if !steps.is_empty() {
             out.push_str(&format!("\nSlowest: {}.", steps.join("; ")));
         }
-        let pct = |d: Duration| if total.is_zero() { 0 } else { (d.as_secs_f64() / total.as_secs_f64() * 100.0).round() as u32 };
+        let pct = |d: Duration| {
+            if total.is_zero() {
+                0
+            } else {
+                (d.as_secs_f64() / total.as_secs_f64() * 100.0).round() as u32
+            }
+        };
         let model = total.saturating_sub(self.tool_time);
         let mut parts = Vec::new();
         for (name, d) in [("model", model), ("waiting on jobs", self.wait_time), ("failed calls", self.failed_time)] {
@@ -292,7 +305,11 @@ impl Span {
 }
 
 fn plural(n: usize) -> &'static str {
-    if n == 1 { "" } else { "s" }
+    if n == 1 {
+        ""
+    } else {
+        "s"
+    }
 }
 
 const HEADER: &str = "[nexo analytics | measured by nexo, not written by the person | no reply needed]";
@@ -417,7 +434,10 @@ mod tests {
         s.model_turn();
         let r = s.report("Goal \"fix\" met", S(200), false);
         assert!(r.starts_with("[nexo analytics | measured by nexo, not written by the person | no reply needed]\nGoal \"fix\" met in 3m 20s."), "{r}");
-        assert!(r.contains("Work: 4 tool calls (3 edits in 2 files, 1 failed, 1 repeated), 1 sub-agent, 1 model turn."), "{r}");
+        assert!(
+            r.contains("Work: 4 tool calls (3 edits in 2 files, 1 failed, 1 repeated), 1 sub-agent, 1 model turn."),
+            "{r}"
+        );
         assert!(r.contains("waiting on jobs 1m 00s (30%)"), "{r}");
         assert!(r.contains("failed calls 10s (5%)"), "{r}");
         assert!(r.contains("model 1m 40s (50%)"), "{r}");
@@ -467,9 +487,15 @@ mod tests {
         assert_eq!(label("goal", &json!({"action":"done"})), "goal done");
         assert_eq!(label("todo", &json!({"items":[{"status":"done"},{"status":"open"}]})), "todo 1/2 done");
         assert_eq!(label("bash", &json!({"command":"date"})), "bash date");
-        assert_eq!(label("bash", &json!({"command":"cargo test -p x --lib","description":"run tests"})), "bash \"run tests\"");
+        assert_eq!(
+            label("bash", &json!({"command":"cargo test -p x --lib","description":"run tests"})),
+            "bash \"run tests\""
+        );
         assert_eq!(label("bash", &json!({"command":"cargo test -p x --lib"})), "bash cargo test -p");
-        assert_eq!(label("task", &json!({"description":"nexo: hide command","prompt":"long"})), "task \"nexo: hide command\"");
+        assert_eq!(
+            label("task", &json!({"description":"nexo: hide command","prompt":"long"})),
+            "task \"nexo: hide command\""
+        );
         let u = label("mystery", &json!({"a":{"b":1},"c":"x"}));
         assert_eq!(u, "mystery");
         assert!(!u.contains('{'));
@@ -565,7 +591,16 @@ mod tests {
     #[test]
     fn the_trial_report_reads_clean() {
         let mut s = Span::new();
-        for (i, (n, a)) in [("bash", "cd /home/lctr/virtmgr-shared/AgentWorkspace/ios && ls"), ("bash", "cd /home/lctr/virtmgr-shared/AgentWorkspace/ios && cat x"), ("mcp__lvra__lv_knowledge", ""), ("read", ""), ("goal", "")].into_iter().enumerate() {
+        for (i, (n, a)) in [
+            ("bash", "cd /home/lctr/virtmgr-shared/AgentWorkspace/ios && ls"),
+            ("bash", "cd /home/lctr/virtmgr-shared/AgentWorkspace/ios && cat x"),
+            ("mcp__lvra__lv_knowledge", ""),
+            ("read", ""),
+            ("goal", ""),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let args = if n == "bash" { serde_json::json!({"command": a}) } else { serde_json::json!({}) };
             s.record(n, &label(n, &args), i as u64, Duration::ZERO, false, false);
             s.model_turn();

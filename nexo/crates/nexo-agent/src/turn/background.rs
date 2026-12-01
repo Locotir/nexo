@@ -436,8 +436,7 @@ fn spawn_model_lists_within(state: &Shared, ttl: Duration, limit: Duration) {
             async move { client.list_models(&cfg).await.map_err(|e| e.message) }
         };
         let before = nexo_providers::modellist::choices(&config);
-        let report =
-            nexo_providers::modellist::refresh_report_within(&config, &file, limit, ttl, ask).await;
+        let report = nexo_providers::modellist::refresh_report_within(&config, &file, limit, ttl, ask).await;
         for (name, failure) in report.failures {
             tracing::warn!("model list of {name} not refreshed ({failure:?}); the cached list stays");
             // The active target can change while discovery is in flight.

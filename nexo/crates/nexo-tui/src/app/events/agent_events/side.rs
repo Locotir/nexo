@@ -111,7 +111,9 @@ impl App {
                 self.toast(kind, &format!("job {} {word} · {first}", j.id));
                 self.away_job_ended(word == "failed");
                 // its chip on the work line shows how it ended, then leaves
-                if !self.monitor_ids.contains(&j.id) && !j.held && !matches!(j.status, nexo_core::jobs::JobStatus::Killed)
+                if !self.monitor_ids.contains(&j.id)
+                    && !j.held
+                    && !matches!(j.status, nexo_core::jobs::JobStatus::Killed)
                 {
                     let ok = matches!(j.status, nexo_core::jobs::JobStatus::Done { ok: true, .. });
                     let at = self.now();

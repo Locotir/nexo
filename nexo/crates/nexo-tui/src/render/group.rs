@@ -713,7 +713,8 @@ mod tests {
         // narrow: the totals go, the sentence's own numbers stay out, the chevron stays
         let t40 = head(&three, 40);
         assert!(!t40.contains("in 2 files") && t40.ends_with('▸'), "{t40}");
-        assert!(text(&header_for(&three, true, 0, 80, &theme, nexo_core::config::Detail::Quiet)).contains(" · +3 −2 in 2 files"));
+        assert!(text(&header_for(&three, true, 0, 80, &theme, nexo_core::config::Detail::Quiet))
+            .contains(" · +3 −2 in 2 files"));
         eprintln!("{t80}\n{}\n{}", head(&one, 80), head(&none, 80));
     }
 

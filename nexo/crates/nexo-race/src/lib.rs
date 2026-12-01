@@ -22,6 +22,7 @@ mod index;
 mod json;
 mod learn;
 mod ledger;
+pub mod masking;
 mod mechanical;
 mod memory;
 mod msg;
@@ -36,7 +37,6 @@ mod sorted;
 mod standing;
 mod textops;
 mod tools;
-pub mod masking;
 mod words;
 
 pub use engine::{keywords, label, Added, AddedKind, AddedState};

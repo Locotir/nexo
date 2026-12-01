@@ -922,7 +922,8 @@ fn effort_field(name: &str, cfg: &ProviderConfig) -> String {
     names
         .into_iter()
         .filter_map(|model| {
-            let levels = setup::resolve_levels(name, cfg, model).iter().map(|s| one_line(s)).collect::<Vec<_>>().join("|");
+            let levels =
+                setup::resolve_levels(name, cfg, model).iter().map(|s| one_line(s)).collect::<Vec<_>>().join("|");
             let chosen = cfg.effort.get(model).map(|s| one_line(s));
             let shown = one_line(model);
             match (Some(levels).filter(|s| !s.is_empty()), chosen) {
@@ -1598,7 +1599,12 @@ mod task_model_context_tests {
         config.providers.insert("xai-t".into(), xai);
         let text = task_model_context(&config, "xai-t", &ProviderConfig::default(), "grok-4.7");
         assert!(text.contains("claude-opus-5-5=low|medium|high|xhigh|max (default xhigh)"), "{text}");
-        assert!(text.contains("anthropic-stale-t: models claude-opus-5-5; efforts claude-opus-5-5=low|medium|high|xhigh|max"), "{text}");
+        assert!(
+            text.contains(
+                "anthropic-stale-t: models claude-opus-5-5; efforts claude-opus-5-5=low|medium|high|xhigh|max"
+            ),
+            "{text}"
+        );
         assert!(text.contains("grok-4.5=low|medium|high, grok-4.7=low|medium|high|xhigh"), "{text}");
     }
 

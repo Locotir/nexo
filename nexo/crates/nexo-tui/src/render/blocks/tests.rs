@@ -911,11 +911,9 @@ fn a_folded_shell_card_never_shows_the_command_but_the_expanded_one_does() {
         }
         b
     };
-    for (status, output) in [
-        (ToolStatus::Running, None),
-        (ToolStatus::Done, Some(out())),
-        (ToolStatus::Failed, Some(out())),
-    ] {
+    for (status, output) in
+        [(ToolStatus::Running, None), (ToolStatus::Done, Some(out())), (ToolStatus::Failed, Some(out()))]
+    {
         let t = texts(&bare(status, true, output).render(80, &Theme::dark(), opts()));
         assert!(t[0].contains("sh ") && t[0].contains("cargo test"), "{t:?}");
         assert!(t.iter().all(|l| !l.contains("└ $") && !l.contains("│ $")), "{t:?}");

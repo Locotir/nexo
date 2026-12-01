@@ -883,6 +883,10 @@ mod fit_spec_tests {
 
     #[test]
     fn the_fit_view_runs_the_same_engine_as_the_turn() {
-        assert_eq!(nexo_race::masking::uses_legacy_spec(FIT_SPEC), nexo_race::masking::uses_legacy_spec(""), "{FIT_SPEC}");
+        assert_eq!(
+            nexo_race::masking::uses_legacy_spec(FIT_SPEC),
+            nexo_race::masking::uses_legacy_spec(""),
+            "{FIT_SPEC}"
+        );
     }
 }

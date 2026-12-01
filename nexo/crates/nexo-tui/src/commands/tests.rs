@@ -1,10 +1,10 @@
 use super::rank::distance;
 use super::table::HIDDEN;
+use super::table::{is_listed, parent_of, SUBS};
 use super::{
     closed_args, closest, fixed_args, grouped, lookup, names, parse, rank, takes_listed_args, Command, GoalArg,
     COMMANDS,
 };
-use super::table::{is_listed, parent_of, SUBS};
 use nexo_core::permission::PermissionMode;
 
 #[test]
@@ -346,7 +346,10 @@ fn every_old_name_still_runs_the_same_action_as_its_folder_word() {
         let old = parse(&format!("/{target} x y"));
         let new = parse(&format!("/{parent} {word} x y"));
         assert_eq!(old, new, "/{parent} {word} x y");
-        assert!(!is_listed(lookup(target).unwrap()) || *target == "clear" || *target == "resume", "/{target} is listed");
+        assert!(
+            !is_listed(lookup(target).unwrap()) || *target == "clear" || *target == "resume",
+            "/{target} is listed"
+        );
         for a in lookup(target).unwrap().aliases {
             assert_eq!(parse(&format!("/{a}")), parse(&format!("/{target}")), "/{a}");
         }
@@ -361,7 +364,9 @@ fn every_old_name_still_runs_the_same_action_as_its_folder_word() {
 #[test]
 fn old_names_are_found_in_the_palette_through_their_folder_but_not_listed() {
     let shown = names_listed();
-    for old in ["effort", "fast", "budget", "doctor", "hooks", "mcp", "diff", "review", "fork", "export", "jobs", "theme"] {
+    for old in
+        ["effort", "fast", "budget", "doctor", "hooks", "mcp", "diff", "review", "fork", "export", "jobs", "theme"]
+    {
         assert!(!shown.contains(&old.to_string()), "/{old} is listed");
         let r = rank(old);
         assert!(!r.is_empty(), "/{old} finds nothing");
@@ -422,19 +427,58 @@ fn project_commands_and_aliases_are_recognized() {
 fn every_name_and_alias_of_the_old_54_command_table_still_parses_and_resolves() {
     // names and aliases of the table before the cleanup (54 commands), plus the hidden old names
     let old: &[(&str, &[&str])] = &[
-        ("help", &["h", "?", "keys", "keybindings"]), ("model", &["m", "models", "provider", "providers", "login", "signin"]),
-        ("logout", &["signout"]), ("effort", &["reasoning", "think"]), ("fast", &[]),
-        ("permissions", &["permission", "mode", "approvals", "yolo"]), ("sandbox", &[]), ("add-dir", &["adddir"]),
-        ("plan", &["planning"]), ("ultracode", &[]), ("prompt", &["system"]), ("memory", &["instructions", "mem", "memory-shared", "share", "note", "remember"]),
-        ("pricing", &["price", "prices"]), ("loop", &[]), ("goal", &["g"]), ("compact", &[]), ("clear", &["new"]),
-        ("resume", &["sessions", "tree", "undelete", "restore"]), ("fork", &[]), ("rewind", &["back"]), ("undo", &["u"]),
-        ("init", &[]), ("review", &[]), ("commit", &[]), ("pr", &["pull-request"]), ("status", &["info", "config"]),
-        ("settings", &["mouse", "timestamps", "vim"]), ("doctor", &[]), ("tools", &[]), ("hooks", &[]), ("mcp", &[]),
-        ("chrome", &["browser"]), ("skills", &[]), ("plugins", &[]), ("budget", &["limit", "spend"]), ("jobs", &["bg"]),
-        ("export", &["save"]), ("rename", &["title", "name"]), ("msg", &["mail", "tell"]), ("diff", &[]),
-        ("panel", &["agents"]), ("cost", &["usage"]), ("explore", &[]), ("sent", &["request"]),
-        ("context", &["ctx", "live", "map", "context-live"]), ("theme", &[]), ("copy", &[]), ("quit", &["exit", "q"]),
-        ("shared-memory", &[]), ("project", &["projects", "proj"]), ("todo", &["tasks"]), ("team", &["lanes"]),
+        ("help", &["h", "?", "keys", "keybindings"]),
+        ("model", &["m", "models", "provider", "providers", "login", "signin"]),
+        ("logout", &["signout"]),
+        ("effort", &["reasoning", "think"]),
+        ("fast", &[]),
+        ("permissions", &["permission", "mode", "approvals", "yolo"]),
+        ("sandbox", &[]),
+        ("add-dir", &["adddir"]),
+        ("plan", &["planning"]),
+        ("ultracode", &[]),
+        ("prompt", &["system"]),
+        ("memory", &["instructions", "mem", "memory-shared", "share", "note", "remember"]),
+        ("pricing", &["price", "prices"]),
+        ("loop", &[]),
+        ("goal", &["g"]),
+        ("compact", &[]),
+        ("clear", &["new"]),
+        ("resume", &["sessions", "tree", "undelete", "restore"]),
+        ("fork", &[]),
+        ("rewind", &["back"]),
+        ("undo", &["u"]),
+        ("init", &[]),
+        ("review", &[]),
+        ("commit", &[]),
+        ("pr", &["pull-request"]),
+        ("status", &["info", "config"]),
+        ("settings", &["mouse", "timestamps", "vim"]),
+        ("doctor", &[]),
+        ("tools", &[]),
+        ("hooks", &[]),
+        ("mcp", &[]),
+        ("chrome", &["browser"]),
+        ("skills", &[]),
+        ("plugins", &[]),
+        ("budget", &["limit", "spend"]),
+        ("jobs", &["bg"]),
+        ("export", &["save"]),
+        ("rename", &["title", "name"]),
+        ("msg", &["mail", "tell"]),
+        ("diff", &[]),
+        ("panel", &["agents"]),
+        ("cost", &["usage"]),
+        ("explore", &[]),
+        ("sent", &["request"]),
+        ("context", &["ctx", "live", "map", "context-live"]),
+        ("theme", &[]),
+        ("copy", &[]),
+        ("quit", &["exit", "q"]),
+        ("shared-memory", &[]),
+        ("project", &["projects", "proj"]),
+        ("todo", &["tasks"]),
+        ("team", &["lanes"]),
         ("queue", &["queued"]),
     ];
     assert_eq!(old.len(), 53); // 54 old palette rows: context-live was one, tested with `context`

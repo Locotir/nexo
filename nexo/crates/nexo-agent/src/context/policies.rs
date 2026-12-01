@@ -539,7 +539,9 @@ pub fn from_config(cfg: &ContextConfig) -> Box<dyn ContextPolicy> {
         "race" | "curator" | "auto" | "" => match working_set_spec(&cfg.curator_spec, &cfg.working_set) {
             Ok(spec) => {
                 if !cfg.working_set.trim().is_empty() && nexo_race::masking::uses_legacy_spec(&spec) {
-                    tracing::info!("context: [context] working_set runs the previous curator engine, not the default one");
+                    tracing::info!(
+                        "context: [context] working_set runs the previous curator engine, not the default one"
+                    );
                 }
                 Box::new(BuiltIn::lenient(&spec))
             }

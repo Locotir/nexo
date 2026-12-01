@@ -626,7 +626,10 @@ fn max_is_sent_as_asked_and_refused_before_the_request_where_the_model_lacks_it(
     cfg.efforts.insert("gpt-5.2".into(), vec!["low".into(), "high".into(), "xhigh".into()]);
     let e = OpenAiResponses::check_effort(&cfg, &req).unwrap_err();
     assert_eq!(e.kind, ErrorKind::BadRequest);
-    assert!(e.message.contains("gpt-5.2") && e.message.contains("`max`") && e.message.contains("low, high, xhigh"), "{e}");
+    assert!(
+        e.message.contains("gpt-5.2") && e.message.contains("`max`") && e.message.contains("low, high, xhigh"),
+        "{e}"
+    );
     cfg.efforts.insert("gpt-5.2".into(), vec!["high".into(), "max".into()]);
     assert!(OpenAiResponses::check_effort(&cfg, &req).is_ok());
 }

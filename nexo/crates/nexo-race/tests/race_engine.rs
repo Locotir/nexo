@@ -1,8 +1,8 @@
 //! Integration tests verifying RACE invariants, working state, persistent retrieval,
 //! prefix stability, multi-provider cache economics, and postcard snapshot round-trips.
 
-use nexo_race::snapshot::{history_hash, message_hash};
 use nexo_race::masking::{uses_legacy_spec, Config, Mode};
+use nexo_race::snapshot::{history_hash, message_hash};
 use nexo_race::{Race, State};
 use serde_json::{json, Value};
 

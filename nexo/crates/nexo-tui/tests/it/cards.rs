@@ -204,7 +204,8 @@ fn a_goal_card_header_names_the_tool_once() {
         let _ = shown;
     }
     let s = screen(&mut a, 100, 40);
-    for want in ["⚑ goal done", "⚑ goal set · Seguir con LVRA sin parar ni preguntar…", "⚑ goal wait · choose"] {
+    for want in ["⚑ goal done", "⚑ goal set · Seguir con LVRA sin parar ni preguntar…", "⚑ goal wait · choose"]
+    {
         assert!(s.contains(want), "missing {want:?}:\n{s}");
     }
     assert!(!s.to_lowercase().contains("goal goal"), "tool name repeated:\n{s}");

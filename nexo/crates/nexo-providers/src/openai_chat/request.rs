@@ -120,7 +120,11 @@ fn reasoning_fields(cfg: &ProviderConfig, r: ReasoningConfig, body: &mut Value) 
         ReasoningConfig::Off => {
             if host_is(cfg, "api.deepseek.com") {
                 body["thinking"] = json!({"type": "disabled"});
-            } else if host_is(cfg, "api.mistral.ai") || host_is(cfg, "api.groq.com") || host_is(cfg, "api.x.ai") || is_ollama(cfg) {
+            } else if host_is(cfg, "api.mistral.ai")
+                || host_is(cfg, "api.groq.com")
+                || host_is(cfg, "api.x.ai")
+                || is_ollama(cfg)
+            {
                 body["reasoning_effort"] = json!("none");
             }
             return;

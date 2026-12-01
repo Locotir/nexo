@@ -178,7 +178,12 @@ impl Modal {
             .iter()
             .enumerate()
             .filter(|(_, s)| crate::commands::is_listed(s))
-            .filter(|(_, s)| hit(s.name) || hit(s.description) || s.aliases.iter().any(|a| hit(a)) || crate::commands::sub_words(s.name).any(|w| hit(w)))
+            .filter(|(_, s)| {
+                hit(s.name)
+                    || hit(s.description)
+                    || s.aliases.iter().any(|a| hit(a))
+                    || crate::commands::sub_words(s.name).any(|w| hit(w))
+            })
             .peekable();
         if commands.peek().is_some() {
             if !lines.is_empty() {

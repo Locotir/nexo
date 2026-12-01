@@ -137,7 +137,16 @@ fn the_caret_never_adds_a_line() {
         // the status bar spins differently on purpose; every row above it is the same
         // the work line's dots step with the motion on and stand at three with it off, in the same width
         let rows = |v: &[String]| -> Vec<String> {
-            v[..v.len() - 1].iter().map(|r| if r.contains("Esc interrupt") { r.replace("...", "   ").replace("..", "  ").replacen(". ", "  ", 1) } else { r.clone() }).collect()
+            v[..v.len() - 1]
+                .iter()
+                .map(|r| {
+                    if r.contains("Esc interrupt") {
+                        r.replace("...", "   ").replace("..", "  ").replacen(". ", "  ", 1)
+                    } else {
+                        r.clone()
+                    }
+                })
+                .collect()
         };
         let (a, b) = (rows(&on), rows(&off));
         assert_eq!(a.len(), b.len());

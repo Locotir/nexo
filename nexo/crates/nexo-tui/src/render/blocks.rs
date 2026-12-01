@@ -562,7 +562,9 @@ impl Block {
                 };
                 let rest = said.as_deref().unwrap_or(rest);
                 // a summary that only repeats the tool's name (`goal Goal`) adds nothing: the name is shown once
-                let flat = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+                let flat = |s: &str| {
+                    s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>()
+                };
                 let rest = if flat(rest) == flat(name) { "" } else { rest };
                 // a chevron says there is more behind the card, and which way it folds
                 let chevron = if running {

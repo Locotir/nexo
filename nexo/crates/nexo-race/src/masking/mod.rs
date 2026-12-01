@@ -1209,7 +1209,8 @@ mod recalled_leave_tests {
     use serde_json::json;
 
     fn pressed(protect_turns: usize) -> MaskingEngine {
-        let mut engine = MaskingEngine::new(Config::parse(&format!("mode=mask;recall=0;protect_turns={protect_turns}")).unwrap());
+        let mut engine =
+            MaskingEngine::new(Config::parse(&format!("mode=mask;recall=0;protect_turns={protect_turns}")).unwrap());
         engine.set_window(8_000);
         // the output is ~1,800 tokens, so a 1,000 budget forces the cut
         engine.set_budget(1_000);
@@ -1238,10 +1239,13 @@ mod recalled_leave_tests {
 
     /// Two old outputs of the same size, the second one recalled; the budget needs only one of them gone.
     fn two_outputs(protect_turns: usize, budget: i64) -> MaskingEngine {
-        let mut engine = MaskingEngine::new(Config::parse(&format!("mode=mask;recall=0;protect_turns={protect_turns}")).unwrap());
+        let mut engine =
+            MaskingEngine::new(Config::parse(&format!("mode=mask;recall=0;protect_turns={protect_turns}")).unwrap());
         engine.set_window(20_000);
         engine.set_budget(budget);
-        let body = |k: usize| -> String { (0..400).map(|i| format!("file{k} line {i:04} payload={:08x}\n", i * 2654435761usize)).collect() };
+        let body = |k: usize| -> String {
+            (0..400).map(|i| format!("file{k} line {i:04} payload={:08x}\n", i * 2654435761usize)).collect()
+        };
         let mut msgs = vec![
             json!({"role": "user", "content": "start"}),
             json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "bash", "input": {"command": "cat a"}}]}),

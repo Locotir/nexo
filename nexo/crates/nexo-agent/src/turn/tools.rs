@@ -729,7 +729,8 @@ pub(super) async fn run_call(
                     emit(events, AgentEvent::TodoChanged { done, total });
                     let mut st = state.lock().await;
                     if st.config.agent.goal_todo_note {
-                        let running = st.goal.is_some() && matches!(st.goal_state, GoalState::Active | GoalState::Waiting);
+                        let running =
+                            st.goal.is_some() && matches!(st.goal_state, GoalState::Active | GoalState::Waiting);
                         todo_line = st.todo_note.todo_seen(args, running);
                     }
                     if st.config.agent.time_report {

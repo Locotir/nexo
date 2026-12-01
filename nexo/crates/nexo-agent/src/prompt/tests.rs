@@ -87,7 +87,9 @@ fn skill_catalogue_follows_offered_tools_and_raw_prompt() {
     }
     let tiny = system_prompt_with(d.path(), &cfg, &tools, Some(TINY_WINDOW), &vol);
     if left_out(Some(TINY_WINDOW), "skill") {
-        assert!(!tiny.contains("<skill_catalog>") && !tiny.contains("use `perspectives`") && !tiny.contains("use `unslop`"));
+        assert!(
+            !tiny.contains("<skill_catalog>") && !tiny.contains("use `perspectives`") && !tiny.contains("use `unslop`")
+        );
     }
     let no_skills = system_prompt_with(d.path(), &cfg, &ToolSet::new(), None, &vol);
     assert!(!no_skills.contains("<skill_catalog>") && !no_skills.contains("use `unslop`"));
@@ -139,7 +141,14 @@ fn unslop_hint_requires_the_listed_builtin() {
     for window in [None, Some(COMPACT_WINDOW)] {
         let prompt = system_prompt_for(d.path(), &cfg, &ToolSet::new().with(skill.clone()), window);
         assert!(!prompt.contains("use `unslop`"));
-        assert!(!prompt.split_once("<skill_catalog>").unwrap().1.split_once("</skill_catalog>").unwrap().0.contains("unslop"));
+        assert!(!prompt
+            .split_once("<skill_catalog>")
+            .unwrap()
+            .1
+            .split_once("</skill_catalog>")
+            .unwrap()
+            .0
+            .contains("unslop"));
     }
 }
 

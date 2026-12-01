@@ -40,8 +40,17 @@ pub(super) fn card(b: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: &mut
         if let Some(out) = output {
             let pad = [Span::styled("│ ", theme.dim2())];
             let mut body_meta = Meta::default();
-            let body =
-                render_output(out, "skill", args, w.saturating_sub(2), theme, &pad, o.interpreted, true, &mut body_meta);
+            let body = render_output(
+                out,
+                "skill",
+                args,
+                w.saturating_sub(2),
+                theme,
+                &pad,
+                o.interpreted,
+                true,
+                &mut body_meta,
+            );
             body_meta.shift(1);
             *meta = body_meta;
             lines.extend(body);

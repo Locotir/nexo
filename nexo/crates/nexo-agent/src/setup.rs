@@ -399,12 +399,8 @@ pub fn save(file: &Path, name: &str, cfg: &ProviderConfig, model: &str) -> anyho
 /// Which models the family table of [`probe::effort_levels`] speaks for when no list says: (protocol or host, model
 /// prefix). One row per vendor family that documents `reasoning_effort` / `output_config.effort`; xAI documents it
 /// for grok-4.5 and later only (docs.x.ai reasoning guide). A model outside it keeps what the person configured.
-const TABLE_FAMILIES: &[(&str, &str)] = &[
-    ("anthropic", "claude-"),
-    ("copilot", "claude-"),
-    ("openai-responses", "gpt-"),
-    ("api.openai.com", "gpt-"),
-];
+const TABLE_FAMILIES: &[(&str, &str)] =
+    &[("anthropic", "claude-"), ("copilot", "claude-"), ("openai-responses", "gpt-"), ("api.openai.com", "gpt-")];
 
 /// The reasoning levels `model` takes at `cfg`, the one resolver every reader uses (the picker, the request, the
 /// `task` tool's catalogue): what the provider's own model list said (cached, scoped to the endpoint), else the
@@ -427,7 +423,8 @@ pub fn resolve_levels(name: &str, cfg: &ProviderConfig, model: &str) -> Vec<Stri
         }
     }
     if cfg.base_url.contains("api.x.ai") {
-        if let Some(levels) = probe::xai_levels(model).filter(|_| !model.to_ascii_lowercase().contains("non-reasoning")) {
+        if let Some(levels) = probe::xai_levels(model).filter(|_| !model.to_ascii_lowercase().contains("non-reasoning"))
+        {
             return levels;
         }
     }

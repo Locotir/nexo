@@ -12,14 +12,24 @@ fn screen(a: &mut App, w: u16) -> Vec<String> {
     let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 24)).unwrap();
     crate::draw_frame(&mut t, a).unwrap();
     let b = t.backend().buffer();
-    (0..b.area.height)
-        .map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol().to_string()).collect::<String>())
-        .collect()
+    (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol().to_string()).collect::<String>()).collect()
 }
 
 /// The work line: the rule row that holds the chips, or the one with the interrupt hint.
 fn work_line(rows: &[String]) -> String {
-    rows.iter().find(|r| r.contains("──") && (r.contains('$') || r.contains('◐') || r.contains('◓') || r.contains("idle") || r.contains('●') || r.contains('✗') || r.contains("esc"))).cloned().unwrap_or_default()
+    rows.iter()
+        .find(|r| {
+            r.contains("──")
+                && (r.contains('$')
+                    || r.contains('◐')
+                    || r.contains('◓')
+                    || r.contains("idle")
+                    || r.contains('●')
+                    || r.contains('✗')
+                    || r.contains("esc"))
+        })
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn with_jobs(n: usize, busy: bool) -> App {

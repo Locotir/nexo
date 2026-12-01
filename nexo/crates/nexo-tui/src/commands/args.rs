@@ -56,7 +56,20 @@ pub fn fixed_args(name: &str) -> Vec<(&'static str, &'static str)> {
 /// Whether the command's argument is one of a known set: Enter runs the
 /// selected value. Elsewhere the list is only a suggestion and Enter sends what was typed.
 pub fn closed_args(name: &str) -> bool {
-    matches!(name, "permissions" | "effort" | "theme" | "prompt" | "memory" | "copy" | "resume" | "session" | "git" | "tools" | "panel")
+    matches!(
+        name,
+        "permissions"
+            | "effort"
+            | "theme"
+            | "prompt"
+            | "memory"
+            | "copy"
+            | "resume"
+            | "session"
+            | "git"
+            | "tools"
+            | "panel"
+    )
 }
 
 /// Whether the palette offers values for the command's argument at all.

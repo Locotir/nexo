@@ -128,7 +128,8 @@ impl Session {
     }
 }
 
-const RATES_PREV: &str = "pub const RATE_CENTS: i64 = 4521;\npub fn fee(n: i64) -> i64 {\n    n * RATE_CENTS / 100\n}\n";
+const RATES_PREV: &str =
+    "pub const RATE_CENTS: i64 = 4521;\npub fn fee(n: i64) -> i64 {\n    n * RATE_CENTS / 100\n}\n";
 const RATES_NEXT: &str =
     "pub const RATE_CENTS: i64 = 4377;\npub fn fee(n: i64) -> i64 {\n    (n * RATE_CENTS + 50) / 100\n}\n";
 

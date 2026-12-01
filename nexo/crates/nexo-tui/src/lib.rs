@@ -9,9 +9,9 @@ pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub mod agents_view;
 pub mod anim;
-pub mod away;
 pub mod app;
 pub mod ascii;
+pub mod away;
 pub mod clipboard;
 pub mod commands;
 pub mod complete;

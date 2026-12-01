@@ -41,7 +41,12 @@ impl OpenAiResponses {
         }
         Err(ProviderError::new(
             ErrorKind::BadRequest,
-            format!("{} does not offer effort `{}` (it offers: {}); pick one of those with /effort", req.model, e.as_str(), levels.join(", ")),
+            format!(
+                "{} does not offer effort `{}` (it offers: {}); pick one of those with /effort",
+                req.model,
+                e.as_str(),
+                levels.join(", ")
+            ),
         ))
     }
 

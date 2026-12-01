@@ -269,7 +269,8 @@ fn the_working_dots_cycle_and_keep_the_width() {
     a.opts.animations = false;
     for beat in 0..18 {
         a.spinner = beat;
-        let t: String = nexo_tui::ui::activity_line(&a, "Thinking", 80).spans.iter().map(|s| s.content.as_ref()).collect();
+        let t: String =
+            nexo_tui::ui::activity_line(&a, "Thinking", 80).spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(t.contains("Thinking..."), "{t}");
     }
 }

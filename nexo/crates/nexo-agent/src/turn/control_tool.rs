@@ -147,7 +147,9 @@ pub(super) async fn handle(rt: &mut Runtime, req: Request) {
                         let total = if resumed {
                             st.time.goal.started.elapsed()
                         } else {
-                            std::time::Duration::from_millis((nexo_core::mailbox::now_ms() - st.goal_log.started_ms).max(0) as u64)
+                            std::time::Duration::from_millis(
+                                (nexo_core::mailbox::now_ms() - st.goal_log.started_ms).max(0) as u64,
+                            )
                         };
                         text.push_str("\n");
                         let task = super::time_report::task_text(st.goal.as_deref().unwrap_or(""));

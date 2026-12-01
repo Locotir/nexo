@@ -68,7 +68,12 @@ pub fn details(provider: &str, base_url: &str, model: &str) -> Option<ModelInfo>
 
 /// Every cached model of `provider` at `base_url`, read once (for a reader that looks at many models).
 pub fn provider_details(provider: &str, base_url: &str) -> Vec<ModelInfo> {
-    load(&cache_file()).providers.get(provider).filter(|s| s.base_url == base_url).map(|s| s.details.clone()).unwrap_or_default()
+    load(&cache_file())
+        .providers
+        .get(provider)
+        .filter(|s| s.base_url == base_url)
+        .map(|s| s.details.clone())
+        .unwrap_or_default()
 }
 
 fn details_from(file: &Path, provider: &str, base_url: &str, model: &str) -> Option<ModelInfo> {

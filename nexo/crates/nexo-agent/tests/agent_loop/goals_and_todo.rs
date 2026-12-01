@@ -999,7 +999,11 @@ async fn todo_results(on: bool) -> String {
 #[tokio::test]
 async fn the_time_report_rides_once_on_the_todo_call_that_completes_the_list() {
     let on = todo_results(true).await;
-    assert_eq!(on.matches("[nexo analytics | measured by nexo, not written by the person | no reply needed]").count(), 1, "{on}");
+    assert_eq!(
+        on.matches("[nexo analytics | measured by nexo, not written by the person | no reply needed]").count(),
+        1,
+        "{on}"
+    );
     assert!(on.contains("Todo list \\\"a; b\\\" done in"), "{on}");
 }
 
@@ -1051,20 +1055,28 @@ const NO_GOAL: &str = "[nexo] No goal is running and";
 #[tokio::test]
 async fn goal_done_with_open_todo_items_lists_them() {
     let o = note_results(
-        vec![("todo", items(&[("a", "done"), ("fix the parser", "pending"), ("ship", "in_progress")])), ("goal", json!({"action": "done"}))],
+        vec![
+            ("todo", items(&[("a", "done"), ("fix the parser", "pending"), ("ship", "in_progress")])),
+            ("goal", json!({"action": "done"})),
+        ],
         true,
         true,
     )
     .await;
     println!("{}", o[1]);
-    assert!(o[1].contains("goal met") && o[1].contains("still has 2 open items: \\\"fix the parser\\\", \\\"ship\\\""), "{}", o[1]);
+    assert!(
+        o[1].contains("goal met") && o[1].contains("still has 2 open items: \\\"fix the parser\\\", \\\"ship\\\""),
+        "{}",
+        o[1]
+    );
     assert!(o[1].contains("resume the goal") && o[1].contains("wait on the person"), "{}", o[1]);
     assert!(!o[0].contains(NO_GOAL), "a running goal is not nagged: {}", o[0]);
 }
 
 #[tokio::test]
 async fn goal_done_with_everything_done_has_no_note() {
-    let o = note_results(vec![("todo", items(&[("a", "done")])), ("goal", json!({"action": "done"}))], true, true).await;
+    let o =
+        note_results(vec![("todo", items(&[("a", "done")])), ("goal", json!({"action": "done"}))], true, true).await;
     assert!(o[1].contains("goal met") && !o[1].contains("open item"), "{}", o[1]);
 }
 
@@ -1073,7 +1085,8 @@ async fn todo_with_open_items_and_no_goal_says_so_once_per_change() {
     let two = items(&[("a", "pending"), ("b", "pending")]);
     let ticked = items(&[("a", "done"), ("b", "pending")]);
     let three = items(&[("a", "pending"), ("b", "pending"), ("c", "pending")]);
-    let o = note_results(vec![("todo", two.clone()), ("todo", two), ("todo", ticked), ("todo", three)], false, true).await;
+    let o =
+        note_results(vec![("todo", two.clone()), ("todo", two), ("todo", ticked), ("todo", three)], false, true).await;
     println!("{}", o[0]);
     assert!(o[0].contains("[nexo] No goal is running and 2 todo items are open; set a goal to keep working on them across turns, or leave it if they wait on the person."), "{}", o[0]);
     assert!(!o[1].contains(NO_GOAL), "{}", o[1]);
@@ -1121,9 +1134,13 @@ async fn with_the_time_report_off_goal_done_and_todo_done_are_unchanged() {
         r.stop().await;
         // the expected todo result is the tool's own output, computed without the agent loop
         let own = nexo_tools::todo::Todo::with_dir(dir.path().join("own"));
-        let expected = nexo_core::tool::Tool::run(&own, all, &nexo_core::tool::ToolContext::new(dir.path().to_path_buf())).await;
+        let expected =
+            nexo_core::tool::Tool::run(&own, all, &nexo_core::tool::ToolContext::new(dir.path().to_path_buf())).await;
         println!("{goal_msg}\n{todo_msg}\n{expected:?}");
-        assert!(goal_msg.contains("\"goal met\"") && !goal_msg.contains("nexo analytics") && !goal_msg.contains("[nexo]"), "{goal_msg}");
+        assert!(
+            goal_msg.contains("\"goal met\"") && !goal_msg.contains("nexo analytics") && !goal_msg.contains("[nexo]"),
+            "{goal_msg}"
+        );
         assert!(!todo_msg.contains("nexo analytics") && !todo_msg.contains("[nexo]"), "{todo_msg}");
         // exactly the tool's own text, then the end of the message: nothing appended
         let inner = expected.content.escape_debug().to_string();

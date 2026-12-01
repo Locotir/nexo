@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 // The documents and answer key are deliberately separate: neither is inferred from curator output.
 const LEASE_2023: &str = "Article 7 (2023): The tenant must give 60 days notice. Article 8: Pets are allowed.";
-const LEASE_2024: &str = "Article 7 (2024 amendment): The tenant must give 30 days notice. Article 8 remains unchanged.";
+const LEASE_2024: &str =
+    "Article 7 (2024 amendment): The tenant must give 30 days notice. Article 8 remains unchanged.";
 const STORY: &str =
     "In the first chapter Mara hid the silver key under the blue bench. Later she moved it to the red box.";
 const ANSWER_KEY: [(&str, &str); 4] = [
