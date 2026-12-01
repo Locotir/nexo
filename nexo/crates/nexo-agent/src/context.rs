@@ -37,6 +37,9 @@ pub struct Memory {
     pub curated: Vec<nexo_core::CuratedItem>,
     #[serde(skip)]
     pub relation_quotes: Option<usize>,
+    /// What the curator masked and what was recalled (counts only; never sent to the model).
+    #[serde(skip)]
+    pub meter: Option<nexo_core::CuratorMeter>,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]

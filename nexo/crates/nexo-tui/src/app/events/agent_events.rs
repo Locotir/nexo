@@ -92,6 +92,10 @@ impl App {
                 self.relation_quotes = relation_quotes;
                 self.note_curated(items);
             }
+            AgentEvent::Meter { meter } => {
+                self.curator_meter = Some(meter);
+                self.dirty = true;
+            }
             AgentEvent::Notice { problem: Some(problem), .. } => self.push_problem(problem),
             AgentEvent::Notice { level, text, .. } => self.notice(level, text),
             AgentEvent::UpdateAvailable { behind } => self.update_ready(behind),

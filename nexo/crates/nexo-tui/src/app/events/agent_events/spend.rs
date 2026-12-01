@@ -116,6 +116,10 @@ impl App {
         self.finish_resume_load();
         self.relation_quotes = None;
         self.quote_heat = None;
+        // the meter comes with the curator's own views only
+        if policy != "curator" {
+            self.curator_meter = None;
+        }
         self.context = Some(ContextInfo {
             view_tokens,
             history_tokens,

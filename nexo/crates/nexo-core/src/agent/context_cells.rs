@@ -116,6 +116,16 @@ pub enum CuratedState {
     Out,
 }
 
+/// What the curator did to tool outputs so far, by the kind of tool (`read`, `write`, `exec`, `search`,
+/// `other`, in that order): outputs masked, masked outputs the model recalled, and files read again after
+/// their read was masked. Counts only; shown by `/context`, never sent to the model.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CuratorMeter {
+    pub masked: [u64; 5],
+    pub recalled: [u64; 5],
+    pub reread: u64,
+}
+
 /// One item the curator added to a call, or held back: its name, kind and size, never its text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CuratedItem {

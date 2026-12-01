@@ -355,6 +355,8 @@ pub struct App {
     /// Historical quotes carried by the last call, when relational retrieval ran.
     pub relation_quotes: Option<usize>,
     pub quote_heat: Option<nexo_core::agent::QuoteHeat>,
+    /// What the curator masked and the model recalled (`/context`); `None` until something is masked.
+    pub curator_meter: Option<nexo_core::CuratorMeter>,
     pub files_area: Rect,
     /// The "panel hidden" note was shown for the current shrink.
     pub panel_hint_shown: bool,
@@ -640,6 +642,7 @@ impl App {
             live_rows: None,
             relation_quotes: None,
             quote_heat: None,
+            curator_meter: None,
             files_area: Rect::default(),
             panel_hint_shown: false,
             editor_area: Rect::default(),
@@ -792,6 +795,7 @@ impl App {
         self.live_rows = None;
         self.relation_quotes = None;
         self.quote_heat = None;
+        self.curator_meter = None;
         self.marks.clear();
         self.call_tokens.clear();
         self.queued = 0;

@@ -505,6 +505,7 @@ mod tests {
             cells: vec![cell(0, "whole"), cell(1, "recalled"), cell(2, "cut")],
             curated: Vec::new(),
             relation_quotes: None,
+            meter: None,
         };
         let (cells, zones) = from_memory(&history, &mem).unwrap();
         assert_eq!(zones.len(), 3);

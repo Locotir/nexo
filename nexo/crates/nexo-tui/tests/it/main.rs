@@ -9,6 +9,7 @@ mod cache_chip;
 mod cards;
 mod complete_perf;
 mod complete_words;
+mod curator_meter;
 mod dialog_size;
 mod diff_fx;
 mod diffview;

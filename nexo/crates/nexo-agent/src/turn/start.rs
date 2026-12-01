@@ -1141,9 +1141,13 @@ pub(super) async fn prepare_priced(
     emit(&st.events, AgentEvent::ContextMap { cells, zones, calls, call_tokens });
     emit(&st.events, crate::context_map::composition(&req));
     // The policy inventory is valid only if the final request kept its view intact.
+    let meter = if unchanged { memory.as_ref().and_then(|m| m.meter.clone()) } else { None };
     let (items, relation_quotes) =
         if unchanged { memory.map(|m| (m.curated, m.relation_quotes)).unwrap_or_default() } else { (Vec::new(), None) };
     emit(&st.events, AgentEvent::Curated { items, relation_quotes, quote_heat: None });
+    if let Some(meter) = meter {
+        emit(&st.events, AgentEvent::Meter { meter });
+    }
     st.last_sent.follow(&req.messages);
     req.temperature = st.config.agent.temperature;
     req.reasoning = reasoning_of(&effort);
@@ -1280,7 +1284,7 @@ mod provenance_regressions {
     use super::*;
     use crate::context::Memory;
     fn memory() -> Memory {
-        Memory { zones: vec![], cells: vec![], curated: vec![], relation_quotes: Some(1) }
+        Memory { zones: vec![], cells: vec![], curated: vec![], relation_quotes: Some(1), meter: None }
     }
     #[test]
     fn repair_invalidates_memory() {
@@ -1431,6 +1435,9 @@ async fn view_with_map(st: &mut State, extra_tokens: u64, announce_map: bool) ->
                 &st.events,
                 AgentEvent::Curated { items: m.curated.clone(), relation_quotes: m.relation_quotes, quote_heat },
             );
+            if let Some(meter) = m.meter.clone() {
+                emit(&st.events, AgentEvent::Meter { meter });
+            }
         }
     }
     view

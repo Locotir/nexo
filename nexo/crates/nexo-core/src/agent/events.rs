@@ -169,6 +169,11 @@ pub enum AgentEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         quote_heat: Option<QuoteHeat>,
     },
+    /// What the curator masked and what the model recalled so far (sent with `Curated`; only with the
+    /// curator and only once something was masked).
+    Meter {
+        meter: CuratorMeter,
+    },
     Notice {
         level: Level,
         text: String,

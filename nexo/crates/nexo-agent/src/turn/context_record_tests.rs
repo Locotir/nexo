@@ -361,6 +361,7 @@ async fn prepare_checks_goal_inventory_before_extracting_memory() {
                 cells: vec![],
                 curated: curated.clone(),
                 relation_quotes,
+                meter: None,
             })));
         }
         let (req, _, _, _) = super::start::prepare(&rt.state, &CancellationToken::new(), false).await.unwrap();

@@ -354,6 +354,10 @@ fn context_lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
         if let Some(d) = &c.detail {
             out.extend(crate::render::wrap::wrap_plain(d, w.max(20), theme.dim(), &[Span::raw("        ")]));
         }
+        // what the curator masked and what the model asked back: absent until something is masked
+        if let Some(text) = app.curator_meter.as_ref().and_then(meter_text) {
+            out.extend(crate::render::wrap::wrap_plain(&text, w.max(20), theme.dim(), &[Span::raw("  ")]));
+        }
     }
     // what the status bar leaves out unless the cache lets a call down: the share served from it, session and last
     // call; wrapped under its label when the window is narrow
@@ -392,6 +396,37 @@ fn context_lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
     out.push(Line::default());
     out.extend(context_live_key(theme, w));
     out
+}
+
+/// The curator's meter as `/context` prints it: `curator: 42 masked · 3 recalled (7 %) · 2 re-read`, then, when
+/// the model recalled anything, `exec 2/18 · read 1/12` (recalled/masked, only the kinds with recalls).
+/// `None` when nothing was masked.
+pub fn meter_text(m: &nexo_core::CuratorMeter) -> Option<String> {
+    let masked: u64 = m.masked.iter().sum();
+    if masked == 0 {
+        return None;
+    }
+    let recalled: u64 = m.recalled.iter().sum();
+    let mut line = format!("curator: {masked} masked");
+    if recalled > 0 {
+        // rounded to the nearest percent, never shown as 0 once something was recalled
+        let pct = ((recalled * 100 + masked / 2) / masked).max(1);
+        line.push_str(&format!(" · {recalled} recalled ({pct} %)"));
+    }
+    if m.reread > 0 {
+        line.push_str(&format!(" · {} re-read", m.reread));
+    }
+    if recalled > 0 {
+        let by_kind: Vec<String> = ["read", "write", "exec", "search", "other"]
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| m.recalled[*i] > 0)
+            .map(|(i, k)| format!("{k} {}/{}", m.recalled[i], m.masked[i]))
+            .collect();
+        line.push('\n');
+        line.push_str(&by_kind.join(" · "));
+    }
+    Some(line)
 }
 
 /// The one line `/context` ends with: where the live map is.

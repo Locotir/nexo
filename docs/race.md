@@ -197,6 +197,7 @@ the cuts) and `miss_page`, `birth_saved` (tokens saved by the squeeze) and `tail
 fit). Per tool kind (`read`, `write`, `exec`, `search`, `other`) it counts `masked_<kind>` (outputs masked) and
 `recalled_<kind>` (masked outputs the model recalled), and `reread_masked` counts files read again after their
 read was masked. The host adds the real cache misses it saw.
+The TUI shows the masked and recalled counts per kind and the re-reads in `/context` while the policy is `curator`.
 
 ## Where rules are saved
 

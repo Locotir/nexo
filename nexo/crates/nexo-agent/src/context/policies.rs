@@ -472,6 +472,7 @@ impl BuiltIn {
             cells: r.memory.cells.iter().map(cell).collect(),
             curated: curated_items(&r.curated),
             relation_quotes: r.relation_quotes,
+            meter: meter_of(r.stats.iter().map(|(k, v)| (*k, *v))),
         });
         let note = match &self.caveat {
             Some(c) if !self.told => {
@@ -482,6 +483,23 @@ impl BuiltIn {
         };
         Ok(View { messages, tokens: r.tokens.max(0) as u64, note, memory, trailing_ephemeral: r.tail_blocks })
     }
+}
+
+/// The masking meter in `stats`; `None` while nothing is masked.
+pub(super) fn meter_of<'a>(stats: impl IntoIterator<Item = (&'a str, i64)>) -> Option<nexo_core::CuratorMeter> {
+    const KINDS: [&str; 5] = ["read", "write", "exec", "search", "other"];
+    let mut m = nexo_core::CuratorMeter::default();
+    for (key, n) in stats {
+        let n = n.max(0) as u64;
+        if key == "reread_masked" {
+            m.reread = n;
+        } else if let Some(i) = key.strip_prefix("masked_").and_then(|k| KINDS.iter().position(|x| *x == k)) {
+            m.masked[i] = n;
+        } else if let Some(i) = key.strip_prefix("recalled_").and_then(|k| KINDS.iter().position(|x| *x == k)) {
+            m.recalled[i] = n;
+        }
+    }
+    (m.masked.iter().sum::<u64>() > 0).then_some(m)
 }
 
 /// The curator's items for the interface.
@@ -558,5 +576,24 @@ pub fn from_config(cfg: &ContextConfig) -> Box<dyn ContextPolicy> {
             "context: plain, since [context] policy = {other:?} is not one of {}",
             POLICY_NAMES.join(", ")
         ))),
+    }
+}
+
+#[cfg(test)]
+mod meter_tests {
+    use super::meter_of;
+
+    #[test]
+    fn the_meter_reads_the_curators_stats_by_kind_and_is_absent_before_a_mask() {
+        assert_eq!(meter_of([("miss", 4), ("recalled_exec", 1)]), None);
+        let m = meter_of([
+            ("masked_read", 12),
+            ("masked_exec", 18),
+            ("recalled_exec", 2),
+            ("reread_masked", 3),
+            ("cal_calls", 9),
+        ])
+        .unwrap();
+        assert_eq!((m.masked, m.recalled, m.reread), ([12, 0, 18, 0, 0], [0, 0, 2, 0, 0], 3));
     }
 }
