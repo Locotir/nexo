@@ -1094,3 +1094,41 @@ async fn the_goal_todo_note_off_adds_nothing() {
 fn the_goal_todo_note_is_on_by_default() {
     assert!(nexo_core::config::AgentConfig::default().goal_todo_note);
 }
+
+/// With `time_report` and `goal_todo_note` both off, a result is exactly what the tool alone says.
+#[tokio::test]
+async fn with_the_time_report_off_goal_done_and_todo_done_are_unchanged() {
+    for report in [false] {
+        let dir = test_tmpdir().unwrap();
+        let all = items(&[("a", "done"), ("b", "done")]);
+        let client = Scripted::new(vec![
+            Reply::Events(call("c0", "todo", all.clone())),
+            Reply::Events(call("c1", "goal", json!({"action": "done"}))),
+            Reply::Events(text("ok")),
+        ]);
+        let todo_tools = tools().with(Arc::new(nexo_tools::todo::Todo::with_dir(dir.path().to_path_buf())));
+        let mut cfg = config(PermissionMode::Auto);
+        cfg.agent.time_report = report;
+        cfg.agent.goal_todo_note = false;
+        cfg.agent.goal_check = false;
+        let mut r = start_with(client.clone(), cfg, None, dir.path(), todo_tools).await;
+        r.until(|e| matches!(e, AgentEvent::ModelLimits { .. })).await;
+        r.send(AgentCommand::SetGoal { text: Some("work".into()), attachments: vec![] });
+        r.turn().await;
+        let reqs = client.requests();
+        let goal_msg = format!("{:?}", reqs[2].messages.last().unwrap());
+        let todo_msg = format!("{:?}", reqs[1].messages.last().unwrap());
+        r.stop().await;
+        // the expected todo result is the tool's own output, computed without the agent loop
+        let own = nexo_tools::todo::Todo::with_dir(dir.path().join("own"));
+        let expected = nexo_core::tool::Tool::run(&own, all, &nexo_core::tool::ToolContext::new(dir.path().to_path_buf())).await;
+        println!("{goal_msg}\n{todo_msg}\n{expected:?}");
+        assert!(goal_msg.contains("\"goal met\"") && !goal_msg.contains("nexo analytics") && !goal_msg.contains("[nexo]"), "{goal_msg}");
+        assert!(!todo_msg.contains("nexo analytics") && !todo_msg.contains("[nexo]"), "{todo_msg}");
+        // exactly the tool's own text, then the end of the message: nothing appended
+        let inner = expected.content.escape_debug().to_string();
+        assert!(todo_msg.contains(&format!("{inner}\"")), "{todo_msg}");
+        let goal_tail = goal_msg.split("goal met").nth(1).unwrap_or("");
+        assert!(goal_tail.trim_start_matches(|c: char| c != '"').starts_with('"'), "{goal_msg}");
+    }
+}

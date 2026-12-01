@@ -37,6 +37,9 @@ fn cap(s: &str) -> String {
 
 /// How each tool's call reads in the report, from its arguments: `(tool, field of the arguments that names it)`.
 /// `goal` and `todo` have their own forms in `label`; any other tool falls back to its description, else its name.
+/// Tools that name the files they change: their label is `tool file.rs`, or `tool N files` for several.
+const FILE_TOOLS: &[&str] = &["edit", "write"];
+
 const NAMING_FIELD: &[(&str, &str)] = &[("bash", "command"), ("task", "description")];
 
 /// `mcp__lvra__lv_knowledge` reads `lvra.lv_knowledge`; any other name stays.
@@ -69,6 +72,19 @@ fn command_core(cmd: &str) -> &str {
     }
 }
 
+/// `edit tools.rs` / `write README.md` (file name only); `edit 3 files` for several; the bare name without a path.
+fn file_label(name: &str, args: &serde_json::Value) -> String {
+    let mut paths = nexo_core::tool::call_paths(args);
+    if paths.is_empty() {
+        paths.extend(args.get("file_path").and_then(|v| v.as_str()).map(str::trim).filter(|p| !p.is_empty()).map(String::from));
+    }
+    match paths.as_slice() {
+        [] => name.into(),
+        [p] => format!("{name} {}", p.rsplit(['/', '\\']).next().unwrap_or(p)),
+        many => format!("{name} {} files", many.len()),
+    }
+}
+
 /// A short readable label for a call: its `description` when it has one, else a per-tool short form, else the
 /// tool name. Never the raw arguments.
 pub(super) fn label(name: &str, args: &serde_json::Value) -> String {
@@ -77,6 +93,7 @@ pub(super) fn label(name: &str, args: &serde_json::Value) -> String {
     let name = shown.as_str();
     let quoted = |t: &str| format!("{name} \"{t}\"");
     let out = match name {
+        n if FILE_TOOLS.contains(&n) => file_label(n, args),
         "goal" => match (text("action"), text("text")) {
             (Some(a), Some(t)) => format!("goal {a} \"{t}\""),
             (Some(a), None) => format!("goal {a}"),
@@ -456,6 +473,23 @@ mod tests {
         let u = label("mystery", &json!({"a":{"b":1},"c":"x"}));
         assert_eq!(u, "mystery");
         assert!(!u.contains('{'));
+    }
+
+    #[test]
+    fn edit_and_write_labels_name_the_file() {
+        use serde_json::json;
+        let cases = [
+            ("edit", json!({"path":"/a/b/tools.rs","old_string":"x"}), "edit tools.rs"),
+            ("write", json!({"file_path":"README.md","content":"x"}), "write README.md"),
+            ("edit", json!({"files":[{"path":"a.rs"},{"path":"b.rs"},{"path":"c.rs"}]}), "edit 3 files"),
+            ("edit", json!({"files":[{"path":"a.rs"},{"path":"a.rs"}]}), "edit a.rs"),
+            ("edit", json!({}), "edit"),
+        ];
+        for (n, a, want) in cases {
+            assert_eq!(label(n, &a), want);
+        }
+        let long = "x".repeat(300);
+        assert!(label("edit", &json!({"path": long})).chars().count() < 200);
     }
 
     #[test]
