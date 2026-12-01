@@ -186,6 +186,9 @@ async fn project_with_fake(text: &str) -> Option<(Fake, PathBuf)> {
 
 #[test]
 fn an_edit_that_breaks_the_file_carries_the_server_errors() {
+    // the edit runs the real check: another test may turn it off meanwhile (taken before the bound, as a cargo
+    // check holding it can take longer than the bound)
+    let _on = crate::edit_check::SWITCH.blocking_lock();
     crate::util::run_bounded(Duration::from_secs(60), "an_edit_that_breaks_the_file", async {
         let Some((d, file)) = project_with_fake("x = 1\n").await else { return };
         let ctx = ToolContext::new(d.dir.path().to_path_buf());
