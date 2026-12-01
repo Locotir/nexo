@@ -112,6 +112,8 @@ struct Candidate {
     p_reuse: f64,
     saving: i64,
     stub: MaskStub,
+    /// Read of a file a later edit changed: masked along with a cut that happens anyway, never the reason for one.
+    stale: bool,
 }
 
 fn format_stub(meta: &ToolResultMeta, reason: &str, has_recall: bool) -> MaskStub {
@@ -216,6 +218,7 @@ impl MaskPlanner {
 
             let (tier, p_reuse, reason) = match read_status {
                 ReadStatus::SupersededByEdit(em) => (0u8, 0.005, format!("superseded by edit in m{:05}", em + 1)),
+                ReadStatus::StaleByEdit(em) => (0u8, 0.005, format!("file changed by the edit in m{:05}", em + 1)),
                 ReadStatus::SupersededByRead(rm) => (0u8, 0.01, format!("re-read in m{:05}", rm + 1)),
                 ReadStatus::Current if is_dup => (1u8, 0.005, "identical output appears later".to_string()),
                 ReadStatus::Current => {
@@ -244,7 +247,8 @@ impl MaskPlanner {
             if saving < MIN_MASK_SAVING && !r.has_media {
                 continue;
             }
-            cands.push(Candidate { msg: r.msg, block: r.block, tier, p_reuse, saving: saving.max(1), stub });
+            let stale = matches!(read_status, ReadStatus::StaleByEdit(_));
+            cands.push(Candidate { msg: r.msg, block: r.block, tier, p_reuse, saving: saving.max(1), stub, stale });
         }
 
         // Strict priority: Tier 0 (superseded) -> Tier 1 (dup) -> Tier 2 (old) -> Tier 3 (emergency),
@@ -282,6 +286,9 @@ impl MaskPlanner {
         for c in &cands {
             if forced && land_target > 0 && sim_total <= land_target && c.tier >= 3 {
                 break;
+            }
+            if c.stale && !forced {
+                continue;
             }
             chosen.push(c);
             sim_total -= c.saving;
@@ -337,6 +344,15 @@ impl MaskPlanner {
                 self.epochs_refused += 1;
                 return outcome;
             }
+        }
+
+        if !forced {
+            // The cut is going ahead for other reasons: stale reads after its first changed message go with it
+            // for free (the prefix from there on is rewritten anyway).
+            let first = sim_first;
+            let mut extra: Vec<&Candidate> = cands.iter().filter(|c| c.stale && c.msg >= first).collect();
+            sim_saved += extra.iter().map(|c| c.saving).sum::<i64>();
+            chosen.append(&mut extra);
         }
 
         // Apply chosen Observation Masking stubs (never touches `m0` or user/assistant prose).

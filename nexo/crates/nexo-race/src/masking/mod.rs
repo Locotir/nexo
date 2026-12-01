@@ -1252,3 +1252,48 @@ mod engine_choice_tests {
         assert!(super::uses_legacy_spec("recall=0;relations=0"));
     }
 }
+
+#[cfg(test)]
+mod stale_read_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn edited_file_session(window: u64, budget: i64) -> (MaskingEngine, Vec<Value>) {
+        let mut engine = MaskingEngine::new(Config::parse("mode=auto;recall=0").unwrap());
+        engine.set_window(window);
+        engine.set_budget(budget);
+        let body: String = (0..300).map(|i| format!("line {i:04} of a.rs: fn work_{i}() {{ todo!() }}\n")).collect();
+        let log: String = (0..300).map(|i| format!("build log {i:04}: compiled crate_{i} in {i}ms\n")).collect();
+        let msgs = vec![
+            json!({"role": "user", "content": "fix a.rs"}),
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "read", "input": {"path": "a.rs"}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": body}]}),
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c2", "name": "edit", "input": {"path": "a.rs", "old_string": "x", "new_string": "y"}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c2", "content": "edited"}]}),
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c3", "name": "bash", "input": {"command": "cargo build"}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c3", "content": log}]}),
+            json!({"role": "assistant", "content": "built"}),
+            json!({"role": "user", "content": "now finish"}),
+        ];
+        (engine, msgs)
+    }
+
+    #[test]
+    fn a_read_of_a_file_edited_since_is_not_shown_as_current_once_the_view_is_cut() {
+        let (mut engine, msgs) = edited_file_session(4_000, 3_000);
+        engine.sync_with_prefix(&msgs, 0);
+        let (view, _, _, _) = engine.build_view(&msgs);
+        let shown = serde_json::to_string(&view).unwrap();
+        assert!(!shown.contains("fn work_17()"), "the read of a.rs from before the edit is still shown:\n{shown}");
+        assert!(shown.contains("file changed by the edit"), "the stub should say why:\n{shown}");
+    }
+
+    #[test]
+    fn an_edit_alone_does_not_start_a_cut() {
+        let (mut engine, msgs) = edited_file_session(1_000_000, 0);
+        engine.sync_with_prefix(&msgs, 0);
+        let (view, _, _, _) = engine.build_view(&msgs);
+        assert!(engine.planner.masked.is_empty(), "a stale read must not be the reason for a cut");
+        assert!(serde_json::to_string(&view).unwrap().contains("fn work_17()"));
+    }
+}

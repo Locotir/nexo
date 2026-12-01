@@ -40,6 +40,9 @@ pub(crate) fn normalize_path(raw: &str) -> String {
 pub(crate) enum ReadStatus {
     /// File was written or edited in a later message `edit_msg`.
     SupersededByEdit(usize),
+    /// A surgical edit in a later message `edit_msg` changed the file: the read no longer shows it as it is. The
+    /// read is masked when a cut happens anyway, but it is not a reason for a cut and nothing protects it.
+    StaleByEdit(usize),
     /// A newer full read of the same file exists at `read_msg`.
     SupersededByRead(usize),
     /// Still the current in-session read of this file.
@@ -110,9 +113,12 @@ impl FileVersionTable {
                 return ReadStatus::SupersededByRead(rm);
             }
         }
-        // any write after the read, a surgical edit too, leaves what the read showed out of date
-        if let Some(w) = slot.last_write_msg.filter(|&w| w > msg) {
+        if let Some(w) = slot.last_full_write_msg.filter(|&w| w > msg) {
             return ReadStatus::SupersededByEdit(w);
+        }
+        // a surgical edit after the read leaves what the read showed out of date, but most of it still holds
+        if let Some(w) = slot.last_write_msg.filter(|&w| w > msg) {
+            return ReadStatus::StaleByEdit(w);
         }
         if partial {
             if let Some((rm, rb)) = slot.last_any_read {
@@ -677,7 +683,9 @@ mod audit_tests {
         let mut t = FileVersionTable::default();
         t.record_read("src/a.rs", 1, 0, false);
         t.record_edit("src/a.rs", 3);
-        assert_eq!(t.status_of("src/a.rs", 1, 0, false), ReadStatus::SupersededByEdit(3));
+        assert_eq!(t.status_of("src/a.rs", 1, 0, false), ReadStatus::StaleByEdit(3));
+        t.record_write("src/a.rs", 4);
+        assert_eq!(t.status_of("src/a.rs", 1, 0, false), ReadStatus::SupersededByEdit(4));
         t.record_read("src/a.rs", 5, 0, false);
         assert_eq!(t.status_of("src/a.rs", 5, 0, false), ReadStatus::Current);
     }
