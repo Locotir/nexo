@@ -107,6 +107,10 @@ fn rows(members: &[Block]) -> Vec<Row> {
 
 /// One phrase, `read 2 files` or `reading 2 files…` (lower case: the first one is capitalised later).
 fn phrase(r: &Row) -> String {
+    phrase_with(r, true)
+}
+
+fn phrase_with(r: &Row, numbers: bool) -> String {
     let n = r.n;
     let (past, pres, object) = match r.what {
         What::File => ("read", "reading", nexo_core::count(n, "file")),
@@ -120,7 +124,7 @@ fn phrase(r: &Row) -> String {
         What::Other => ("called", "calling", format!("{} {}", r.name, nexo_core::count(n, "time"))),
     };
     let mut s = format!("{} {object}", if r.live { pres } else { past });
-    if r.what == What::Edit && r.diffs {
+    if numbers && r.what == What::Edit && r.diffs {
         s.push_str(&format!(" +{} −{}", r.added, r.removed));
     }
     if r.live {
@@ -131,7 +135,11 @@ fn phrase(r: &Row) -> String {
 
 /// The sentence for `members`: phrases joined by commas, the first with a capital.
 pub fn sentence(members: &[Block]) -> String {
-    let mut s = rows(members).iter().map(phrase).collect::<Vec<_>>().join(", ");
+    sentence_with(members, true)
+}
+
+fn sentence_with(members: &[Block], numbers: bool) -> String {
+    let mut s = rows(members).iter().map(|r| phrase_with(r, numbers)).collect::<Vec<_>>().join(", ");
     if let Some(c) = s.chars().next() {
         let up: String = c.to_uppercase().collect();
         s.replace_range(..c.len_utf8(), &up);
@@ -139,9 +147,49 @@ pub fn sentence(members: &[Block]) -> String {
     s
 }
 
+/// The line totals of every edit or write in `members` and how many files they touch:
+/// `(added, removed, files)`; None when no call carries a diff.
+pub fn edit_totals(members: &[Block]) -> Option<(usize, usize, usize)> {
+    let (mut a, mut d, mut any) = (0, 0, false);
+    let mut files: Vec<String> = Vec::new();
+    for b in members {
+        let Block::Tool { id, name, args, output: Some(o), .. } = b else { continue };
+        if classify(name).what != What::Edit {
+            continue;
+        }
+        let path = match &o.display {
+            ToolDisplay::Diff { path, old, new, .. } => {
+                let (x, y) = stats_of(id, old, new);
+                a += x;
+                d += y;
+                any = true;
+                path.clone()
+            }
+            _ if !o.is_error => match crate::app::parse_counts(&o.content) {
+                Some((x, y)) => {
+                    a += x;
+                    d += y;
+                    any = true;
+                    ["path", "file_path"].iter().find_map(|k| args.get(k)?.as_str()).unwrap_or("").to_string()
+                }
+                None => continue,
+            },
+            _ => continue,
+        };
+        if !files.contains(&path) {
+            files.push(path);
+        }
+    }
+    any.then(|| (a, d, files.len().max(1)))
+}
+
 /// The quiet sentence: counts only, `todo, 1 read, 1 edit +1 -1, 1 run`. Calls of one kind are one
 /// count (a file and a page are both a read); a tool with no kind of its own is named, not counted.
 pub fn sentence_quiet(members: &[Block]) -> String {
+    sentence_quiet_with(members, true)
+}
+
+fn sentence_quiet_with(members: &[Block], numbers: bool) -> String {
     // (is a named tool, the kind word or the name, calls, lines added, lines removed, has a diff)
     let mut parts: Vec<(bool, String, usize, usize, usize, bool)> = Vec::new();
     for r in rows(members) {
@@ -160,7 +208,7 @@ pub fn sentence_quiet(members: &[Block]) -> String {
     let mut out = Vec::new();
     for (named, word, n, added, removed, diffs) in parts {
         let mut s = if named { word } else { format!("{n} {word}") };
-        if diffs {
+        if diffs && numbers {
             s.push_str(&format!(" +{added} -{removed}"));
         }
         out.push(s);
@@ -496,16 +544,32 @@ pub fn header_with(
             return Line::from(spans);
         }
     }
-    let text = if quiet { sentence_quiet(members) } else { sentence(members) };
+    let totals = edit_totals(members);
+    let numbers = totals.is_none();
+    let text = if quiet { sentence_quiet_with(members, numbers) } else { sentence_with(members, numbers) };
     let gap = if quiet { " · " } else { "  " };
     let stamp = elapsed_ms(members).map(|ms| format!("{gap}{}", fmt_ms(ms))).unwrap_or_default() + spend;
     let fixed = |stamp: &str| 2 + width(&fails) + width(&denies) + width(stamp) + width(chevron);
     // the failures and the chevron are the last to go; the time goes first when the line is tight
     let stamp = if w.saturating_sub(fixed(&stamp)) < width(&text).min(24) { String::new() } else { stamp };
-    let room = w.saturating_sub(fixed(&stamp)).max(4);
+    // the edit totals are the first thing to go when the line is tight
+    let chip = totals
+        .map(|(a, d, f)| format!(" · +{a} −{d} in {}", nexo_core::count(f, "file")))
+        .filter(|c| w >= fixed(&stamp) + width(&text) + width(c))
+        .unwrap_or_default();
+    let (text, chip) = if chip.is_empty() && !numbers {
+        // too narrow for the totals: they go, the sentence is the plain one
+        (if quiet { sentence_quiet_with(members, false) } else { sentence_with(members, false) }, chip)
+    } else {
+        (text, chip)
+    };
+    let room = w.saturating_sub(fixed(&stamp) + width(&chip)).max(4);
     // the summary is secondary to the answer: grey, so the eye lands on the text; the calls open on demand
     let mut spans = vec![Span::styled(format!("{icon} "), istyle)];
     spans.extend(tinted(&truncate(&text, room), theme));
+    if !chip.is_empty() {
+        spans.extend(tinted(&chip, theme));
+    }
     // the call running now takes what the sentence leaves, and is the first thing to go
     if live && show_call {
         if let Some(call) = live_call(members) {
@@ -611,6 +675,50 @@ mod tests {
             *output = Some(ToolOutput::ok("wrote b.rs: +29 −3 lines"));
         }
         assert_eq!(sentence(&[e, r]), "Made 2 edits +32 −5");
+    }
+
+    fn edit_with(id: &str, path: &str, old: &str, new: &str) -> Block {
+        let mut e = done("edit");
+        if let Block::Tool { output, id: i, .. } = &mut e {
+            *i = id.into();
+            *output = Some(ToolOutput::ok("edited").with_display(ToolDisplay::Diff {
+                path: path.into(),
+                old: old.into(),
+                new: new.into(),
+                start_line: 1,
+            }));
+        }
+        e
+    }
+
+    #[test]
+    fn a_folded_header_shows_edit_totals_and_drops_them_first_when_narrow() {
+        let theme = Theme::dark();
+        let q = nexo_core::config::Detail::Full;
+        let head = |m: &[Block], w| text(&header_for(m, true, 0, w, &theme, q));
+        // 0 edits: no totals
+        let none = [done("read"), done("read")];
+        for w in [40, 80, 160] {
+            assert!(!head(&none, w).contains(" in "), "{}", head(&none, w));
+        }
+        // 1 edit
+        let one = [edit_with("t1", "a.rs", "a\n", "b\nc\n"), done("read")];
+        assert!(head(&one, 80).contains(" · +2 −1 in 1 file"), "{}", head(&one, 80));
+        // 3 edits in 2 files
+        let three = [
+            edit_with("t2", "a.rs", "a\n", "b\n"),
+            edit_with("t3", "a.rs", "a\n", "b\n"),
+            edit_with("t4", "b.rs", "", "x\n"),
+            done("read"),
+        ];
+        let t80 = head(&three, 80);
+        assert!(t80.contains(" · +3 −2 in 2 files") && t80.ends_with('▸'), "{t80}");
+        assert!(head(&three, 160).contains("in 2 files"));
+        // narrow: the totals go, the sentence's own numbers stay out, the chevron stays
+        let t40 = head(&three, 40);
+        assert!(!t40.contains("in 2 files") && t40.ends_with('▸'), "{t40}");
+        assert!(text(&header_for(&three, true, 0, 80, &theme, nexo_core::config::Detail::Quiet)).contains(" · +3 −2 in 2 files"));
+        eprintln!("{t80}\n{}\n{}", head(&one, 80), head(&none, 80));
     }
 
     #[test]
