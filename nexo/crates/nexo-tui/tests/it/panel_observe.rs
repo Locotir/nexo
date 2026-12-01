@@ -36,6 +36,7 @@ fn app() -> App {
         notify_after: 15,
         notify: true,
         away_summary: true,
+        tab_progress: nexo_core::config::TabProgress::Auto,
         animations: false,
         detail: nexo_core::config::Detail::Full,
         figure: nexo_core::config::Figure::Galaxy,

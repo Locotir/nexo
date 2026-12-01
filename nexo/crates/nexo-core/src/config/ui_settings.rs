@@ -39,6 +39,38 @@ impl<'de> Deserialize<'de> for Detail {
     }
 }
 
+/// Progress in the terminal's tab or taskbar (`[ui] tab_progress`, OSC 9;4).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TabProgress {
+    /// On in the terminals known to draw it (Windows Terminal, WezTerm, Ghostty, iTerm2 3.6.6+, ConEmu).
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl<'de> Deserialize<'de> for TabProgress {
+    /// `true`, `false` or `"auto"`; an unknown word reads as `auto`.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<TabProgress, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Flag(bool),
+            Word(String),
+        }
+        Ok(match Raw::deserialize(d)? {
+            Raw::Flag(true) => TabProgress::On,
+            Raw::Flag(false) => TabProgress::Off,
+            Raw::Word(w) => match w.trim().to_ascii_lowercase().as_str() {
+                "true" | "on" | "yes" => TabProgress::On,
+                "false" | "off" | "no" => TabProgress::Off,
+                _ => TabProgress::Auto,
+            },
+        })
+    }
+}
+
 /// The figure of dots on the welcome screen (`[ui] figure`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -87,6 +119,9 @@ pub struct UiConfig {
     /// When the focus returns after 5 minutes or more, one line in the transcript (never sent to the model) says
     /// what happened meanwhile: turns, jobs ended and failed, the goal, the to-do count.
     pub away_summary: bool,
+    /// Progress of the running turn in the terminal's tab or taskbar (OSC 9;4): `auto` (only in terminals
+    /// known to support it), `true` or `false`.
+    pub tab_progress: TabProgress,
     /// Smooth scrolling, fades and the other motion of the interface (off: every
     /// change shows at once).
     pub animations: bool,
@@ -142,6 +177,7 @@ impl Default for UiConfig {
             notify_after: 20,
             notify: true,
             away_summary: true,
+            tab_progress: TabProgress::Auto,
             animations: true,
             figure: Figure::Galaxy,
             home_stars: true,

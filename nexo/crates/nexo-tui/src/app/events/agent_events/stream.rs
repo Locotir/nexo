@@ -270,6 +270,9 @@ impl App {
         // an error or the turn limit: the red burst (an interrupt is the person's own stop)
         if matches!(reason, TurnEnd::Error | TurnEnd::MaxTurns) {
             self.burst(crate::fx_burst::Kind::Failed);
+            if matches!(reason, TurnEnd::Error) {
+                self.failed_at = Some(std::time::Instant::now());
+            }
         }
         self.turns_ended += 1;
         // the agent writes files only during a turn: the next `@` walks the project again so they show up

@@ -475,6 +475,8 @@ pub struct App {
     pub doctor: Option<std::sync::mpsc::Receiver<(bool, String)>>,
     /// Turns ended this run: the bar's script runs again after each.
     pub turns_ended: u64,
+    /// When the last turn failed (the tab's progress shows an error for a moment).
+    pub failed_at: Option<Instant>,
     /// When the palette and the dialog on top opened: they pop in.
     pub palette_at: Option<Instant>,
     pub modal_at: Option<Instant>,
@@ -701,6 +703,7 @@ impl App {
             insights: crate::insights::Scanner::default(),
             doctor: None,
             turns_ended: 0,
+            failed_at: None,
             palette_at: None,
             modal_at: None,
             back: Vec::new(),

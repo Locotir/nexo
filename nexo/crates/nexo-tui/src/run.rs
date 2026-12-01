@@ -51,6 +51,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
     frame_report.draw(|| frame::draw_synced(&mut term.terminal, &mut app))?;
     app.dirty = false;
     let mut title = String::new();
+    let mut tab = crate::tab_progress::Tab::new(app.opts.tab_progress, &|k| std::env::var(k).ok());
     // a paste coming as keys, in pieces: its text so far and when the last piece came
     let mut pasting: Option<(String, Instant)> = None;
     loop {
@@ -126,6 +127,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
             let written = std::fs::write(&path, app.input.full_text());
             events.pause(true);
             term.suspend();
+            tab.forget();
             let outcome = written.map_err(anyhow::Error::from).and_then(|_| edit_file(&path));
             term.resume()?;
             events.pause(false);
@@ -143,6 +145,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
             let before = std::fs::read(&path).ok();
             events.pause(true);
             term.suspend();
+            tab.forget();
             let outcome = edit_file(&path);
             term.resume()?;
             events.pause(false);
@@ -179,7 +182,18 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
             let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::SetTitle(&now));
             title = now;
         }
+        // the tab's progress, once nothing waits to be drawn; written only when the state changes
+        if !app.dirty {
+            let want = crate::tab_progress::wanted(
+                app.busy,
+                crate::render::blocks::todo_counts(&app.todo),
+                app.failed_at,
+                Instant::now(),
+            );
+            let _ = tab.set(&mut std::io::stdout(), want);
+        }
     }
+    let _ = tab.clear(&mut std::io::stdout());
     // the inline mode writes what is left above the live zone, which is then cleared
     if terminal::inline() {
         app.busy = false;

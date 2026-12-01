@@ -7,7 +7,7 @@ use std::thread::ThreadId;
 
 use crossterm::event::{
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange,
-    EnableMouseCapture,
+    EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
@@ -22,6 +22,9 @@ pub struct Term {
 /// Whether mouse capture is on right now, kept where the panic hook can read it: `/mouse` changes it
 /// while the program runs, so what was true at startup is not what the hook has to undo.
 static MOUSE: AtomicBool = AtomicBool::new(false);
+
+/// Whether the kitty keyboard flags are pushed (so Shift+Enter arrives as itself); `restore` pops them.
+static KEYS: AtomicBool = AtomicBool::new(false);
 
 /// The thread that drives the interface while it holds the terminal. The process-wide panic hook (in `nexo-cli`)
 /// leaves raw mode only for a panic on this thread: tokio catches a panic in a spawned task and the interface keeps
@@ -86,7 +89,13 @@ fn enter_screen(out: &mut Stdout) -> std::io::Result<()> {
     }
     execute!(out, EnableBracketedPaste)?;
     // the terminal says when the window gains or loses the focus (`notify`, `away_summary`)
-    execute!(out, EnableFocusChange)
+    execute!(out, EnableFocusChange)?;
+    // a terminal with the kitty keyboard protocol tells Shift+Enter from Enter (a new line, not a send)
+    if !KEYS.load(Ordering::Relaxed) && crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false) {
+        execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
+        KEYS.store(true, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 impl Term {
@@ -166,6 +175,10 @@ pub fn restore() {
     if MOUSE.load(Ordering::Relaxed) {
         let _ = execute!(out, DisableMouseCapture);
     }
+    if KEYS.swap(false, Ordering::Relaxed) {
+        let _ = execute!(out, PopKeyboardEnhancementFlags);
+    }
+    crate::tab_progress::clear_if_sent(&mut out);
     let _ = execute!(out, DisableFocusChange);
     let _ = execute!(out, DisableBracketedPaste);
     if alt_screen() {

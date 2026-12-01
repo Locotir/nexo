@@ -89,6 +89,7 @@ pub(super) async fn interactive(
         notify_after: config.ui.notify_after,
         notify: config.ui.notify,
         away_summary: config.ui.away_summary,
+        tab_progress: config.ui.tab_progress,
         vim: config.ui.vim,
         prompt: first,
         session_id: resume,

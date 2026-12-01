@@ -203,6 +203,7 @@ theme = "nexo"                      # nexo | dark | light | mono | catppuccin-mo
 notify_after = 20                   # notify (unfocused only) when a turn this long (s) ends; 0: never
 notify = true                       # desktop notification while the terminal is unfocused
 away_summary = true                 # one line of what happened after 5+ minutes away
+tab_progress = "auto"               # progress in the terminal tab or taskbar (OSC 9;4): auto (known terminals) | true | false
 mouse = true
 show_reasoning = true
 fold_after = 12

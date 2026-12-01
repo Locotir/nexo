@@ -541,3 +541,11 @@ fn a_vim_operator_pair_that_is_not_implemented_says_so_and_leaves_the_draft_alon
     // the operator was cleared, so the next key is a plain one again
     assert_eq!(n(&mut i, 'q'), Edit::Ignored, "an unknown key with no operator stays silent, as in vim");
 }
+
+#[test]
+fn shift_enter_is_a_newline_and_plain_enter_still_sends() {
+    let mut i = Input::new("a");
+    assert_eq!(i.key(k(KeyCode::Enter, KeyModifiers::SHIFT)), Edit::Changed);
+    assert!(i.full_text().contains('\n'));
+    assert_eq!(i.key(k(KeyCode::Enter, KeyModifiers::NONE)), Edit::Submit);
+}

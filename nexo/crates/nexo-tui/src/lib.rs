@@ -45,6 +45,7 @@ pub mod replay;
 pub mod scrollbar;
 pub mod select;
 pub mod status_cmd;
+pub mod tab_progress;
 pub mod terminal;
 pub mod theme;
 pub mod toast;
@@ -109,6 +110,8 @@ pub struct TuiOptions {
     pub notify: bool,
     /// One line of what happened when the focus returns after a long absence (`[ui] away_summary`).
     pub away_summary: bool,
+    /// Progress in the terminal's tab or taskbar (`[ui] tab_progress`).
+    pub tab_progress: nexo_core::config::TabProgress,
     /// Start with the vim keys on.
     pub vim: bool,
     pub theme: String,
@@ -164,6 +167,7 @@ impl Default for TuiOptions {
             notify_after: 20,
             notify: true,
             away_summary: true,
+            tab_progress: nexo_core::config::TabProgress::Auto,
             vim: false,
             theme: "nexo".into(),
             mouse: true,
