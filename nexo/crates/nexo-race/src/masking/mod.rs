@@ -1236,6 +1236,45 @@ mod recalled_leave_tests {
         assert!(engine.planner.masked.contains_key(&(2, 0)), "the recalled output never became maskable");
     }
 
+    /// Two old outputs of the same size, the second one recalled; the budget needs only one of them gone.
+    fn two_outputs(protect_turns: usize, budget: i64) -> MaskingEngine {
+        let mut engine = MaskingEngine::new(Config::parse(&format!("mode=mask;recall=0;protect_turns={protect_turns}")).unwrap());
+        engine.set_window(20_000);
+        engine.set_budget(budget);
+        let body = |k: usize| -> String { (0..400).map(|i| format!("file{k} line {i:04} payload={:08x}\n", i * 2654435761usize)).collect() };
+        let mut msgs = vec![
+            json!({"role": "user", "content": "start"}),
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "bash", "input": {"command": "cat a"}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": body(1)}]}),
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c2", "name": "bash", "input": {"command": "cat b"}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c2", "content": body(2)}]}),
+            // the model asks for the older of the two back (m5 is the second output, index 4)
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c3", "name": "recall", "input": {"message": "m5"}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c3", "content": "m00005 (bash) as it was"}]}),
+        ];
+        for i in 0..4 {
+            msgs.push(json!({"role": "assistant", "content": format!("answer {i}")}));
+            msgs.push(json!({"role": "user", "content": format!("next question {i}")}));
+        }
+        engine.sync_with_prefix(&msgs, 0);
+        let _ = engine.build_view(&msgs);
+        engine
+    }
+
+    #[test]
+    fn a_released_recalled_output_goes_after_the_other_old_outputs_not_before() {
+        // each output is ~1,800 tokens: the budget of 3,000 needs one gone, and the unrecalled one goes first
+        let engine = two_outputs(1, 3_000);
+        assert!(engine.planner.masked.contains_key(&(2, 0)), "the plain old output was kept");
+        assert!(!engine.planner.masked.contains_key(&(4, 0)), "the recalled output went before the plain one");
+    }
+
+    #[test]
+    fn a_released_recalled_output_is_still_masked_when_the_cut_needs_it() {
+        let engine = two_outputs(1, 1_000);
+        assert!(engine.planner.masked.contains_key(&(4, 0)), "a forced cut that needs room kept the recalled output");
+    }
+
     #[test]
     fn a_recalled_output_is_held_while_its_turns_last() {
         let engine = pressed(10);

@@ -205,10 +205,14 @@ impl MaskPlanner {
             if r.msg < self.evicted_until || r.msg == last_msg || self.masked.contains_key(&(r.msg, r.block)) {
                 continue;
             }
-            // a recalled output is held for the turns it was recalled for, then it ages like the rest
-            if recalled_msgs.get(&r.msg).is_some_and(|&t| current_turn.saturating_sub(t) < cfg.protect_turns.max(1)) {
-                continue;
-            }
+            // a recalled output is held for the turns it was recalled for. After that it is no longer pinned, but the
+            // person (or the model) fetched it on purpose: it is let go only when a cut is forced anyway (last, tier 3),
+            // never as the reason for a voluntary one, which would rewrite the cache to hide what was just asked for.
+            let recalled_released = match recalled_msgs.get(&r.msg) {
+                Some(&t) if current_turn.saturating_sub(t) < cfg.protect_turns.max(1) => continue,
+                Some(_) => true,
+                None => false,
+            };
             let age_turns = current_turn.saturating_sub(r.turn);
             let age_results = total_results.saturating_sub(1).saturating_sub(r_idx);
             let is_recent = age_turns < cfg.protect_turns && age_results < recent_results;
@@ -233,7 +237,7 @@ impl MaskPlanner {
                         // Latest intact read of an actively edited file stays protected below ceiling.
                         continue;
                     }
-                    let tier = if !is_recent && !active_file && !r.failed { 2u8 } else { 3u8 };
+                    let tier = if !is_recent && !active_file && !r.failed && !recalled_released { 2u8 } else { 3u8 };
                     let p = if active_file { (cfg.reread_prior * 2.5).min(0.25) } else { cfg.reread_prior };
                     (tier, p, "older tool output".to_string())
                 }
