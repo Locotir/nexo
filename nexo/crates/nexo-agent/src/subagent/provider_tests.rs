@@ -41,7 +41,9 @@ const FIXED_32K: u64 = 2_550;
 /// `edit` change added (12 412 on land/1117 alone). Summed by hand at the merge, not measured yet; the first build
 /// measured 12 671.
 // Explicit task effort adds 100 measured wire characters.
-const SCHEMA_CEILING: usize = 12_850;
+/// `symbol` on `edit` (a whole Rust item replaced by its name, in the top level and in each change) measured
+/// 160 more after trimming its text: 13 010.
+const SCHEMA_CEILING: usize = 13_010;
 /// The most characters `task` may take in a request with the nineteen kinds of [`OWN_KINDS`]: what it
 /// takes now, 5107 when it went out whole.
 const TASK_WITH_OWN_KINDS: usize = 2_088;

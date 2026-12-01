@@ -48,14 +48,14 @@ impl Tool for Edit {
             description: "Replace `old_string` in a file with `new_string`. It must match \
                           exactly (indentation included) and occur once; add surrounding lines to make it \
                           unique, or set `replace_all` to change every occurrence (renames). Several changes to one file go in one call as \
-                          `edits`, applied in order; if one fails nothing is written. `symbol` (a Rust item or method) replaces that whole item with `new_string` instead of `old_string`. Several files: `files`. `check` runs a test or build after."
+                          `edits`, applied in order; if one fails nothing is written. `symbol` instead of `old_string` replaces that whole Rust item. Several files: `files`. `check` runs a test or build after."
                 .into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
                     "old_string": {"type": "string"},
-                    "symbol": {"type": "string", "description": "Exact Rust item or method name; one file."},
+                    "symbol": {"type": "string", "description": "Item name, or `Type::method`."},
                     "new_string": {"type": "string", "description": "Empty to delete."},
                     "replace_all": {"type": "boolean"},
                     "edits": {"type": "array", "items": change},
