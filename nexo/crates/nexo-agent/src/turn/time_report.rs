@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 const TOP: usize = 3;
 const REPEAT_KEYS: usize = 256;
-const LABEL_CHARS: usize = 48;
+const LABEL_CHARS: usize = 60;
 
 /// `1d 2h 03m 04s`, `14m 05s`, `42s`: largest unit first, days only from one day.
 pub(super) fn fmt_duration(d: Duration) -> String {
@@ -21,6 +21,50 @@ pub(super) fn fmt_duration(d: Duration) -> String {
     } else {
         format!("{sec}s")
     }
+}
+
+/// One line, at most `LABEL_CHARS` characters, ending in `…` when cut.
+fn cap(s: &str) -> String {
+    let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= LABEL_CHARS {
+        return one;
+    }
+    let mut cut: String = one.chars().take(LABEL_CHARS - 1).collect();
+    cut.push('…');
+    cut
+}
+
+/// How each tool's call reads in the report, from its arguments: `(tool, field of the arguments that names it)`.
+/// `goal` and `todo` have their own forms in `label`; any other tool falls back to its description, else its name.
+const NAMING_FIELD: &[(&str, &str)] = &[("bash", "command"), ("task", "description")];
+
+/// A short readable label for a call: its `description` when it has one, else a per-tool short form, else the
+/// tool name. Never the raw arguments.
+pub(super) fn label(name: &str, args: &serde_json::Value) -> String {
+    let text = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|t| !t.is_empty());
+    let quoted = |t: &str| format!("{name} \"{t}\"");
+    let out = match name {
+        "goal" => match (text("action"), text("text")) {
+            (Some(a), Some(t)) => format!("goal {a} \"{t}\""),
+            (Some(a), None) => format!("goal {a}"),
+            _ => "goal".into(),
+        },
+        "todo" => match super::todo_counts(args) {
+            Some((d, n)) => format!("todo {d}/{n} done"),
+            None => "todo".into(),
+        },
+        _ => match (text("description"), NAMING_FIELD.iter().find(|(n, _)| *n == name)) {
+            (Some(d), _) => quoted(d),
+            (None, Some((_, f))) => match text(f) {
+                // The first words of a command, not the whole script.
+                Some(c) if name == "bash" => format!("bash {}", c.split_whitespace().take(3).collect::<Vec<_>>().join(" ")),
+                Some(c) => quoted(c),
+                None => name.into(),
+            },
+            _ => name.into(),
+        },
+    };
+    cap(&out)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -81,9 +125,7 @@ impl Span {
                 self.repeats += 1;
             }
         }
-        let body: String = summary.chars().take(LABEL_CHARS).collect::<String>().replace('\n', " ");
-        let label = if body.is_empty() || body.starts_with(name) { body.clone() } else { format!("{name} \"{body}\"") };
-        let label = if label.is_empty() { name.to_string() } else { label };
+        let label = cap(if summary.trim().is_empty() { name } else { summary });
         self.top.push(Step { label, took, failed });
         self.top.sort_by(|a, b| b.took.cmp(&a.took));
         self.top.truncate(TOP);
@@ -100,10 +142,12 @@ impl Span {
         if since_resume {
             out.push_str(" Steps below are since resume.");
         }
+        let real = self.top.iter().any(|s| s.took.as_secs() > 0);
         if !self.top.is_empty() {
             let steps: Vec<String> = self
                 .top
                 .iter()
+                .filter(|s| !real || s.took.as_secs() > 0)
                 .map(|s| format!("{} {}{}", s.label, fmt_duration(s.took), if s.failed { " (failed)" } else { "" }))
                 .collect();
             out.push_str(&format!("\nSlowest: {}.", steps.join("; ")));
@@ -203,7 +247,7 @@ mod tests {
         let took: Vec<_> = s.top.iter().map(|t| t.took.as_secs()).collect();
         assert_eq!(took, [70, 50, 20]);
         assert!(s.top[0].failed);
-        assert!(s.report("goal met", S(300), false).contains("Slowest: bash \"cmd3\" 1m 10s (failed); bash \"cmd1\" 50s;"));
+        assert!(s.report("goal met", S(300), false).contains("Slowest: cmd3 1m 10s (failed); cmd1 50s;"));
     }
 
     #[test]
@@ -234,5 +278,37 @@ mod tests {
         assert!(t.todo_seen(2, 2).is_none());
         assert!(t.todo_seen(0, 3).is_none());
         assert!(t.todo_seen(3, 3).is_some());
+    }
+
+    #[test]
+    fn labels_are_short_and_never_raw_json() {
+        use serde_json::json;
+        assert_eq!(label("goal", &json!({"action":"set","text":"check the date"})), "goal set \"check the date\"");
+        assert_eq!(label("goal", &json!({"action":"done"})), "goal done");
+        assert_eq!(label("todo", &json!({"items":[{"status":"done"},{"status":"open"}]})), "todo 1/2 done");
+        assert_eq!(label("bash", &json!({"command":"date"})), "bash date");
+        assert_eq!(label("bash", &json!({"command":"cargo test -p x --lib","description":"run tests"})), "bash \"run tests\"");
+        assert_eq!(label("bash", &json!({"command":"cargo test -p x --lib"})), "bash cargo test -p");
+        assert_eq!(label("task", &json!({"description":"nexo: hide command","prompt":"long"})), "task \"nexo: hide command\"");
+        let u = label("mystery", &json!({"a":{"b":1},"c":"x"}));
+        assert_eq!(u, "mystery");
+        assert!(!u.contains('{'));
+    }
+
+    #[test]
+    fn labels_are_capped_with_an_ellipsis() {
+        let long = "x".repeat(200);
+        let l = label("goal", &serde_json::json!({"action":"set","text":long}));
+        assert_eq!(l.chars().count(), LABEL_CHARS);
+        assert!(l.ends_with('…'));
+    }
+
+    #[test]
+    fn zero_second_steps_are_left_out_when_real_ones_exist() {
+        let mut s = Span::new();
+        s.record("bash", "bash date", 1, Duration::ZERO, false, false);
+        s.record("bash", "bash sleep", 2, S(5), false, false);
+        let r = s.report("goal met", S(9), false);
+        assert!(r.contains("Slowest: bash sleep 5s."), "{r}");
     }
 }

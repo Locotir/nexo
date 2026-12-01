@@ -412,7 +412,7 @@ pub(super) async fn run_one(
             );
             let waiting = (name == "jobs" && args.get("wait").and_then(Value::as_u64).is_some_and(|w| w > 0))
                 || (name == "bash" && args.get("wait_until").is_some());
-            let summary = summary_of(&st.tools, name, args);
+            let summary = super::time_report::label(name, args);
             let key = super::time_report::call_key(name, args);
             st.time.record(name, &summary, key, t0.elapsed(), *is_error || nonzero, waiting);
         }
