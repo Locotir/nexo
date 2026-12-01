@@ -106,10 +106,6 @@ fn rows(members: &[Block]) -> Vec<Row> {
 }
 
 /// One phrase, `read 2 files` or `reading 2 files…` (lower case: the first one is capitalised later).
-fn phrase(r: &Row) -> String {
-    phrase_with(r, true)
-}
-
 fn phrase_with(r: &Row, numbers: bool) -> String {
     let n = r.n;
     let (past, pres, object) = match r.what {

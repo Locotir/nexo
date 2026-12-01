@@ -303,3 +303,61 @@ fn the_new_pill_slides_in_and_is_clickable_only_when_in_place() {
     assert!(a.pill.width > 0, "in place and clickable");
     assert!(a.pill.x > moving.x, "it slid in from the left");
 }
+
+fn pill_text(rows: &[String]) -> Option<String> {
+    rows.iter().find_map(|r| {
+        let i = r.find('↓')?;
+        r[i..].contains(" new").then(|| r[i..].split_whitespace().take(3).collect::<Vec<_>>().join(" "))
+    })
+}
+
+#[test]
+fn the_new_marker_counts_arrivals_and_clears_on_end_click_or_bottom() {
+    use crossterm::event::{MouseButton, MouseEventKind as K};
+    let (mut a, _rx) = app();
+    a.opts.animations = false;
+    long_answer(&mut a, 0);
+    let rows = frame(&mut a, 60, 20);
+    assert_eq!(pill_text(&rows), None, "hidden at the bottom");
+    a.scroll_to_line(0, false);
+    frame(&mut a, 60, 20);
+    long_answer(&mut a, 100);
+    let rows = frame(&mut a, 60, 20);
+    assert_eq!(pill_text(&rows).as_deref(), Some("↓ 1 new"), "{rows:?}");
+    long_answer(&mut a, 200);
+    long_answer(&mut a, 300);
+    let rows = frame(&mut a, 60, 20);
+    assert_eq!(pill_text(&rows).as_deref(), Some("↓ 3 new"), "the count grows: {rows:?}");
+    // the keyboard: End
+    crate::event::key(&mut a, KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+    let rows = frame(&mut a, 60, 20);
+    assert!(a.follow && a.unseen() == 0 && pill_text(&rows).is_none(), "{rows:?}");
+    // the mouse: a click on the marker
+    a.scroll_to_line(0, false);
+    frame(&mut a, 60, 20);
+    long_answer(&mut a, 400);
+    frame(&mut a, 60, 20);
+    assert_eq!(a.unseen(), 1);
+    let pill = a.pill;
+    assert!(pill.width > 0);
+    crate::event::mouse(
+        &mut a,
+        crossterm::event::MouseEvent {
+            kind: K::Down(MouseButton::Left),
+            column: pill.x + 1,
+            row: pill.y,
+            modifiers: KeyModifiers::NONE,
+        },
+    );
+    let rows = frame(&mut a, 60, 20);
+    assert!(a.follow && a.unseen() == 0 && pill_text(&rows).is_none(), "{rows:?}");
+    // scrolling back down by hand also clears it
+    a.scroll_to_line(0, false);
+    frame(&mut a, 60, 20);
+    long_answer(&mut a, 500);
+    frame(&mut a, 60, 20);
+    assert_eq!(a.unseen(), 1);
+    a.scroll_by(10_000);
+    let rows = frame(&mut a, 60, 20);
+    assert!(a.unseen() == 0 && pill_text(&rows).is_none(), "{rows:?}");
+}
