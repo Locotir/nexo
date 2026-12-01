@@ -39,10 +39,42 @@ fn cap(s: &str) -> String {
 /// `goal` and `todo` have their own forms in `label`; any other tool falls back to its description, else its name.
 const NAMING_FIELD: &[(&str, &str)] = &[("bash", "command"), ("task", "description")];
 
+/// `mcp__lvra__lv_knowledge` reads `lvra.lv_knowledge`; any other name stays.
+fn short_name(name: &str) -> String {
+    match name.strip_prefix("mcp__").and_then(|r| r.split_once("__")) {
+        Some((server, tool)) if !server.is_empty() && !tool.is_empty() => format!("{server}.{tool}"),
+        _ => name.to_string(),
+    }
+}
+
+/// A shell command without what says nothing: leading `cd <path> &&` / `cd <path>;` and `VAR=value` words.
+fn command_core(cmd: &str) -> &str {
+    let mut rest = cmd.trim();
+    loop {
+        let before = rest;
+        if let Some(r) = rest.strip_prefix("cd ") {
+            if let Some(i) = r.find("&&").map(|i| (i, 2)).into_iter().chain(r.find(';').map(|i| (i, 1))).min() {
+                rest = r[i.0 + i.1..].trim_start();
+            }
+        }
+        let first = rest.split_whitespace().next().unwrap_or("");
+        if let Some((k, _)) = first.split_once('=') {
+            if !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !k.starts_with(|c: char| c.is_ascii_digit()) {
+                rest = rest[first.len()..].trim_start();
+            }
+        }
+        if rest == before {
+            return rest;
+        }
+    }
+}
+
 /// A short readable label for a call: its `description` when it has one, else a per-tool short form, else the
 /// tool name. Never the raw arguments.
 pub(super) fn label(name: &str, args: &serde_json::Value) -> String {
     let text = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|t| !t.is_empty());
+    let shown = short_name(name);
+    let name = shown.as_str();
     let quoted = |t: &str| format!("{name} \"{t}\"");
     let out = match name {
         "goal" => match (text("action"), text("text")) {
@@ -57,8 +89,11 @@ pub(super) fn label(name: &str, args: &serde_json::Value) -> String {
         _ => match (text("description"), NAMING_FIELD.iter().find(|(n, _)| *n == name)) {
             (Some(d), _) => quoted(d),
             (None, Some((_, f))) => match text(f) {
-                // The first words of a command, not the whole script.
-                Some(c) if name == "bash" => format!("bash {}", c.split_whitespace().take(3).collect::<Vec<_>>().join(" ")),
+                // The first words of a command, not the whole script, without its `cd` and variables.
+                Some(c) if name == "bash" => match command_core(c).split_whitespace().take(3).collect::<Vec<_>>().join(" ") {
+                    w if w.is_empty() => "bash".into(),
+                    w => format!("bash {w}"),
+                },
                 Some(c) => quoted(c),
                 None => name.into(),
             },
@@ -73,6 +108,8 @@ pub(super) struct Step {
     pub(super) label: String,
     pub(super) took: Duration,
     pub(super) failed: bool,
+    /// Identical calls in a row, merged.
+    pub(super) times: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -85,6 +122,8 @@ pub(super) struct Span {
     failed: u32,
     failed_time: Duration,
     top: Vec<Step>,
+    /// The latest step, still open to merge an identical next one; not yet in `top`.
+    run: Option<Step>,
     seen: HashMap<u64, u32>,
     repeats: u32,
     edits: u32,
@@ -103,6 +142,7 @@ impl Span {
             failed: 0,
             failed_time: Duration::ZERO,
             top: Vec::new(),
+            run: None,
             seen: HashMap::new(),
             repeats: 0,
             edits: 0,
@@ -133,9 +173,30 @@ impl Span {
             }
         }
         let label = cap(if summary.trim().is_empty() { name } else { summary });
-        self.top.push(Step { label, took, failed });
-        self.top.sort_by(|a, b| b.took.cmp(&a.took));
-        self.top.truncate(TOP);
+        match &mut self.run {
+            Some(r) if r.label == label => {
+                r.times += 1;
+                r.took += took;
+                r.failed |= failed;
+            }
+            run => {
+                let prev = run.replace(Step { label, took, failed, times: 1 });
+                if let Some(p) = prev {
+                    self.top.push(p);
+                    self.top.sort_by(|a, b| b.took.cmp(&a.took));
+                    self.top.truncate(TOP);
+                }
+            }
+        }
+    }
+
+    /// The slowest steps including the open run.
+    fn slowest(&self) -> Vec<Step> {
+        let mut v = self.top.clone();
+        v.extend(self.run.clone());
+        v.sort_by(|a, b| b.took.cmp(&a.took));
+        v.truncate(TOP);
+        v
     }
 
     /// A call that changed files, and which.
@@ -183,14 +244,16 @@ impl Span {
         }
         out.push_str(&work);
         out.push('.');
-        let real = self.top.iter().any(|s| s.took.as_secs() > 0);
-        if !self.top.is_empty() {
-            let steps: Vec<String> = self
-                .top
-                .iter()
-                .filter(|s| !real || s.took.as_secs() > 0)
-                .map(|s| format!("{} {}{}", s.label, fmt_duration(s.took), if s.failed { " (failed)" } else { "" }))
-                .collect();
+        let steps: Vec<String> = self
+            .slowest()
+            .iter()
+            .filter(|s| s.took.as_secs() >= 1)
+            .map(|s| {
+                let n = if s.times > 1 { format!(" {}×", s.times) } else { String::new() };
+                format!("{}{n} {}{}", s.label, fmt_duration(s.took), if s.failed { " (failed)" } else { "" })
+            })
+            .collect();
+        if !steps.is_empty() {
             out.push_str(&format!("\nSlowest: {}.", steps.join("; ")));
         }
         let pct = |d: Duration| if total.is_zero() { 0 } else { (d.as_secs_f64() / total.as_secs_f64() * 100.0).round() as u32 };
@@ -317,9 +380,10 @@ mod tests {
         for (i, secs) in [5u64, 50, 20, 70, 1].into_iter().enumerate() {
             s.record("bash", &format!("cmd{i}"), i as u64, S(secs), i == 3, false);
         }
-        let took: Vec<_> = s.top.iter().map(|t| t.took.as_secs()).collect();
+        let top = s.slowest();
+        let took: Vec<_> = top.iter().map(|t| t.took.as_secs()).collect();
         assert_eq!(took, [70, 50, 20]);
-        assert!(s.top[0].failed);
+        assert!(top[0].failed);
         assert!(s.report("Goal \"x\" met", S(300), false).contains("Slowest: cmd3 1m 10s (failed); cmd1 50s;"));
     }
 
@@ -409,5 +473,72 @@ mod tests {
         s.record("bash", "bash sleep", 2, S(5), false, false);
         let r = s.report("Goal \"x\" met", S(9), false);
         assert!(r.contains("Slowest: bash sleep 5s."), "{r}");
+    }
+
+    #[test]
+    fn all_zero_second_steps_leave_no_slowest_line() {
+        let mut s = Span::new();
+        s.record("bash", "bash ls", 1, Duration::ZERO, false, false);
+        s.record("bash", "bash date", 2, Duration::from_millis(900), false, false);
+        let r = s.report("Goal \"x\" met", S(9), false);
+        assert!(!r.contains("Slowest"), "{r}");
+    }
+
+    #[test]
+    fn only_steps_of_a_second_or_more_are_listed() {
+        let mut s = Span::new();
+        s.record("bash", "bash a", 1, Duration::ZERO, false, false);
+        s.record("bash", "bash b", 2, S(2), false, false);
+        s.record("bash", "bash c", 3, Duration::from_millis(400), false, false);
+        let r = s.report("Goal \"x\" met", S(9), false);
+        assert!(r.contains("Slowest: bash b 2s."), "{r}");
+    }
+
+    #[test]
+    fn a_leading_cd_and_variables_are_stripped_from_a_command_label() {
+        use serde_json::json;
+        let l = |c: &str| label("bash", &json!({ "command": c }));
+        assert_eq!(l("cd /home/x/ios && rg -n foo src"), "bash rg -n foo");
+        assert_eq!(l("cd /a; FOO=1 BAR=2 cargo test -p x"), "bash cargo test -p");
+        assert_eq!(l("cd /a && cd b && ls -la"), "bash ls -la");
+        assert_eq!(l("cd /home/x/ios"), "bash cd /home/x/ios");
+    }
+
+    #[test]
+    fn the_description_wins_over_the_command() {
+        let l = label("bash", &serde_json::json!({"command":"cd /a && rg x","description":"find x"}));
+        assert_eq!(l, "bash \"find x\"");
+    }
+
+    #[test]
+    fn mcp_names_read_as_server_dot_tool() {
+        assert_eq!(label("mcp__lvra__lv_knowledge", &serde_json::json!({"q":1})), "lvra.lv_knowledge");
+        assert_eq!(short_name("mcp__a__b__c"), "a.b__c");
+        assert_eq!(short_name("mcp__x"), "mcp__x");
+    }
+
+    #[test]
+    fn identical_steps_in_a_row_merge() {
+        let mut s = Span::new();
+        s.record("bash", "bash rg x", 1, S(1), false, false);
+        s.record("bash", "bash rg x", 2, S(2), false, false);
+        s.record("bash", "bash ls", 3, S(1), false, false);
+        s.record("bash", "bash rg x", 4, S(1), false, false);
+        let r = s.report("Goal \"x\" met", S(9), false);
+        assert!(r.contains("Slowest: bash rg x 2× 3s; bash ls 1s; bash rg x 1s."), "{r}");
+    }
+
+    #[test]
+    fn the_trial_report_reads_clean() {
+        let mut s = Span::new();
+        for (i, (n, a)) in [("bash", "cd /home/lctr/virtmgr-shared/AgentWorkspace/ios && ls"), ("bash", "cd /home/lctr/virtmgr-shared/AgentWorkspace/ios && cat x"), ("mcp__lvra__lv_knowledge", ""), ("read", ""), ("goal", "")].into_iter().enumerate() {
+            let args = if n == "bash" { serde_json::json!({"command": a}) } else { serde_json::json!({}) };
+            s.record(n, &label(n, &args), i as u64, Duration::ZERO, false, false);
+            s.model_turn();
+        }
+        let r = s.report("Goal \"Comprueba si la UI…\" met", S(23), false);
+        println!("{r}");
+        assert!(!r.contains("Slowest"), "{r}");
+        assert!(r.contains("Time went to: model 23s (100%)."), "{r}");
     }
 }
