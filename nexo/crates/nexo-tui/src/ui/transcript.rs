@@ -73,7 +73,7 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
             l = app.lines(bi, text_w)[0].clone().patch_style(Style::default().bg(theme.bg_alt));
         }
         let t = app.fade(bi);
-        if t < 1.0 {
+        if t < 1.0 && !theme.mono {
             l = fade_in(l, &theme, t);
             if on && matches!(app.blocks[bi], crate::render::blocks::Block::User { .. }) {
                 l = crate::fx_stream::band_in(l, &theme, t);

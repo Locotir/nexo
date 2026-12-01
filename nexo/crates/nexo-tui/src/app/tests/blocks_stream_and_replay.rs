@@ -601,3 +601,45 @@ fn a_heading_sweep_runs_only_on_arrival_and_never_with_animations_off() {
     a.opts.animations = false;
     assert_eq!(a.sweep_ms(j), None, "animations off: static at once");
 }
+
+/// The colour of the first text cell of the transcript after one frame.
+fn first_fg(a: &mut App) -> Option<ratatui::style::Color> {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+    term.draw(|f| crate::ui::draw(f, a)).unwrap();
+    let buf = term.backend().buffer().clone();
+    (0..buf.area.height)
+        .flat_map(|y| (0..buf.area.width).map(move |x| (x, y)))
+        .find(|&(x, y)| buf[(x, y)].symbol() == "h")
+        .map(|(x, y)| buf[(x, y)].fg)
+}
+
+#[test]
+fn a_newborn_reply_is_dim_then_settles_and_mono_or_no_animations_never_fade() {
+    let reply = |a: &mut App| {
+        a.push(Block::Assistant { text: "hello".into(), streaming: false, at: None, started: None, took_ms: None })
+    };
+    let (mut a, _rx) = app();
+    let t0 = std::time::Instant::now();
+    a.fx.clock = Some(t0);
+    let i = reply(&mut a);
+    let first = first_fg(&mut a);
+    a.fx.clock = Some(t0 + std::time::Duration::from_millis(60));
+    let mid = first_fg(&mut a);
+    a.fx.clock = Some(t0 + std::time::Duration::from_secs(5));
+    let end = first_fg(&mut a);
+    assert!(a.fade(i) == 1.0);
+    assert!(first != end && mid != end, "dim at birth and midway: {first:?} {mid:?} {end:?}");
+    // animations off: settled from the first frame
+    let (mut b, _rx) = app();
+    b.opts.animations = false;
+    let j = reply(&mut b);
+    assert_eq!(b.fade(j), 1.0);
+    // mono theme: the colours never change
+    let (mut m, _rx) = app();
+    m.theme = crate::theme::Theme::mono();
+    m.fx.clock = Some(t0);
+    reply(&mut m);
+    let a0 = first_fg(&mut m);
+    m.fx.clock = Some(t0 + std::time::Duration::from_secs(5));
+    assert_eq!(a0, first_fg(&mut m), "mono does not fade");
+}
