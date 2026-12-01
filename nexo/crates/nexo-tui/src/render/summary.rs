@@ -215,8 +215,21 @@ pub const KINDS: &[Kind] = &[
         mark: "⚑",
         role: MarkRole::Accent,
         matches: |t| t == "goal" || t == "goal_brief",
-        head: |_, a| {
-            Some(match arg(a, "goal").or_else(|| arg(a, "text")).or_else(|| arg(a, "brief")) {
+        head: |t, a| {
+            if t == "goal" {
+                // the tool is named once by the card, so the head is the action and a short part of its text
+                let text = arg(a, "text").map(|x| {
+                    let n = x.chars().count();
+                    if n > 40 { format!("{}…", x.chars().take(39).collect::<String>().trim_end()) } else { x.to_string() }
+                });
+                return match (arg(a, "action"), text) {
+                    (Some(act), Some(x)) => Some(format!("{act} · {x}")),
+                    (Some(x), None) => Some(x.to_string()),
+                    (None, Some(x)) => Some(x),
+                    (None, None) => None,
+                };
+            }
+            Some(match arg(a, "goal").or_else(|| arg(a, "brief")) {
                 Some(g) => format!("Goal: {g}"),
                 None => "Goal".into(),
             })
@@ -489,6 +502,9 @@ mod tests {
             ("bash", json!({"command":"ls\nx"}), "ls", "▸"),
             ("mcp__slack__post", json!({}), "slack: post", "◈"),
             ("goal_brief", json!({}), "Goal", "⚑"),
+            ("goal", json!({"action":"done"}), "done", "⚑"),
+            ("goal", json!({"action":"set","text":"Seguir con LVRA sin parar ni preguntar (dueño en el gimnasio)"}), "set · Seguir con LVRA sin parar ni preguntar…", "⚑"),
+            ("goal", json!({"action":"wait","text":"choose"}), "wait · choose", "⚑"),
         ];
         for theme in [Theme::dark(), Theme::mono()] {
             for (tool, args, head, mark) in &cases {

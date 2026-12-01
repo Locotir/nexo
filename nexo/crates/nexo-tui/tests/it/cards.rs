@@ -180,3 +180,30 @@ fn the_blocks_hint_shows_only_when_there_is_a_block_to_step_into() {
         assert!(all.contains("Shift+↑ blocks"), "{w}x{h}: {all}");
     }
 }
+
+/// A goal call names the tool once, then says its action and a short part of its text; no card header
+/// repeats the tool's name.
+#[test]
+fn a_goal_card_header_names_the_tool_once() {
+    let mut a = app();
+    let long = "Seguir con LVRA sin parar ni preguntar (dueño en el gimnasio)";
+    for (i, (args, shown)) in [
+        (serde_json::json!({"action":"done"}), "goal done"),
+        (serde_json::json!({"action":"set","text":long}), "goal set · Seguir con LVRA sin parar ni preguntar…"),
+        (serde_json::json!({"action":"wait","text":"choose"}), "goal wait · choose"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("g{i}");
+        a.handle_agent(AgentEvent::ToolCall { id: id.clone(), name: "goal".into(), args, summary: "Goal".into() });
+        a.handle_agent(AgentEvent::ToolStart { id: id.clone() });
+        a.handle_agent(AgentEvent::ToolDone { id, output: ToolOutput::ok("ok"), elapsed_ms: 5 });
+        let _ = shown;
+    }
+    let s = screen(&mut a, 100, 40);
+    for want in ["⚑ goal done", "⚑ goal set · Seguir con LVRA sin parar ni preguntar…", "⚑ goal wait · choose"] {
+        assert!(s.contains(want), "missing {want:?}:\n{s}");
+    }
+    assert!(!s.to_lowercase().contains("goal goal"), "tool name repeated:\n{s}");
+}
