@@ -55,9 +55,11 @@ pub struct AgentConfig {
     /// to work from as written (`CLEAR`: they stay as they are) or need restructuring (`REWRITE`: a brief with the sub-tasks
     /// in order and when it is done rides beside their words). A failed request changes nothing.
     pub goal_check: bool,
-    /// Off by default. On: the result of the `goal` call that marks the goal met, and of the `todo` call that
-    /// completes the whole list, ends with a short report of the time it took and what cost most of it (the
-    /// slowest steps, waits on jobs, failed calls, model time). It adds no request and nothing at other times.
+    /// On by default (`false` turns it off, and then nothing changes). The result of the `goal` call that marks the
+    /// goal met, and of the `todo` call that completes the whole list, ends with a short analytics note measured by
+    /// nexo: the task, the work done (calls, edits, files, failures, repeats, sub-agents, model turns), the slowest
+    /// steps and where the time went. It is not the person's words; the model judges whether the time was unusual
+    /// for the task. It adds no request and nothing at other times.
     pub time_report: bool,
     /// Retries on retryable provider errors.
     pub retries: u32,
@@ -148,7 +150,7 @@ impl Default for AgentConfig {
             attach_budget: 6000,
             check_at_start: true,
             goal_check: true,
-            time_report: false,
+            time_report: true,
             retries: 4,
             long_cache_over: 50_000,
             subagents: true,

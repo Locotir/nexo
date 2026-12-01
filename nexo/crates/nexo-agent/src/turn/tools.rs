@@ -414,7 +414,11 @@ pub(super) async fn run_one(
                 || (name == "bash" && args.get("wait_until").is_some());
             let summary = super::time_report::label(name, args);
             let key = super::time_report::call_key(name, args);
-            st.time.record(name, &summary, key, t0.elapsed(), *is_error || nonzero, waiting);
+            let failed = *is_error || nonzero;
+            st.time.record(name, &summary, key, t0.elapsed(), failed, waiting);
+            if !failed && tools.get(name).is_some_and(|t| t.call_kind(args) == ToolKind::Write) {
+                st.time.edit(&super::goal::written_paths(args));
+            }
         }
     }
     let audit = state.lock().await.audit.clone();
@@ -724,7 +728,17 @@ pub(super) async fn run_call(
                     emit(events, AgentEvent::TodoChanged { done, total });
                     let mut st = state.lock().await;
                     if st.config.agent.time_report {
-                        todo_report = st.time.todo_seen(done, total);
+                        let task = args
+                            .get("items")
+                            .and_then(Value::as_array)
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|i| i.as_str().or_else(|| i.get("text").and_then(Value::as_str)))
+                                    .collect::<Vec<_>>()
+                                    .join("; ")
+                            })
+                            .unwrap_or_default();
+                        todo_report = st.time.todo_seen(done, total, &task);
                     }
                 }
             }

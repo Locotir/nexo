@@ -999,11 +999,17 @@ async fn todo_results(on: bool) -> String {
 #[tokio::test]
 async fn the_time_report_rides_once_on_the_todo_call_that_completes_the_list() {
     let on = todo_results(true).await;
-    assert_eq!(on.matches("Time report: todo list done in").count(), 1, "{on}");
+    assert_eq!(on.matches("[nexo analytics | measured by nexo, not written by the person | no reply needed]").count(), 1, "{on}");
+    assert!(on.contains("Todo list \\\"a; b\\\" done in"), "{on}");
 }
 
 #[tokio::test]
 async fn without_time_report_a_todo_result_has_no_report() {
     let off = todo_results(false).await;
-    assert!(!off.contains("Time report"), "{off}");
+    assert!(!off.contains("nexo analytics"), "{off}");
+}
+
+#[test]
+fn the_time_report_is_on_by_default() {
+    assert!(nexo_core::config::AgentConfig::default().time_report);
 }

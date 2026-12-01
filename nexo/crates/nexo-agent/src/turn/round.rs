@@ -162,6 +162,9 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
         preparing(&events, PREP_MODEL);
         {
             let mut st = state.lock().await;
+            if st.config.agent.time_report {
+                st.time.model_turn();
+            }
             if !st.mail_turn.is_empty() {
                 let mails = std::mem::take(&mut st.mail_turn);
                 if let Some(m) = st.mail.clone() {

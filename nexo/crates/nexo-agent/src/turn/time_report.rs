@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 const TOP: usize = 3;
 const REPEAT_KEYS: usize = 256;
 const LABEL_CHARS: usize = 60;
+const TASK_CHARS: usize = 120;
 
 /// `1d 2h 03m 04s`, `14m 05s`, `42s`: largest unit first, days only from one day.
 pub(super) fn fmt_duration(d: Duration) -> String {
@@ -86,6 +87,9 @@ pub(super) struct Span {
     top: Vec<Step>,
     seen: HashMap<u64, u32>,
     repeats: u32,
+    edits: u32,
+    files: std::collections::HashSet<String>,
+    model_turns: u32,
 }
 
 impl Span {
@@ -101,6 +105,9 @@ impl Span {
             top: Vec::new(),
             seen: HashMap::new(),
             repeats: 0,
+            edits: 0,
+            files: Default::default(),
+            model_turns: 0,
         }
     }
 
@@ -131,17 +138,51 @@ impl Span {
         self.top.truncate(TOP);
     }
 
-    /// The report text. `total` is the span's length; `since_resume` says the span began before this process.
-    pub(super) fn report(&self, what: &str, total: Duration, since_resume: bool) -> String {
-        let mut out = format!(
-            "Time report: {what} in {} ({} tool calls, {} sub-agents).",
-            fmt_duration(total),
-            self.calls,
-            self.subagents
-        );
+    /// A call that changed files, and which.
+    pub(super) fn edit(&mut self, paths: &[String]) {
+        self.edits += 1;
+        for p in paths {
+            if self.files.len() < REPEAT_KEYS || self.files.contains(p) {
+                self.files.insert(p.clone());
+            }
+        }
+    }
+
+    /// One request to the model.
+    pub(super) fn model_turn(&mut self) {
+        self.model_turns += 1;
+    }
+
+    /// The report text. `head` opens the first line (`Goal "x" met`); `total` is the span's length;
+    /// `since_resume` says the span began before this process.
+    pub(super) fn report(&self, head: &str, total: Duration, since_resume: bool) -> String {
+        let mut out = format!("{HEADER}\n{head} in {}.", fmt_duration(total));
         if since_resume {
             out.push_str(" Steps below are since resume.");
         }
+        let mut facts = Vec::new();
+        if self.edits > 0 {
+            let n = self.files.len();
+            facts.push(format!("{} edit{} in {n} file{}", self.edits, plural(self.edits as usize), plural(n)));
+        }
+        if self.failed > 0 {
+            facts.push(format!("{} failed", self.failed));
+        }
+        if self.repeats > 0 {
+            facts.push(format!("{} repeated", self.repeats));
+        }
+        let mut work = format!("\nWork: {} tool call{}", self.calls, plural(self.calls as usize));
+        if !facts.is_empty() {
+            work.push_str(&format!(" ({})", facts.join(", ")));
+        }
+        if self.subagents > 0 {
+            work.push_str(&format!(", {} sub-agent{}", self.subagents, plural(self.subagents as usize)));
+        }
+        if self.model_turns > 0 {
+            work.push_str(&format!(", {} model turn{}", self.model_turns, plural(self.model_turns as usize)));
+        }
+        out.push_str(&work);
+        out.push('.');
         let real = self.top.iter().any(|s| s.took.as_secs() > 0);
         if !self.top.is_empty() {
             let steps: Vec<String> = self
@@ -155,19 +196,37 @@ impl Span {
         let pct = |d: Duration| if total.is_zero() { 0 } else { (d.as_secs_f64() / total.as_secs_f64() * 100.0).round() as u32 };
         let model = total.saturating_sub(self.tool_time);
         let mut parts = Vec::new();
-        if !self.wait_time.is_zero() {
-            parts.push(format!("waiting on jobs {} ({}%)", fmt_duration(self.wait_time), pct(self.wait_time)));
+        for (name, d) in [("model", model), ("waiting on jobs", self.wait_time), ("failed calls", self.failed_time)] {
+            if pct(d) >= 5 {
+                parts.push((d, format!("{name} {} ({}%)", fmt_duration(d), pct(d))));
+            }
         }
-        if self.failed > 0 {
-            parts.push(format!("{} failed calls ({})", self.failed, fmt_duration(self.failed_time)));
+        parts.sort_by(|a, b| b.0.cmp(&a.0));
+        if !parts.is_empty() {
+            let v: Vec<String> = parts.into_iter().map(|p| p.1).collect();
+            out.push_str(&format!("\nTime went to: {}.", v.join(", ")));
         }
-        if self.repeats > 0 {
-            parts.push(format!("{} repeated identical calls", self.repeats));
-        }
-        parts.push(format!("model time {} ({}%)", fmt_duration(model), pct(model)));
-        out.push_str(&format!("\nCost most: {}.", parts.join("; ")));
+        out.push_str(&format!("\n{HINT}"));
         out
     }
+}
+
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+const HEADER: &str = "[nexo analytics | measured by nexo, not written by the person | no reply needed]";
+const HINT: &str = "If this is long for what the task needed and the cause can recur, you may save one short project note on how to do it faster next time; otherwise ignore this.";
+
+/// The task line's text: capped at ~120 characters, ending in `…` when cut.
+pub(super) fn task_text(s: &str) -> String {
+    let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one.chars().count() <= TASK_CHARS {
+        return one;
+    }
+    let mut cut: String = one.chars().take(TASK_CHARS - 1).collect();
+    cut.push('…');
+    cut
 }
 
 /// What the agent session keeps for the report: one span for the goal, one for the todo list.
@@ -191,12 +250,26 @@ impl Tracker {
         }
     }
 
+    pub(super) fn edit(&mut self, paths: &[String]) {
+        self.goal.edit(paths);
+        if self.todo_open {
+            self.todo.edit(paths);
+        }
+    }
+
+    pub(super) fn model_turn(&mut self) {
+        self.goal.model_turn();
+        if self.todo_open {
+            self.todo.model_turn();
+        }
+    }
+
     pub(super) fn goal_set(&mut self) {
         self.goal = Span::new();
     }
 
     /// A `todo` call with `done` of `total` items done: Some(report) on the change from open to all done.
-    pub(super) fn todo_seen(&mut self, done: u16, total: u16) -> Option<String> {
+    pub(super) fn todo_seen(&mut self, done: u16, total: u16, task: &str) -> Option<String> {
         if total == 0 {
             self.todo_open = false;
             return None;
@@ -213,7 +286,7 @@ impl Tracker {
         }
         self.todo_open = false;
         let total_time = self.todo.started.elapsed();
-        Some(self.todo.report("todo list done", total_time, false))
+        Some(self.todo.report(&format!("Todo list \"{}\" done", task_text(task)), total_time, false))
     }
 }
 
@@ -247,37 +320,63 @@ mod tests {
         let took: Vec<_> = s.top.iter().map(|t| t.took.as_secs()).collect();
         assert_eq!(took, [70, 50, 20]);
         assert!(s.top[0].failed);
-        assert!(s.report("goal met", S(300), false).contains("Slowest: cmd3 1m 10s (failed); cmd1 50s;"));
+        assert!(s.report("Goal \"x\" met", S(300), false).contains("Slowest: cmd3 1m 10s (failed); cmd1 50s;"));
     }
 
     #[test]
-    fn the_breakdown_counts_waits_failures_repeats_and_model_time() {
+    fn the_report_has_a_header_task_line_work_facts_and_a_breakdown() {
         let mut s = Span::new();
         s.record("jobs", "jobs output", 1, S(60), false, true);
         s.record("bash", "ls", 2, S(10), true, false);
         s.record("bash", "ls", 2, S(10), false, false);
         s.record("task", "task: x", 3, S(20), false, false);
-        let r = s.report("goal met", S(200), false);
-        assert!(r.contains("4 tool calls, 1 sub-agents"), "{r}");
+        s.edit(&["a".into()]);
+        s.edit(&["a".into()]);
+        s.edit(&["b".into()]);
+        s.model_turn();
+        let r = s.report("Goal \"fix\" met", S(200), false);
+        assert!(r.starts_with("[nexo analytics | measured by nexo, not written by the person | no reply needed]\nGoal \"fix\" met in 3m 20s."), "{r}");
+        assert!(r.contains("Work: 4 tool calls (3 edits in 2 files, 1 failed, 1 repeated), 1 sub-agent, 1 model turn."), "{r}");
         assert!(r.contains("waiting on jobs 1m 00s (30%)"), "{r}");
-        assert!(r.contains("1 failed calls (10s)"), "{r}");
-        assert!(r.contains("1 repeated identical calls"), "{r}");
-        assert!(r.contains("model time 1m 40s (50%)"), "{r}");
-        assert!(r.lines().count() <= 10);
+        assert!(r.contains("failed calls 10s (5%)"), "{r}");
+        assert!(r.contains("model 1m 40s (50%)"), "{r}");
+        assert!(r.ends_with("otherwise ignore this."), "{r}");
+        assert!(!r.contains("the person's message"), "{r}");
+        assert!(r.len() < 1100, "{}", r.len());
+    }
+
+    #[test]
+    fn zero_parts_and_small_shares_are_left_out() {
+        let mut s = Span::new();
+        s.record("bash", "bash ls", 1, S(1), false, false);
+        let r = s.report("Goal \"x\" met", S(100), false);
+        assert!(r.contains("Work: 1 tool call."), "{r}");
+        for no in ["failed", "repeated", "sub-agent", "model turn", "edit", "waiting", "0 "] {
+            assert!(!r.contains(no), "{no}: {r}");
+        }
+        assert!(r.contains("Time went to: model 1m 39s (99%)."), "{r}");
     }
 
     #[test]
     fn a_todo_list_reports_once_on_the_change_to_all_done() {
         let mut t = Tracker::new();
-        assert!(t.todo_seen(0, 2).is_none());
+        assert!(t.todo_seen(0, 2, "a; b").is_none());
         t.record("bash", "ls", 1, S(3), false, false);
-        assert!(t.todo_seen(1, 2).is_none());
-        let r = t.todo_seen(2, 2).expect("report");
-        assert!(r.starts_with("Time report: todo list done in"), "{r}");
-        assert!(r.contains("1 tool calls"), "{r}");
-        assert!(t.todo_seen(2, 2).is_none());
-        assert!(t.todo_seen(0, 3).is_none());
-        assert!(t.todo_seen(3, 3).is_some());
+        assert!(t.todo_seen(1, 2, "a; b").is_none());
+        let r = t.todo_seen(2, 2, "a; b").expect("report");
+        assert!(r.contains("\nTodo list \"a; b\" done in"), "{r}");
+        assert!(r.contains("1 tool call"), "{r}");
+        assert!(t.todo_seen(2, 2, "a; b").is_none());
+        assert!(t.todo_seen(0, 3, "c").is_none());
+        assert!(t.todo_seen(3, 3, "c").is_some());
+    }
+
+    #[test]
+    fn the_task_text_is_capped() {
+        let t = task_text(&"word ".repeat(100));
+        assert_eq!(t.chars().count(), TASK_CHARS);
+        assert!(t.ends_with('…'));
+        assert_eq!(task_text("  a \n b "), "a b");
     }
 
     #[test]
@@ -308,7 +407,7 @@ mod tests {
         let mut s = Span::new();
         s.record("bash", "bash date", 1, Duration::ZERO, false, false);
         s.record("bash", "bash sleep", 2, S(5), false, false);
-        let r = s.report("goal met", S(9), false);
+        let r = s.report("Goal \"x\" met", S(9), false);
         assert!(r.contains("Slowest: bash sleep 5s."), "{r}");
     }
 }

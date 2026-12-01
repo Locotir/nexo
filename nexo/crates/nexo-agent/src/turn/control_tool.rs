@@ -150,7 +150,8 @@ pub(super) async fn handle(rt: &mut Runtime, req: Request) {
                             std::time::Duration::from_millis((nexo_core::mailbox::now_ms() - st.goal_log.started_ms).max(0) as u64)
                         };
                         text.push_str("\n");
-                        text.push_str(&st.time.goal.report("goal met", total, resumed));
+                        let task = super::time_report::task_text(st.goal.as_deref().unwrap_or(""));
+                        text.push_str(&st.time.goal.report(&format!("Goal \"{task}\" met"), total, resumed));
                     }
                     ToolOutput::ok(text)
                 } else {

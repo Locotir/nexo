@@ -369,7 +369,7 @@ impl GoalCounts {
 }
 
 /// The files a write call names: its `path`, or the `path` of each entry of `files`.
-fn written_paths(args: &Value) -> Vec<String> {
+pub(super) fn written_paths(args: &Value) -> Vec<String> {
     let one = args.get("path").and_then(Value::as_str).map(str::to_string);
     let many = args
         .get("files")
