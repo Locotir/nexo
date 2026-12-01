@@ -99,6 +99,16 @@ A masked result keeps its place in the conversation and its tool call. Its body 
 `identical output appears later` or `older tool output`. The `recall` part appears only when the `recall` tool
 is registered for the session (`recall=1`, the default).
 
+A failed shell output also keeps its exit code and its first error line (up to 100 characters), so the model
+can tell what failed without recalling it:
+
+```text
+[curator] m24863 (bash, exit 101, ~688t, older tool output: "error[E0433]: failed to resolve: ..."; recall m24863)
+```
+
+The stub is built once, when the output is indexed, and never changes afterwards, so it does not break the
+cached prefix.
+
 The `recall` tool takes the name as `m42`, `m00042`, `42` or `#42`; they all mean the 42nd message, and the
 engine reads the same way when it marks a message as recalled (`parse_recall_target`). The message comes back
 as it was, whole.
@@ -184,7 +194,9 @@ words and 2.8 % more cost, so the margins stay; that replay leaves out the host 
 The engine records, per session: `epochs` (cuts made), `epochs_refused` (voluntary cuts the cost rule
 refused), `masked` (results stubbed), `evicted` (messages evicted), `miss` (tokens of cache predicted lost by
 the cuts) and `miss_page`, `birth_saved` (tokens saved by the squeeze) and `tail_dropped` (tails that did not
-fit). The host adds the real cache misses it saw.
+fit). Per tool kind (`read`, `write`, `exec`, `search`, `other`) it counts `masked_<kind>` (outputs masked) and
+`recalled_<kind>` (masked outputs the model recalled), and `reread_masked` counts files read again after their
+read was masked. The host adds the real cache misses it saw.
 
 ## Where rules are saved
 

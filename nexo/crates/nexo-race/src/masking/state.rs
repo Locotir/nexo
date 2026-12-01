@@ -194,7 +194,7 @@ static OVERRIDE_CUE: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-fn clip_chars(s: &str, max: usize) -> String {
+pub(crate) fn clip_chars(s: &str, max: usize) -> String {
     let trimmed = s.trim();
     if trimmed.chars().count() <= max {
         trimmed.to_string()

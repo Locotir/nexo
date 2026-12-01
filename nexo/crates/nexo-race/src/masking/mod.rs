@@ -12,6 +12,7 @@
 pub(crate) mod evidence;
 pub(crate) mod planner;
 pub(crate) mod state;
+pub(crate) mod stub;
 
 use std::sync::Arc;
 
@@ -257,6 +258,28 @@ struct CallInfo {
 
 /// The place in the conversation (from 0) a recall names, the way `recall` itself reads it (`m00042`, `m42`, `42`,
 /// `#42` all mean the 42nd message), so what the model is told to ask for and what is marked recalled agree.
+const METER_MASKED: [&str; 5] = ["masked_read", "masked_write", "masked_exec", "masked_search", "masked_other"];
+const METER_RECALLED: [&str; 5] =
+    ["recalled_read", "recalled_write", "recalled_exec", "recalled_search", "recalled_other"];
+
+fn kind_slot(k: Kind) -> usize {
+    match k {
+        Kind::Read => 0,
+        Kind::Write => 1,
+        Kind::Exec => 2,
+        Kind::Search => 3,
+        Kind::Other => 4,
+    }
+}
+
+fn meter_key(what: &str, k: Kind) -> &'static str {
+    if what == "recalled" {
+        METER_RECALLED[kind_slot(k)]
+    } else {
+        METER_MASKED[kind_slot(k)]
+    }
+}
+
 fn parse_recall_target(args: Option<&Value>) -> Option<usize> {
     let obj = args?.as_object()?;
     for key in ["id", "message", "msg"] {
@@ -640,11 +663,37 @@ impl MaskingEngine {
                         None => ("tool".to_string(), Kind::Other, None, None, false),
                     };
 
+                    // The recall meter: a recall of an output that was masked, and a read of a file whose earlier read was.
+                    if let Some(target) = call.as_ref().and_then(|c| c.recall_target) {
+                        if !is_error && !self.recalled_msgs.contains_key(&target) {
+                            if let Some(k) = self.results.iter().find(|r| r.msg == target).and_then(|r| {
+                                self.planner
+                                    .masked
+                                    .contains_key(&(r.msg, r.block))
+                                    .then_some(r.kind.unwrap_or(Kind::Other))
+                            }) {
+                                *self.stats.entry(meter_key("recalled", k)).or_insert(0) += 1;
+                            }
+                        }
+                    }
                     if let Some(target) = call.as_ref().and_then(|c| c.recall_target) {
                         if !is_error {
                             self.recalled_msgs.insert(target, turn);
                         }
                     }
+                    if kind == Kind::Read && !is_error && !partial {
+                        if let Some(p) = path.as_deref() {
+                            let again = self.results.iter().any(|r| {
+                                r.kind == Some(Kind::Read)
+                                    && r.path.as_deref() == Some(p)
+                                    && self.planner.masked.contains_key(&(r.msg, r.block))
+                            });
+                            if again {
+                                *self.stats.entry("reread_masked").or_insert(0) += 1;
+                            }
+                        }
+                    }
+                    let shell_fail = stub::shell_fail(kind, is_error, body);
 
                     // Update deterministic FileVersionTable on reads/writes/exec side-effects.
                     // Even a failed write/edit conservatively marks the file as edited (an error
@@ -753,6 +802,8 @@ impl MaskingEngine {
                         raw_tokens: effective_tokens,
                         body_hash: if body.is_empty() { 0 } else { text_hash(body) },
                         has_media,
+                        shell: shell_fail,
+                        kind: Some(kind),
                     });
                 }
             }
@@ -827,6 +878,18 @@ impl MaskingEngine {
             *self.stats.entry("miss").or_insert(0) += outcome.predicted_miss_tokens;
         }
         self.stats.insert("epochs_refused", self.planner.epochs_refused);
+        // the meter: outputs masked so far, by the kind of tool (a mask is never undone, so this is a count of the set)
+        let mut by_kind = [0i64; 5];
+        for r in &self.results {
+            if self.planner.masked.contains_key(&(r.msg, r.block)) {
+                by_kind[kind_slot(r.kind.unwrap_or(Kind::Other))] += 1;
+            }
+        }
+        for (i, n) in by_kind.iter().enumerate() {
+            if *n > 0 {
+                self.stats.insert(METER_MASKED[i], *n);
+            }
+        }
 
         let masked_units: FxHashSet<(usize, usize)> = self.planner.masked.keys().copied().collect();
         let masked_msgs: FxHashSet<usize> = self.planner.masked.keys().map(|&(mi, _)| mi).collect();
@@ -1338,5 +1401,82 @@ mod stale_read_tests {
         let (view, _, _, _) = engine.build_view(&msgs);
         assert!(engine.planner.masked.is_empty(), "a stale read must not be the reason for a cut");
         assert!(serde_json::to_string(&view).unwrap().contains("fn work_17()"));
+    }
+}
+
+#[cfg(test)]
+mod shell_stub_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn history(out: &str, recall: bool) -> Vec<Value> {
+        let filler: String = (0..400).map(|i| format!("line {i:04} payload={:08x}\n", i * 2654435761usize)).collect();
+        let mut msgs = vec![
+            json!({"role": "user", "content": "start"}),
+            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c1", "name": "bash", "input": {"command": "cargo build"}}]}),
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": format!("{filler}{out}")}]}),
+        ];
+        if recall {
+            msgs.push(json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c2", "name": "recall", "input": {"message": "m3"}}]}));
+            msgs.push(json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c2", "content": "as it was"}]}));
+        }
+        for i in 0..4 {
+            msgs.push(json!({"role": "assistant", "content": format!("answer {i}")}));
+            msgs.push(json!({"role": "user", "content": format!("next question {i}")}));
+        }
+        msgs
+    }
+
+    fn engine(msgs: &[Value]) -> MaskingEngine {
+        let mut e = MaskingEngine::new(Config::parse("mode=mask;recall=0;protect_turns=1;birth_squeeze=0").unwrap());
+        e.set_window(8_000);
+        e.set_budget(1_000);
+        e.sync_with_prefix(msgs, 0);
+        let _ = e.build_view(msgs);
+        e
+    }
+
+    #[test]
+    fn a_masked_failed_shell_output_keeps_its_exit_code_and_error_and_a_success_does_not() {
+        let bad = history("error[E0433]: failed to resolve: use of undeclared crate\n\n[exit code 101]", false);
+        let e = engine(&bad);
+        let t = &e.planner.masked[&(2, 0)].text;
+        assert!(t.starts_with("[curator] m00003 (bash, exit 101, ~"), "{t}");
+        assert!(t.contains("\"error[E0433]: failed to resolve: use of undeclared crate\""), "{t}");
+        let ok = engine(&history("done\n\n[exit code 0]", false));
+        assert!(
+            ok.planner.masked[&(2, 0)].text.starts_with("[curator] m00003 (bash, ~"),
+            "{}",
+            ok.planner.masked[&(2, 0)].text
+        );
+    }
+
+    #[test]
+    fn the_stub_text_does_not_change_once_built() {
+        let msgs = history("error: boom\n[exit code 2]", false);
+        let mut e = engine(&msgs);
+        let first = e.planner.masked[&(2, 0)].text.clone();
+        let mut more = msgs.clone();
+        more.push(json!({"role": "assistant", "content": "later"}));
+        more.push(json!({"role": "user", "content": "again"}));
+        e.sync_with_prefix(&more, 0);
+        let _ = e.build_view(&more);
+        assert_eq!(e.planner.masked[&(2, 0)].text, first);
+    }
+
+    #[test]
+    fn the_meter_counts_masked_outputs_and_recalls_of_masked_ones_by_kind() {
+        let first = history("ok\n[exit code 0]", false);
+        let mut e = engine(&first);
+        assert_eq!(e.stats.get("masked_exec"), Some(&1), "{:?}", e.stats);
+        // the model then asks for it back
+        let mut msgs = first.clone();
+        msgs.push(json!({"role": "assistant", "content": [{"type": "tool_use", "id": "c2", "name": "recall", "input": {"message": "m3"}}]}));
+        msgs.push(
+            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c2", "content": "as it was"}]}),
+        );
+        e.sync_with_prefix(&msgs, 0);
+        let _ = e.build_view(&msgs);
+        assert_eq!(e.stats.get("recalled_exec"), Some(&1), "{:?}", e.stats);
     }
 }

@@ -44,6 +44,11 @@ pub(crate) struct ToolResultMeta {
     pub(crate) raw_tokens: i64,
     pub(crate) body_hash: u64,
     pub(crate) has_media: bool,
+    /// What a failed shell output said, kept for its stub (`None` for everything else, and for successes).
+    #[serde(default)]
+    pub(crate) shell: Option<super::stub::ShellFail>,
+    #[serde(default)]
+    pub(crate) kind: Option<crate::tools::Kind>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -119,7 +124,13 @@ struct Candidate {
 fn format_stub(meta: &ToolResultMeta, reason: &str, has_recall: bool) -> MaskStub {
     let target = meta.path.as_deref().map(|p| format!("{} {}", meta.tool, p)).unwrap_or_else(|| meta.tool.clone());
     let recall_hint = if has_recall { format!("; recall m{:05}", meta.msg + 1) } else { String::new() };
-    let text = format!("[curator] m{:05} ({target}, ~{}t, {reason}{recall_hint})", meta.msg + 1, meta.raw_tokens,);
+    let what = meta.shell.as_ref().map(super::stub::ShellFail::describe).unwrap_or_default();
+    let text = format!(
+        "[curator] m{:05} ({target}{}, ~{}t, {reason}{what}{recall_hint})",
+        meta.msg + 1,
+        meta.shell.as_ref().and_then(|f| f.exit).map(|c| format!(", exit {c}")).unwrap_or_default(),
+        meta.raw_tokens
+    );
     let tokens = est_str(&text) + 4;
     MaskStub { text, tokens }
 }
