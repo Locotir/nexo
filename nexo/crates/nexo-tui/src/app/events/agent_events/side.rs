@@ -9,6 +9,7 @@ impl App {
         if self.modal.is_none() {
             self.modal = Some(Modal::permission(request));
             self.permission_at = Some(self.now());
+            self.notify_away("Waiting for your answer");
         } else {
             self.pending_permissions.push_back(request);
         }
@@ -17,6 +18,7 @@ impl App {
     pub(super) fn on_question(&mut self, question: nexo_core::permission::Question) {
         if self.modal.is_none() {
             self.modal = Some(Modal::question(question));
+            self.notify_away("Waiting for your answer");
         } else {
             self.pending_questions.push_back(question);
         }
@@ -80,6 +82,10 @@ impl App {
         };
         // Duration, not round count: one slow round deserves the same finish as many quick ones.
         let rounds = round.max(self.goal.as_ref().map_or(0, |g| g.round));
+        if matches!(outcome, Some(crate::fx_burst::Kind::Met)) {
+            self.away_goal_met();
+            self.notify_away("Goal met");
+        }
         if let Some(kind) = outcome {
             let power = crate::fx_burst::goal_power(rounds, self.goal_log.started_ms, nexo_core::mailbox::now_ms());
             self.burst_sized(kind, power);
@@ -103,6 +109,7 @@ impl App {
                     _ => (crate::toast::Kind::Error, "failed"),
                 };
                 self.toast(kind, &format!("job {} {word} · {first}", j.id));
+                self.away_job_ended(word == "failed");
                 // its chip on the work line shows how it ended, then leaves
                 if !self.monitor_ids.contains(&j.id) && !j.held && !matches!(j.status, nexo_core::jobs::JobStatus::Killed)
                 {

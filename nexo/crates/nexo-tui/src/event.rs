@@ -144,6 +144,8 @@ pub fn handle(app: &mut App, ev: Event) {
                 Some(_) => {}
             }
         }
+        Event::FocusGained => app.focus_changed(true),
+        Event::FocusLost => app.focus_changed(false),
         Event::Resize(_, _) => {
             // the lines re-wrap: a finished selection no longer maps to the text it covered
             if app.selection.as_ref().is_some_and(|s| !s.dragging) {

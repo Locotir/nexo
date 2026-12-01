@@ -31,6 +31,8 @@ pub(super) fn app() -> (App, mpsc::UnboundedReceiver<AgentCommand>) {
         hints: true,
         keys: Default::default(),
         notify_after: 15,
+        notify: true,
+        away_summary: true,
         animations: true,
         figure: nexo_core::config::Figure::Galaxy,
         home_stars: true,
@@ -217,6 +219,7 @@ fn docs_server() -> nexo_core::agent::McpServerInfo {
 mod blocks_stream_and_replay;
 mod bursts;
 mod clean_motion;
+mod focus_notify;
 mod commands_and_mcp_window;
 mod commands_sessions_and_models;
 mod condense;

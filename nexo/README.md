@@ -138,9 +138,11 @@ Every word nexo puts on screen follows the rules in [docs/READABLE-TEXT.md](docs
 | `!cmd` | run a shell command without a model call |
 
 While the agent works, the line above the editor says what it does (`⠴ Editing… 12s · ↓ 1.3k tok · Esc interrupts`),
-with a light sweeping across the word; the reply grows behind a blinking caret. A turn that took 15 s or more
-rings the terminal's bell when it ends, with a desktop notification where the terminal takes one (OSC 9/777):
-`[ui] notify_after = 0` turns it off.
+with a light sweeping across the word; the reply grows behind a blinking caret. While the terminal is unfocused, a turn that took 20 s or more, a goal met, or a question or permission waiting
+sends a desktop notification (`notify-send` when installed, else the terminal's own OSC 9/777 and the bell):
+`[ui] notify = false` turns it off, `notify_after` sets the seconds (0: never for turns). Coming back after 5 minutes
+or more, one local line says what happened meanwhile (`While you were away (12m): 2 turns, 3 jobs ended (1 failed),
+todo 7/22.`); `[ui] away_summary = false` turns it off.
 
 The status bar answers clicks: the model opens the model picker, the effort `/effort`, the permission mode its picker, the gauge `/context`, the cost `/usage`, `◎ goal` the goal window (your words and the restatement, round, state, time, spend and each interruption with its reason; `r` or Resume goes on). On the keys row, `todo d/t` opens `/todo`, `⚙ N jobs` `/jobs`, `⊕ mem` the shared memory that waits (`/memory share list`), `◷ N queued` `/queue` and the session name `/resume`. Each is underlined under the pointer; `Esc` closes the list.
 

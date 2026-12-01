@@ -34,6 +34,8 @@ fn app(animations: bool) -> App {
         hints: true,
         keys: Default::default(),
         notify_after: 15,
+        notify: true,
+        away_summary: true,
         animations,
         detail: nexo_core::config::Detail::Full,
         figure: nexo_core::config::Figure::Galaxy,

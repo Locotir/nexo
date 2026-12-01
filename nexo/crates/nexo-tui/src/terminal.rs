@@ -5,7 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread::ThreadId;
 
-use crossterm::event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture};
+use crossterm::event::{
+    DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange,
+    EnableMouseCapture,
+};
 use crossterm::execute;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
 use ratatui::backend::CrosstermBackend;
@@ -81,7 +84,9 @@ fn enter_screen(out: &mut Stdout) -> std::io::Result<()> {
     if alt_screen() {
         execute!(out, EnterAlternateScreen)?;
     }
-    execute!(out, EnableBracketedPaste)
+    execute!(out, EnableBracketedPaste)?;
+    // the terminal says when the window gains or loses the focus (`notify`, `away_summary`)
+    execute!(out, EnableFocusChange)
 }
 
 impl Term {
@@ -161,6 +166,7 @@ pub fn restore() {
     if MOUSE.load(Ordering::Relaxed) {
         let _ = execute!(out, DisableMouseCapture);
     }
+    let _ = execute!(out, DisableFocusChange);
     let _ = execute!(out, DisableBracketedPaste);
     if alt_screen() {
         let _ = execute!(out, LeaveAlternateScreen);

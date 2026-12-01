@@ -5,7 +5,8 @@ use super::*;
 fn a_key_nexo_no_longer_reads_is_ignored() {
     let c: Config = toml::from_str("[ui]\nretired_key = true\ntheme = \"nord\"\n").unwrap();
     assert_eq!(c.ui.theme, "nord");
-    assert_eq!(c.ui.notify_after, 15);
+    assert_eq!(c.ui.notify_after, 20);
+    assert!(c.ui.notify && c.ui.away_summary);
 }
 
 #[test]

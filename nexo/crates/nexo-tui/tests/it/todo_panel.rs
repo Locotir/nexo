@@ -35,6 +35,8 @@ fn app(animations: bool, theme: &str) -> App {
         status_line: vec![],
         status_command: String::new(),
         notify_after: 15,
+        notify: true,
+        away_summary: true,
         animations,
         detail: nexo_core::config::Detail::Full,
         figure: nexo_core::config::Figure::Galaxy,

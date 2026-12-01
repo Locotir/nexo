@@ -280,16 +280,15 @@ impl App {
             self.refresh_palette();
         }
         let elapsed_ms = self.turn_started.map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
-        // a long turn rings when it ends: the person may be in another window
-        if self.opts.notify_after > 0 && elapsed_ms >= self.opts.notify_after * 1000 {
-            let what = match reason {
-                TurnEnd::Done => "done",
-                TurnEnd::Interrupted => "interrupted",
-                TurnEnd::Error => "stopped on an error",
-                TurnEnd::MaxTurns => "stopped at the turn limit",
-            };
-            self.bell_request = Some(format!("nexo: {what} after {}", fmt_ms(elapsed_ms)));
-        }
+        // a long turn tells the person when it ends, if they are elsewhere
+        self.away_turn_ended();
+        let how = match reason {
+            TurnEnd::Done => Some("done in"),
+            TurnEnd::Error => Some("failed after"),
+            TurnEnd::MaxTurns => Some("hit the limit after"),
+            TurnEnd::Interrupted => None,
+        };
+        self.notify_turn_end(elapsed_ms, how);
         if !self.turn_usage.is_empty() {
             let usage = self.turn_usage;
             let cost_usd = (self.cost - self.turn_cost_start).max(0.0);

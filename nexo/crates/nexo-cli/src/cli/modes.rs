@@ -87,6 +87,8 @@ pub(super) async fn interactive(
         status_line: config.ui.status_line.clone(),
         status_command: config.ui.status_command.clone(),
         notify_after: config.ui.notify_after,
+        notify: config.ui.notify,
+        away_summary: config.ui.away_summary,
         vim: config.ui.vim,
         prompt: first,
         session_id: resume,

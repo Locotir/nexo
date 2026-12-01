@@ -33,6 +33,8 @@ fn app() -> App {
         hints: true,
         keys: Default::default(),
         notify_after: 15,
+        notify: true,
+        away_summary: true,
         // Pop-ins depend on the clock; snapshots check the settled layout.
         animations: false,
         detail: nexo_core::config::Detail::Full,

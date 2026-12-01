@@ -22,7 +22,7 @@ use crate::commands::{self, Command, GoalArg};
 use crate::input::Input;
 use crate::modal::{Modal, ModalOut, PickItem, PickKind, Picker, Setup};
 use crate::palette::{self, Palette, PaletteKind};
-use crate::render::blocks::{fmt_ms, Block, RenderOpts, ToolStatus};
+use crate::render::blocks::{Block, RenderOpts, ToolStatus};
 use crate::render::diff;
 use crate::scrollbar::{self, Bar, Hit};
 use crate::select::{LineInfo, Pos, RegionRef, Selection};
@@ -411,7 +411,9 @@ pub struct App {
     /// The Agent Skills found at start (`SKILL.md` folders); each also answers to `/name` as a command.
     pub skills: Vec<nexo_core::skills::Skill>,
     /// A notification for the terminal (the bell), when a long turn ended.
-    pub bell_request: Option<String>,
+    pub focus: crate::away::Focus,
+    /// Where notifications go (tests put a recorder here).
+    pub notifier: Box<dyn crate::notify::Notifier>,
     pub mouse_on: bool,
     /// The run loop turns mouse capture on or off when set.
     pub mouse_request: Option<bool>,
@@ -666,7 +668,8 @@ impl App {
             custom_commands: crate::custom::load(&opts.cwd),
             command_loader: Box::new(crate::custom::load),
             skills: Vec::new(),
-            bell_request: None,
+            focus: Default::default(),
+            notifier: Box::new(crate::notify::SystemNotifier),
             mouse_on: opts.mouse,
             mouse_request: None,
             theme_before_preview: None,

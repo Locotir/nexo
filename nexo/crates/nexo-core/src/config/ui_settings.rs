@@ -81,6 +81,12 @@ pub struct UiConfig {
     /// Ring the terminal's bell (and send a desktop notification where the terminal
     /// supports it) when a turn that took this many seconds ends; 0 turns it off.
     pub notify_after: u64,
+    /// While the terminal is unfocused, a desktop notification (`notify-send`, else the terminal's own or the
+    /// bell) when a turn of `notify_after` seconds ends, a goal is met, or a question or permission waits.
+    pub notify: bool,
+    /// When the focus returns after 5 minutes or more, one line in the transcript (never sent to the model) says
+    /// what happened meanwhile: turns, jobs ended and failed, the goal, the to-do count.
+    pub away_summary: bool,
     /// Smooth scrolling, fades and the other motion of the interface (off: every
     /// change shows at once).
     pub animations: bool,
@@ -133,7 +139,9 @@ impl Default for UiConfig {
             group_tools: true,
             complete_words: true,
             vim: false,
-            notify_after: 15,
+            notify_after: 20,
+            notify: true,
+            away_summary: true,
             animations: true,
             figure: Figure::Galaxy,
             home_stars: true,

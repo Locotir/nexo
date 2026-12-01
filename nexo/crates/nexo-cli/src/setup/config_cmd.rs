@@ -200,7 +200,9 @@ policy = "auto"                     # auto (RACE) | plain | race | compact; "cur
 
 [ui]
 theme = "nexo"                      # nexo | dark | light | mono | catppuccin-mocha | gruvbox | nord | dracula | solarized-dark | tokyo-night
-notify_after = 15                   # ring when a turn this long (s) ends; 0: never
+notify_after = 20                   # notify (unfocused only) when a turn this long (s) ends; 0: never
+notify = true                       # desktop notification while the terminal is unfocused
+away_summary = true                 # one line of what happened after 5+ minutes away
 mouse = true
 show_reasoning = true
 fold_after = 12

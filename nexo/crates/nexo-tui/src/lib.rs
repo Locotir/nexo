@@ -9,6 +9,7 @@ pub(crate) static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub mod agents_view;
 pub mod anim;
+pub mod away;
 pub mod app;
 pub mod ascii;
 pub mod clipboard;
@@ -34,6 +35,7 @@ pub mod keymap;
 pub mod links;
 pub mod modal;
 pub mod motion;
+pub mod notify;
 pub mod overlay;
 pub mod palette;
 pub mod palette_key;
@@ -103,6 +105,10 @@ pub struct TuiOptions {
     pub providers: Vec<(String, nexo_core::ProviderConfig)>,
     /// Ring the bell when a turn that took at least this many seconds ends (0: never).
     pub notify_after: u64,
+    /// Tell the person, outside the terminal, that nexo needs them while it is unfocused (`[ui] notify`).
+    pub notify: bool,
+    /// One line of what happened when the focus returns after a long absence (`[ui] away_summary`).
+    pub away_summary: bool,
     /// Start with the vim keys on.
     pub vim: bool,
     pub theme: String,
@@ -155,7 +161,9 @@ impl Default for TuiOptions {
             model: String::new(),
             models: Vec::new(),
             providers: Vec::new(),
-            notify_after: 15,
+            notify_after: 20,
+            notify: true,
+            away_summary: true,
             vim: false,
             theme: "nexo".into(),
             mouse: true,

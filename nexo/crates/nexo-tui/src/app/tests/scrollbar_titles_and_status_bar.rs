@@ -1,18 +1,6 @@
-//! The bell, titles, the transcript scrollbar and the status bar.
+//! Titles, the transcript scrollbar and the status bar.
 
 use super::*;
-
-#[test]
-fn a_long_turn_rings_when_it_ends_and_a_short_one_does_not() {
-    let (mut a, _rx) = app();
-    a.handle_agent(AgentEvent::TurnStart { turn: 1 });
-    a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
-    assert!(a.bell_request.is_none());
-    a.handle_agent(AgentEvent::TurnStart { turn: 2 });
-    a.turn_started = Some(Instant::now() - std::time::Duration::from_secs(20));
-    a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
-    assert!(a.bell_request.as_deref().is_some_and(|t| t.starts_with("nexo: done after")), "{:?}", a.bell_request);
-}
 
 #[test]
 fn remember_adds_a_line_to_the_projects_instructions() {
