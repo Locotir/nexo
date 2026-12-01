@@ -404,14 +404,13 @@ const TABLE_FAMILIES: &[(&str, &str)] = &[
     ("copilot", "claude-"),
     ("openai-responses", "gpt-"),
     ("api.openai.com", "gpt-"),
-    ("api.x.ai", "grok-4.5"),
-    ("api.x.ai", "grok-4.6"),
-    ("api.x.ai", "grok-4.7"),
 ];
 
-/// The reasoning levels `model` takes at `cfg`: what the provider's own model list said (cached, scoped to the
-/// endpoint), else the vendor family table (a list saved in the configuration may be older than the model's
-/// levels), else what the configuration lists; empty when none is known.
+/// The reasoning levels `model` takes at `cfg`, the one resolver every reader uses (the picker, the request, the
+/// `task` tool's catalogue): what the provider's own model list said (cached, scoped to the endpoint), else the
+/// vendor family table (a list saved in the configuration may be older than the model's levels), else what the
+/// configuration lists; empty when none is known. `[providers.X.efforts]` is written by `/model` as a cache of what it
+/// found, so it never caps a model a fresher list or the table knows more of.
 pub fn resolve_levels(name: &str, cfg: &ProviderConfig, model: &str) -> Vec<String> {
     let known = |l: &String| l == "off" || l == "on" || Effort::parse(l).is_some();
     if let Some(d) = nexo_providers::modellist::details(name, &cfg.base_url, model) {
@@ -425,6 +424,11 @@ pub fn resolve_levels(name: &str, cfg: &ProviderConfig, model: &str) -> Vec<Stri
                 listed.insert(0, "off".into());
             }
             return listed;
+        }
+    }
+    if cfg.base_url.contains("api.x.ai") {
+        if let Some(levels) = probe::xai_levels(model).filter(|_| !model.to_ascii_lowercase().contains("non-reasoning")) {
+            return levels;
         }
     }
     let m = model.to_ascii_lowercase();
@@ -485,11 +489,39 @@ mod tests {
         let mut x = ProviderConfig::new("openai-chat", "https://api.x.ai/v1", None);
         assert_eq!(resolve_levels("xai-t", &x, "grok-4.7"), ["low", "medium", "high", "xhigh"]);
         assert_eq!(resolve_levels("xai-t", &x, "grok-4.5"), ["low", "medium", "high"]);
+        assert_eq!(resolve_levels("xai-t", &x, "grok-4.3"), ["off", "low", "medium"]);
+        assert_eq!(resolve_levels("xai-t", &x, "grok-4.20-multi-agent-0309"), ["low", "medium", "high", "xhigh"]);
         assert!(resolve_levels("xai-t", &x, "grok-4").is_empty());
         x.efforts.insert("grok-4".into(), vec!["low".into()]);
         assert_eq!(resolve_levels("xai-t", &x, "grok-4"), ["low"]);
         let o = ProviderConfig::new("openai-responses", "https://api.openai.com/v1", None);
         assert!(resolve_levels("openai-t", &o, "gpt-6.2-astra").contains(&"max".to_string()));
+    }
+
+    /// The order the resolver follows: the provider's cached list, then the vendor table, then the configuration;
+    /// a level list that `/model` once saved in the configuration never caps a model the first two know more of.
+    #[test]
+    fn catalogue_beats_table_beats_configured_levels() {
+        let dir = tempfile::tempdir().unwrap().keep();
+        std::env::set_var("NEXO_CACHE_DIR", &dir);
+        let store = serde_json::json!({"providers": {"oauth-t": {"at": 1, "base_url": "https://api.anthropic.com",
+            "models": ["claude-opus-5-5", "claude-opus-4-5-20251101"], "details": [
+            {"id": "claude-opus-5-5", "reasoning": true, "efforts": ["low", "medium", "high", "xhigh", "max"]},
+            {"id": "claude-opus-4-5-20251101", "reasoning": true, "efforts": ["low", "medium", "high"]}]}}});
+        std::fs::write(dir.join("vendor-models.json"), store.to_string()).unwrap();
+        let mut cfg = ProviderConfig::new("anthropic", "https://api.anthropic.com", None);
+        cfg.efforts.insert("claude-opus-5-5".into(), vec!["off".into(), "low".into(), "medium".into(), "high".into()]);
+        // 1. the catalogue
+        let l = resolve_levels("oauth-t", &cfg, "claude-opus-5-5");
+        assert_eq!(l, ["low", "medium", "high", "xhigh", "max"]);
+        // the list names effort levels only: `off` is added where it thinks less (older Claude models)
+        assert_eq!(resolve_levels("oauth-t", &cfg, "claude-opus-4-5-20251101"), ["off", "low", "medium", "high"]);
+        // 2. no catalogue entry: the table (`claude-` takes xhigh and max), not the stale list saved in the config
+        let l = resolve_levels("oauth-other", &cfg, "claude-opus-5-5");
+        assert!(l.contains(&"xhigh".to_string()) && l.contains(&"max".to_string()), "{l:?}");
+        // 3. a model neither knows: what the configuration lists
+        cfg.efforts.insert("my-model".into(), vec!["low".into(), "high".into()]);
+        assert_eq!(resolve_levels("oauth-t", &cfg, "my-model"), ["low", "high"]);
     }
 
     /// A provider whose model `m` lists `levels` (none listed when empty) and has `set` as its level.

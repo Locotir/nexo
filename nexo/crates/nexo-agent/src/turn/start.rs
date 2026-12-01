@@ -909,19 +909,23 @@ fn catalogue_models(cfg: &ProviderConfig, explicit: Option<&ProviderConfig>) -> 
     models
 }
 
-/// `a=low|medium|high (default high)` for each model that has known levels, a chosen effort, or both.
-fn effort_field(cfg: &ProviderConfig) -> String {
+/// `a=low|medium|high (default high)` for each model that has known levels, a chosen effort, or both. The levels
+/// come from [`setup::resolve_levels`], the resolver the picker and the request use: the provider's own list, the
+/// vendor table, then what the configuration lists.
+fn effort_field(name: &str, cfg: &ProviderConfig) -> String {
     let mut names: Vec<&str> =
         cfg.efforts.keys().map(String::as_str).chain(cfg.effort.keys().map(String::as_str)).collect();
+    names.extend(cfg.models.iter().map(String::as_str));
+    names.extend(cfg.default_model.as_deref());
     names.sort_unstable();
     names.dedup();
     names
         .into_iter()
-        .filter_map(|name| {
-            let levels = cfg.efforts.get(name).map(|v| v.iter().map(|s| one_line(s)).collect::<Vec<_>>().join("|"));
-            let chosen = cfg.effort.get(name).map(|s| one_line(s));
-            let shown = one_line(name);
-            match (levels.as_deref().filter(|s| !s.is_empty()), chosen) {
+        .filter_map(|model| {
+            let levels = setup::resolve_levels(name, cfg, model).iter().map(|s| one_line(s)).collect::<Vec<_>>().join("|");
+            let chosen = cfg.effort.get(model).map(|s| one_line(s));
+            let shown = one_line(model);
+            match (Some(levels).filter(|s| !s.is_empty()), chosen) {
                 (Some(levels), Some(chosen)) => Some(format!("{shown}={levels} (default {chosen})")),
                 (Some(levels), None) => Some(format!("{shown}={levels}")),
                 (None, Some(chosen)) => Some(format!("{shown} (default {chosen})")),
@@ -953,7 +957,7 @@ fn catalogue_line(name: &str, cfg: &ProviderConfig, explicit: Option<&ProviderCo
         let listed = models.iter().map(|m| one_line(m)).collect::<Vec<_>>().join(", ");
         parts.push(format!("models {listed}"));
     }
-    let efforts = effort_field(cfg);
+    let efforts = effort_field(name, cfg);
     if !efforts.is_empty() {
         parts.push(format!("efforts {efforts}"));
     }
@@ -1573,6 +1577,29 @@ mod task_model_context_tests {
         assert!(text.len() < 13_000);
         assert!(text.contains("Catalogue truncated"));
         assert!(text.contains("not checked"));
+    }
+
+    /// The `task` tool's catalogue shows the levels the one resolver gives: a provider with no saved levels (the
+    /// Claude login, xAI) lists them too, and a stale saved list does not cap them.
+    #[test]
+    fn catalogue_levels_come_from_the_resolver() {
+        let mut config = Config::default();
+        config.providers.clear();
+        let mut oauth = ProviderConfig::new("anthropic", "https://api.anthropic.com", None);
+        oauth.models = vec!["claude-opus-5-5".into()];
+        oauth.effort.insert("claude-opus-5-5".into(), "xhigh".into());
+        config.providers.insert("anthropic-oauth-t".into(), oauth);
+        let mut stale = ProviderConfig::new("anthropic", "https://api.anthropic.com", None);
+        stale.models = vec!["claude-opus-5-5".into()];
+        stale.efforts.insert("claude-opus-5-5".into(), vec!["off".into(), "low".into(), "high".into()]);
+        config.providers.insert("anthropic-stale-t".into(), stale);
+        let mut xai = ProviderConfig::new("openai-chat", "https://api.x.ai/v1", None);
+        xai.models = vec!["grok-4.7".into(), "grok-4.5".into()];
+        config.providers.insert("xai-t".into(), xai);
+        let text = task_model_context(&config, "xai-t", &ProviderConfig::default(), "grok-4.7");
+        assert!(text.contains("claude-opus-5-5=low|medium|high|xhigh|max (default xhigh)"), "{text}");
+        assert!(text.contains("anthropic-stale-t: models claude-opus-5-5; efforts claude-opus-5-5=low|medium|high|xhigh|max"), "{text}");
+        assert!(text.contains("grok-4.5=low|medium|high, grok-4.7=low|medium|high|xhigh"), "{text}");
     }
 
     /// Same shape as a wide preset list: 25 providers, 6 models, small effort maps, a key command that must not appear.

@@ -49,7 +49,8 @@ fn save(file: &Path, store: &Store) {
     if let Some(d) = file.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let tmp = file.with_extension("json.tmp");
+    // one temporary file per process: two nexo sessions refreshing together never write the same one
+    let tmp = file.with_extension(format!("json.{}.tmp", std::process::id()));
     if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file)).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -63,6 +64,11 @@ fn listed(store: &Store, provider: &str, base_url: &str) -> Vec<String> {
 /// Cached vendor metadata, scoped to the configured endpoint. Old id-only caches remain readable.
 pub fn details(provider: &str, base_url: &str, model: &str) -> Option<ModelInfo> {
     details_from(&cache_file(), provider, base_url, model)
+}
+
+/// Every cached model of `provider` at `base_url`, read once (for a reader that looks at many models).
+pub fn provider_details(provider: &str, base_url: &str) -> Vec<ModelInfo> {
+    load(&cache_file()).providers.get(provider).filter(|s| s.base_url == base_url).map(|s| s.details.clone()).unwrap_or_default()
 }
 
 fn details_from(file: &Path, provider: &str, base_url: &str, model: &str) -> Option<ModelInfo> {
@@ -163,6 +169,22 @@ where
     F: Fn(ProviderConfig) -> Fut,
     Fut: Future<Output = Result<Vec<ModelInfo>, String>>,
 {
+    refresh_report_within(cfg, file, timeout, TTL, fetch).await
+}
+
+/// [`refresh_details_report`] asking again every provider whose cached list is older than `ttl` (zero: all of them,
+/// which is what opening nexo does).
+pub async fn refresh_report_within<F, Fut>(
+    cfg: &Config,
+    file: &Path,
+    timeout: Duration,
+    ttl: Duration,
+    fetch: F,
+) -> RefreshReport
+where
+    F: Fn(ProviderConfig) -> Fut,
+    Fut: Future<Output = Result<Vec<ModelInfo>, String>>,
+{
     let store = load(file);
     let mut due: Vec<(String, ProviderConfig)> = Vec::new();
     {
@@ -173,7 +195,7 @@ where
             }
             let fresh = store.providers.get(name).is_some_and(|s| {
                 s.base_url == p.base_url
-                    && nexo_core::auth::now().checked_sub(s.at).is_some_and(|age| age < TTL.as_secs())
+                    && nexo_core::auth::now().checked_sub(s.at).is_some_and(|age| age < ttl.as_secs())
             });
             // A failed endpoint must not delay discovery after the person changes
             // the provider address. Scope retries exactly like the on-disk metadata.
@@ -396,6 +418,58 @@ mod tests {
         // The original on-disk id-only format still loads.
         std::fs::write(&f, r#"{"providers":{"xai":{"at":1,"base_url":"old","models":["legacy"]}}}"#).unwrap();
         assert_eq!(listed(&load(&f), "xai", "old"), ["legacy"]);
+    }
+
+    /// What opening nexo does: every ready provider is asked whatever the age of its list, each with its own limit;
+    /// one that does not answer in time or fails keeps its old list, and the file is replaced whole.
+    #[tokio::test]
+    async fn startup_refresh_asks_every_provider_and_failure_keeps_the_cache() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("v.json");
+        let c = config(&["a"]);
+        let base = c.providers["xai"].base_url.clone();
+        let old = ModelInfo { id: "old".into(), efforts: vec!["low".into(), "high".into()], ..Default::default() };
+        let mut store = Store::default();
+        let fresh = nexo_core::auth::now();
+        store.providers.insert(
+            "xai".into(),
+            Stored { at: fresh, base_url: base.clone(), models: vec!["old".into()], details: vec![old.clone()] },
+        );
+        save(&f, &store);
+        // a list from a minute ago is not asked again by the daily rule, but is by the startup one
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let slow = |_: ProviderConfig| {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                Ok::<_, String>(vec![ModelInfo { id: "never".into(), ..Default::default() }])
+            }
+        };
+        let t = Instant::now();
+        let r = refresh_report_within(&c, &f, Duration::from_millis(150), Duration::ZERO, slow).await;
+        assert!(t.elapsed() < Duration::from_secs(5), "the limit bounds the wait");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(!r.changed);
+        assert_eq!(r.failures, vec![("xai".to_string(), RefreshFailure::Timeout)]);
+        assert_eq!(details_from(&f, "xai", &base, "old"), Some(old.clone()), "the old list stays");
+        // an answer replaces it, whole and atomically: no temporary file is left, the file parses
+        let new = ModelInfo { id: "new".into(), efforts: vec!["low".into(), "xhigh".into()], ..Default::default() };
+        let n = new.clone();
+        let c2 = config(&["b"]);
+        let r = refresh_report_within(&c2, &f, Duration::from_secs(1), Duration::ZERO, move |_| {
+            let n = n.clone();
+            async move { Ok(vec![n]) }
+        })
+        .await;
+        // the same provider was asked a moment ago by this process: the back-off holds, nothing is asked twice
+        assert!(!r.changed || details_from(&f, "xai", &base, "new") == Some(new));
+        let leftovers: Vec<_> = std::fs::read_dir(d.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        assert!(serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&f).unwrap()).is_ok());
     }
 
     #[tokio::test]

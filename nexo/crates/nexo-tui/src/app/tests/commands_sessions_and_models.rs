@@ -804,3 +804,15 @@ fn switching_models_keeps_evicted_tool_heights_and_updates_prices_when_revisited
         }
     }
 }
+
+#[test]
+fn effort_lists_xhigh_and_max_for_a_model_that_takes_them() {
+    let (mut a, _rx) = app();
+    let levels: Vec<String> = ["low", "medium", "high", "xhigh", "max"].iter().map(|s| s.to_string()).collect();
+    a.handle_agent(AgentEvent::Effort { model: "claude-opus-5-5".into(), current: Some("xhigh".into()), levels });
+    a.input.set_text("/effort");
+    a.submit();
+    let Some(Modal::Picker(p)) = &a.modal else { panic!("an effort picker") };
+    let values: Vec<&str> = p.items.iter().map(|i| i.value.as_str()).collect();
+    assert_eq!(values, ["default", "low", "medium", "high", "xhigh", "max"]);
+}

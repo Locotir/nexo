@@ -111,7 +111,7 @@ impl OpenAiChat {
 
 /// How a reasoning setting goes into the body. A level is `reasoning_effort`, except on OpenRouter, which documents
 /// `reasoning: {effort}`. Off is a field only where the vendor documents one: DeepSeek's `thinking` switch, and
-/// `reasoning_effort: none` on Mistral, Groq and Ollama (the models that take it list `off`); elsewhere nothing
+/// `reasoning_effort: none` on Mistral, Groq, xAI (grok-4.3 only; the other models do not list `off`) and Ollama (the models that take it list `off`); elsewhere nothing
 /// is sent, and the levels a model lists leave `off` out so that it is never offered there.
 fn reasoning_fields(cfg: &ProviderConfig, r: ReasoningConfig, body: &mut Value) {
     let effort = match r {
@@ -120,7 +120,7 @@ fn reasoning_fields(cfg: &ProviderConfig, r: ReasoningConfig, body: &mut Value) 
         ReasoningConfig::Off => {
             if host_is(cfg, "api.deepseek.com") {
                 body["thinking"] = json!({"type": "disabled"});
-            } else if host_is(cfg, "api.mistral.ai") || host_is(cfg, "api.groq.com") || is_ollama(cfg) {
+            } else if host_is(cfg, "api.mistral.ai") || host_is(cfg, "api.groq.com") || host_is(cfg, "api.x.ai") || is_ollama(cfg) {
                 body["reasoning_effort"] = json!("none");
             }
             return;

@@ -294,8 +294,15 @@ impl Runtime {
         }
         spawn_catalogue_fill(&state);
         spawn_vendor_fill(&state);
-        if !headless {
-            spawn_model_lists(&state);
+        {
+            let on = state.lock().await.config.refreshes_models_on_start();
+            if on && !headless {
+                // the interface asks every ready provider at start, in the background
+                spawn_startup_model_refresh(&state);
+            } else if !headless || (on && !nexo_providers::modellist::cache_file().exists()) {
+                // a headless run asks only when there is no list at all; the interface with the key off keeps the daily ask
+                spawn_model_lists(&state);
+            }
         }
         spawn_job_review(&state, jobs.clone());
         {

@@ -709,6 +709,23 @@ pub async fn model_details(probe: &ServerProbe, model: &str) -> (ModelInfo, Vec<
     (info, said)
 }
 
+/// The one table of xAI's reasoning levels: (model id prefix, levels), as docs.x.ai's reasoning guide lists them.
+/// `grok-4.5` treats `xhigh` as `high`, so it lists up to `high`; `grok-4.3` is the only model that turns reasoning
+/// off (`none`); `grok-4.20-multi-agent` takes its level as the number of agents. A model outside it has no entry.
+pub const XAI_LEVELS: &[(&str, &[&str])] = &[
+    ("grok-4.20-multi-agent", &["low", "medium", "high", "xhigh"]),
+    ("grok-4.7", &["low", "medium", "high", "xhigh"]),
+    ("grok-4.6", &["low", "medium", "high", "xhigh"]),
+    ("grok-4.5", &["low", "medium", "high"]),
+    ("grok-4.3", &["off", "low", "medium"]),
+];
+
+/// The levels [`XAI_LEVELS`] gives `model`, when it has an entry.
+pub fn xai_levels(model: &str) -> Option<Vec<String>> {
+    let m = model.to_ascii_lowercase();
+    XAI_LEVELS.iter().find(|(p, _)| m.starts_with(p)).map(|(_, l)| l.iter().map(|s| s.to_string()).collect())
+}
+
 /// The reasoning levels a model takes, by protocol and server: OpenAI's
 /// `reasoning_effort` (`minimal` on GPT-5), Anthropic's and Gemini's thinking
 /// budgets (nexo maps the levels to budgets; Gemini Pro cannot turn it off),
@@ -741,8 +758,7 @@ pub fn effort_levels(protocol: &str, kind: &str, base_url: &str, model: &str, re
         return v(&["off", "on"]);
     }
     if base_url.contains("x.ai") {
-        let top = m.contains("grok-4.7") || m.contains("grok-4.6") || m.contains("multi-agent");
-        return v(if top { &["low", "medium", "high", "xhigh"] } else { &["low", "medium", "high"] });
+        return xai_levels(&m).unwrap_or_else(|| v(&["low", "medium", "high"]));
     }
     if base_url.contains("mistral.ai") {
         return v(if m.contains("small") || m.contains("medium") {

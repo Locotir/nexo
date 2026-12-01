@@ -410,6 +410,20 @@ pub(super) fn spawn_catalogue_fill(state: &Shared) {
 /// background, with a short timeout) and the catalogue; the interface is told what it offers now. A
 /// vendor that does not answer keeps its last list.
 pub(super) fn spawn_model_lists(state: &Shared) {
+    spawn_model_lists_within(state, nexo_providers::modellist::TTL, Duration::from_secs(8));
+}
+
+/// Opening the interface: every ready provider is asked for its list again whatever the age of the cached one, each
+/// with its own 10 s limit, in a task of its own (the first draw and the input never wait for it). A failure keeps
+/// the old cache and goes to the log.
+pub(super) fn spawn_startup_model_refresh(state: &Shared) {
+    spawn_model_lists_within(state, Duration::ZERO, STARTUP_REFRESH_LIMIT);
+}
+
+/// How long each provider has to answer the refresh made at start.
+pub(super) const STARTUP_REFRESH_LIMIT: Duration = Duration::from_secs(10);
+
+fn spawn_model_lists_within(state: &Shared, ttl: Duration, limit: Duration) {
     let state = state.clone();
     tokio::spawn(async move {
         let (config, client, events) = {
@@ -423,8 +437,9 @@ pub(super) fn spawn_model_lists(state: &Shared) {
         };
         let before = nexo_providers::modellist::choices(&config);
         let report =
-            nexo_providers::modellist::refresh_details_report(&config, &file, Duration::from_secs(8), ask).await;
+            nexo_providers::modellist::refresh_report_within(&config, &file, limit, ttl, ask).await;
         for (name, failure) in report.failures {
+            tracing::warn!("model list of {name} not refreshed ({failure:?}); the cached list stays");
             // The active target can change while discovery is in flight.
             let st = state.lock().await;
             if let Some(warning) = codex_refresh_warning(&config, &st.target.provider(), &name, failure) {

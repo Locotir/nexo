@@ -493,6 +493,9 @@ user's settings nor leaves root-owned files in their home. `NEXO_CONFIG_DIR`,
 ```toml
 provider = "deepseek"
 model = "deepseek-chat"
+refresh_models_on_start = true       # default: opening the interface asks each ready provider for its models and
+                                     # reasoning levels in the background (list requests only, 10 s each, never blocks
+                                     # the first draw; a failure keeps the cached list and goes to the --log file)
 
 [providers.myserver]                 # any OpenAI-compatible server
 protocol = "openai-chat"

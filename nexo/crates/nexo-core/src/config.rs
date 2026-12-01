@@ -21,6 +21,9 @@ pub struct Config {
     /// The model used when none is asked for.
     pub model: Option<String>,
     pub providers: BTreeMap<String, ProviderConfig>,
+    /// Whether opening the interface asks each ready provider for its model list and reasoning levels in the
+    /// background (`refresh_models_on_start`, on unless set to false). Only list requests are made, never a completion.
+    pub refresh_models_on_start: Option<bool>,
     /// Provider settings before built-in presets are merged, for describing explicit configuration.
     #[serde(skip)]
     pub explicit_providers: Option<BTreeMap<String, ProviderConfig>>,
@@ -65,6 +68,11 @@ pub struct AuditConfig {
 }
 
 impl Config {
+    /// [`Config::refresh_models_on_start`] with its default (on).
+    pub fn refreshes_models_on_start(&self) -> bool {
+        self.refresh_models_on_start.unwrap_or(true)
+    }
+
     /// What the model picker offers: each provider that is usable now, with its listed models (and its
     /// default one). A session's remembered model comes back only when it is still in this list.
     pub fn model_choices(&self) -> Vec<(String, String)> {
