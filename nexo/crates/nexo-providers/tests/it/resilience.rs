@@ -319,11 +319,14 @@ async fn a_server_that_never_answers_ends_in_an_error_not_a_hang() {
     assert!(e.human().starts_with("Could not reach the provider"), "{}", e.human());
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_stream_that_goes_silent_ends_in_an_error_not_a_hang() {
     let base = silent(Some("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")).await;
+    // real time until the head is in: paused time may jump past the quiet limit while the socket still connects
+    // (seen on macOS CI); once the stream is open, paused time lets the limit pass at once
+    let mut s = quick().stream(&cfg(&base), &req(), 0).await.unwrap();
+    tokio::time::pause();
     let run = async {
-        let mut s = quick().stream(&cfg(&base), &req(), 0).await.unwrap();
         let mut c = Collector::new();
         while let Some(ev) = s.next().await {
             c.push(ev);
