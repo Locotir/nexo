@@ -35,6 +35,7 @@ mod separator;
 mod side_panel;
 mod title_bar;
 mod work_chips;
+#[cfg(test)]
 pub(crate) use activity::{phrase as activity_phrase, CAP as ACTIVITY_CAP};
 pub(crate) use work_chips::{job_name, live as jobs_chips_live};
 pub(crate) mod transcript;

@@ -64,10 +64,8 @@ fn chips_fit_every_width_and_collapse_to_a_count() {
                 if n == 0 {
                     assert!(!all.contains("idle ·"), "w{w}");
                     assert!(!a.fx.chips_shown);
-                } else if a.fx.chips_shown {
-                    if !busy {
-                        assert!(all.contains("idle ·"), "w{w} n{n}\n{all}");
-                    }
+                } else if a.fx.chips_shown && !busy {
+                    assert!(all.contains("idle ·"), "w{w} n{n}\n{all}");
                 }
                 if n >= 3 && busy && std::env::var("NEXO_SHOW").is_ok() {
                     println!("{w} n{n}: {}", work_line(&rows));

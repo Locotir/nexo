@@ -182,7 +182,7 @@ impl Modal {
                 hit(s.name)
                     || hit(s.description)
                     || s.aliases.iter().any(|a| hit(a))
-                    || crate::commands::sub_words(s.name).any(|w| hit(w))
+                    || crate::commands::sub_words(s.name).any(&hit)
             })
             .peekable();
         if commands.peek().is_some() {

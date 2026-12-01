@@ -337,7 +337,7 @@ context and tools/git context and tools/memory context and tools/project nexo/se
 #[test]
 fn every_old_name_still_runs_the_same_action_as_its_folder_word() {
     for (parent, word, target) in SUBS {
-        assert!(lookup(parent).is_some_and(|s| is_listed(s)), "/{parent} is not listed");
+        assert!(lookup(parent).is_some_and(is_listed), "/{parent} is not listed");
         let old = parse(&format!("/{target}"));
         let new = parse(&format!("/{parent} {word}"));
         assert!(!matches!(old, Some(Command::Unknown(_))), "/{target}");

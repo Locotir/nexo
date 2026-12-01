@@ -207,7 +207,7 @@ impl Span {
                 let prev = run.replace(Step { label, took, failed, times: 1 });
                 if let Some(p) = prev {
                     self.top.push(p);
-                    self.top.sort_by(|a, b| b.took.cmp(&a.took));
+                    self.top.sort_by_key(|s| std::cmp::Reverse(s.took));
                     self.top.truncate(TOP);
                 }
             }
@@ -218,7 +218,7 @@ impl Span {
     fn slowest(&self) -> Vec<Step> {
         let mut v = self.top.clone();
         v.extend(self.run.clone());
-        v.sort_by(|a, b| b.took.cmp(&a.took));
+        v.sort_by_key(|s| std::cmp::Reverse(s.took));
         v.truncate(TOP);
         v
     }
@@ -294,7 +294,7 @@ impl Span {
                 parts.push((d, format!("{name} {} ({}%)", fmt_duration(d), pct(d))));
             }
         }
-        parts.sort_by(|a, b| b.0.cmp(&a.0));
+        parts.sort_by_key(|p| std::cmp::Reverse(p.0));
         if !parts.is_empty() {
             let v: Vec<String> = parts.into_iter().map(|p| p.1).collect();
             out.push_str(&format!("\nTime went to: {}.", v.join(", ")));
