@@ -263,6 +263,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn unslop_is_listed_and_loads_on_demand() {
+        let d = tempfile::tempdir().unwrap();
+        let t = tool(skills::discover(d.path(), false)).unwrap();
+        assert_eq!(t.named_skill("unslop").unwrap().source, "builtin");
+        assert!(t.named_skill("unslop").unwrap().allowed_tools.is_empty());
+        assert!(t.skill_catalog(false).unwrap().contains("- unslop:"));
+        assert!(!t.skill_catalog(false).unwrap().contains("Accessibility floor"));
+        let out = t.run(json!({"name": "unslop"}), &ctx(d.path())).await;
+        assert!(!out.is_error, "{}", out.content);
+        for text in ["heavy", "light", "healthy", "Accessibility floor", "4.5:1", "visual-qa", "Credits:"] {
+            assert!(out.content.contains(text), "missing {text}");
+        }
+    }
+
+    #[tokio::test]
     async fn perspectives_loads_a_bounded_read_only_council_playbook() {
         let d = tempfile::tempdir().unwrap();
         let t = tool(skills::discover(d.path(), false)).unwrap();

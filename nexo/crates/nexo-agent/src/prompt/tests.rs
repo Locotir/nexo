@@ -80,14 +80,17 @@ fn skill_catalogue_follows_offered_tools_and_raw_prompt() {
         let prompt = system_prompt_with(d.path(), &cfg, &tools, window, &vol);
         let (guide, catalogue) = prompt.split_once("<skill_catalog>\n").unwrap();
         assert!(guide.contains("use `perspectives`"));
+        assert!(guide.contains("use `unslop`"));
+        assert!(catalogue.split_once("</skill_catalog>").unwrap().0.contains("unslop"));
         assert!(catalogue.split_once("</skill_catalog>").unwrap().0.contains("perspectives"));
         assert!(!prompt.contains("Weigh the evidence, not the votes"));
     }
     let tiny = system_prompt_with(d.path(), &cfg, &tools, Some(TINY_WINDOW), &vol);
     if left_out(Some(TINY_WINDOW), "skill") {
-        assert!(!tiny.contains("<skill_catalog>") && !tiny.contains("use `perspectives`"));
+        assert!(!tiny.contains("<skill_catalog>") && !tiny.contains("use `perspectives`") && !tiny.contains("use `unslop`"));
     }
-    assert!(!system_prompt_with(d.path(), &cfg, &ToolSet::new(), None, &vol).contains("<skill_catalog>"));
+    let no_skills = system_prompt_with(d.path(), &cfg, &ToolSet::new(), None, &vol);
+    assert!(!no_skills.contains("<skill_catalog>") && !no_skills.contains("use `unslop`"));
     let raw = d.path().join("raw.md");
     std::fs::write(&raw, format!("{RAW_MARK}\nOnly this.")).unwrap();
     cfg.system_prompt_file = Some(raw);
@@ -110,6 +113,33 @@ fn a_project_perspectives_override_is_listed_but_not_recommended() {
         let (guide, catalogue) = prompt.split_once("<skill_catalog>\n").unwrap();
         assert!(!guide.contains("use `perspectives`"));
         assert!(catalogue.split_once("</skill_catalog>").unwrap().0.to_lowercase().contains("perspectives"));
+    }
+}
+
+#[test]
+fn unslop_hint_requires_the_listed_builtin() {
+    let d = tempfile::tempdir().unwrap();
+    let cfg = AgentConfig { hermetic: true, ..AgentConfig::default() };
+    let dir = d.path().join(".nexo/skills/unslop");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("SKILL.md"), "---\nname: unslop\ndescription: Custom\n---\nCustom steps.").unwrap();
+    let skill = nexo_tools::skill::tool(nexo_core::skills::discover(d.path(), false)).unwrap();
+    for window in [None, Some(COMPACT_WINDOW)] {
+        let prompt = system_prompt_for(d.path(), &cfg, &ToolSet::new().with(skill.clone()), window);
+        assert!(!prompt.contains("use `unslop`"));
+        assert!(prompt.split_once("<skill_catalog>").unwrap().1.contains("unslop"));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    for i in 0..100 {
+        let dir = d.path().join(format!(".nexo/skills/aaa{i:03}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), format!("---\nname: aaa{i:03}\ndescription: Test\n---\nTest.")).unwrap();
+    }
+    let skill = nexo_tools::skill::tool(nexo_core::skills::discover(d.path(), false)).unwrap();
+    for window in [None, Some(COMPACT_WINDOW)] {
+        let prompt = system_prompt_for(d.path(), &cfg, &ToolSet::new().with(skill.clone()), window);
+        assert!(!prompt.contains("use `unslop`"));
+        assert!(!prompt.split_once("<skill_catalog>").unwrap().1.split_once("</skill_catalog>").unwrap().0.contains("unslop"));
     }
 }
 

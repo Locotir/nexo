@@ -29,7 +29,7 @@ runtime tool filtering, not only a sentence in a prompt.
 
 `crates/nexo-core/src/skills_builtin.rs` already provided debug, review, verify,
 perspectives, research, performance, long-task, pr-ci, execute-plan, doctor,
-simplify, skill-creator, documents and visual-qa. Skills are on-demand procedures,
+simplify, skill-creator, documents, visual-qa and unslop. Skills are on-demand procedures,
 not additional tool permissions. `task` already supports a selected skill.
 Custom `.nexo/agents/*.md` profiles and imported Claude profiles already cover
 project-specific specialists, with project trust and name overrides.

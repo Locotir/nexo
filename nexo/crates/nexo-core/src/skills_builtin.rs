@@ -28,4 +28,40 @@ pub(super) const ALL: &[Builtin] = &[
     Builtin { name: "skill-creator", description: "Create or improve a clear, testable skill using existing conventions.", body: "Inspect existing skill conventions and identify the trigger and desired outcome. Keep the description to one line saying what it does and when to use it, and the body compact: steps, pitfalls and how to verify, with no secrets, one-off details, unnecessary scope or assumed tool access. Validate discovery and loading where possible. Skill instructions do not grant permissions or override higher-priority rules." },
     Builtin { name: "documents", description: "Create or edit documents while preserving content and checking the output.", body: "Inspect the source, required format and important content or layout. Make the requested changes with suitable tools while preserving what must remain. Open or render the result when possible and check content and layout; report what could not be checked." },
     Builtin { name: "visual-qa", description: "Exercise an interface and inspect visual evidence at relevant sizes and states.", body: "Exercise the actual interface in relevant states and viewport sizes using available tools. Inspect screenshots and interaction behavior for the requested outcome and regressions. Report concrete evidence and any states, devices or behaviors that could not be checked." },
+    Builtin {
+        name: "unslop",
+        description: "Avoid generic visual and UX patterns when building, restyling or reviewing web, mobile or desktop interfaces.",
+        body: r##"Use this for building, restyling or reviewing a GUI. Scope the named screens and their main tasks. Read the existing brand, tokens and components. Walk the task as a new user, a returning user and a person using assistive technology. Capture a before screenshot when possible.
+
+Before editing, call the case heavy (systemic problems), light (local fixes) or healthy (leave it alone). Write a short direction: product, main use, character, the bright spot and one signature that belongs to this product. Describe character in concrete terms, not clean, modern, sleek, minimal or premium. Respect the existing identity and the person's direction. A review reports findings without edits.
+
+Fix sources in order: tokens, shared components, then screens. Work in passes: spacing, color, icons, copy, type, layout, states, motion. Keep what works. Rank findings by harm before appearance:
+- Friction: buried frequent controls, interruptions, broken navigation, slow tasks or inaccessible interactions.
+- Truth: fabricated claims, metrics or testimonials; an error presented as an empty result.
+- Platform fit: a website in a phone, hover-only actions or broken system back. Use native mobile patterns and safe areas. On Windows and Linux honor native controls, menus, keyboard shortcuts, DPI scaling and system dark mode. On web preserve semantic controls, links, focus and browser navigation.
+- States: missing loading, empty, error, offline, disabled or success feedback; errors that do not explain recovery.
+- Old generated look: purple or indigo gradients, glowing surfaces, sparkles, excessive shadows and decorative icons without a purpose.
+- New generated look: repeated white cards, thin gray borders, blue accent, icons in tinted squares, tracked capitals and decorative dots on every row. Do not replace one template with another.
+- Copy: generic greetings, vague buttons, buzzwords and inflated claims instead of specific actions and useful information.
+- Performance: slow input, jumping layout and large assets. Profile before claiming performance is healthy.
+
+Accessibility floor: use platform-sized touch targets, at least 4.5:1 contrast for normal text, scalable text, safe areas, clear states and visible keyboard focus. Support reduced motion. Never use color as the only signal. Check large text and screen readers where available.
+
+Do not move, remove or redefine frequent controls, gestures or URLs without asking. Do not change business logic, navigation, analytics, dependencies or visual identity without authorization. Never invent data, claims or testimonials. Mark sample data. Keep brand decisions and accepted exceptions. Do not change a healthy screen for novelty.
+
+For a cheap source scan, run these against the relevant source directories, replacing `src` as needed. Hits are leads, not findings. Check each in context and keep intentional brand choices:
+
+```sh
+rg -in 'purple|indigo|gradient|background-clip.*text|bg-clip-text' src
+rg -in 'transition[^;]*all|shadow.*(glow|rgba|#[0-9a-f])|sparkle|\x{2728}|[\x{1F300}-\x{1FAFF}]' src
+rg -in 'oops|welcome back|seamless|effortless|supercharge|unlock|submit' src
+rg -in 'tracking-(wide|wider|widest)|letter-spacing|text-transform.*uppercase|font-size:[[:space:]]*[0-9.]+px|text-\[[0-9.]+px\]' src
+```
+
+Use `visual-qa` and the browser tool when available. Build and capture after screenshots at several supported widths, in light and dark and with the largest text. Compare before and after, exercise changed controls with touch or keyboard, and check focus and reduced motion. Ask one fresh-context read-only sub-agent, if available and permitted, to inspect only the after screenshots and a one-line product description. Ask what looks generic and whether the screen could belong to another product. Review its evidence, make one fix batch and check again.
+
+Cover the logo: does the interface still belong to this product? Would it be confused with a neighbor? Count containers and colors: does each serve a task? Report findings by user harm, evidence, changes and what was not checked. Do not claim a visual or performance check passed without running it.
+
+Credits: ideas adapted, not copied, from unslop (https://github.com/heydamir/unslop, CC BY 4.0) and unslop-anything (https://github.com/erkamyaman/unslop-anything, MIT)."##,
+    },
 ];

@@ -35,6 +35,10 @@ No upstream installer, service, dependency, rewrite hook or metadata remover is
 installed by this adaptation. There is no automatic output filter or promise
 of detection/evasion. Raw/custom prompt users retain their own instructions.
 
+For interfaces, load the built-in `unslop` skill when building, restyling or
+reviewing a GUI. It covers task friction, platform conventions, accessibility
+and visual checks, not authorship detection.
+
 ## Optional, non-destructive Unicode inspection
 
 From the `nexo/` directory:

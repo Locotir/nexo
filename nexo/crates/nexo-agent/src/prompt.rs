@@ -756,6 +756,14 @@ pub fn system_prompt_with(
                         " If listed, use `perspectives` when another angle could change an idea, decision or solution.",
                     );
                 }
+                if skill.named_skill("unslop").is_some_and(|s| s.source == "builtin")
+                    && listing.lines().any(|line| {
+                        line.starts_with("- unslop:")
+                            || line.strip_prefix("- also: ").is_some_and(|names| names.split(", ").any(|n| n == "unslop"))
+                    })
+                {
+                    out.push_str(" If listed, use `unslop` when building, restyling or reviewing a user interface.");
+                }
                 if tools.get("write").is_some() || tools.get("edit").is_some() {
                     out.push_str(SKILL_SAVING);
                 }
