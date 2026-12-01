@@ -285,8 +285,21 @@ async fn on_submit_directed(rt: &mut Runtime, target: ObservationTarget, text: S
 /// that turn alone and holds every other sub-agent launch back while it lasts.
 async fn on_ultracode(rt: &mut Runtime, text: String, attachments: Vec<Attachment>) {
     if rt.turn.is_some() {
-        notice(&rt.events, Level::Warn, "ultracode requires an idle turn");
-    } else if let Some(sub) = rt.flow_sub.clone() {
+        // a turn runs (with a goal they chain, so the session is hardly ever idle): it starts when this one ends
+        if rt.ultracode_next.is_some() {
+            notice(&rt.events, Level::Warn, "an ultracode is already queued: the second one was not taken");
+        } else {
+            rt.ultracode_next = Some((text, attachments));
+            notice(&rt.events, Level::Info, "ultracode queued: it starts when this turn ends");
+        }
+    } else {
+        start_ultracode(rt, text, attachments).await;
+    }
+}
+
+/// The ultracode turn itself, with no turn running: it plans, and only `ultracode_execute` launches sub-agents.
+pub(super) async fn start_ultracode(rt: &mut Runtime, text: String, attachments: Vec<Attachment>) {
+    if let Some(sub) = rt.flow_sub.clone() {
         if let Some(guard) = sub.exclusive_launches() {
             let guard = Arc::new(guard);
             {
@@ -405,6 +418,9 @@ async fn on_interrupt(rt: &mut Runtime, run_queue: bool, by: Stopper) {
 /// `/clear`: a running turn is stopped and waited for, the queue and the jobs go, and the conversation starts
 /// over.
 async fn on_clear(rt: &mut Runtime) {
+    if rt.ultracode_next.take().is_some() {
+        notice(&rt.events, Level::Info, "the queued ultracode was dropped with /clear");
+    }
     let was_running = rt.turn.is_some();
     if was_running {
         rt.cancel.cancel();

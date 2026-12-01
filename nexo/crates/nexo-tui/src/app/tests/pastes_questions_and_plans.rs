@@ -187,7 +187,7 @@ fn plan_mode_shows_on_the_rule_and_a_known_command_is_coloured() {
 }
 
 #[test]
-fn ultracode_starts_a_plan_only_when_idle_and_given_a_task() {
+fn ultracode_is_sent_at_once_idle_or_busy_and_needs_a_task() {
     let (mut a, mut rx) = app();
     assert_eq!(commands::parse("/ultracode build it"), Some(Command::Ultracode(Some("build it".into()))));
     a.input.set_text("/ultracode");
@@ -196,7 +196,11 @@ fn ultracode_starts_a_plan_only_when_idle_and_given_a_task() {
     a.busy = true;
     a.input.set_text("/ultracode build it");
     a.submit();
+    // busy: sent as it is (no mode change here: the agent queues it, sets plan mode when it starts), not kept in the box
+    assert!(matches!(rx.try_recv(), Ok(AgentCommand::Ultracode { text, .. }) if text.ends_with("Task:\nbuild it")));
     assert!(rx.try_recv().is_err());
+    assert_eq!(a.input.full_text(), "");
+    assert_eq!(a.queued, 0, "not counted as a queued message: the agent says it is queued");
     a.busy = false;
     a.input.set_text("/ultracode build it");
     a.submit();

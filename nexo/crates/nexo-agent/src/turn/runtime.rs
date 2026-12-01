@@ -38,6 +38,8 @@ pub(super) struct Runtime {
     pub(super) cancel: CancellationToken,
     /// The running turn was stopped to run the queued request now, not to wait for the person.
     pub(super) run_queue: bool,
+    /// A `/ultracode` the person sent while a turn ran: it starts when that turn ends, before anything else.
+    pub(super) ultracode_next: Option<(String, Vec<nexo_core::agent::Attachment>)>,
     /// When the person stopped the running turn (Esc or Enter on a queued request), until its end records it.
     pub(super) stopped: Option<SystemTime>,
     /// Who or what stopped it (`stopped` is set along with it).
@@ -338,6 +340,7 @@ impl Runtime {
             checking: None,
             cancel: CancellationToken::new(),
             run_queue: false,
+            ultracode_next: None,
             stopped: None,
             stopper: None,
             resume_tx,

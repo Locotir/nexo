@@ -324,7 +324,8 @@ impl App {
             return self.open_setup();
         }
         let attachments = self.attachments_in(body);
-        if self.busy {
+        // an /ultracode during a turn is queued by the agent, which says so itself: it is not a joined message
+        if self.busy && !ultracode {
             self.queued += 1;
             self.queued_msgs.push(body.to_string());
             self.queued_at = Some(self.now());

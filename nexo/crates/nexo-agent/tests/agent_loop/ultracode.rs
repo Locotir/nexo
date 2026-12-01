@@ -189,3 +189,90 @@ async fn changing_policy_during_first_step_stops_the_second() {
     assert_eq!(client.requests().len(), 3, "second subagent must not start");
     r.stop().await;
 }
+
+fn last_text(client: &Scripted, i: usize) -> String {
+    client.requests()[i].messages.last().unwrap().text()
+}
+
+#[tokio::test]
+async fn ultracode_sent_during_a_goal_round_runs_when_it_ends_before_the_goal_goes_on() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![]);
+    let mut r = start(client.clone(), config(PermissionMode::Ask), None, d.path()).await;
+    {
+        let mut replies = client.replies.lock().unwrap();
+        replies.push_back(Reply::Midway(
+            r.handle.commands.clone(),
+            Box::new(AgentCommand::Ultracode { text: "map the parser".into(), attachments: vec![] }),
+            text("goal round one"),
+        ));
+        replies.push_back(Reply::Events(text("planned nothing")));
+        replies.push_back(Reply::Events(text("goal round two\nGOAL DONE")));
+    }
+    r.until(|e| matches!(e, AgentEvent::ModelLimits { .. })).await;
+    r.send(AgentCommand::SetGoal { text: Some("fix the bug".into()), attachments: vec![] });
+    let first = r.turn().await;
+    let all = notices(&first);
+    assert!(all.iter().any(|n| n == "ultracode queued: it starts when this turn ends"), "{all:?}");
+    assert!(!all.iter().any(|n| n.contains("requires an idle turn") || n.contains("wait for the current turn")));
+    let second = r.turn().await;
+    let third = r.turn().await;
+    let _ = (second, third);
+    let reqs = client.requests().len();
+    assert_eq!(reqs, 3);
+    assert!(last_text(&client, 1).contains("map the parser"), "{}", last_text(&client, 1));
+    assert!(last_text(&client, 1).contains("ultracode_execute"));
+    assert!(!last_text(&client, 2).contains("map the parser"), "the goal's own round came after");
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn a_second_ultracode_while_one_is_queued_is_refused_and_says_so() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![]);
+    let mut r = start(client.clone(), config(PermissionMode::Ask), None, d.path()).await;
+    {
+        let tx = r.handle.commands.clone();
+        let mut replies = client.replies.lock().unwrap();
+        replies.push_back(Reply::Midway(
+            tx.clone(),
+            Box::new(AgentCommand::Ultracode { text: "first plan".into(), attachments: vec![] }),
+            text("busy"),
+        ));
+        replies.push_back(Reply::Events(text("plan done")));
+    }
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "go".into(), attachments: vec![] });
+    r.until(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("ultracode queued"))).await;
+    r.send(AgentCommand::Ultracode { text: "second plan".into(), attachments: vec![] });
+    let evs = r.turn().await;
+    let n = notices(&evs);
+    assert!(n.iter().any(|n| n.contains("already queued")), "{n:?}");
+    let evs = r.turn().await;
+    let _ = evs;
+    assert_eq!(client.requests().len(), 2);
+    assert!(last_text(&client, 1).contains("first plan"));
+    assert!(!client.requests().iter().any(|q| q.messages.iter().any(|m| m.text().contains("second plan"))));
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn esc_drops_a_queued_ultracode_and_says_so() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![Reply::Hang(vec![StreamEvent::TextDelta("part".into())])]);
+    let mut r = start(client.clone(), config(PermissionMode::Ask), None, d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "go".into(), attachments: vec![] });
+    r.until(|e| matches!(e, AgentEvent::TextDelta { .. })).await;
+    r.send(AgentCommand::Ultracode { text: "plan it".into(), attachments: vec![] });
+    r.until(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("ultracode queued"))).await;
+    r.send(AgentCommand::Interrupt);
+    let evs = r.turn().await;
+    let rest = r
+        .until(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("queued ultracode was dropped")))
+        .await;
+    let _ = (evs, rest);
+    super::person_stop::no_turn_within(&mut r, 400).await;
+    assert_eq!(client.requests().len(), 1, "no plan turn started");
+    r.stop().await;
+}

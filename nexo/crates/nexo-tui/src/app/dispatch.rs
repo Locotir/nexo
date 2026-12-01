@@ -64,15 +64,13 @@ impl App {
                     self.notice(Level::Info, "/ultracode <task>: describe the work to coordinate");
                     return;
                 };
-                // Do not change permissions during another turn, or queue a plan behind work already running.
-                if self.busy {
-                    self.notice(Level::Info, "ultracode: wait for the current turn to end");
-                    return;
-                }
-                if !matches!(
-                    self.permission_mode,
-                    PermissionMode::Plan | PermissionMode::ReadOnly | PermissionMode::Auto
-                ) {
+                // while a turn runs the agent queues it (and sets plan mode itself when the turn ends)
+                if !self.busy
+                    && !matches!(
+                        self.permission_mode,
+                        PermissionMode::Plan | PermissionMode::ReadOnly | PermissionMode::Auto
+                    )
+                {
                     self.send(AgentCommand::SetPermissionMode(PermissionMode::Plan));
                 }
                 self.submit_expanded(

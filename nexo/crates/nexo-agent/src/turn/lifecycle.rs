@@ -5,6 +5,7 @@
 
 use tokio::sync::broadcast::error::RecvError;
 
+use super::dispatch::start_ultracode;
 use super::runtime::Runtime;
 use super::*;
 
@@ -141,6 +142,29 @@ async fn start_next(rt: &mut Runtime, reason: TurnEnd, run_queue: bool) {
                 Level::Info,
                 format!("{} queued request(s) kept; they join your next message", st.inbox.len()),
             );
+        }
+    }
+    // an /ultracode sent during the turn goes first: before the queue, the mail, the goal's next round. After an
+    // Esc it is dropped, said out loud: the person stopped, and a plan run they did not wait for would surprise them
+    if let Some((text, attachments)) = rt.ultracode_next.take() {
+        if waits {
+            notice(
+                &rt.events,
+                Level::Info,
+                "the queued ultracode was dropped: you stopped the turn · send /ultracode again",
+            );
+        } else {
+            let (mode, sub) = {
+                let st = rt.state.lock().await;
+                (st.perm.mode, rt.flow_sub.is_some())
+            };
+            if sub && !matches!(mode, PermissionMode::Plan | PermissionMode::ReadOnly | PermissionMode::Auto) {
+                set_mode(&mut *rt.state.lock().await, PermissionMode::Plan);
+            }
+            start_ultracode(rt, text, attachments).await;
+            if rt.turn.is_some() {
+                return;
+            }
         }
     }
     // a round of an active goal that ended on its own: what was queued was typed during it (Enter, `run_queue`, asks
