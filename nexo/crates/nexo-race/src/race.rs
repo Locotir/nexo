@@ -49,7 +49,7 @@ pub struct Race {
     pub(crate) eng: Engine,
     /// Default prefix-stable RACE engine (`None` only when `spec` selects `engine=legacy` or legacy knobs).
     #[serde(default)]
-    pub(crate) v2: Option<Box<crate::v2::V2Engine>>,
+    pub(crate) masking: Option<Box<crate::masking::MaskingEngine>>,
     pub(crate) head_tokens: u64,
     /// Tokens the model takes in a call, less its reply (0: no limit).
     pub(crate) window: u64,
@@ -99,17 +99,17 @@ impl Race {
     /// Legacy tuning specs (`eoq`, `target`, `cap`, `hard`, `dedup`, `engine=legacy`, etc.)
     /// remain supported transparently for backwards compatibility and ablations.
     pub fn new(spec: &str) -> Result<Race, String> {
-        let (eng, v2) = if crate::v2::uses_legacy_spec(spec) {
-            let legacy_spec = crate::v2::strip_legacy_selector(spec);
+        let (eng, masking) = if crate::masking::uses_legacy_spec(spec) {
+            let legacy_spec = crate::masking::strip_legacy_selector(spec);
             (Engine::new(params(&legacy_spec)?), None)
         } else {
-            let cfg = crate::v2::Config::parse(spec)?;
-            (Engine::new(params("").expect("default params")), Some(Box::new(crate::v2::V2Engine::new(cfg))))
+            let cfg = crate::masking::Config::parse(spec)?;
+            (Engine::new(params("").expect("default params")), Some(Box::new(crate::masking::MaskingEngine::new(cfg))))
         };
         Ok(Race {
             spec: spec.to_string(),
             eng,
-            v2,
+            masking,
             head_tokens: 0,
             window: 0,
             left: None,
@@ -128,40 +128,40 @@ impl Race {
     }
 
     /// Whether this curator is running the upgraded default RACE backend (false for `engine=legacy`).
-    pub fn is_v2(&self) -> bool {
-        self.v2.is_some()
+    pub fn is_masking(&self) -> bool {
+        self.masking.is_some()
     }
 
     /// Whether the host adds the curator's directives to the system prompt (`directives=0`: no, so that
     /// a comparison with another policy measures only what the curator does to the view).
     pub fn directives(&self) -> bool {
-        if let Some(v2) = &self.v2 {
-            return v2.cfg.directives;
+        if let Some(masking) = &self.masking {
+            return masking.cfg.directives;
         }
-        params(&crate::v2::strip_legacy_selector(&self.spec)).is_ok_and(|p| p.directives != 0)
+        params(&crate::masking::strip_legacy_selector(&self.spec)).is_ok_and(|p| p.directives != 0)
     }
 
     /// Whether the host offers the model the `recall` tool (`recall=1`, the default): a message the view
     /// left out comes back as it was when the model asks for it, so what a cut guessed wrong is not lost.
     pub fn recall(&self) -> bool {
-        if let Some(v2) = &self.v2 {
-            return v2.cfg.recall;
+        if let Some(masking) = &self.masking {
+            return masking.cfg.recall;
         }
-        params(&crate::v2::strip_legacy_selector(&self.spec)).is_ok_and(|p| p.recall != 0)
+        params(&crate::masking::strip_legacy_selector(&self.spec)).is_ok_and(|p| p.recall != 0)
     }
 
     /// Forgets the conversation.
     pub fn reset(&mut self) {
-        if let Some(v2) = &mut self.v2 {
-            v2.reset();
+        if let Some(masking) = &mut self.masking {
+            masking.reset();
             if let Some(r) = self.price_ratio {
-                v2.set_ratio(r);
+                masking.set_ratio(r);
             }
-            v2.set_write_and_tier(self.write_ratio, self.long_above);
-            v2.set_window(self.window);
-            v2.set_left(self.left);
+            masking.set_write_and_tier(self.write_ratio, self.long_above);
+            masking.set_window(self.window);
+            masking.set_left(self.left);
             if let Some(t) = &self.tools {
-                v2.set_tools(t);
+                masking.set_tools(t);
             }
             self.last.clear();
             self.paged.clear();
@@ -171,7 +171,7 @@ impl Race {
             self.cal_fresh = false;
             return;
         }
-        if let Ok(p) = params(&crate::v2::strip_legacy_selector(&self.spec)) {
+        if let Ok(p) = params(&crate::masking::strip_legacy_selector(&self.spec)) {
             self.eng = Engine::new(p);
             if let Some(r) = self.price_ratio {
                 self.eng.set_ratio(r);
@@ -193,8 +193,8 @@ impl Race {
     /// Ordinary edits and rewinds must not call this method. Call it after each successful compaction,
     /// before the next view (including when the replacement happens to equal the old history).
     pub fn compacted(&mut self) {
-        if let Some(v2) = &mut self.v2 {
-            v2.compacted();
+        if let Some(masking) = &mut self.masking {
+            masking.compacted();
         } else {
             self.eng.compacted();
         }
@@ -204,8 +204,8 @@ impl Race {
     /// prefix in the next history. The unchanged tail must not be included in either prefix.
     /// Call before the next view; ordinary edits and rewinds must not call this.
     pub fn compacted_prefix(&mut self, old_prefix: &[Value], summary_len: usize) {
-        if let Some(v2) = &mut self.v2 {
-            v2.compacted_prefix(old_prefix, summary_len);
+        if let Some(masking) = &mut self.masking {
+            masking.compacted_prefix(old_prefix, summary_len);
         } else {
             self.eng.compacted_prefix(old_prefix, summary_len);
         }
@@ -220,9 +220,9 @@ impl Race {
         }
         let summary_len = replacement.len() - (old.len() - from);
         let mut prepared = self.clone();
-        if let Some(v2) = &mut prepared.v2 {
-            v2.compacted_prefix(&old[..from], summary_len);
-            prepared.cal_fresh |= v2.sync_with_prefix(replacement, 0);
+        if let Some(masking) = &mut prepared.masking {
+            masking.compacted_prefix(&old[..from], summary_len);
+            prepared.cal_fresh |= masking.sync_with_prefix(replacement, 0);
         } else {
             prepared.eng.compacted_prefix(&old[..from], summary_len);
             prepared.cal_fresh |= prepared.eng.sync(replacement);
@@ -233,8 +233,8 @@ impl Race {
     /// The tools the host offers the model (their names). The curator asks for notes through the `note`
     /// tool when there is one, and for lines in the reply when there is not.
     pub fn tools(&mut self, names: &[String]) {
-        if let Some(v2) = &mut self.v2 {
-            v2.set_tools(names);
+        if let Some(masking) = &mut self.masking {
+            masking.set_tools(names);
         } else {
             self.eng.tools(names);
         }
@@ -265,19 +265,19 @@ impl Race {
             0 => 0,
             w => w.saturating_sub(system_tokens).max(1) as i64,
         };
-        if self.v2.is_some() {
+        if self.masking.is_some() {
             let (mut view, mut tokens, relation_quotes, tail_blocks, missed, memory, curated) = {
-                let v2 = self.v2.as_mut().expect("checked");
-                v2.head = system_tokens as i64;
-                v2.set_window(self.window);
-                v2.set_budget(budget);
-                v2.set_left(self.left);
-                let missed = v2.stats.get("miss").copied().unwrap_or(0);
-                let fresh = v2.sync_with_prefix(messages, verified_prefix);
-                v2.set_msg_overhead(&self.msg_overhead);
-                let (view, tokens, relation_quotes, tail_blocks) = v2.build_view(messages);
-                let memory = v2.memory();
-                let curated = v2.added();
+                let masking = self.masking.as_mut().expect("checked");
+                masking.head = system_tokens as i64;
+                masking.set_window(self.window);
+                masking.set_budget(budget);
+                masking.set_left(self.left);
+                let missed = masking.stats.get("miss").copied().unwrap_or(0);
+                let fresh = masking.sync_with_prefix(messages, verified_prefix);
+                masking.set_msg_overhead(&self.msg_overhead);
+                let (view, tokens, relation_quotes, tail_blocks) = masking.build_view(messages);
+                let memory = masking.memory();
+                let curated = masking.added();
                 self.cal_fresh |= fresh;
                 (view, tokens, relation_quotes, tail_blocks, missed, memory, curated)
             };
@@ -295,15 +295,15 @@ impl Race {
                 .map(|i| paged.contains(&i).then(|| crate::snapshot::text_hash(&view[i].to_string())))
                 .collect();
             let differs = |p: usize| now.get(p).copied().flatten() != self.paged.get(p).copied().flatten();
-            let v2 = self.v2.as_mut().expect("checked");
+            let masking = self.masking.as_mut().expect("checked");
             if let Some(p) = (0..now.len().max(self.paged.len())).find(|&p| differs(p)).filter(|&p| p < view.len()) {
                 let behind: i64 = view[p..].iter().map(json::est).sum();
-                let total = v2.stats.get("miss").copied().unwrap_or(0);
+                let total = masking.stats.get("miss").copied().unwrap_or(0);
                 let counted = if total < missed { total } else { total - missed };
-                *v2.stats.entry("miss_page").or_insert(0) += behind;
-                *v2.stats.entry("miss").or_insert(0) += (behind - counted).max(0);
+                *masking.stats.entry("miss_page").or_insert(0) += behind;
+                *masking.stats.entry("miss").or_insert(0) += (behind - counted).max(0);
             }
-            let stats = v2.stats.clone();
+            let stats = masking.stats.clone();
             self.paged = now;
             let (added, back, removed) = self.activity(&memory);
             return Ok(Reply {
@@ -388,15 +388,15 @@ impl Race {
     /// spec's ratio: weighed at its price it cut 2.8 % (13 % with none) of the cost but forgot 6 % (20 %)
     /// more words. No prices (a local model) keep it too.
     pub fn prices(&mut self, input: f64, cache_read: f64) {
-        if let Some(v2) = &mut self.v2 {
+        if let Some(masking) = &mut self.masking {
             if input > 0.0 && cache_read >= 0.0 {
                 let r = (cache_read / input).clamp(0.0, 1.0);
                 self.price_ratio = Some(r);
-                v2.set_ratio(r);
+                masking.set_ratio(r);
             }
             return;
         }
-        let Ok(p) = params(&crate::v2::strip_legacy_selector(&self.spec)) else { return };
+        let Ok(p) = params(&crate::masking::strip_legacy_selector(&self.spec)) else { return };
         let set = self.spec.split(';').any(|kv| kv.split('=').next().is_some_and(|k| k.trim() == "ratio"));
         let cheap =
             (!set && input > 0.0 && cache_read > 0.0).then(|| (cache_read / input).max(0.01)).filter(|r| *r < p.ratio);
@@ -416,8 +416,8 @@ impl Race {
         if (self.write_ratio - wr).abs() > f64::EPSILON || self.long_above != la {
             self.write_ratio = wr;
             self.long_above = la;
-            if let Some(v2) = &mut self.v2 {
-                v2.set_write_and_tier(wr, la);
+            if let Some(masking) = &mut self.masking {
+                masking.set_write_and_tier(wr, la);
             } else {
                 self.eng.set_write_and_tier(wr, la);
             }
@@ -428,7 +428,7 @@ impl Race {
     /// and all the input tokens. With `pockets`, how long the provider keeps a view is learned from it.
     pub fn cached(&mut self, read: u64, input: u64) {
         self.compare_miss(read, input);
-        if self.v2.is_none() {
+        if self.masking.is_none() {
             self.eng.learn(self.head_tokens, read, input);
         }
     }
@@ -440,8 +440,8 @@ impl Race {
     /// no cache holds a message the provider has not seen. The first call has no view before it to miss, so
     /// it is not counted. This holds at every spec, since `learn` only listens when `pockets` is on.
     fn compare_miss(&mut self, read: u64, input: u64) {
-        let seen = match &self.v2 {
-            Some(v2) => v2.stats.get("miss").copied().unwrap_or(0),
+        let seen = match &self.masking {
+            Some(masking) => masking.stats.get("miss").copied().unwrap_or(0),
             None => self.eng.stats.get("miss").copied().unwrap_or(0),
         };
         let (len, fresh) = (self.cal_len, std::mem::take(&mut self.cal_fresh));
@@ -452,15 +452,15 @@ impl Race {
         }
         // an engine that started over has read the history anew: all of it is this call's
         let (changed, from) = if fresh { (seen, 0) } else { ((seen - before).max(0), len) };
-        let (view_tokens, tail_tokens) = match &self.v2 {
-            Some(v2) => (v2.tokens(), v2.tokens_from(from)),
+        let (view_tokens, tail_tokens) = match &self.masking {
+            Some(masking) => (masking.tokens(), masking.tokens_from(from)),
             None => (self.eng.tokens(), self.eng.tokens_from(from)),
         };
         let all = self.head_tokens as i64 + view_tokens;
         let predicted = changed.max(tail_tokens);
         let real = ((input - read.min(input)) as f64 / input as f64 * all as f64).round() as i64;
-        let stats = match &mut self.v2 {
-            Some(v2) => &mut v2.stats,
+        let stats = match &mut self.masking {
+            Some(masking) => &mut masking.stats,
             None => &mut self.eng.stats,
         };
         *stats.entry("cal_calls").or_insert(0) += 1;
@@ -516,9 +516,9 @@ impl Race {
         self.window = host.window;
         self.left = host.left;
         if layout_changed {
-            if let Some(v2) = &mut self.v2 {
+            if let Some(masking) = &mut self.masking {
                 // Saved under a different model window or horizon: replay cleanly under the new host's window.
-                v2.reset();
+                masking.reset();
                 self.last.clear();
                 self.paged.clear();
             }
@@ -527,8 +527,8 @@ impl Race {
             Some(t) => self.tools(t),
             None => {
                 self.tools = None;
-                if let Some(v2) = &mut self.v2 {
-                    v2.set_tools(&[]);
+                if let Some(masking) = &mut self.masking {
+                    masking.set_tools(&[]);
                 } else {
                     self.eng.tools(&[]);
                 }
@@ -536,26 +536,26 @@ impl Race {
         }
         if self.price_ratio != host.price_ratio {
             self.price_ratio = host.price_ratio;
-            if let Some(v2) = &mut self.v2 {
+            if let Some(masking) = &mut self.masking {
                 if let Some(r) = host.price_ratio {
-                    v2.set_ratio(r);
+                    masking.set_ratio(r);
                 }
-            } else if let Ok(p) = params(&crate::v2::strip_legacy_selector(&self.spec)) {
+            } else if let Ok(p) = params(&crate::masking::strip_legacy_selector(&self.spec)) {
                 self.eng.set_ratio(host.price_ratio.unwrap_or(p.ratio));
             }
         }
         if (self.write_ratio - host.write_ratio).abs() > f64::EPSILON || self.long_above != host.long_above {
             self.write_ratio = host.write_ratio;
             self.long_above = host.long_above;
-            if let Some(v2) = &mut self.v2 {
-                v2.set_write_and_tier(host.write_ratio, host.long_above);
+            if let Some(masking) = &mut self.masking {
+                masking.set_write_and_tier(host.write_ratio, host.long_above);
             } else {
                 self.eng.set_write_and_tier(host.write_ratio, host.long_above);
             }
         }
-        if let Some(v2) = &mut self.v2 {
-            v2.set_window(host.window);
-            v2.set_left(host.left);
+        if let Some(masking) = &mut self.masking {
+            masking.set_window(host.window);
+            masking.set_left(host.left);
         }
         self.msg_overhead = host.msg_overhead.clone();
     }
@@ -570,8 +570,8 @@ impl Race {
     /// The tokens the model takes in one call, less its reply (0: no limit). Protected content may exceed it.
     pub fn window(&mut self, tokens: u64) {
         self.window = tokens;
-        if let Some(v2) = &mut self.v2 {
-            v2.set_window(tokens);
+        if let Some(masking) = &mut self.masking {
+            masking.set_window(tokens);
         }
     }
 
@@ -581,8 +581,8 @@ impl Race {
     /// still cuts whatever is left.
     pub fn calls_left(&mut self, calls: Option<u64>) {
         self.left = calls;
-        if let Some(v2) = &mut self.v2 {
-            v2.set_left(calls);
+        if let Some(masking) = &mut self.masking {
+            masking.set_left(calls);
         }
     }
 
@@ -599,7 +599,7 @@ impl Race {
                 removed += 1;
             }
         };
-        let diff = if self.v2.is_none() { self.eng.memory_changed() } else { None };
+        let diff = if self.masking.is_none() { self.eng.memory_changed() } else { None };
         match diff {
             // the map went on from the one this last read: only the cells it changed can count
             Some((before, changed)) if before == known => {

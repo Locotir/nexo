@@ -2,7 +2,7 @@
 //! prefix stability, multi-provider cache economics, and postcard snapshot round-trips.
 
 use nexo_race::snapshot::{history_hash, message_hash};
-use nexo_race::v2::{uses_legacy_spec, Config, Mode};
+use nexo_race::masking::{uses_legacy_spec, Config, Mode};
 use nexo_race::{Race, State};
 use serde_json::{json, Value};
 
@@ -82,8 +82,8 @@ fn parses_eight_orthogonal_knobs_and_rejects_unknown() {
     assert!(uses_legacy_spec("eoq=1;ratio=0.1"));
     assert!(uses_legacy_spec("engine=legacy"));
     assert!(!uses_legacy_spec("mode=mask"));
-    assert!(Race::new("").expect("default RACE").is_v2());
-    assert!(!Race::new("engine=legacy").expect("legacy RACE").is_v2());
+    assert!(Race::new("").expect("default RACE").is_masking());
+    assert!(!Race::new("engine=legacy").expect("legacy RACE").is_masking());
 
     let cfg = Config::parse(
         "mode=auto;birth_squeeze=0;rewrite_margin=1.4;horizon_steps=16;ceiling_frac=0.88;protect_turns=3;evidence_tokens=900;reread_prior=0.06;recall=0;directives=1",
@@ -103,7 +103,7 @@ fn parses_eight_orthogonal_knobs_and_rejects_unknown() {
     assert!(Config::parse("bogus_knob=42").is_err());
     assert!(Config::parse("ceiling_frac=0.20").is_err());
     assert!(Config::parse("horizon_steps=0").is_err());
-    assert!(Race::new("mode=mask").expect("shorthand").is_v2());
+    assert!(Race::new("mode=mask").expect("shorthand").is_masking());
 }
 
 #[test]

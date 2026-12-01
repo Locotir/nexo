@@ -50,7 +50,7 @@ pub(super) fn draw_separator(f: &mut Frame, app: &mut App, area: Rect) {
         None if app.in_sub() => sub_rule(app, w),
         None => match app.activity() {
             Some(verb) => {
-                let line = activity_line(app, &verb, w);
+                let line = activity_line(app, &super::activity::phrase(app, &verb), w);
                 // a turn starting: the line comes up out of the plain rule
                 if on && crate::motion::within(app.fx.turn_start, now, crate::motion::MODE_MS) {
                     let k = crate::anim::progress(app.fx.turn_start, now, crate::motion::MODE_MS);
@@ -312,7 +312,11 @@ pub fn activity_line(app: &App, verb: &str, w: usize) -> Line<'static> {
     let hint = keep("Esc interrupt").then_some("Esc interrupt");
     let clock = keep(&time).then_some(time.as_str());
     let count = toks.as_deref().filter(|s| keep(s));
-    let parts: Vec<_> = [clock, count, hint].into_iter().flatten().collect();
+    // the plan's progress goes first when the line is narrow
+    let (done, total) = crate::render::blocks::todo_counts(&app.todo);
+    let plan = (total > 0).then(|| format!("todo {done}/{total}"));
+    let plan = plan.as_deref().filter(|s| keep(s));
+    let parts: Vec<_> = [clock, plan, count, hint].into_iter().flatten().collect();
     if !parts.is_empty() {
         let rest = format!(" {} ", parts.join(" · "));
         spans.push(Span::styled(rest, theme.dim()));

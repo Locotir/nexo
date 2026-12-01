@@ -92,12 +92,14 @@ impl Default for Config {
     }
 }
 
-/// Whether `spec` explicitly selects the upgraded RACE engine (`v2=1`, `v2=auto|mask|off`, or `engine=v2`).
-pub fn is_v2_spec(spec: &str) -> bool {
+/// Whether `spec` explicitly selects the masking engine (`masking=1`, `masking=auto|mask|off`, or
+/// `engine=masking`). The older spellings `v2=...` and `engine=v2` are accepted as aliases.
+pub fn is_masking_spec(spec: &str) -> bool {
     spec.split(';').map(str::trim).filter(|s| !s.is_empty()).any(|kv| {
         let Some((k, v)) = kv.split_once('=') else { return false };
         let (k, v) = (k.trim(), v.trim());
-        (k == "v2" && matches!(v, "1" | "true" | "auto" | "mask" | "off")) || (k == "engine" && v == "v2")
+        (matches!(k, "masking" | "v2") && matches!(v, "1" | "true" | "auto" | "mask" | "off"))
+            || (k == "engine" && matches!(v, "masking" | "v2"))
     })
 }
 
@@ -110,7 +112,7 @@ pub fn is_v2_spec(spec: &str) -> bool {
 /// `reread_prior`, plus universal flags `recall`, `directives`, `ratio`) run the upgraded
 /// RACE engine by default.
 pub fn uses_legacy_spec(spec: &str) -> bool {
-    if is_v2_spec(spec) {
+    if is_masking_spec(spec) {
         return false;
     }
     spec.split(';').map(str::trim).filter(|s| !s.is_empty()).any(|kv| {
@@ -171,15 +173,15 @@ impl Config {
             };
             let (k, v) = (k.trim(), v.trim());
             match k {
-                "v2" => {
+                "masking" | "v2" => {
                     if matches!(v, "auto" | "mask" | "off") {
                         cfg.mode = parse_mode(v)?;
                     } else if !matches!(v, "1" | "true") {
-                        return Err(format!("RACE selector v2 expects 1, auto, mask, or off, not {v:?}"));
+                        return Err(format!("RACE selector {k} expects 1, auto, mask, or off, not {v:?}"));
                     }
                 }
                 "engine" => {
-                    if !matches!(v, "v2" | "default" | "race") {
+                    if !matches!(v, "masking" | "v2" | "default" | "race") {
                         return Err(format!("RACE selector engine expects default/race, not {v:?}"));
                     }
                 }
@@ -337,7 +339,7 @@ fn append_tail_block(msg: &mut Value, tail: String) {
 
 /// Complete prefix-stable RACE engine state (100% postcard-serializable without storing `serde_json::Value`).
 #[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct V2Engine {
+pub(crate) struct MaskingEngine {
     pub(crate) cfg: Config,
     pub(crate) pricing: PricingModel,
     pub(crate) state: WorkingState,
@@ -379,7 +381,7 @@ pub(crate) struct V2Engine {
     extra_msg_tokens: Vec<i64>,
 }
 
-impl V2Engine {
+impl MaskingEngine {
     pub(crate) fn new(cfg: Config) -> Self {
         let mut pricing = PricingModel::default();
         if let Some(r) = cfg.ratio_override {
@@ -1072,13 +1074,13 @@ impl V2Engine {
 }
 
 #[cfg(test)]
-mod v2_regression_tests {
+mod masking_regression_tests {
     use super::*;
     use serde_json::json;
 
     #[test]
     fn multiblock_tool_result_is_measured_and_masked_under_budget() {
-        let mut engine = V2Engine::new(Config::parse("mode=mask;recall=0").unwrap());
+        let mut engine = MaskingEngine::new(Config::parse("mode=mask;recall=0").unwrap());
         engine.set_window(1_200);
         engine.set_budget(1_000);
         let big_a = "alpha line\n".repeat(400);
@@ -1111,8 +1113,20 @@ mod v2_regression_tests {
     }
 
     #[test]
-    fn current_turn_opaque_reasoning_counts_toward_v2_budget() {
-        let mut engine = V2Engine::new(Config::parse("mode=mask;recall=0").unwrap());
+    fn old_selector_spelling_still_selects_the_masking_engine() {
+        for spec in ["v2=1", "v2=mask", "engine=v2", "masking=1", "masking=off", "engine=masking"] {
+            assert!(is_masking_spec(spec), "{spec}");
+            assert!(!uses_legacy_spec(spec), "{spec}");
+            assert!(Config::parse(spec).is_ok(), "{spec}");
+        }
+        assert_eq!(Config::parse("v2=mask").unwrap().mode, Mode::Mask);
+        assert_eq!(Config::parse("masking=mask").unwrap().mode, Mode::Mask);
+        assert!(Config::parse("v2=bogus").unwrap_err().contains("selector v2"));
+    }
+
+    #[test]
+    fn current_turn_opaque_reasoning_counts_toward_masking_budget() {
+        let mut engine = MaskingEngine::new(Config::parse("mode=mask;recall=0").unwrap());
         engine.set_window(6_000);
         engine.set_budget(5_000);
         let old_body: String = (0..300)
@@ -1136,14 +1150,14 @@ mod v2_regression_tests {
         engine.sync_with_prefix(&msgs, 0);
         let (_view, tokens, _, _) = engine.build_view(&msgs);
         // Current-turn encrypted blob (4000t) + old_body (~2500t) exceeds 5000 budget,
-        // forcing RACE v2 to mask the old tool_result instead of ignoring the opaque blob.
+        // forcing the masking engine to mask the old tool_result instead of ignoring the opaque blob.
         assert!(!engine.planner.masked.is_empty(), "opaque current-turn reasoning must trigger masking of old outputs");
         assert!(tokens >= 4_000, "reported view tokens must include current-turn opaque reasoning: {tokens}");
     }
 
     #[test]
     fn host_msg_overhead_evicts_historical_anthropic_thinking_under_budget() {
-        let mut engine = V2Engine::new(Config::parse("mode=auto;recall=0").unwrap());
+        let mut engine = MaskingEngine::new(Config::parse("mode=auto;recall=0").unwrap());
         engine.set_window(10_000);
         engine.set_budget(8_000);
         let mut msgs = vec![json!({"role": "user", "content": "project anchor"})];
@@ -1194,8 +1208,8 @@ mod recalled_leave_tests {
     use super::*;
     use serde_json::json;
 
-    fn pressed(protect_turns: usize) -> V2Engine {
-        let mut engine = V2Engine::new(Config::parse(&format!("mode=mask;recall=0;protect_turns={protect_turns}")).unwrap());
+    fn pressed(protect_turns: usize) -> MaskingEngine {
+        let mut engine = MaskingEngine::new(Config::parse(&format!("mode=mask;recall=0;protect_turns={protect_turns}")).unwrap());
         engine.set_window(8_000);
         // the output is ~1,800 tokens, so a 1,000 budget forces the cut
         engine.set_budget(1_000);

@@ -526,7 +526,7 @@ fn run(case: &Case, tally: &mut Tally) -> Result<(), Failure> {
         i7(&ra, h, cfg.recall).map_err(|e| fail("I7 recall names", e))?;
         i8(&ra, h, &map).map_err(|e| fail("I8 asks", e))?;
         i9(&ra, h).map_err(|e| fail("I9 latest", e))?;
-        if cfg.recall && cfg.window > 0 && !a.is_v2() {
+        if cfg.recall && cfg.window > 0 && !a.is_masking() {
             i10(&ra, h, tally).map_err(|e| fail("I10 map", e))?;
         }
         i11(&ra, h).map_err(|e| fail("I11 reasoning", e))?;
@@ -659,7 +659,7 @@ fn invariants_hold_on_seeded_histories() {
     eprintln!("invariants: {total:?}");
     assert!(total.i4_ran > 0, "I4 never ran: {total:?}");
     assert!(total.i6_ran > 0, "I6 never ran: {total:?}");
-    if !Race::new("").expect("default spec").is_v2() {
+    if !Race::new("").expect("default spec").is_masking() {
         assert!(total.i10_ran > 0, "I10 never ran: {total:?}");
     }
 }
