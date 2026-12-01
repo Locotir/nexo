@@ -426,11 +426,14 @@ fn the_help_key_column_fits_the_longest_key_and_goes_two_columns_when_wide() {
         a.modal = Some(Modal::Help { scroll: 0, query: String::new() });
         let rows = render(&mut a, w, h);
         let line = rows.iter().find(|r| r.contains("Ctrl+J / Alt+Enter")).unwrap_or_else(|| panic!("{rows:?}"));
-        assert!(line.contains("Ctrl+J / Alt+Enter  new line"), "{w}: two spaces before the text: {line}");
+        // the key column is the longest key of the table plus two, so the text starts at least two columns after
+        let at = line.find("Ctrl+J / Alt+Enter").unwrap() + "Ctrl+J / Alt+Enter".len();
+        let gap = line[at..].len() - line[at..].trim_start().len();
+        assert!(gap >= 2 && line[at..].trim_start().starts_with("new line"), "{w}: two spaces before the text: {line}");
     }
     let (mut a, _rx) = app(Detail::Full);
     a.modal = Some(Modal::Help { scroll: 0, query: String::new() });
     let rows = render(&mut a, 200, 50);
-    let stop = rows.iter().find(|r| r.contains("Stop") && r.contains("Write")).unwrap_or_else(|| panic!("{rows:?}"));
-    assert!(stop.find("Stop").unwrap() < stop.find("Write").unwrap(), "{stop}");
+    let stop = rows.iter().find(|r| r.contains("Stop") && r.contains("Blocks")).unwrap_or_else(|| panic!("{rows:?}"));
+    assert!(stop.find("Stop").unwrap() < stop.find("Blocks").unwrap(), "{stop}");
 }

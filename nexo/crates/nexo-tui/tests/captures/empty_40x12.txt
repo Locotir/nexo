@@ -1,12 +1,12 @@
- ╭────────────────────────────────────╮
- │ nexo 0.2.0                         │
- │ deepseek/deepseek-chat · ask       │
- │ /tmp/project                       │
- │                                    │
- │ /model sets up a model · /resume … │
- ╰────────────────────────────────────╯
-
-
+ │ nexo 0.2.0                         ││
+ │ deepseek/deepseek-chat · ask       │┃
+ │ /tmp/project                       │┃
+ │                                    │┃
+ │ /model sets up a model · /resume … │┃
+ ╰────────────────────────────────────╯┃
+                                       ┃
+   type to ask · / commands · ? help   ┃
+                                       ┃
 ─ ask ──────────────────────────────────
 ›   ask anything
- nexo │ deepseek-chat │ ask  Σ 0 billed
+ nexo │ deepseek-chat │ ask      │ 10:00

@@ -9,4 +9,4 @@
 ─ ask ──────────────────────────────────
 ›   ask anything
  Esc close                        10:00
- nexo │ deepseek-chat │ ask  Σ 0 billed
+ nexo │ deepseek-chat │ ask      │ 10:00

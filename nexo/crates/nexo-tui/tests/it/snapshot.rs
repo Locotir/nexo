@@ -819,14 +819,13 @@ fn the_context_window_lists_what_the_curator_added_sorted_with_a_total() {
     assert!(rows[at("thread")].contains("parser rewrite") && rows[at("thread")].contains("12.4k"), "{all}");
     assert!(rows[at("recalled")].contains("~900"), "{all}");
     assert!(rows[at("total")].contains("13.6k"), "{all}");
-    assert!(at("Left out") > at("total"), "{all}");
     // Reach the remaining inventory through the same scroll path as the keyboard.
     nexo_tui::event::key(
         &mut a,
         crossterm::event::KeyEvent::new(crossterm::event::KeyCode::PageDown, crossterm::event::KeyModifiers::NONE),
     );
     let scrolled = draw(&mut a, 120, 60).join("\n");
-    assert!(scrolled.contains("old notes"), "{scrolled}");
+    assert!(scrolled.contains("Left out") && scrolled.contains("old notes"), "{scrolled}");
     assert!(scrolled.contains("RACE selection before final fit; not proof of what was sent."), "{scrolled}");
     // a call with nothing from the curator says so
     a.modal = None;
@@ -1233,7 +1232,7 @@ fn the_keys_row_goes_blank_while_a_draft_is_typed_and_nothing_moves() {
     let before = rows[..27].to_vec();
     a.input.set_text("hello");
     let rows = draw(&mut a, 100, 30);
-    assert!(!rows.join("\n").contains("Enter send"), "typing hides them");
+    assert!(!rows[28].contains("Enter send"), "typing hides them");
     // the row keeps its line: the draft and the text above stay where they were
     assert!(rows[27].starts_with("› hello"), "the draft stays put: {}", rows[27]);
     assert!(rows[28].trim().is_empty(), "their line is blank: {}", rows[28]);

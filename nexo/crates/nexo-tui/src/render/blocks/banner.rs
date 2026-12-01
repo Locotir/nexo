@@ -262,6 +262,16 @@ fn start_keys(
     last: Option<&(String, String)>,
     type_in: &dyn Fn(Vec<Span<'static>>, (u64, u64)) -> Vec<Span<'static>>,
 ) -> Vec<Line<'static>> {
+    // typed rows keep the width of the finished row, so the block never changes size while it types
+    let type_in = |spans: Vec<Span<'static>>, t: (u64, u64)| {
+        let full: usize = spans.iter().map(|s| width(&s.content)).sum();
+        let mut v = type_in(spans, t);
+        let now: usize = v.iter().map(|s| width(&s.content)).sum();
+        if now < full {
+            v.push(Span::raw(" ".repeat(full - now)));
+        }
+        v
+    };
     let room = card_w.min(w).saturating_sub(2);
     let mut lines = vec![Line::default()];
     if w < 80 {

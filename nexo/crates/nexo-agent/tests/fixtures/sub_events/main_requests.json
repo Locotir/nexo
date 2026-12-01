@@ -241,6 +241,163 @@
         }
       },
       {
+        "name": "work",
+        "description": "Coordinate a multi-part job. `propose` a plan (nodes with spec and check; the person approves), `replan`, `verify` a reported node, `skip`, `ask` the person, `status`, `close`.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "propose",
+                "replan",
+                "verify",
+                "skip",
+                "ask",
+                "status",
+                "close"
+              ]
+            },
+            "objective": {
+              "type": "string"
+            },
+            "nodes": {
+              "type": "array",
+              "description": "propose: the plan.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "spec": {
+                    "type": "string"
+                  },
+                  "check": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "task",
+                      "group",
+                      "check",
+                      "human"
+                    ]
+                  },
+                  "depends_on": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "parent_id": {
+                    "type": "string"
+                  },
+                  "agent": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "spec"
+                ]
+              }
+            },
+            "add": {
+              "type": "array",
+              "description": "replan: nodes to add (same shape as nodes).",
+              "items": {
+                "type": "object"
+              }
+            },
+            "update": {
+              "type": "array",
+              "description": "replan: nodes to change, by id.",
+              "items": {
+                "type": "object"
+              }
+            },
+            "remove": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "constraints": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "budget": {
+              "type": "object",
+              "properties": {
+                "max_cost_micros": {
+                  "type": "integer"
+                },
+                "max_tokens": {
+                  "type": "integer"
+                },
+                "max_workers": {
+                  "type": "integer"
+                },
+                "max_attempts": {
+                  "type": "integer"
+                }
+              }
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "ok": {
+              "type": "boolean",
+              "description": "verify: the check passed."
+            },
+            "evidence": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "exit": {
+                  "type": "integer"
+                }
+              }
+            },
+            "new_evidence": {
+              "type": "string",
+              "description": "propose/replan: why a closed node may be redone."
+            },
+            "reason": {
+              "type": "string"
+            },
+            "question": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ]
+        }
+      },
+      {
         "name": "write",
         "description": "fake",
         "parameters": {
@@ -523,6 +680,163 @@
         "description": "fake",
         "parameters": {
           "type": "object"
+        }
+      },
+      {
+        "name": "work",
+        "description": "Coordinate a multi-part job. `propose` a plan (nodes with spec and check; the person approves), `replan`, `verify` a reported node, `skip`, `ask` the person, `status`, `close`.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "propose",
+                "replan",
+                "verify",
+                "skip",
+                "ask",
+                "status",
+                "close"
+              ]
+            },
+            "objective": {
+              "type": "string"
+            },
+            "nodes": {
+              "type": "array",
+              "description": "propose: the plan.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "spec": {
+                    "type": "string"
+                  },
+                  "check": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "task",
+                      "group",
+                      "check",
+                      "human"
+                    ]
+                  },
+                  "depends_on": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "parent_id": {
+                    "type": "string"
+                  },
+                  "agent": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "spec"
+                ]
+              }
+            },
+            "add": {
+              "type": "array",
+              "description": "replan: nodes to add (same shape as nodes).",
+              "items": {
+                "type": "object"
+              }
+            },
+            "update": {
+              "type": "array",
+              "description": "replan: nodes to change, by id.",
+              "items": {
+                "type": "object"
+              }
+            },
+            "remove": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "constraints": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "budget": {
+              "type": "object",
+              "properties": {
+                "max_cost_micros": {
+                  "type": "integer"
+                },
+                "max_tokens": {
+                  "type": "integer"
+                },
+                "max_workers": {
+                  "type": "integer"
+                },
+                "max_attempts": {
+                  "type": "integer"
+                }
+              }
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "ok": {
+              "type": "boolean",
+              "description": "verify: the check passed."
+            },
+            "evidence": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "exit": {
+                  "type": "integer"
+                }
+              }
+            },
+            "new_evidence": {
+              "type": "string",
+              "description": "propose/replan: why a closed node may be redone."
+            },
+            "reason": {
+              "type": "string"
+            },
+            "question": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ]
         }
       },
       {
@@ -839,6 +1153,163 @@
         "description": "fake",
         "parameters": {
           "type": "object"
+        }
+      },
+      {
+        "name": "work",
+        "description": "Coordinate a multi-part job. `propose` a plan (nodes with spec and check; the person approves), `replan`, `verify` a reported node, `skip`, `ask` the person, `status`, `close`.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "propose",
+                "replan",
+                "verify",
+                "skip",
+                "ask",
+                "status",
+                "close"
+              ]
+            },
+            "objective": {
+              "type": "string"
+            },
+            "nodes": {
+              "type": "array",
+              "description": "propose: the plan.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "spec": {
+                    "type": "string"
+                  },
+                  "check": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "task",
+                      "group",
+                      "check",
+                      "human"
+                    ]
+                  },
+                  "depends_on": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "parent_id": {
+                    "type": "string"
+                  },
+                  "agent": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "spec"
+                ]
+              }
+            },
+            "add": {
+              "type": "array",
+              "description": "replan: nodes to add (same shape as nodes).",
+              "items": {
+                "type": "object"
+              }
+            },
+            "update": {
+              "type": "array",
+              "description": "replan: nodes to change, by id.",
+              "items": {
+                "type": "object"
+              }
+            },
+            "remove": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "constraints": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "budget": {
+              "type": "object",
+              "properties": {
+                "max_cost_micros": {
+                  "type": "integer"
+                },
+                "max_tokens": {
+                  "type": "integer"
+                },
+                "max_workers": {
+                  "type": "integer"
+                },
+                "max_attempts": {
+                  "type": "integer"
+                }
+              }
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "ok": {
+              "type": "boolean",
+              "description": "verify: the check passed."
+            },
+            "evidence": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "exit": {
+                  "type": "integer"
+                }
+              }
+            },
+            "new_evidence": {
+              "type": "string",
+              "description": "propose/replan: why a closed node may be redone."
+            },
+            "reason": {
+              "type": "string"
+            },
+            "question": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ]
         }
       },
       {
@@ -1173,6 +1644,163 @@
         "description": "fake",
         "parameters": {
           "type": "object"
+        }
+      },
+      {
+        "name": "work",
+        "description": "Coordinate a multi-part job. `propose` a plan (nodes with spec and check; the person approves), `replan`, `verify` a reported node, `skip`, `ask` the person, `status`, `close`.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": [
+                "propose",
+                "replan",
+                "verify",
+                "skip",
+                "ask",
+                "status",
+                "close"
+              ]
+            },
+            "objective": {
+              "type": "string"
+            },
+            "nodes": {
+              "type": "array",
+              "description": "propose: the plan.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "spec": {
+                    "type": "string"
+                  },
+                  "check": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "task",
+                      "group",
+                      "check",
+                      "human"
+                    ]
+                  },
+                  "depends_on": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "parent_id": {
+                    "type": "string"
+                  },
+                  "agent": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "title",
+                  "spec"
+                ]
+              }
+            },
+            "add": {
+              "type": "array",
+              "description": "replan: nodes to add (same shape as nodes).",
+              "items": {
+                "type": "object"
+              }
+            },
+            "update": {
+              "type": "array",
+              "description": "replan: nodes to change, by id.",
+              "items": {
+                "type": "object"
+              }
+            },
+            "remove": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "constraints": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "budget": {
+              "type": "object",
+              "properties": {
+                "max_cost_micros": {
+                  "type": "integer"
+                },
+                "max_tokens": {
+                  "type": "integer"
+                },
+                "max_workers": {
+                  "type": "integer"
+                },
+                "max_attempts": {
+                  "type": "integer"
+                }
+              }
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "ok": {
+              "type": "boolean",
+              "description": "verify: the check passed."
+            },
+            "evidence": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "exit": {
+                  "type": "integer"
+                }
+              }
+            },
+            "new_evidence": {
+              "type": "string",
+              "description": "propose/replan: why a closed node may be redone."
+            },
+            "reason": {
+              "type": "string"
+            },
+            "question": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "project": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "action"
+          ]
         }
       },
       {

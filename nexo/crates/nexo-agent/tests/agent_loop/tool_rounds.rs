@@ -56,6 +56,7 @@ async fn a_text_reply_is_streamed_recorded_and_priced() {
             "shared_memory_read",
             "shared_memory_write",
             "task",
+            "work",
             "write"
         ]
         .into_iter()

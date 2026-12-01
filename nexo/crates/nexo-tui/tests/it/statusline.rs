@@ -67,14 +67,10 @@ fn default_bar_shows_model_effort_mode_context_and_cost() {
         for want in ["deepseek", "high", "ask", "%"] {
             assert!(b.contains(want), "{w}x{h}: `{want}` missing in {b:?}");
         }
-        // the session name (here the time it began) at the right end keeps its place on a narrow bar, and
-        // pushes the cost off it (9caf7618); where both fit, both show
+        // the session name (here the time it began) at the right end keeps its place on a narrow bar; with no
+        // tokens billed yet the default bar has no total, so the cost fits too
         assert!(b.ends_with("10:00"), "{w}x{h}: the name is missing in {b:?}");
-        assert_eq!(
-            b.contains("$0.0123"),
-            w >= 200,
-            "{w}x{h}: the cost is shown only where the name leaves room: {b:?}"
-        );
+        assert!(b.contains("$0.0123"), "{w}x{h}: the cost is missing in {b:?}");
     }
 }
 

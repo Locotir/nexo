@@ -58,6 +58,11 @@ fn app() -> App {
     a
 }
 
+/// The prompt row: the start screen's own key rows may say `ask anything` too.
+fn prompt(s: &str) -> &str {
+    s.lines().rev().find(|l| l.starts_with('›')).unwrap_or("")
+}
+
 fn screen(a: &mut App) -> String {
     draw(a).0
 }
@@ -75,7 +80,7 @@ fn draw(a: &mut App) -> (String, impl Fn(&str) -> Color) {
         let rows: Vec<String> = (0..buf.area.height)
             .map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol().to_string()).collect())
             .collect();
-        let (y, row) = rows.iter().enumerate().find(|(_, r)| r.contains(word)).expect(word);
+        let (y, row) = rows.iter().enumerate().rev().find(|(_, r)| r.contains(word)).expect(word);
         let x = row[..row.find(word).unwrap()].chars().count();
         buf[(x as u16, y as u16)].fg
     };
@@ -86,15 +91,15 @@ fn draw(a: &mut App) -> (String, impl Fn(&str) -> Color) {
 fn a_suggestion_takes_the_placeholder_row_and_the_placeholder_comes_back_without_it() {
     let mut a = app();
     let (s, colour) = draw(&mut a);
-    assert!(s.contains("ask anything"));
+    assert!(prompt(&s).contains("ask anything"));
     let placeholder = colour("ask anything");
     a.handle_agent(AgentEvent::Suggestion { text: "Now implement the TODO: parse args.".into() });
     let s = screen(&mut a);
     assert!(s.contains("Now implement the TODO: parse args."), "{s}");
-    assert!(!s.contains("ask anything"), "{s}");
+    assert!(!prompt(&s).contains("ask anything"), "{s}");
     assert_eq!(draw(&mut a).1("Now implement"), placeholder, "drawn in the dim of the placeholder");
     a.suggestion = None;
-    assert!(screen(&mut a).contains("ask anything"));
+    assert!(prompt(&screen(&mut a)).contains("ask anything"));
 }
 
 #[test]
@@ -111,6 +116,6 @@ fn tab_and_right_take_the_ghost_text_into_the_draft_on_screen() {
         let (s, colour) = draw(&mut a);
         assert_eq!(s.matches("run the tests").count(), 1, "the draft, not the ghost as well: {s}");
         assert_ne!(colour("run the tests"), ghost, "now typed text, no longer dim");
-        assert!(!s.contains("ask anything"), "{s}");
+        assert!(!prompt(&s).contains("ask anything"), "{s}");
     }
 }

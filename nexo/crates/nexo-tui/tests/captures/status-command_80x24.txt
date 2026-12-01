@@ -6,7 +6,7 @@
  │ /model sets up a model · /resume picks a session · ? help                │
  ╰──────────────────────────────────────────────────────────────────────────╯
 
-
+   type to ask · / commands · ? help
 
 
 

@@ -111,7 +111,8 @@ fn replay(window: u64, reverse_documents: bool) -> (Vec<bool>, usize, i64, Vec<b
 
 #[test]
 fn legal_and_narrative_evidence_replay() {
-    for window in [10_000, 30_000] {
+    // 80 noise reads leave one stub each, and a stub now carries a line count and a first and last line.
+    for window in [14_000, 30_000] {
         for reverse_documents in [false, true] {
             let first = replay(window, reverse_documents);
             assert_eq!(first, replay(window, reverse_documents), "fixed replay must be deterministic");
@@ -201,7 +202,8 @@ const COMPARATIVE_KEY: [(&str, &str, &str); 4] = [
 
 #[test]
 fn comparative_corpus_reports_evidence_and_source_without_assuming_a_winner() {
-    for window in [10_000, 30_000] {
+    // 80 noise reads leave one stub each, and a stub now carries a line count and a first and last line.
+    for window in [14_000, 30_000] {
         for reverse in [false, true] {
             let mut curator = Race::new("").unwrap();
             curator.window(window);

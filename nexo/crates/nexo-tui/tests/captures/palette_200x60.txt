@@ -6,6 +6,11 @@
  │ /model sets up a model · /resume picks a session · ? help                │
  ╰──────────────────────────────────────────────────────────────────────────╯
 
+   type        ask anything · Enter sends                             ▀
+   /           commands                                           ▄████████▄
+   Ctrl+Space  command palette (Alt+P)                            ██  ██  ██
+   ?           all keys and commands                              ▀█▀█▀▀█▀█▀
+
   ▌ fix the failing test in the parser
 
     ▸ thinking · 1 line · 0ms
@@ -29,11 +34,6 @@
   ◇ compacted 2 messages
 
        0ms   1 step   ↑ 6.2k  ↓  340  hit 81%  $0.0031  1 read 1 edit
-
-
-
-
-
 
 
 

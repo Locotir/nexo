@@ -1,25 +1,25 @@
- ╭──────────────────────────────────────────────────────────────────────────╮
- │ ●─╮ ╭─●   nexo 0.2.0                                                     │
- │   ╰●╯     deepseek/deepseek-chat · ask                                   │
- │ ●─╯ ╰─●   /tmp/project                                                   │
- │                                                                          │
- │ /model sets up a model · /resume picks a session · ? help                │
- ╰──────────────────────────────────────────────────────────────────────────╯
-
-  ▌ fix the failing test in the parser
-
-    ▸ thinking · 1 line · 0ms
-
-  ◆ I will read the test first.
-
-    • the input is 3 1 2
-    • the output must be 1 2 3
-
-    rust ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    ▎ fn main() {}
-
-    ◉ read tests/a.rs · 2 lines  12ms ▸
-    ✎ edit src/lib.rs · +1 −1  3ms
+ │ ●─╮ ╭─●   nexo 0.2.0                                                     │                                          │
+ │   ╰●╯     deepseek/deepseek-chat · ask                                   │                                          ┃
+ │ ●─╯ ╰─●   /tmp/project                                                   │                                          ┃
+ │                                                                          │                                          ┃
+ │ /model sets up a model · /resume picks a session · ? help                │                                          ┃
+ ╰──────────────────────────────────────────────────────────────────────────╯                                          ┃
+                                                                                                                       ┃
+   type        ask anything · Enter sends                             ▀                                                ┃
+   /           commands                                           ▄████████▄                                           ┃
+   Ctrl+Space  command palette (Alt+P)                            ██  ██  ██                                           ┃
+   ?           all keys and commands                              ▀█▀█▀▀█▀█▀                                           ┃
+                                                                                                                       ┃
+  ▌ fix the failing test in the parser                                                                                 ┃
+                                                                                                                       ┃
+    ▸ thinking · 1 line · 0ms                                                                                          ┃
+                                                                                                                       ┃
+  ◆ I will read the test first.                                                                                        ┃
+                                                                                                                       ┃
+    • the input is 3 1 2                                                                                               ┃
+    • the output must be 1 2 3                                                                                         ┃
+                                                                                                                       ┃
+    rust ───────────────────────────────────────────────────────────────────────────────────────────────────────────── ┃
  common ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
  /help                                       keys and commands
  /model        [name|effort|fast|pricing…    model, effort, fast mode, prices, sign-out

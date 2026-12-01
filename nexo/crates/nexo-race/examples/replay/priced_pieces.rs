@@ -1,19 +1,43 @@
 use super::*;
 
-/// The price sheet in $ per million tokens, (missed, cached): `REPLAY_PRICE="miss,hit"`, by default 0.28,0.028.
-pub(super) fn prices() -> (f64, f64) {
-    static SHEET: std::sync::OnceLock<(f64, f64)> = std::sync::OnceLock::new();
+/// Full price sheet in $ per million tokens, (input, cache_read, cache_write):
+/// `REPLAY_PRICE="miss,hit"` (write = miss) or `REPLAY_PRICE="input,hit,write"`, by default 0.28,0.028,0.28.
+pub(super) fn price_sheet() -> (f64, f64, f64) {
+    static SHEET: std::sync::OnceLock<(f64, f64, f64)> = std::sync::OnceLock::new();
     *SHEET.get_or_init(|| match std::env::var("REPLAY_PRICE") {
-        Err(_) => (0.28, 0.028),
-        Ok(v) => v
-            .split_once(',')
-            .and_then(|(m, h)| Some((m.trim().parse::<f64>().ok()?, h.trim().parse::<f64>().ok()?)))
-            .filter(|(m, h)| m.is_finite() && h.is_finite() && *m >= *h && *h >= 0.0)
-            .unwrap_or_else(|| {
-                eprintln!("REPLAY_PRICE wants \"miss,hit\" in $ per million tokens, with miss >= hit >= 0");
-                std::process::exit(2);
-            }),
+        Err(_) => (0.28, 0.028, 0.28),
+        Ok(v) => {
+            let parts: Vec<&str> = v.split(',').map(str::trim).collect();
+            let parsed = match parts.as_slice() {
+                [m, h] => m
+                    .parse::<f64>()
+                    .ok()
+                    .zip(h.parse::<f64>().ok())
+                    .map(|(m, h)| (m, h, m)),
+                [inp, h, w] => inp
+                    .parse::<f64>()
+                    .ok()
+                    .zip(h.parse::<f64>().ok())
+                    .zip(w.parse::<f64>().ok())
+                    .map(|((inp, h), w)| (inp, h, w)),
+                _ => None,
+            };
+            parsed
+                .filter(|(inp, h, w)| {
+                    inp.is_finite() && h.is_finite() && w.is_finite() && *w >= *h && *inp >= *h && *h >= 0.0
+                })
+                .unwrap_or_else(|| {
+                    eprintln!("REPLAY_PRICE wants \"miss,hit[,write]\" in $ per million tokens, with write >= hit >= 0");
+                    std::process::exit(2);
+                })
+        }
     })
+}
+
+/// The price sheet in $ per million tokens, (write/miss, cached): `REPLAY_PRICE="miss,hit[,write]"`.
+pub(super) fn prices() -> (f64, f64) {
+    let (_, h, w) = price_sheet();
+    (w, h)
 }
 
 /// The input cost of a view sequence at the price sheet (see `prices`).
@@ -48,10 +72,12 @@ fn result_text(b: &Value) -> String {
 /// A result message: its first request, its framing tokens and its runs (tokens, dead).
 pub(super) type Resultant = (usize, i64, Vec<(i64, usize)>);
 
-/// What the clairvoyant optimum prices of a transcript: the pieces, the tokens of the oracle's `[out]`
-/// marker, and whether a result message is one piece (`coarse`) because one piece per run made the table too big.
+/// What the clairvoyant optimum prices of a transcript: the pieces (lower bound in coarse mode, upper bound
+/// in `upper_pieces`), the tokens of the oracle's `[out]` marker, and whether a result message is collapsed
+/// (`coarse`) because one piece per run made the table too big.
 pub(super) struct Pieces {
     pub(super) pieces: Vec<Piece>,
+    pub(super) upper_pieces: Option<Vec<Piece>>,
     pub(super) stub: i64,
     pub(super) coarse: bool,
 }
@@ -183,19 +209,35 @@ pub(super) fn optimum_pieces(requests: &[Request], chunk: usize, digest: Digest)
     }
     let removable: usize = results.iter().flat_map(|r| &r.2).filter(|r| r.1 < n).count();
     let coarse = (n as f64).powi(3) * removable as f64 / 6.0 > 2e10;
+    let mut upper_pieces = coarse.then(|| vec![Piece { tokens: requests[0].system_tokens as i64, born: 0, dead: n }]);
     for o in order {
         match o {
-            Ok(p) => pieces.push(p),
+            Ok(p) => {
+                pieces.push(p);
+                if let Some(up) = upper_pieces.as_mut() {
+                    up.push(p);
+                }
+            }
             Err(k) => {
                 let (b, framing, runs) = &results[k];
                 pieces.push(Piece { tokens: *framing, born: *b, dead: n });
                 if coarse {
                     let stays: i64 = runs.iter().filter(|r| r.1 >= n).map(|r| r.0).sum();
                     let goes: i64 = runs.iter().filter(|r| r.1 < n).map(|r| r.0).sum();
-                    let dead = runs.iter().filter(|r| r.1 < n).map(|r| r.1).max();
+                    // Using `min` dead time is a valid lower bound (runs can leave at least as early);
+                    // using `max` dead time is an upper bound.
+                    let dead_lo = runs.iter().filter(|r| r.1 < n).map(|r| r.1).min();
+                    let dead_hi = runs.iter().filter(|r| r.1 < n).map(|r| r.1).max();
                     pieces.push(Piece { tokens: stays, born: *b, dead: n });
-                    if let Some(dead) = dead {
+                    if let Some(dead) = dead_lo {
                         pieces.push(Piece { tokens: goes, born: *b, dead });
+                    }
+                    if let Some(up) = upper_pieces.as_mut() {
+                        up.push(Piece { tokens: *framing, born: *b, dead: n });
+                        up.push(Piece { tokens: stays, born: *b, dead: n });
+                        if let Some(dead) = dead_hi {
+                            up.push(Piece { tokens: goes, born: *b, dead });
+                        }
                     }
                 } else {
                     pieces.extend(runs.iter().map(|&(tokens, dead)| Piece { tokens, born: *b, dead }));
@@ -204,14 +246,18 @@ pub(super) fn optimum_pieces(requests: &[Request], chunk: usize, digest: Digest)
         }
     }
     pieces.retain(|p| p.tokens > 0);
-    Some(Pieces { pieces, stub: ("[out]".len() as i64 + 3) / 4, coarse })
+    if let Some(up) = upper_pieces.as_mut() {
+        up.retain(|p| p.tokens > 0);
+    }
+    Some(Pieces { pieces, upper_pieces, stub: ("[out]".len() as i64 + 3) / 4, coarse })
 }
 
-/// The optimum of `pieces` at the price sheet, in $: without stubs (the least) and with them (an upper bound).
+/// The optimum of `pieces` at the price sheet, in $: without stubs (true lower bound) and with them (upper bound).
 pub(super) fn priced_optimum(p: &Pieces, n: usize) -> (Cost, Cost) {
     let (m, h) = prices();
     let started = std::time::Instant::now();
-    let both = (optimum(&p.pieces, n, h, m, 0), optimum(&p.pieces, n, h, m, p.stub));
+    let hi_src = p.upper_pieces.as_deref().unwrap_or(&p.pieces);
+    let both = (optimum(&p.pieces, n, h, m, 0), optimum(hi_src, n, h, m, p.stub));
     if std::env::var("REPLAY_TIME").is_ok_and(|v| v == "1") {
         eprintln!(
             "optimum: {} pieces, {n} requests, {:.2} s{}",

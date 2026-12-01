@@ -6,7 +6,7 @@
   ╭ permission · bash ───────────────────────────────────────────────────────╮ │
   │ bash  cargo test                                                         │ │
   │                                                                          │ │
-  │ $ cargo test                                                             │ ┃
+  │ $ cargo test                                                             │ │
   │                                                                          │ ┃
   │ Allow always with a rule:                                                │ ┃
   │   1  bash(cargo *)                                                       │ ┃

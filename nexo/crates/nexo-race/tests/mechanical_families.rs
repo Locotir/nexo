@@ -23,6 +23,12 @@ fn page(seed: usize) -> String {
     (0..150).map(|n| format!("inventory/{seed}/shelf-{n}.csv,article_{n},quantity_{}\n", n * 53)).collect()
 }
 
+/// A page with `quote` on a line of its own in the middle: a stub shows the first and last line of an output, so the
+/// quote must sit on neither for the test to see it leave the view.
+fn doc(quote: &str, seed: usize) -> String {
+    format!("ledger header {seed}\n{quote}\n{}", page(seed))
+}
+
 fn opening(calls: Vec<Value>, results: Vec<Value>) -> Vec<Value> {
     vec![msg("user", "Audit the museum inventory ledger."), msg("assistant", calls), msg("user", results)]
 }
@@ -166,7 +172,7 @@ fn unicode_crlf_and_middle_line_recovery_has_literal_provenance() {
 fn nested_text_results_and_permuted_parallel_batches_keep_their_own_paths() {
     for seed in SEEDS {
         let quote = format!("saffron{seed} receipt = cobalt");
-        let body = format!("{quote}\n{}", page(seed));
+        let body = doc(&quote, seed);
         let mut results = vec![result("west", json!([{"type":"text", "text":body}])), result("east", body.clone())];
         if seed % 3 != 0 {
             results.reverse();
@@ -239,10 +245,7 @@ fn successful_edits_do_not_age_a_same_basename_in_another_directory() {
         let quote = format!("malachite{seed} lockbox = amber");
         let mut h = opening(
             vec![read("west", "west/box.csv"), read("east", "east/box.csv")],
-            vec![
-                result("west", format!("{quote}\n{}", page(seed))),
-                result("east", format!("{quote}\n{}", page(seed + 1))),
-            ],
+            vec![result("west", doc(&quote, seed)), result("east", doc(&quote, seed + 1))],
         );
         h.extend([
             msg(
@@ -267,8 +270,7 @@ fn successful_edits_do_not_age_a_same_basename_in_another_directory() {
 fn recovery_respects_multiple_estimated_context_budgets() {
     for window in [12_000, 20_000, 32_000] {
         let quote = "turquoise917 spindle418: receipt = violet";
-        let h =
-            opening(vec![read("receipt", "receipts.csv")], vec![result("receipt", format!("{quote}\n{}", page(7)))]);
+        let h = opening(vec![read("receipt", "receipts.csv")], vec![result("receipt", doc(quote, 7))]);
         query(h, 7, "Locate turquoise917 spindle418.", window, quote);
     }
 }

@@ -20,7 +20,9 @@ pub(super) fn short_numbers(text: &str) -> HashSet<String> {
         let alone = (start == 0 || !chars[start - 1].is_alphanumeric())
             && chars.get(start + run.chars().count()).is_none_or(|c| !c.is_alphanumeric());
         let decimal = run.matches('.').count() == 1 && !run.starts_with('.');
-        if alone && ((run.len() == 3 && run.bytes().all(|b| b.is_ascii_digit())) || decimal) {
+        // Decimals of length >= 4 (e.g. `12.34`, `0.15`) are already matched by `distinctive_words`;
+        // only count 3-digit integers and shorter decimals (`1.5`) so nothing is double-counted.
+        if alone && ((run.len() == 3 && run.bytes().all(|b| b.is_ascii_digit())) || (decimal && run.len() < 4)) {
             found.insert(run.to_string());
         }
     }

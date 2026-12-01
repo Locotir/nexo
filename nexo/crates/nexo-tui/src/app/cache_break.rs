@@ -254,7 +254,7 @@ mod tests {
         // half reused is not a break
         assert_eq!(judge(40_000, 40_000, 20_000), None);
         // a small miss
-        assert_eq!(judge(5_000, 5_000, 0), None);
+        assert_eq!(judge(3_000, 3_000, 0), None);
     }
 
     #[test]

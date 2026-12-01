@@ -110,6 +110,8 @@ pub(super) fn oracle(
     batched: bool,
     chunk: usize,
     digest: Digest,
+    life: f64,
+    times: &[f64],
 ) -> (i64, i64, Vec<(i64, i64)>, Loss) {
     let said: Vec<HashSet<String>> = (0..requests.len())
         .map(|i| reply_to(requests, i).map(|m| said_words(m).into_iter().collect()).unwrap_or_default())
@@ -120,7 +122,7 @@ pub(super) fn oracle(
     }
     let mut words: HashMap<String, Vec<String>> = HashMap::new();
     let mut cut: HashMap<String, Value> = HashMap::new();
-    let (mut prev, mut miss, mut hit, mut per) = (Vec::<Value>::new(), 0i64, 0i64, Vec::new());
+    let (mut cache, mut miss, mut hit, mut per) = (Cache::new(life, 0), 0i64, 0i64, Vec::new());
     let mut loss = Loss::default();
     for (i, r) in requests.iter().enumerate() {
         let new = i.checked_sub(1).map_or(0, |p| requests[p].messages.len());
@@ -207,14 +209,14 @@ pub(super) fn oracle(
         if let Some(said) = reply_to(requests, i) {
             loss.forgotten += forgotten(said, &r.messages, &view, &r.system).0.len();
         }
-        let h = cached(&prev, &view) + if i > 0 { r.system_tokens as i64 } else { 0 };
+        let at = times.get(i).copied().unwrap_or(r.now);
+        let h = cache.send(&view, r.system_tokens as i64, at);
         let sent: i64 = view.iter().map(tokens_of).sum();
         loss.sent += sent;
         let all = sent + r.system_tokens as i64;
         hit += h;
         miss += all - h;
         per.push((all - h, h));
-        prev = view;
     }
     (miss, hit, per, loss)
 }

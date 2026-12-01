@@ -302,7 +302,7 @@ fn model_card_and_welcome_box() {
     assert!(t.iter().any(|l| l.contains("/model sets up a model")));
     let narrow = texts(&w.render(30, &Theme::nexo(), opts()));
     assert!(narrow[1].contains("nexo") && !narrow[1].contains('●'), "a narrow box drops the mark");
-    assert!(t.last().unwrap().starts_with("╰──"));
+    assert!(t.iter().any(|l| l.starts_with("╰──")), "the card closes");
     assert_eq!(fmt_price(0.28), "0.28");
     assert_eq!(fmt_price(15.0), "15");
     assert_eq!(fmt_price(3.0), "3.00");

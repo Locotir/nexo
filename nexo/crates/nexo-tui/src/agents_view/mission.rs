@@ -1806,7 +1806,7 @@ mod tests {
             "←→ tabs · ↑↓ move · Enter open · Esc close  │  n new node · d done"
         );
         assert_eq!(fit_hints(base, ctx, 44), "←→ tabs · Esc close  │  n new node");
-        let tight = fit_hints(base, ctx, 20);
+        let tight = fit_hints(base, ctx, 18);
         assert_eq!(tight, "Esc close", "the close key is the last to go");
         for room in 0..120 {
             let t = fit_hints(base, ctx, room);

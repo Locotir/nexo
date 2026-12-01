@@ -97,7 +97,15 @@ fn the_mark_keeps_clear_of_a_notice_under_the_banner() {
     end.push(Block::Notice { level: Level::Info, text: "a notice under the banner".into() });
     let after = screen(&mut end, W, H);
     for r in row.saturating_sub(1)..=row + 1 {
-        assert_eq!(mid[r], after[r], "row {r}: the notice and the rows by it are left alone");
+        // the mark may reach the same row far to the side; the text and its margin (2 columns) stay as they were
+        let keep = |s: &str| {
+            s.chars()
+                .take(2 + "◇ a notice under the banner".chars().count() + 2)
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        };
+        assert_eq!(keep(&mid[r]), keep(&after[r]), "row {r}: the notice and the cells by it are left alone");
     }
     assert!(sky_dots(&mid) > 0, "the mark is drawn where there is room");
 }

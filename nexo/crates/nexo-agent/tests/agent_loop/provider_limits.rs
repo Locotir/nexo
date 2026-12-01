@@ -128,7 +128,7 @@ fn answers(n: usize) -> Vec<Reply> {
 }
 
 fn fat_message(i: usize) -> String {
-    (0..1_600).map(|j| format!("w{i}x{j} ")).collect()
+    (0..1_400).map(|j| format!("w{i}x{j} ")).collect()
 }
 
 /// A curator session, at `window` when given, with `turns` long messages answered.
