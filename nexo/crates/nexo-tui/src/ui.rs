@@ -33,6 +33,8 @@ mod question;
 mod separator;
 mod side_panel;
 mod title_bar;
+mod work_chips;
+pub(crate) use work_chips::{job_name, live as jobs_chips_live};
 pub(crate) mod transcript;
 
 use command_palette::*;

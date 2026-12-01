@@ -55,6 +55,12 @@ pub struct Fx {
     /// The agent started working: the activity line fades in from the plain rule.
     pub working: bool,
     pub turn_start: Option<Instant>,
+    /// Jobs that just ended (name, went well, when): their chip on the work line is a mark for a moment.
+    pub job_flash: Vec<(String, bool, Instant)>,
+    /// When the job list was last taken in: the chips' clocks count on from it.
+    pub jobs_at: Option<Instant>,
+    /// The work line drew the job chips in the last frame: the status bar then does not count the same jobs.
+    pub chips_shown: bool,
     /// Queued messages and when each was first drawn: a new row fades in.
     pub queue_seen: Vec<(String, Instant)>,
     /// Messages the agent just took out of the queue and when: the row is drawn `TAKEN_MS` more.

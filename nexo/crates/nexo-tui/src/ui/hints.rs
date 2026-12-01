@@ -31,7 +31,8 @@ pub(super) fn hint_pieces(app: &App, status_room: usize) -> Vec<Piece> {
         ));
     }
     let running = app.jobs.iter().filter(|j| j.status.running()).count();
-    if running > 0 {
+    // the work line already shows them, one chip each
+    if running > 0 && !app.fx.chips_shown {
         let word = if running == 1 { "job" } else { "jobs" };
         out.push((
             3,
@@ -54,7 +55,14 @@ pub(super) fn hint_pieces(app: &App, status_room: usize) -> Vec<Piece> {
         ));
     }
     // everything this session can see running besides itself: lanes, its sub-agents, other sessions
-    if let Some(fleet) = app.fleet {
+    // the sub-agents are chips on the work line when it shows them: the bar counts the rest only
+    let fleet = app.fleet.map(|mut f| {
+        if app.fx.chips_shown {
+            f.subs = 0;
+        }
+        f
+    });
+    if let Some(fleet) = fleet.filter(|f| !f.is_empty()) {
         let colour = if fleet.need > 0 { theme.warn2 } else { theme.accent };
         out.push((
             3,

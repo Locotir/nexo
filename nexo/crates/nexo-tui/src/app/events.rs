@@ -535,7 +535,7 @@ impl App {
             self.dirty = true;
         }
         self.moving = any;
-        if any || live || self.busy || self.context_wait || self.resume_load.is_some() {
+        if any || live || self.busy || self.job_chips_live() || self.context_wait || self.resume_load.is_some() {
             self.dirty = true;
         }
         if let Some((_, t)) = &self.status {
@@ -560,7 +560,7 @@ impl App {
             Load::Work
         } else if self.moving || self.intro_running() {
             Load::Motion
-        } else if self.busy && !self.beat_needed() {
+        } else if (self.busy || self.job_chips_live()) && !self.beat_needed() {
             // only the waiting line is alive: its clock changes once a second, nothing else moves
             Load::Second
         } else if self.beat_needed() {
@@ -568,6 +568,11 @@ impl App {
         } else {
             Load::Idle
         }
+    }
+
+    /// A job runs, or one ended a moment ago: the work line's chips count seconds.
+    fn job_chips_live(&self) -> bool {
+        crate::ui::jobs_chips_live(self)
     }
 
     /// Something other than the waiting line asks for the beat.

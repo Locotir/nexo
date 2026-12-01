@@ -18,7 +18,7 @@ pub(super) fn draw_separator(f: &mut Frame, app: &mut App, area: Rect) {
     }
     let theme = &app.theme;
     let w = area.width as usize;
-    let line = match &app.search {
+    let mut line = match &app.search {
         Some(s) => {
             let n = s.matches.len();
             let pos = if n == 0 { "no match".to_string() } else { format!("{}/{n}", s.current + 1) };
@@ -76,7 +76,25 @@ pub(super) fn draw_separator(f: &mut Frame, app: &mut App, area: Rect) {
             },
         },
     };
+    // the jobs that run beside the agent: chips at the right end of the rule (the search and a sub-agent's
+    // conversation keep their own rule)
+    let mut chips_hit = None;
+    if app.search.is_none() && !app.in_sub() {
+        (line, chips_hit) = super::work_chips::overlay(app, line, w);
+    }
+    app.fx.chips_shown = chips_hit.is_some();
+    if let Some((x, cw)) = chips_hit {
+        app.hint_hits.push((Rect::new(area.x + x as u16, area.y, cw as u16, 1), HintHit::Jobs));
+    }
     f.render_widget(Paragraph::new(line), area);
+    // the chips are the jobs piece of the keys row: underlined under the pointer
+    if app.hover == Hover::Hint(HintHit::Jobs) && app.fx.chips_shown {
+        if let Some((r, _)) = app.hint_hits.iter().rev().find(|(_, h)| *h == HintHit::Jobs) {
+            for x in r.x..r.x + r.width {
+                f.buffer_mut()[(x, r.y)].modifier.insert(Modifier::UNDERLINED);
+            }
+        }
+    }
     if on {
         app.fx.pulses.paint(f.buffer_mut(), area, &app.theme, now);
     }

@@ -103,8 +103,18 @@ impl App {
                     _ => (crate::toast::Kind::Error, "failed"),
                 };
                 self.toast(kind, &format!("job {} {word} · {first}", j.id));
+                // its chip on the work line shows how it ended, then leaves
+                if !self.monitor_ids.contains(&j.id) && !j.held && !matches!(j.status, nexo_core::jobs::JobStatus::Killed)
+                {
+                    let ok = matches!(j.status, nexo_core::jobs::JobStatus::Done { ok: true, .. });
+                    let at = self.now();
+                    self.fx.job_flash.push((crate::ui::job_name(j), ok, at));
+                    let keep = self.fx.job_flash.len().saturating_sub(4);
+                    self.fx.job_flash.drain(..keep);
+                }
             }
         }
+        self.fx.jobs_at = Some(self.now());
         if let Some(Modal::Jobs(v)) = &mut self.modal {
             if !v.is_monitors() {
                 v.set_jobs(jobs.clone());
