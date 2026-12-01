@@ -1270,11 +1270,13 @@ fn the_jobs_window_lists_running_then_ended_jobs_with_their_output_and_opens_one
             job(3, "make", JobStatus::Done { ok: true, how: "exit 0".into() }, 3_000),
         ],
     });
-    // a click on the indicator opens the window
+    // the running job rides on the work line as a chip (the keys row does not count it twice); a click on it
+    // opens the window
     let all = draw(&mut a, 120, 30);
-    let (row, text) = all.iter().enumerate().find(|(_, r)| r.contains("1 job")).expect("the indicator shows");
-    let col = text.chars().position(|c| c == '⚙').unwrap() as u16;
-    mouse(&mut a, MouseEventKind::Down(MouseButton::Left), col + 1, row as u16);
+    assert!(!all.iter().any(|r| r.contains("1 job")), "the count is not shown twice:\n{}", all.join("\n"));
+    let (row, text) = all.iter().enumerate().find(|(_, r)| r.contains("$ npm run")).expect("the chip shows");
+    let col = text.chars().position(|c| c == '$').unwrap() as u16;
+    mouse(&mut a, MouseEventKind::Down(MouseButton::Left), col, row as u16);
     assert!(matches!(&a.modal, Some(Modal::Jobs(_))));
     a.handle_agent(AgentEvent::JobTails {
         tails: vec![
