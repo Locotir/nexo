@@ -8,6 +8,52 @@ pub(super) fn expected_sum<'a>(sums: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
+/// Windows-style components, also usable when testing on other systems.
+fn path_parts(path: &Path) -> Vec<String> {
+    let mut parts = Vec::new();
+    for part in path.to_string_lossy().split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part.to_ascii_lowercase()),
+        }
+    }
+    if parts.first().is_some_and(|part| part == "?") {
+        parts.remove(0);
+        if parts.first().is_some_and(|part| part == "unc") {
+            parts.remove(0);
+        }
+    }
+    parts
+}
+
+pub(super) fn store_install(exe: &Path) -> bool {
+    path_parts(exe).iter().any(|part| part == "windowsapps")
+}
+
+#[cfg(any(windows, test))]
+pub(super) fn store_start_folder(exe: &Path, cwd: &Path, system_root: Option<&Path>) -> bool {
+    if !store_install(exe) {
+        return false;
+    }
+    let mut package = path_parts(exe);
+    package.pop();
+    let current = path_parts(cwd);
+    let in_package = !package.is_empty() && current.starts_with(&package);
+    let in_system = system_root.is_some_and(|root| {
+        let mut system = path_parts(root);
+        system.push("system32".into());
+        current == system
+    });
+    in_package || in_system
+}
+
+pub(super) fn running_from_store() -> bool {
+    std::env::current_exe().ok().is_some_and(|exe| store_install(&exe))
+}
+
 /// An install from before nexo had its own folder (cargo's `bin`), or a build in a checkout's
 /// `target`: the installer puts nexo in its own place instead of writing over these.
 pub(super) fn needs_installer(exe: &Path) -> bool {

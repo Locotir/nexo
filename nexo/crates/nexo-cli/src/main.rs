@@ -68,6 +68,8 @@ fn run_browser_host() -> i32 {
 }
 
 fn main() {
+    #[cfg(windows)]
+    update::fix_store_start_folder();
     if browser_host_mode() {
         std::process::exit(run_browser_host());
     }

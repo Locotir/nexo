@@ -32,6 +32,34 @@ fn a_failed_replacement_on_windows_puts_the_old_program_back() {
 }
 
 #[test]
+fn store_install_requires_a_windowsapps_component() {
+    assert!(store_install(Path::new(r"C:\Program Files\WINDOWSApps\nexo_1\nexo.exe")));
+    assert!(!store_install(Path::new(r"C:\Program Files\WindowsAppsOld\nexo.exe")));
+    assert!(!store_install(Path::new(r"C:\WindowsApps\..\elsewhere\nexo.exe")));
+}
+
+#[test]
+fn store_start_folder_changes_only_inside_its_package_or_system32() {
+    let exe = Path::new(r"C:\Program Files\WindowsApps\nexo_1\nexo.exe");
+    let root = Some(Path::new(r"C:\Windows"));
+    for cwd in
+        [r"c:\program files\windowsapps\NEXO_1", r"C:\Program Files\WindowsApps\nexo_1\sub", r"c:\WINDOWS\system32"]
+    {
+        assert!(store_start_folder(exe, Path::new(cwd), root), "{cwd}");
+    }
+    for cwd in [
+        r"C:\Windows\System32\sub",
+        r"C:\Program Files\WindowsApps\other",
+        r"C:\work",
+        r"C:\Program Files\WindowsApps\nexo_1\..\other",
+    ] {
+        assert!(!store_start_folder(exe, Path::new(cwd), root), "{cwd}");
+    }
+    assert!(!store_start_folder(Path::new(r"C:\nexo\nexo.exe"), Path::new(r"C:\Windows\System32"), root));
+    assert!(!store_start_folder(exe, Path::new(r"C:\Windows\System32"), None));
+}
+
+#[test]
 fn a_release_file_is_used_only_when_its_sha256_matches_the_list() {
     let bytes = b"nexo";
     let hex = sha256_hex(bytes);

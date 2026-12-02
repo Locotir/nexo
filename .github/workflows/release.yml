@@ -197,6 +197,73 @@ jobs:
           name: ${{ matrix.asset }}
           path: out/${{ matrix.asset }}
 
+  msix:
+    needs: build
+    if: ${{ vars.MSIX_IDENTITY_NAME != '' && vars.MSIX_PUBLISHER != '' && vars.MSIX_PUBLISHER_DISPLAY_NAME != '' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.SHA }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexo-windows-x86_64.exe
+          path: binaries/x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexo-windows-aarch64.exe
+          path: binaries/arm64
+      - name: create Store bundle
+        shell: pwsh
+        env:
+          IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME }}
+          PUBLISHER: ${{ vars.MSIX_PUBLISHER }}
+          PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $makeappx = Get-ChildItem $sdk -Filter makeappx.exe -Recurse | Where-Object { $_.FullName -match '\\x64\\makeappx.exe$' } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $makeappx) { throw 'makeappx not found' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            if ($env:GITHUB_REF_NAME -notmatch '^v(\d+\.\d+\.\d+)$') { throw 'Invalid version tag' }
+            $version = "$($Matches[1]).0"
+          } else {
+            $toml = Get-Content nexo/Cargo.toml -Raw
+            if ($toml -notmatch '(?ms)^\[workspace\.package\].*?^version\s*=\s*"(\d+\.\d+\.\d+)"') { throw 'Workspace version not found' }
+            $version = "$($Matches[1]).0"
+          }
+          New-Item -ItemType Directory packages | Out-Null
+          foreach ($arch in @('x64', 'arm64')) {
+            $stage = "stage/$arch"
+            New-Item -ItemType Directory $stage -Force | Out-Null
+            $asset = if ($arch -eq 'x64') { 'nexo-windows-x86_64.exe' } else { 'nexo-windows-aarch64.exe' }
+            Copy-Item "binaries/$arch/$asset" "$stage/nexo.exe"
+            Copy-Item LICENSE $stage
+            Copy-Item packaging/msix/Assets "$stage/Assets" -Recurse
+            [xml]$manifest = Get-Content packaging/msix/AppxManifest.xml -Raw
+            $manifest.Package.Identity.Name = $env:IDENTITY_NAME
+            $manifest.Package.Identity.Publisher = $env:PUBLISHER
+            $manifest.Package.Identity.Version = $version
+            $manifest.Package.Identity.ProcessorArchitecture = $arch
+            $manifest.Package.Properties.PublisherDisplayName = $env:PUBLISHER_DISPLAY_NAME
+            $manifest.Save("$pwd/$stage/AppxManifest.xml")
+            & $makeappx pack /d $stage /p "packages/$arch.msix" /o
+            if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed for $arch" }
+            & $makeappx unpack /p "packages/$arch.msix" /d "verify/$arch" /o
+            if ($LASTEXITCODE -ne 0) { throw "makeappx unpack failed for $arch" }
+            [xml]$check = Get-Content "verify/$arch/AppxManifest.xml" -Raw
+            if ($check.Package.Identity.ProcessorArchitecture -ne $arch -or $check.Package.Identity.Name -ne $env:IDENTITY_NAME -or $check.Package.Identity.Publisher -ne $env:PUBLISHER -or $check.Package.Identity.Version -ne $version -or -not (Test-Path "verify/$arch/nexo.exe")) { throw "Invalid unpacked package: $arch" }
+          }
+          & $makeappx bundle /d packages /p nexo.msixbundle /o
+          if ($LASTEXITCODE -ne 0) { throw 'makeappx bundle failed' }
+          & $makeappx unbundle /p nexo.msixbundle /d verify/bundle /o
+          if ($LASTEXITCODE -ne 0 -or @(Get-ChildItem verify/bundle -Filter *.msix).Count -ne 2) { throw 'Invalid bundle' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: store-msixbundle
+          path: nexo.msixbundle
+          if-no-files-found: error
+
   wait-ci:
     # Only publish commits whose full ci run succeeded (manual workflow_dispatch skips waiting).
     if: github.event_name == 'push'

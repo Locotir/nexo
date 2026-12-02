@@ -18,6 +18,16 @@ pub use release::{check, newer_release, off};
 use ui::*;
 use verify::*;
 
+/// Move out of the package or system folder when Windows starts the Store app there.
+#[cfg(windows)]
+pub fn fix_store_start_folder() {
+    let (Ok(exe), Ok(cwd)) = (std::env::current_exe(), std::env::current_dir()) else { return };
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from);
+    if store_start_folder(&exe, &cwd, root.as_deref()) {
+        let _ = std::env::set_current_dir(nexo_core::paths::home_dir());
+    }
+}
+
 /// How often a running interface asks again whether a newer nexo is out.
 pub const EVERY: Duration = Duration::from_secs(60 * 60);
 
@@ -113,6 +123,10 @@ fn probe(timeout: u64) -> Option<reqwest::Client> {
 
 /// `nexo update`: `--check` only says; otherwise builds the latest `main` and puts it where this nexo is.
 pub async fn run(check_only: bool) -> anyhow::Result<i32> {
+    if running_from_store() {
+        println!("This copy of nexo came from the Microsoft Store, which keeps it up to date.");
+        return Ok(0);
+    }
     let ui = Ui::detect();
     if check_only {
         ui.begin("checking for a new release", false);
