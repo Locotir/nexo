@@ -98,9 +98,8 @@ impl App {
     }
 
     pub(crate) fn on_jobs(&mut self, jobs: Vec<nexo_core::jobs::JobInfo>) {
-        let prev_running: Option<std::collections::HashSet<u32>> = (self.jobs.len() > 8).then(|| {
-            self.jobs.iter().filter(|o| o.status.running()).map(|o| o.id).collect()
-        });
+        let prev_running: Option<std::collections::HashSet<u32>> =
+            (self.jobs.len() > 8).then(|| self.jobs.iter().filter(|o| o.status.running()).map(|o| o.id).collect());
         for j in &jobs {
             let was_running = match &prev_running {
                 Some(set) => set.contains(&j.id),

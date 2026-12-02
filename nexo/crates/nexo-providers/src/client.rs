@@ -169,14 +169,7 @@ impl Client {
             }
         };
         let can_retry = attempt < retries;
-        let call = Call {
-            protocol,
-            cfg: shaped,
-            key,
-            req: can_retry.then(|| req.clone()),
-            retries,
-            on_retry,
-        };
+        let call = Call { protocol, cfg: shaped, key, req: can_retry.then(|| req.clone()), retries, on_retry };
         Ok(self.forward(inner, call, attempt))
     }
 

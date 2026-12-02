@@ -273,8 +273,7 @@ impl MaskPlanner {
                 if self.model_calls == 1 {
                     self.ema_maskable_step = (new_maskable as f64).max(400.0);
                 } else {
-                    self.ema_maskable_step =
-                        (0.85 * self.ema_maskable_step + 0.15 * (new_maskable as f64)).max(200.0);
+                    self.ema_maskable_step = (0.85 * self.ema_maskable_step + 0.15 * (new_maskable as f64)).max(200.0);
                 }
             }
         } else if new_call {
@@ -504,11 +503,8 @@ impl MaskPlanner {
             let s = c.saving as f64;
             // Cold-cache and unsent outputs save write + future rent; already-cached outputs in a
             // warm cut only save this call's rent + future rent (`(1 + h_future) * r * s`).
-            let benefit = if try_cold || c.msg >= cached_end {
-                (w + h_future * r) * s
-            } else {
-                (1.0 + h_future) * r * s
-            };
+            let benefit =
+                if try_cold || c.msg >= cached_end { (w + h_future * r) * s } else { (1.0 + h_future) * r * s };
             let risk = c.p_reuse * (w * s + base_step_cost_cur);
             benefit >= cfg.rewrite_margin * risk
         };
@@ -552,12 +548,8 @@ impl MaskPlanner {
                     .cmp(&b.tier)
                     .then_with(|| {
                         if a.tier >= 2 {
-                            let da = msg_density
-                                .get(&(a.tier, a.msg))
-                                .map_or(0.0, |&(p, s)| p / (s.max(1) as f64));
-                            let db = msg_density
-                                .get(&(b.tier, b.msg))
-                                .map_or(0.0, |&(p, s)| p / (s.max(1) as f64));
+                            let da = msg_density.get(&(a.tier, a.msg)).map_or(0.0, |&(p, s)| p / (s.max(1) as f64));
+                            let db = msg_density.get(&(b.tier, b.msg)).map_or(0.0, |&(p, s)| p / (s.max(1) as f64));
                             da.total_cmp(&db)
                         } else {
                             std::cmp::Ordering::Equal

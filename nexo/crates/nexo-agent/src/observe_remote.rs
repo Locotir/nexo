@@ -112,9 +112,10 @@ mod unix {
                     notified.as_mut().enable();
                     let (identity_owned, gen_now) = observation.identity();
                     let identity = identity_owned.as_deref();
-                    if bound.as_ref().is_some_and(|(id, generation, _)| {
-                        Some(id.as_str()) != identity || *generation != gen_now
-                    }) {
+                    if bound
+                        .as_ref()
+                        .is_some_and(|(id, generation, _)| Some(id.as_str()) != identity || *generation != gen_now)
+                    {
                         bound = None;
                         clients.abort_all();
                     }
@@ -217,9 +218,10 @@ mod unix {
             tokio::pin!(notified);
             notified.as_mut().enable();
             let (identity_owned, gen_now) = observation.identity();
-            if bound.as_ref().is_some_and(|(id, generation, _)| {
-                identity_owned.as_deref() != Some(id) || gen_now != *generation
-            }) {
+            if bound
+                .as_ref()
+                .is_some_and(|(id, generation, _)| identity_owned.as_deref() != Some(id) || gen_now != *generation)
+            {
                 bound = None;
                 clients.abort_all();
             }

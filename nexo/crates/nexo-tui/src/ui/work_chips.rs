@@ -142,7 +142,15 @@ pub(crate) fn fit(theme: &Theme, chips: &[Chip], room: usize) -> Vec<Span<'stati
         if k < n {
             let rem = n - k;
             // " +" (2) + decimal digits of `rem`
-            2 + if rem < 10 { 1 } else if rem < 100 { 2 } else if rem < 1000 { 3 } else { rem.to_string().len() }
+            2 + if rem < 10 {
+                1
+            } else if rem < 100 {
+                2
+            } else if rem < 1000 {
+                3
+            } else {
+                rem.to_string().len()
+            }
         } else {
             0
         }

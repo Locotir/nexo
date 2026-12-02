@@ -426,35 +426,35 @@ fn main() {
         .map(|(i, r)| gap.map_or(r.now, |g| g * i as f64) + pause.map_or(0.0, |(n, s)| (i / n) as f64 * s))
         .collect();
     if !no_oracle {
-    for (chunk, digest, what) in [
-        (0, Digest::No, "whole results"),
-        (1, Digest::No, "results down to the lines used later"),
-        (1, Digest::Text, "results the agent has written about down to the lines used later"),
-        (1, Digest::Evidence, "results the agent has written or acted on down to the lines used later"),
-    ] {
-        let (or, per, loss) = [false, true]
-            .map(|b| oracle(&requests, b, chunk, digest, life, &times))
-            .map(|(m, h, per, loss)| (dollars(m, h), per, loss))
-            .into_iter()
-            .fold((f64::MAX, Vec::new(), Loss::default()), |a, b| if b.0 < a.0 { b } else { a });
-        if digest == Digest::Text {
-            fair = Some(or);
-            fair_sent = loss.sent;
-        }
-        if digest == Digest::Text && std::env::var("REPLAY_GAP").is_ok_and(|v| v == "1") {
-            // the requests where this view costs most over the fair oracle, in millionths of a dollar
-            let mut gaps: Vec<(usize, f64, f64)> = per_view
-                .iter()
-                .zip(&per)
-                .enumerate()
-                .map(|(i, (&(vm, vh), &(om, oh)))| (i + 1, 1e6 * dollars(vm, vh), 1e6 * dollars(om, oh)))
-                .collect();
-            gaps.sort_by(|a, b| (b.1 - b.2).total_cmp(&(a.1 - a.2)));
-            for (i, v, o) in gaps.iter().take(12) {
-                println!("r{i} gap {:.0} µ$ (view {v:.0}, fair oracle {o:.0})", v - o);
+        for (chunk, digest, what) in [
+            (0, Digest::No, "whole results"),
+            (1, Digest::No, "results down to the lines used later"),
+            (1, Digest::Text, "results the agent has written about down to the lines used later"),
+            (1, Digest::Evidence, "results the agent has written or acted on down to the lines used later"),
+        ] {
+            let (or, per, loss) = [false, true]
+                .map(|b| oracle(&requests, b, chunk, digest, life, &times))
+                .map(|(m, h, per, loss)| (dollars(m, h), per, loss))
+                .into_iter()
+                .fold((f64::MAX, Vec::new(), Loss::default()), |a, b| if b.0 < a.0 { b } else { a });
+            if digest == Digest::Text {
+                fair = Some(or);
+                fair_sent = loss.sent;
             }
-        }
-        println!(
+            if digest == Digest::Text && std::env::var("REPLAY_GAP").is_ok_and(|v| v == "1") {
+                // the requests where this view costs most over the fair oracle, in millionths of a dollar
+                let mut gaps: Vec<(usize, f64, f64)> = per_view
+                    .iter()
+                    .zip(&per)
+                    .enumerate()
+                    .map(|(i, (&(vm, vh), &(om, oh)))| (i + 1, 1e6 * dollars(vm, vh), 1e6 * dollars(om, oh)))
+                    .collect();
+                gaps.sort_by(|a, b| (b.1 - b.2).total_cmp(&(a.1 - a.2)));
+                for (i, v, o) in gaps.iter().take(12) {
+                    println!("r{i} gap {:.0} µ$ (view {v:.0}, fair oracle {o:.0})", v - o);
+                }
+            }
+            println!(
             "oracle that cuts {what}: {or:.4} $; this view reaches {:.1}% of what it saves over plain; blind {} of {} tokens ({:.1}%), denied {} of {} ({:.1}%), forgotten {} words; sends {} tokens",
             if plain > or { 100.0 * (plain - now) / (plain - or) } else { 100.0 },
             loss.blind.0,
@@ -466,13 +466,13 @@ fn main() {
             loss.forgotten,
             loss.sent
         );
-        let Some(pieces) = optimum_pieces(&requests, chunk, digest) else {
-            println!("  optimum, same rules: not defined, the history is rewritten between requests");
-            continue;
-        };
-        let (lo, hi) = priced_optimum(&pieces, requests.len());
-        let usd = |x: f64| x / 1e6;
-        println!(
+            let Some(pieces) = optimum_pieces(&requests, chunk, digest) else {
+                println!("  optimum, same rules: not defined, the history is rewritten between requests");
+                continue;
+            };
+            let (lo, hi) = priced_optimum(&pieces, requests.len());
+            let usd = |x: f64| x / 1e6;
+            println!(
             "  optimum, same rules: {:.4} $ to {:.4} $ (rent {:.4} + rewrites {:.4}, {} cuts{}); the oracle above is {:.1} % over it",
             usd(lo.total),
             usd(hi.total),
@@ -482,10 +482,10 @@ fn main() {
             if pieces.coarse { ", coarse" } else { "" },
             if lo.total > 0.0 { 100.0 * (or - usd(lo.total)) / usd(lo.total) } else { 0.0 }
         );
-        if digest == Digest::Text {
-            fair_optimum = Some((lo, hi, pieces.coarse));
+            if digest == Digest::Text {
+                fair_optimum = Some((lo, hi, pieces.coarse));
+            }
         }
-    }
     }
     if let Some(fair) = fair {
         println!(

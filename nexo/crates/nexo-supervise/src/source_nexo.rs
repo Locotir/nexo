@@ -83,22 +83,20 @@ impl NexoSource {
                 let cleaned = one_line(text, STEP_CHARS);
                 if !cleaned.is_empty() {
                     let agent_key = format!("{}.{}", g.key(), job);
-                    if let Some(existing) = g.queue.iter_mut().rev().take(64).find(|o| {
-                        o.at == now
-                            && o.agent_key == agent_key
-                            && matches!(o.kind, ObsKind::Step { .. })
-                    }) {
+                    if let Some(existing) = g
+                        .queue
+                        .iter_mut()
+                        .rev()
+                        .take(64)
+                        .find(|o| o.at == now && o.agent_key == agent_key && matches!(o.kind, ObsKind::Step { .. }))
+                    {
                         existing.kind = ObsKind::Step { text: cleaned };
                         return;
                     }
                     if g.queue.len() >= QUEUE_MAX {
                         g.queue.pop_front();
                     }
-                    g.queue.push_back(Observation {
-                        agent_key,
-                        at: now,
-                        kind: ObsKind::Step { text: cleaned },
-                    });
+                    g.queue.push_back(Observation { agent_key, at: now, kind: ObsKind::Step { text: cleaned } });
                 }
             }
             return;

@@ -212,7 +212,10 @@ fn touch_and_heartbeat_updates_activity_and_extends_lease_in_one_write() {
     let store = ProjectStore::open(dir.path());
     store.create_project("demo", "Demo", "Goal").unwrap();
     let n = store
-        .upsert_node("demo", NodeUpsert { title: Some("Task A".into()), status: Some(NodeStatus::Todo), ..Default::default() })
+        .upsert_node(
+            "demo",
+            NodeUpsert { title: Some("Task A".into()), status: Some(NodeStatus::Todo), ..Default::default() },
+        )
         .unwrap();
     let mut p = store.load("demo").unwrap();
     let tok = "lease-tok-123".to_string();

@@ -559,7 +559,10 @@ impl App {
             self.dirty = true;
         }
         self.moving = any;
-        if any || self.resume_load.is_some() || (repaint && (live || self.busy || self.job_chips_live() || self.context_wait)) {
+        if any
+            || self.resume_load.is_some()
+            || (repaint && (live || self.busy || self.job_chips_live() || self.context_wait))
+        {
             self.dirty = true;
         }
         if let Some(t) = self.status.as_ref().map(|(_, t)| *t) {

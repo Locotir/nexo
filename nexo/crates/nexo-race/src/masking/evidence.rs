@@ -337,8 +337,7 @@ impl TurnEvidence {
             // stale quotes on every subsequent step.
             let units = &self.units;
             self.pinned.retain(|pp| {
-                last <= pp.expires_msg
-                    && units.get(pp.post.0 as usize).is_some_and(|u| u.msg < last && is_hidden(u))
+                last <= pp.expires_msg && units.get(pp.post.0 as usize).is_some_and(|u| u.msg < last && is_hidden(u))
             });
         }
 

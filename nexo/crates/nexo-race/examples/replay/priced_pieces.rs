@@ -9,11 +9,7 @@ pub(super) fn price_sheet() -> (f64, f64, f64) {
         Ok(v) => {
             let parts: Vec<&str> = v.split(',').map(str::trim).collect();
             let parsed = match parts.as_slice() {
-                [m, h] => m
-                    .parse::<f64>()
-                    .ok()
-                    .zip(h.parse::<f64>().ok())
-                    .map(|(m, h)| (m, h, m)),
+                [m, h] => m.parse::<f64>().ok().zip(h.parse::<f64>().ok()).map(|(m, h)| (m, h, m)),
                 [inp, h, w] => inp
                     .parse::<f64>()
                     .ok()
@@ -27,7 +23,9 @@ pub(super) fn price_sheet() -> (f64, f64, f64) {
                     inp.is_finite() && h.is_finite() && w.is_finite() && *w >= *h && *inp >= *h && *h >= 0.0
                 })
                 .unwrap_or_else(|| {
-                    eprintln!("REPLAY_PRICE wants \"miss,hit[,write]\" in $ per million tokens, with write >= hit >= 0");
+                    eprintln!(
+                        "REPLAY_PRICE wants \"miss,hit[,write]\" in $ per million tokens, with write >= hit >= 0"
+                    );
                     std::process::exit(2);
                 })
         }

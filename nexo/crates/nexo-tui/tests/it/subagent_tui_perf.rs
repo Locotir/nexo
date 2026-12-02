@@ -72,11 +72,7 @@ fn seed_mixed_history(a: &mut App, pairs: usize) {
             output: Some(ToolOutput {
                 content: body.clone(),
                 is_error: false,
-                display: ToolDisplay::File {
-                    path: format!("src/module_{i}.rs"),
-                    text: body,
-                    start_line: 1,
-                },
+                display: ToolDisplay::File { path: format!("src/module_{i}.rs"), text: body, start_line: 1 },
                 images: vec![],
             }),
             started: None,
@@ -165,14 +161,8 @@ fn bench_tui_25_subagents_storm() {
         let fs = Instant::now();
         // Simulate 16ms worth of incoming events from 25 streaming subagents: 50 SubDelta + 5 ToolProgress + 1 Jobs
         for s in 0..25 {
-            a.handle_agent(AgentEvent::SubDelta {
-                id: format!("sub_{s}"),
-                text: format!("tok_{f}_{s} "),
-            });
-            a.handle_agent(AgentEvent::SubDelta {
-                id: format!("sub_{s}"),
-                text: "next ".into(),
-            });
+            a.handle_agent(AgentEvent::SubDelta { id: format!("sub_{s}"), text: format!("tok_{f}_{s} ") });
+            a.handle_agent(AgentEvent::SubDelta { id: format!("sub_{s}"), text: "next ".into() });
         }
         for s in 0..5 {
             a.handle_agent(AgentEvent::ToolProgress {
@@ -216,10 +206,7 @@ fn bench_tui_25_subagents_storm() {
     for f in 0..60usize {
         a.fx.clock = Some(steady_base + Duration::from_millis((f as u64 + 1) * 16));
         for s in 0..25 {
-            a.handle_agent(AgentEvent::SubDelta {
-                id: format!("sub_{s}"),
-                text: format!("tok_{f}_{s} "),
-            });
+            a.handle_agent(AgentEvent::SubDelta { id: format!("sub_{s}"), text: format!("tok_{f}_{s} ") });
         }
         let beat = f % 5 == 0;
         if a.load() == Load::Motion {
@@ -334,11 +321,7 @@ fn bench_tui_render_hotspots() {
                 output: Some(ToolOutput {
                     content: big_rs.clone(),
                     is_error: false,
-                    display: ToolDisplay::File {
-                        path: format!("src/big_{i}.rs"),
-                        text: big_rs.clone(),
-                        start_line: 1,
-                    },
+                    display: ToolDisplay::File { path: format!("src/big_{i}.rs"), text: big_rs.clone(), start_line: 1 },
                     images: vec![],
                 }),
                 started: None,
@@ -487,12 +470,7 @@ fn bench_tui_render_hotspots() {
                 args: json!({"path": format!("src/f{i}.rs"), "offset": 1, "limit": 200}).to_string(),
             });
             let out = format!("fn sub_f{i}() {{ println!(\"hi\"); }}\n").repeat(25);
-            items.push(SubItem::Result {
-                id: format!("sc{i}"),
-                ok: true,
-                bytes: out.len(),
-                output: out,
-            });
+            items.push(SubItem::Result { id: format!("sc{i}"), ok: true, bytes: out.len(), output: out });
             items.push(SubItem::Text { text: format!("Analyzed `src/f{i}.rs` cleanly.") });
         }
         a.open_sub(&sid);

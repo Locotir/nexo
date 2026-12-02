@@ -451,16 +451,18 @@ fn suffix_cut_skips_early_prefix_penalty_for_profitable_tail() {
 
     // Large immutable prose middle (~24k tokens) that would be very expensive to rewrite if we cut at m02.
     for t in 1..=6 {
-        h.push(msg("user", format!("Design specification section {t}:\n{}", "constraint detail prose word ".repeat(650))));
+        h.push(msg(
+            "user",
+            format!("Design specification section {t}:\n{}", "constraint detail prose word ".repeat(650)),
+        ));
         h.push(msg("assistant", format!("Acknowledged spec section {t}.")));
     }
 
     // Later bulky maskable exec outputs (~20k tokens total) AFTER the immutable middle.
     for t in 0..5 {
         h.push(msg("user", format!("Run test batch {t}.")));
-        let late_body: String = (0..320)
-            .map(|i| format!("running test_{t}_case_{i:03}_ok_alpha_beta_gamma_delta\n"))
-            .collect();
+        let late_body: String =
+            (0..320).map(|i| format!("running test_{t}_case_{i:03}_ok_alpha_beta_gamma_delta\n")).collect();
         push_bash(&mut h, &format!("b_late_{t}"), &format!("cargo test batch_{t}"), &late_body, false);
         cur.view(1_000, &h, 10.0 + t as f64).unwrap();
         h.push(msg("assistant", format!("Batch {t} green.")));
@@ -569,7 +571,10 @@ fn undigested_reading_burst_protected_until_assistant_writes() {
     }));
     let r_silent = cur.view(1_000, &h, 200.0).unwrap();
     let silent_txt = all_text(&r_silent.view);
-    assert!(silent_txt.contains("UNDIGESTED_TOKEN_0"), "undigested read burst must stay visible before assistant writes");
+    assert!(
+        silent_txt.contains("UNDIGESTED_TOKEN_0"),
+        "undigested read burst must stay visible before assistant writes"
+    );
 
     // Once the assistant writes prose summarizing what it read, those reads become maskable on the next cold sweep!
     h.push(msg("assistant", "Summarized all 8 config modules."));
@@ -589,7 +594,10 @@ fn resolved_failure_becomes_maskable_and_introspection_reports_real_state() {
         &mut h,
         "f1",
         "cargo test",
-        &format!("error[E0308]: mismatched types\n{}\nprocess exited with status 101", "traceback detail line\n".repeat(260)),
+        &format!(
+            "error[E0308]: mismatched types\n{}\nprocess exited with status 101",
+            "traceback detail line\n".repeat(260)
+        ),
         true,
     );
     let fail_msg = h.len() - 1;
@@ -599,7 +607,10 @@ fn resolved_failure_becomes_maskable_and_introspection_reports_real_state() {
     // Even after a cold pause while the failure is UNRESOLVED in the same turn, keep it intact.
     push_bash(&mut h, "chk", "ls", "Cargo.toml", false);
     let r_unres = cur.view(1_000, &h, 200.0).unwrap();
-    assert!(serde_json::to_string(&r_unres.view[fail_msg]).unwrap().contains("E0308"), "unresolved failure must stay protected");
+    assert!(
+        serde_json::to_string(&r_unres.view[fail_msg]).unwrap().contains("E0308"),
+        "unresolved failure must stay protected"
+    );
     h.push(msg("assistant", "Fixed the type error."));
 
     // Clean pass on `cargo test` resolves the failure; next cold pause masks the huge resolved traceback!

@@ -321,7 +321,11 @@ fn delta_caps_partial_at_utf8_char_boundary_in_place() {
     }
     let tr = subs.transcript("utf8").unwrap();
     assert!(tr.partial.len() <= KEEP_BYTES, "len={}", tr.partial.len());
-    assert!(tr.partial.contains("bytes cut]"), "missing cut marker: {}", &tr.partial[tr.partial.len().saturating_sub(40)..]);
+    assert!(
+        tr.partial.contains("bytes cut]"),
+        "missing cut marker: {}",
+        &tr.partial[tr.partial.len().saturating_sub(40)..]
+    );
     let snap = tr.partial.clone();
     // Subsequent deltas after cut must not mutate or allocate onto partial.
     run.delta("ignored after cut");

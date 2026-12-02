@@ -235,24 +235,10 @@ impl App {
                 ) => a == b && sa == sb && ea == eb && fa == fb,
                 (
                     Block::Tool {
-                        id: ia,
-                        name: na,
-                        summary: sa,
-                        args: aa,
-                        status: sta,
-                        progress: pa,
-                        output: oa,
-                        ..
+                        id: ia, name: na, summary: sa, args: aa, status: sta, progress: pa, output: oa, ..
                     },
                     Block::Tool {
-                        id: ib,
-                        name: nb,
-                        summary: sb,
-                        args: ab,
-                        status: stb,
-                        progress: pb,
-                        output: ob,
-                        ..
+                        id: ib, name: nb, summary: sb, args: ab, status: stb, progress: pb, output: ob, ..
                     },
                 ) => {
                     ia == ib
@@ -273,9 +259,7 @@ impl App {
                         }
                 }
                 (Block::Group { len: la, .. }, Block::Group { len: lb, .. }) => la == lb,
-                (Block::Notice { level: la, text: ta }, Block::Notice { level: lb, text: tb }) => {
-                    la == lb && ta == tb
-                }
+                (Block::Notice { level: la, text: ta }, Block::Notice { level: lb, text: tb }) => la == lb && ta == tb,
                 (
                     Block::Shell { command: ca, output: oa, exit_code: ea },
                     Block::Shell { command: cb, output: ob, exit_code: eb },

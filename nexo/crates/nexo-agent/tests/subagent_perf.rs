@@ -182,11 +182,7 @@ async fn bench_16_concurrent_project_store() {
         store
             .upsert_node(
                 "perf",
-                NodeUpsert {
-                    id: Some(nid.clone()),
-                    title: Some(format!("Node {i}")),
-                    ..Default::default()
-                },
+                NodeUpsert { id: Some(nid.clone()), title: Some(format!("Node {i}")), ..Default::default() },
             )
             .unwrap();
         let lease = work::claim(&store, "perf", &nid, &format!("worker-{i}")).unwrap();
@@ -252,10 +248,8 @@ impl ModelClient for SwarmModel {
             })
             .unwrap_or_default();
 
-        let has_tool_result = req
-            .messages
-            .last()
-            .is_some_and(|m| m.content.iter().any(|p| matches!(p, Part::ToolResult { .. })));
+        let has_tool_result =
+            req.messages.last().is_some_and(|m| m.content.iter().any(|p| matches!(p, Part::ToolResult { .. })));
 
         if last_user.contains("COORDINATOR_LAUNCH") && !has_tool_result {
             let mut evs = vec![StreamEvent::Start { response_id: None, model: None }];
@@ -440,10 +434,7 @@ async fn bench_24_concurrent_subagents() {
 
     let cpu0 = process_cpu_ms();
     let t0 = Instant::now();
-    handle
-        .commands
-        .send(AgentCommand::Submit { text: "COORDINATOR_LAUNCH".into(), attachments: vec![] })
-        .unwrap();
+    handle.commands.send(AgentCommand::Submit { text: "COORDINATOR_LAUNCH".into(), attachments: vec![] }).unwrap();
 
     let mut total_events = 0usize;
     let mut sub_deltas = 0usize;
