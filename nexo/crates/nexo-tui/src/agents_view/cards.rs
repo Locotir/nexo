@@ -13,6 +13,7 @@ use ratatui::Frame;
 use super::chips::age;
 use super::view::{Group, Kind};
 use super::AgentsView;
+use crate::render::markdown::inline_md;
 use crate::render::wrap::{one_line, truncate, width};
 use crate::theme::Theme;
 
@@ -203,10 +204,10 @@ impl AgentsView {
         let mut lines = vec![Line::from(self.card_meta(row, inner.width as usize, theme, done))];
         let conclusion = row.last_conclusion.as_deref().map(one_line).filter(|s| !s.is_empty());
         if let Some(conclusion) = conclusion {
-            lines.push(Line::from(Span::styled(
-                truncate(&format!("Result: {conclusion}"), inner.width as usize),
-                bright,
-            )));
+            let prefix = "Result: ";
+            let mut spans = vec![Span::styled(truncate(prefix, inner.width as usize), bright)];
+            spans.extend(inline_md(&conclusion, (inner.width as usize).saturating_sub(width(prefix)), theme, bright));
+            lines.push(Line::from(spans));
         }
         if let Some((done, total)) = row.todo {
             lines.push(Line::from(Span::styled(format!("To-do: {done}/{total}"), dim)));
@@ -214,11 +215,12 @@ impl AgentsView {
         let request = self.first_request(row);
         if row.held > 0 || request.is_some() {
             let head = format!("Approval requests: {}", row.held);
-            let text = match &request {
-                Some(r) => format!("{head} · {r}"),
-                None => head,
-            };
-            lines.push(Line::from(Span::styled(truncate(&text, inner.width as usize), dim)));
+            let prefix = if request.is_some() { format!("{head} · ") } else { head };
+            let mut spans = vec![Span::styled(truncate(&prefix, inner.width as usize), dim)];
+            if let Some(r) = &request {
+                spans.extend(inline_md(r, (inner.width as usize).saturating_sub(width(&prefix)), theme, dim));
+            }
+            lines.push(Line::from(spans));
         }
         let steps = self.steps.get(&row.key);
         let latest = steps.and_then(|q| q.back().map(String::as_str)).or(row.last_step.as_deref());
@@ -237,9 +239,9 @@ impl AgentsView {
         lines.truncate(room);
         let keep = room.saturating_sub(lines.len());
         for step in older.iter().skip(older.len().saturating_sub(keep)) {
-            lines.push(Line::from(Span::styled(truncate(step, inner.width as usize), dim)));
+            lines.push(Line::from(inline_md(step, inner.width as usize, theme, dim)));
         }
-        lines.push(Line::from(Span::styled(truncate(latest.unwrap_or("no step yet"), inner.width as usize), bright)));
+        lines.push(Line::from(inline_md(latest.unwrap_or("no step yet"), inner.width as usize, theme, bright)));
         f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
     }
 
@@ -306,6 +308,30 @@ mod tests {
             goal: None,
             lane: None,
         }
+    }
+
+    #[test]
+    fn card_result_renders_markdown_within_width() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+
+        let mut r = row("session", "step");
+        r.last_conclusion = Some("**Done**: fixed `a.rs`".into());
+        let v = AgentsView::with_rows(vec![r.clone()], NOW, true);
+        let mut terminal = Terminal::new(TestBackend::new(40, 8)).unwrap();
+        terminal.draw(|f| v.draw_card(f, Rect::new(0, 0, 32, 7), &r, &Theme::dark(), true)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let line: String = (1..31).map(|x| buffer[(x, 2)].symbol().to_string()).collect();
+        assert_eq!(line.trim(), "Result: Done: fixed a.rs");
+        assert!((32..40).all(|x| buffer[(x, 2)].symbol() == " "));
+
+        let mut narrow = Terminal::new(TestBackend::new(24, 8)).unwrap();
+        narrow.draw(|f| v.draw_card(f, Rect::new(0, 0, 20, 7), &r, &Theme::dark(), true)).unwrap();
+        let buffer = narrow.backend().buffer();
+        let result: String = (1..19).map(|x| buffer[(x, 2)].symbol().to_string()).collect();
+        assert!(result.starts_with("Result: Done"), "{result}");
+        assert!(!result.contains(['*', '`']), "{result}");
+        assert!((20..24).all(|x| buffer[(x, 2)].symbol() == " "));
     }
 
     #[test]

@@ -558,10 +558,13 @@ impl App {
 
     /// `/team`: the panel with the cursor on its lanes, where their actions live.
     pub fn open_team(&mut self) {
-        self.run_command(Command::Panel);
-        if let Some(Modal::Agents(v)) = &mut self.modal {
-            v.select_lanes();
-        }
+        let panel = self.panel_handle();
+        let mut view = crate::agents_view::AgentsView::new(Some(panel), !self.fx_on())
+            .remembering(self.panel_filter.clone())
+            .on_lanes();
+        view.set_monitor_count(self.monitors.len());
+        self.modal = Some(Modal::Agents(Box::new(view)));
+        self.dirty = true;
     }
 
     /// While the panel is open: when a lane asked to stop with `o` has stopped, switches this session to the

@@ -70,10 +70,10 @@ nobody is there to answer; the round is marked `denied` and the log says to set 
 round is `ok`, `failed`, `denied` or `capped` (`max_spend_day` or the session limit reached). Three failed
 rounds in a row end the runner, and `status` shows why.
 
-The lane's session is named after the lane, and it is live as any open session is: `/panel` lists it, and
+The lane's session is named after the lane, and it is live as any open session is: `/team` lists it, and
 `send_message` or `/msg NAME` reach it. Its mail is answered between rounds.
 
-`/panel` opens on a board of cards when two or more sessions or lanes are listed (`c` switches to the tree and back). A card shows the state, the latest result, the to-do progress, and the first approval request waiting. `j`/`k` select, `Enter` opens the details (and unfolds the row if it was folded), `n` messages and `z`/`Z` pause.
+`/team` opens on a board of cards when two or more sessions or lanes are listed (`c` switches to the tree and back). A card shows the state, the latest result, the to-do progress, and the first approval request waiting. `j`/`k` select, `Enter` opens the details (and unfolds the row if it was folded), `n` messages and `z`/`Z` pause.
 
 `stop` and `--now` only ever end the process recorded in the lane's state, after checking that its command
 line is `nexo team run NAME`.

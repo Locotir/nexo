@@ -1,5 +1,5 @@
-//! `/panel` Mission Control: 3 clean project-centric tabs (`Graph`, `Inbox`, `Knowledge`) plus
-//! `Sessions` (the live fleet/lanes/sub-agents view), with a strict 4-color semantic palette
+//! `/panel` Mission Control: project-centric tabs (`Graph`, `Inbox`, `Knowledge`),
+//! with a strict 4-color semantic palette
 //! (`ok`=done, `accent`=working, `warn`=waiting, `error`=blocked, `dim`=todo/borders/metadata),
 //! a single vertical divider (no nested boxes), <50ms incremental refresh via `ProjectStore::latest_seq()`,
 //! and a fixed 1-line contextual footer.
@@ -30,7 +30,6 @@ pub enum MissionTab {
     Graph,
     Inbox,
     Knowledge,
-    Sessions,
 }
 
 impl MissionTab {
@@ -38,17 +37,15 @@ impl MissionTab {
         match self {
             MissionTab::Graph => MissionTab::Inbox,
             MissionTab::Inbox => MissionTab::Knowledge,
-            MissionTab::Knowledge => MissionTab::Sessions,
-            MissionTab::Sessions => MissionTab::Graph,
+            MissionTab::Knowledge => MissionTab::Graph,
         }
     }
 
     pub fn prev(self) -> Self {
         match self {
-            MissionTab::Graph => MissionTab::Sessions,
+            MissionTab::Graph => MissionTab::Knowledge,
             MissionTab::Inbox => MissionTab::Graph,
             MissionTab::Knowledge => MissionTab::Inbox,
-            MissionTab::Sessions => MissionTab::Knowledge,
         }
     }
 }
@@ -77,6 +74,8 @@ pub(super) struct MissionState {
     pub projects: Vec<Project>,
     pub active_slug: Option<String>,
     pub inbox: Vec<InboxEntry>,
+    pub goal: Option<String>,
+    pub todo: Vec<nexo_core::tool::TodoItem>,
     pub last_seq: u64,
     last_seq_check: Option<std::time::Instant>,
     pub graph_sel: usize,
@@ -112,6 +111,8 @@ impl MissionState {
             projects: Vec::new(),
             active_slug: None,
             inbox: Vec::new(),
+            goal: None,
+            todo: Vec::new(),
             last_seq: u64::MAX,
             last_seq_check: None,
             graph_sel: 0,
@@ -129,10 +130,8 @@ impl MissionState {
             hover: None,
         };
         st.reload(true);
-        if st.projects.is_empty() {
-            // Keep Graph tab ready if projects exist; start on Graph so user sees the clean
-            // quick-start hint (`n` to create first project) or Tab to Sessions.
-            st.tab = MissionTab::Graph;
+        if !st.inbox.is_empty() {
+            st.tab = MissionTab::Inbox;
         }
         st
     }
@@ -251,20 +250,14 @@ fn tab_labels(m: &MissionState, room: usize) -> Vec<(MissionTab, String)> {
         (MissionTab::Graph, "1 Graph".to_string()),
         (MissionTab::Inbox, inbox),
         (MissionTab::Knowledge, "3 Knowledge".to_string()),
-        (MissionTab::Sessions, "4 Sessions".to_string()),
     ];
     let padded: Vec<(MissionTab, String)> = full.into_iter().map(|(t, l)| (t, format!(" {l} "))).collect();
-    let total: usize = padded.iter().map(|(_, l)| width(l)).sum::<usize>() + 3;
+    let total: usize = padded.iter().map(|(_, l)| width(l)).sum::<usize>() + 2;
     if total <= room {
         return padded;
     }
     let inbox = if wait > 0 { format!("2 Inbox ({wait})") } else { "2 Inbox".to_string() };
-    vec![
-        (MissionTab::Graph, "1 Graph".into()),
-        (MissionTab::Inbox, inbox),
-        (MissionTab::Knowledge, "3 Know".into()),
-        (MissionTab::Sessions, "4 Sess".into()),
-    ]
+    vec![(MissionTab::Graph, "1 Graph".into()), (MissionTab::Inbox, inbox), (MissionTab::Knowledge, "3 Know".into())]
 }
 
 /// Strict 4-color semantic palette for node statuses.
@@ -300,9 +293,32 @@ fn age_short(now_secs: u64, then_secs: u64) -> String {
 }
 
 impl AgentsView {
-    /// Enable the redesigned Mission Control tabs (`Graph` · `Inbox` · `Knowledge` · `Sessions`).
+    /// Enable the redesigned Mission Control tabs (`Graph` · `Inbox` · `Knowledge`).
     pub fn with_mission_control(mut self, mounted_projects: Vec<String>) -> AgentsView {
         self.mission = Some(MissionState::new(ProjectStore::open_default(), mounted_projects));
+        self
+    }
+
+    /// Snapshot of the session goal and to-dos, and the session's live work run.
+    pub fn with_session_graph(
+        mut self,
+        goal: Option<String>,
+        todo: Vec<nexo_core::tool::TodoItem>,
+        session: &str,
+    ) -> AgentsView {
+        if let Some(m) = self.mission.as_mut() {
+            m.goal = goal;
+            m.todo = todo;
+            if let Some(p) = m.projects.iter().find(|p| {
+                p.work.as_ref().is_some_and(|w| {
+                    w.state.is_live() && ((!session.is_empty() && w.session == session) || m.mounted.contains(&p.slug))
+                })
+            }) {
+                m.active_slug = Some(p.slug.clone());
+            } else if m.mounted.is_empty() && (m.goal.is_some() || !m.todo.is_empty()) {
+                m.active_slug = None;
+            }
+        }
         self
     }
 
@@ -317,9 +333,9 @@ impl AgentsView {
         self.mission.as_ref().map(|m| m.tab)
     }
 
-    /// True when Mission Control is active AND showing one of the 3 project tabs (not `Sessions`).
+    /// True when Mission Control is active.
     pub(super) fn showing_mission_tab(&self) -> bool {
-        self.mission.as_ref().is_some_and(|m| m.tab != MissionTab::Sessions)
+        self.mission.is_some()
     }
 
     pub(super) fn mission_typing(&self) -> bool {
@@ -366,10 +382,6 @@ impl AgentsView {
                 m.tab = MissionTab::Knowledge;
                 return ModalOut::Nothing;
             }
-            KeyCode::Char('4') => {
-                m.tab = MissionTab::Sessions;
-                return ModalOut::Nothing;
-            }
             _ => {}
         }
 
@@ -377,7 +389,6 @@ impl AgentsView {
             MissionTab::Graph => self.graph_key(key),
             MissionTab::Inbox => self.inbox_key(key),
             MissionTab::Knowledge => self.knowledge_key(key),
-            MissionTab::Sessions => ModalOut::Nothing,
         }
     }
 
@@ -602,11 +613,10 @@ impl AgentsView {
                 }
             }
             KeyCode::Enter => {
-                // Subordinate sessions: pressing Enter on a node with a live worker jumps straight to
-                // its row in the `Sessions` tab.
+                // Open the worker in the team view.
                 let owner = m.selected_node().and_then(|n| n.owner_session.clone());
                 if let Some(owner_id) = owner {
-                    m.tab = MissionTab::Sessions;
+                    self.mission = None;
                     let target_pos = self.items().iter().position(|it| {
                         it.row().is_some_and(|r| r.key.contains(&owner_id) || r.name.contains(&owner_id))
                     });
@@ -785,7 +795,7 @@ impl AgentsView {
     }
 
     /// Render the Mission Control tab bar on row 1 (shared by `Graph`, `Inbox`, `Knowledge`, and
-    /// `Sessions` when Mission Control is enabled).
+    /// the team view when Mission Control is disabled).
     /// Records where each tab of the bar sits, for the pointer; `pad` is the line the bar was drawn on.
     pub(super) fn set_tab_hits(&mut self, pad: Rect) {
         let Some(m) = self.mission.as_mut() else {
@@ -815,7 +825,7 @@ impl AgentsView {
     }
 
     /// A click on a tab switches to it; on a list row selects it and a second one soon after is Enter. `None`
-    /// when the click is not for the mission control (the tree of the sessions tab takes it).
+    /// when the click is not for Mission Control.
     pub(super) fn mission_click(&mut self, x: u16, y: u16, now: std::time::Instant) -> Option<ModalOut> {
         let showing = self.showing_mission_tab();
         let typing = self.mission.as_ref()?.prompt.is_some();
@@ -837,7 +847,6 @@ impl AgentsView {
                     MissionTab::Graph => m.graph_sel = i,
                     MissionTab::Inbox => m.inbox_sel = i,
                     MissionTab::Knowledge => m.knowledge_sel = i,
-                    MissionTab::Sessions => {}
                 }
                 let double = self
                     .last_click
@@ -875,7 +884,6 @@ impl AgentsView {
                 let len = m.filtered_knowledge().len();
                 m.knowledge_sel = step(m.knowledge_sel, len);
             }
-            MissionTab::Sessions => {}
         }
     }
 
@@ -1000,7 +1008,6 @@ impl AgentsView {
             MissionTab::Graph => self.draw_graph_tab(f, left, right, theme, spin_idx, now_u),
             MissionTab::Inbox => self.draw_inbox_tab(f, left, right, theme, now_u),
             MissionTab::Knowledge => self.draw_knowledge_tab(f, left, right, theme, now_u),
-            MissionTab::Sessions => {}
         }
         if let Some(m) = self.mission.as_mut() {
             let h = left.height.saturating_sub(2) as usize;
@@ -1008,7 +1015,6 @@ impl AgentsView {
                 MissionTab::Graph => (m.active_project().map_or(0, |p| p.tree_rows().len()), m.graph_scroll),
                 MissionTab::Inbox => (m.inbox.len(), m.inbox_scroll),
                 MissionTab::Knowledge => (m.filtered_knowledge().len(), m.knowledge_scroll),
-                MissionTab::Sessions => (0, 0),
             };
             let n = len.saturating_sub(scroll).min(h);
             m.row_hits =
@@ -1031,6 +1037,25 @@ impl AgentsView {
         let Some(m) = self.mission.as_mut() else {
             return;
         };
+        if m.active_slug.is_none() && (m.goal.is_some() || !m.todo.is_empty()) {
+            let mut lines = vec![Line::from(Span::styled(m.goal.as_deref().unwrap_or("To-do"), theme.bold(theme.fg)))];
+            for (i, item) in m.todo.iter().enumerate() {
+                let (status, label) = match item.status {
+                    nexo_core::tool::TodoStatus::Pending => (NodeStatus::Todo, "pending"),
+                    nexo_core::tool::TodoStatus::InProgress => (NodeStatus::Working, "in progress"),
+                    nexo_core::tool::TodoStatus::Done => (NodeStatus::Done, "done"),
+                };
+                let branch = if i + 1 == m.todo.len() { "└─" } else { "├─" };
+                lines.push(Line::from(vec![
+                    Span::styled(format!("{branch} {} ", status.glyph()), theme.style(status_color(theme, status))),
+                    Span::raw(item.text.clone()),
+                    Span::styled(format!("  · {label}"), theme.dim()),
+                ]));
+            }
+            lines.push(Line::from(Span::styled("Press `n` to create a project.", theme.dim())));
+            f.render_widget(Paragraph::new(lines), left);
+            return;
+        }
         let Some(project) = m.active_project().cloned() else {
             let empty = vec![
                 Line::from(Span::styled("No detached projects yet.", theme.bold(theme.fg))),
@@ -1577,7 +1602,6 @@ impl AgentsView {
                 ("s superseded", 7),
                 ("p project", 8),
             ],
-            MissionTab::Sessions => &[],
         };
         let hint = fit_hints(base, ctx, foot.width as usize);
         f.render_widget(
@@ -1651,6 +1675,41 @@ mod tests {
     }
 
     #[test]
+    fn three_tab_cycle_and_empty_inbox_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProjectStore::open(dir.path());
+        let mut view = AgentsView::new(None, true).with_mission_store(store, vec![]);
+        assert_eq!(view.mission_tab(), Some(MissionTab::Graph));
+        for tab in [MissionTab::Inbox, MissionTab::Knowledge, MissionTab::Graph] {
+            view.key(key(KeyCode::Tab));
+            assert_eq!(view.mission_tab(), Some(tab));
+        }
+        view.key(key(KeyCode::BackTab));
+        assert_eq!(view.mission_tab(), Some(MissionTab::Knowledge));
+    }
+
+    #[test]
+    fn session_goal_and_todos_render_without_project() {
+        use nexo_core::tool::{TodoItem, TodoStatus};
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProjectStore::open(dir.path());
+        let todo = vec![
+            TodoItem { text: "First".into(), status: TodoStatus::Done },
+            TodoItem { text: "Second".into(), status: TodoStatus::InProgress },
+            TodoItem { text: "Third".into(), status: TodoStatus::Pending },
+        ];
+        let mut view = AgentsView::new(None, true).with_mission_store(store, vec![]).with_session_graph(
+            Some("Ship it".into()),
+            todo,
+            "",
+        );
+        let screen = render_text(&mut view, 100, 24);
+        for text in ["Ship it", "First", "done", "Second", "in progress", "Third", "pending"] {
+            assert!(screen.contains(text), "missing {text}:\n{screen}");
+        }
+    }
+
+    #[test]
     fn mission_control_renders_graph_inbox_and_knowledge_and_triages_in_place() {
         let dir = tempfile::tempdir().unwrap();
         let store = ProjectStore::open(dir.path());
@@ -1682,7 +1741,8 @@ mod tests {
             .unwrap();
 
         let mut view = AgentsView::new(None, true).with_mission_store(store.clone(), vec!["stores".into()]);
-        assert_eq!(view.mission_tab(), Some(MissionTab::Graph));
+        assert_eq!(view.mission_tab(), Some(MissionTab::Inbox));
+        view.key(key(KeyCode::Char('1')));
 
         // 1. Graph tab shows DAG tree, WAITING badge in header, and Action Required inspector.
         let screen = render_text(&mut view, 120, 28);
@@ -1708,9 +1768,7 @@ mod tests {
         let p = store.load("stores").unwrap();
         assert_eq!(p.knowledge[0].status, KnowledgeStatus::Superseded);
 
-        // 4. Tab -> Sessions -> Tab -> Graph completes the full cycle.
-        view.key(key(KeyCode::Tab));
-        assert_eq!(view.mission_tab(), Some(MissionTab::Sessions));
+        // 4. Tab returns to Graph.
         view.key(key(KeyCode::Tab));
         assert_eq!(view.mission_tab(), Some(MissionTab::Graph));
     }
@@ -1735,7 +1793,9 @@ mod tests {
                 )
                 .unwrap();
         }
-        AgentsView::new(None, true).with_mission_store(store, vec!["stores".into()])
+        let mut view = AgentsView::new(None, true).with_mission_store(store, vec!["stores".into()]);
+        view.key(key(KeyCode::Char('1')));
+        view
     }
 
     fn at(view: &AgentsView, tab: MissionTab) -> (u16, u16) {

@@ -303,11 +303,20 @@ impl AgentsView {
                 } else {
                     room
                 };
-                let step = step.filter(|_| room >= 8).map(|s| fit_step(&s, room - 2)).unwrap_or_default();
-                if !step.is_empty() {
-                    spans.push(Span::styled(format!("  {step}"), theme.dim()));
+                let step = step.filter(|_| room >= 8).map(|s| crate::render::wrap::one_line(&s)).unwrap_or_default();
+                // marked text takes the chat's styles; plain text keeps the tail of a long path
+                let step_room = room.saturating_sub(2);
+                let rendered = if step.contains('`') || step.contains("**") || step.contains("__") {
+                    crate::render::markdown::inline_md(&step, step_room, theme, theme.dim())
+                } else {
+                    vec![Span::styled(fit_step(&step, step_room), theme.dim())]
+                };
+                let step_width: usize = rendered.iter().map(|s| width(&s.content)).sum();
+                if step_width > 0 {
+                    spans.push(Span::raw("  "));
+                    spans.extend(rendered);
                 }
-                let used = used + if step.is_empty() { 0 } else { width(&step) + 2 };
+                let used = used + if step_width == 0 { 0 } else { step_width + 2 };
                 let blank = w.saturating_sub(used + fw(&fields));
                 // the stretch no word covers runs on through the two spaces before the first field
                 gap = (used, used + blank + if fields.is_empty() { 0 } else { 2 });

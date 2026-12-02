@@ -352,7 +352,12 @@ impl App {
                 let panel = self.panel_handle();
                 let mut view = crate::agents_view::AgentsView::new(Some(panel), !self.fx_on())
                     .remembering(self.panel_filter.clone())
-                    .with_mission_control(self.mounted_projects.clone());
+                    .with_mission_control(self.mounted_projects.clone())
+                    .with_session_graph(
+                        self.goal.as_ref().map(|g| g.headline().to_string()),
+                        self.todo.clone(),
+                        self.session_id.as_deref().unwrap_or_default(),
+                    );
                 view.set_monitor_count(self.monitors.len());
                 self.modal = Some(Modal::Agents(Box::new(view)))
             }

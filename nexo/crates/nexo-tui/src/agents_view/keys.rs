@@ -77,37 +77,6 @@ impl AgentsView {
         if self.observing.is_some() {
             return self.observe_key(key);
         }
-        // When Mission Control is enabled and we're on the `Sessions` tab, `1`/`2`/`3` jump directly
-        // back to Graph / Inbox / Knowledge and `BackTab` returns to Knowledge.
-        if let Some(m) = self.mission.as_mut() {
-            match key.code {
-                KeyCode::Char('1') => {
-                    m.tab = MissionTab::Graph;
-                    return ModalOut::Nothing;
-                }
-                KeyCode::Char('2') => {
-                    m.tab = MissionTab::Inbox;
-                    return ModalOut::Nothing;
-                }
-                KeyCode::Char('3') => {
-                    m.tab = MissionTab::Knowledge;
-                    return ModalOut::Nothing;
-                }
-                KeyCode::Char('4') => {
-                    m.tab = MissionTab::Sessions;
-                    return ModalOut::Nothing;
-                }
-                KeyCode::Tab if !self.focus && !self.open => {
-                    m.tab = MissionTab::Graph;
-                    return ModalOut::Nothing;
-                }
-                KeyCode::BackTab if !self.focus => {
-                    m.tab = MissionTab::Knowledge;
-                    return ModalOut::Nothing;
-                }
-                _ => {}
-            }
-        }
         let kind = self.selected_kind();
         let lane = kind == Some(Kind::Lane);
         let on_lanes = lane || matches!(self.selected_item(), Some(Item::Head { group: Group::Lanes, .. }));

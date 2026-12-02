@@ -8,6 +8,7 @@ use super::draw::fit_path;
 use super::row::{bar, clock_of, money, short_model, tilde};
 use super::*;
 use crate::panel_fx as px;
+use crate::render::markdown::inline_md;
 
 /// Cells of the spend and context bars in the pane.
 const PANE_BAR: usize = 9;
@@ -127,19 +128,25 @@ impl AgentsView {
         for e in row.ribbon.iter().rev() {
             let repeat = if e.n > 1 { format!(" ×{}", e.n) } else { String::new() };
             let d = detail_words(&e.detail);
-            let d = if d.is_empty() { String::new() } else { format!("  {d}") };
             let color = match e.kind {
                 EvKind::Error | EvKind::TestsFail => theme.error,
                 EvKind::TestsPass => theme.success,
                 EvKind::PermissionWait | EvKind::Question => theme.warn2,
                 _ => theme.fg,
             };
-            out.push(Line::from(vec![
+            let mut spans = vec![
                 Span::styled(format!("{} ", clock_of(e.at)), theme.dim2()),
                 Span::styled(format!("{} ", px::glyph(e.kind, a)), theme.style(color)),
                 Span::styled(format!("{}{repeat}", kind_word(e.kind)), theme.style(color)),
-                Span::styled(d, theme.dim()),
-            ]));
+            ];
+            if !d.is_empty() {
+                let used: usize = spans.iter().map(|s| width(&s.content)).sum();
+                if w.saturating_sub(used) >= 2 {
+                    spans.push(Span::raw("  "));
+                    spans.extend(inline_md(&d, w.saturating_sub(used + 2), theme, theme.dim()));
+                }
+            }
+            out.push(Line::from(spans));
         }
         out
     }
@@ -193,7 +200,9 @@ impl AgentsView {
         }
         if l.state == "running" {
             if let Some(step) = &row.last_step {
-                out.push(Self::field("now", vec![Span::styled(format!("▸ {step}"), theme.style(theme.fg))], theme));
+                let mut value = vec![Span::styled("▸ ", theme.style(theme.fg))];
+                value.extend(inline_md(step, w.saturating_sub(10), theme, theme.style(theme.fg)));
+                out.push(Self::field("now", value, theme));
             }
         }
         if !l.dir.is_empty() {
@@ -265,10 +274,12 @@ impl AgentsView {
             out.push(Self::field("sent", vec![r], theme));
         }
         if let Some(s) = &row.last_step {
-            out.push(Self::field("now", vec![Span::styled(format!("▸ {s}"), theme.style(theme.fg))], theme));
+            let mut value = vec![Span::styled("▸ ", theme.style(theme.fg))];
+            value.extend(inline_md(s, w.saturating_sub(10), theme, theme.style(theme.fg)));
+            out.push(Self::field("now", value, theme));
         }
         if let Some(c) = &row.last_conclusion {
-            out.push(Self::field("last", vec![Span::styled(c.clone(), theme.dim())], theme));
+            out.push(Self::field("last", inline_md(c, w.saturating_sub(8), theme, theme.dim()), theme));
         }
         if let Some((what, at)) = &row.last_action {
             out.push(Self::field(
@@ -278,7 +289,7 @@ impl AgentsView {
             ));
         }
         for c in self.coordination(row) {
-            out.push(Self::field("team", vec![Span::styled(c, theme.dim())], theme));
+            out.push(Self::field("team", inline_md(&c, w.saturating_sub(8), theme, theme.dim()), theme));
         }
         if let Some(c) = &row.cwd {
             out.push(Self::field(
@@ -291,7 +302,7 @@ impl AgentsView {
 
     fn job_lines(&self, out: &mut Vec<Line<'static>>, row: &AgentRow, w: usize, theme: &Theme) {
         if let Some(s) = &row.last_step {
-            out.push(Self::field("step", vec![Span::styled(s.clone(), theme.style(theme.fg))], theme));
+            out.push(Self::field("step", inline_md(s, w.saturating_sub(8), theme, theme.style(theme.fg)), theme));
         }
         if let Some(m) = &row.model {
             out.push(Self::field("model", vec![Span::styled(short_model(m).to_string(), theme.dim())], theme));
@@ -300,7 +311,7 @@ impl AgentsView {
             out.push(Self::field("cost", vec![Span::styled(format!("${c:.2}"), theme.style(theme.money))], theme));
         }
         if let Some(c) = &row.last_conclusion {
-            out.push(Self::field("last", vec![Span::styled(c.clone(), theme.dim())], theme));
+            out.push(Self::field("last", inline_md(c, w.saturating_sub(8), theme, theme.dim()), theme));
         }
         let job = (Kind::of(row) == Kind::Sub)
             .then(|| row.key.rsplit_once('.').and_then(|(_, n)| n.parse::<u32>().ok()))

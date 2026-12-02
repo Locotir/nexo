@@ -368,9 +368,6 @@ impl AgentsView {
     /// The cursor on the LANES header.
     pub fn select_lanes(&mut self) {
         self.lanes_first = true;
-        if let Some(m) = self.mission.as_mut() {
-            m.tab = mission::MissionTab::Sessions;
-        }
         let cache = self.ensure_tree();
         if let Some(i) = cache.items.iter().position(|it| matches!(it, tree::Item::Head { group: Group::Lanes, .. })) {
             self.selected = i;
