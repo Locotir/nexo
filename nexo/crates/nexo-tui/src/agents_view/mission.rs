@@ -78,6 +78,7 @@ pub(super) struct MissionState {
     pub active_slug: Option<String>,
     pub inbox: Vec<InboxEntry>,
     pub last_seq: u64,
+    last_seq_check: Option<std::time::Instant>,
     pub graph_sel: usize,
     pub graph_scroll: usize,
     pub inbox_sel: usize,
@@ -112,6 +113,7 @@ impl MissionState {
             active_slug: None,
             inbox: Vec::new(),
             last_seq: u64::MAX,
+            last_seq_check: None,
             graph_sel: 0,
             graph_scroll: 0,
             inbox_sel: 0,
@@ -135,8 +137,14 @@ impl MissionState {
         st
     }
 
-    /// Cheap O(1) seq check; reloads from disk only when `ProjectStore::latest_seq()` changed.
+    /// Cheap throttled seq check (at most 4 Hz during draws); reloads from disk only when `ProjectStore::latest_seq()` changed.
     pub fn sync_if_changed(&mut self) {
+        let now = std::time::Instant::now();
+        if self.last_seq_check.is_some_and(|t| now.saturating_duration_since(t) < std::time::Duration::from_millis(250))
+        {
+            return;
+        }
+        self.last_seq_check = Some(now);
         let seq = self.store.latest_seq();
         if seq != self.last_seq {
             self.reload(false);

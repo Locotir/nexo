@@ -318,6 +318,13 @@ impl Supervisor {
 
     /// The rows, nexo sessions first, each session's sub-agents under it.
     pub fn rows(&self, now: Secs) -> Vec<AgentRow> {
+        let mut children_by_parent: std::collections::HashMap<&str, Vec<(String, State)>> =
+            std::collections::HashMap::new();
+        for e in self.entries.values() {
+            if let Some((p, _)) = e.track.key.rsplit_once('.') {
+                children_by_parent.entry(p).or_default().push((e.track.key.clone(), e.state));
+            }
+        }
         let mut rows: Vec<AgentRow> = self
             .entries
             .values()
@@ -350,12 +357,7 @@ impl Supervisor {
                     spark: spark(t, now),
                     todo: t.todo,
                     tests: t.tests.map(|(p, f, _)| (p, f)),
-                    subs: self
-                        .entries
-                        .values()
-                        .filter(|k| k.track.key.rsplit_once('.').is_some_and(|(p, _)| p == t.key))
-                        .map(|k| (k.track.key.clone(), k.state))
-                        .collect(),
+                    subs: children_by_parent.get(t.key.as_str()).cloned().unwrap_or_default(),
                     unread: t.inbox.iter().filter(|m| !m.1).count() as u16,
                     held: t.inbox.iter().filter(|m| m.1).count() as u16,
                     retry_secs: t.retry_until.map(|u| (u - now).max(0) as u32).filter(|s| *s > 0),
@@ -801,6 +803,7 @@ impl Panel {
         if let Ok(mut g) = self.core.sup.lock() {
             g.notes = notes;
             g.version += 1;
+            self.core.version.store(g.version, Ordering::Relaxed);
         }
     }
 
@@ -848,11 +851,10 @@ impl Panel {
             .as_ref()
             .is_some_and(|n| n.owns(key));
         if owns || self.remote.is_none() {
-            return self.core.sup.lock().map_err(|_| "supervisor unavailable".to_string())?.queue_manual(
-                key,
-                text,
-                now_secs(),
-            );
+            let mut g = self.core.sup.lock().map_err(|_| "supervisor unavailable".to_string())?;
+            let res = g.queue_manual(key, text, now_secs());
+            self.core.version.store(g.version, Ordering::Relaxed);
+            return res;
         }
         let p = self.remote.as_ref().unwrap();
         let req = super::socket::Request::Nudge { key: key.into(), text: text.into() };
@@ -869,6 +871,7 @@ impl Panel {
     pub fn pause(&self, key: Option<&str>, on: bool) {
         if let Ok(mut g) = self.core.sup.lock() {
             g.set_pause(key, on, now_secs());
+            self.core.version.store(g.version, Ordering::Relaxed);
         }
         if let Some(p) = &self.remote {
             let req = super::socket::Request::Pause { key: key.map(String::from), on };

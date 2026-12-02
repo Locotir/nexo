@@ -111,6 +111,7 @@ impl AgentsView {
             }
         }
         // the header: Mission Control tabs when enabled, otherwise the fleet's figures
+        self.ensure_tree();
         self.note(now, fx);
         if !short {
             if self.mission.is_some() {
@@ -186,7 +187,8 @@ impl AgentsView {
 
     /// The tree: one line per group header and row, the selection kept in sight; each row's motion on top.
     fn draw_tree(&mut self, f: &mut Frame, tree: Rect, theme: &Theme, now: Instant, fx: bool) {
-        let items = self.items();
+        let cache = self.ensure_tree();
+        let items = &cache.items;
         if items.is_empty() {
             // rows hidden by the filters are not "nothing running": say which keys bring them back
             let filtered = ["no row matches the filters:", "/ edits the text, f and F cycle back to all"];
@@ -205,8 +207,7 @@ impl AgentsView {
             }
         }
         self.scroll = self.scroll.min(items.len().saturating_sub(h));
-        let name_w = Self::name_col(&items);
-        let shown = self.shown();
+        let name_w = Self::name_col(items);
         let w = tree.width as usize;
         // with the motion off the swarm stands still, read from the rows as they are
         let still = (!fx).then(|| self.members());
@@ -231,7 +232,7 @@ impl AgentsView {
             let lead = if prefix.is_empty() { 0 } else { width(prefix) as u16 + 1 };
             let glyph = (at.x + off + lead, y);
             if *group != Group::Needs {
-                if let Some(i) = shown.iter().position(|r| r.key == row.key) {
+                if let Some(&i) = cache.shown_idx.get(&row.key) {
                     self.cards.push((i, Rect::new(glyph.0, y, (at.x + at.width).saturating_sub(glyph.0), 1)));
                 }
             }
@@ -270,7 +271,7 @@ impl AgentsView {
         if let Some(t) = self.find.as_deref().filter(|t| !t.is_empty()) {
             which.push(format!("“{t}”"));
         }
-        let hidden = self.rows.len().saturating_sub(self.listed().len());
+        let hidden = self.rows.len().saturating_sub(self.listed_ref().len());
         if hidden > 0 && !which.is_empty() {
             which.push(format!("+{hidden} hidden"));
         }
@@ -299,14 +300,15 @@ impl AgentsView {
     pub fn footer_keys(&self) -> Vec<&'static str> {
         let sup = self.panel.is_some();
         let mut k: Vec<&'static str> = vec![if self.monitor_count > 0 { "m monitors •" } else { "m monitors" }];
-        let item = self.selected_item();
-        if let Some(Item::Head { group, .. }) = &item {
+        let items = self.items_ref();
+        let item = items.get(self.selected);
+        if let Some(Item::Head { group, .. }) = item {
             if *group == Group::Lanes {
                 k.extend(["a add lane", "p pause lanes"]);
             }
             k.push("←→ fold");
         }
-        if let Some(Item::Row { kind, row, kids, .. }) = &item {
+        if let Some(Item::Row { kind, row, kids, .. }) = item {
             let kind = *kind;
             if !self.wide() && !self.open {
                 k.push("⏎ details");
@@ -324,10 +326,11 @@ impl AgentsView {
                     k.push("⏎ back to chat");
                 }
                 Kind::Sub => {
-                    if self.local_job().is_some_and(|j| self.runs.iter().any(|(id, _)| *id == j)) {
+                    let job = Self::local_job_of(row);
+                    if job.is_some_and(|j| self.runs.iter().any(|(id, _)| *id == j)) {
                         k.push("n message");
                     }
-                    if self.local_job().is_some() && row.state != State::Done {
+                    if job.is_some() && row.state != State::Done {
                         k.push("k stop");
                     }
                     k.push(if row.state == State::Done { "⏎ log" } else { "⏎ live" });
@@ -428,7 +431,7 @@ impl AgentsView {
 
     /// `↑ 2 ↓ 3` when tree lines sit out of sight above and below, so a scrolled tree never looks complete.
     fn more_marks(&self) -> String {
-        let total = self.items().len();
+        let total = self.items_ref().len();
         let Some((first, last)) = self.lines.first().zip(self.lines.last()).map(|(a, b)| (a.0, b.0)) else {
             return String::new();
         };

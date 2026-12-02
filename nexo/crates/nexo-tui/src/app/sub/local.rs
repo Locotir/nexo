@@ -79,7 +79,7 @@ impl App {
         match self.tasks.by_run.get(&run.id).copied() {
             Some(i) => {
                 self.blocks[i] = Block::Agent(run);
-                self.cache[i] = None;
+                self.clear_cache_at(i);
             }
             None => {
                 self.push(Block::Agent(run));
@@ -94,7 +94,10 @@ impl App {
         let mut resync = false;
         match self.sub_runs.iter_mut().find(|r| r.info.id == id) {
             Some(r) => {
-                resync = r.info.state == info.state;
+                // `SubRun::target()` reports the resolved provider/model/effort on a newly running
+                // subagent right after `Subs::begin`; that is target resolution, not a broadcast lag resync.
+                let target_update = r.info.model.is_none() && info.model.is_some();
+                resync = r.info.state == info.state && !target_update;
                 if resync {
                     r.exact = false;
                 }
@@ -124,10 +127,12 @@ impl App {
             self.on_main(|a| a.put_agent_line(run));
             self.dirty = true;
         }
-        let runs = self.sub_job_runs();
-        if let Some(Modal::Jobs(v)) = &mut self.modal {
-            v.set_runs(runs);
-            self.dirty = true;
+        if matches!(self.modal, Some(Modal::Jobs(_))) {
+            let runs = self.sub_job_runs();
+            if let Some(Modal::Jobs(v)) = &mut self.modal {
+                v.set_runs(runs);
+                self.dirty = true;
+            }
         }
         if self.sub_view.as_ref().is_some_and(|v| !v.is_remote() && v.id == id && !v.main_in) {
             self.dirty = true;
@@ -168,6 +173,10 @@ impl App {
         self.tasks = TaskRows::default();
         self.cache.clear();
         self.looks.clear();
+        self.layout_ver = self.layout_ver.wrapping_add(1);
+        self.last_layout_key = None;
+        self.has_opening = false;
+        self.live_scan_from = 0;
         self.offsets.clear();
         self.total_lines = 0;
         self.selected = None;
@@ -211,24 +220,68 @@ impl App {
             v.base = n;
             v.grown = 0;
         }
-        // Compare content separately from identity: a completed call is still the
-        // same call, but its changed output may invalidate a text selection.
-        let same_content = |old: &Block, new: &Block| {
-            let mut comparable = new.clone();
-            match (old, &mut comparable) {
+        // Compare content structurally without cloning or Debug-formatting entire blocks.
+        let same_content = |old: &Block, new: &Block| -> bool {
+            match (old, new) {
+                (Block::User { text: a, at: aa }, Block::User { text: b, at: bb }) => a == b && aa == bb,
+                (Block::Pending { text: a }, Block::Pending { text: b }) => a == b,
                 (
-                    Block::Tool { started, elapsed_ms, folded, .. },
-                    Block::Tool { started: s, elapsed_ms: e, folded: f, .. },
+                    Block::Assistant { text: a, streaming: sa, at: aa, took_ms: ta, .. },
+                    Block::Assistant { text: b, streaming: sb, at: bb, took_ms: tb, .. },
+                ) => a == b && sa == sb && aa == bb && ta == tb,
+                (
+                    Block::Reasoning { text: a, streaming: sa, elapsed_ms: ea, folded: fa, .. },
+                    Block::Reasoning { text: b, streaming: sb, elapsed_ms: eb, folded: fb, .. },
+                ) => a == b && sa == sb && ea == eb && fa == fb,
+                (
+                    Block::Tool {
+                        id: ia,
+                        name: na,
+                        summary: sa,
+                        args: aa,
+                        status: sta,
+                        progress: pa,
+                        output: oa,
+                        ..
+                    },
+                    Block::Tool {
+                        id: ib,
+                        name: nb,
+                        summary: sb,
+                        args: ab,
+                        status: stb,
+                        progress: pb,
+                        output: ob,
+                        ..
+                    },
                 ) => {
-                    *s = *started;
-                    *e = *elapsed_ms;
-                    *f = *folded;
+                    ia == ib
+                        && na == nb
+                        && sa == sb
+                        && sta == stb
+                        && pa == pb
+                        && aa == ab
+                        && match (oa, ob) {
+                            (None, None) => true,
+                            (Some(x), Some(y)) => {
+                                x.is_error == y.is_error
+                                    && x.content == y.content
+                                    && x.images.len() == y.images.len()
+                                    && std::mem::discriminant(&x.display) == std::mem::discriminant(&y.display)
+                            }
+                            _ => false,
+                        }
                 }
-                (Block::Assistant { started, .. }, Block::Assistant { started: s, .. }) => *s = *started,
-                (Block::Group { folded, .. }, Block::Group { folded: f, .. }) => *f = *folded,
-                _ => {}
+                (Block::Group { len: la, .. }, Block::Group { len: lb, .. }) => la == lb,
+                (Block::Notice { level: la, text: ta }, Block::Notice { level: lb, text: tb }) => {
+                    la == lb && ta == tb
+                }
+                (
+                    Block::Shell { command: ca, output: oa, exit_code: ea },
+                    Block::Shell { command: cb, output: ob, exit_code: eb },
+                ) => ca == cb && oa == ob && ea == eb,
+                _ => format!("{old:?}") == format!("{new:?}"),
             }
-            format!("{old:?}") == format!("{comparable:?}")
         };
         let mut unchanged = old_blocks.iter().zip(&self.blocks).take_while(|(a, b)| same_content(a, b)).count();
         // A group's header depends on all its members, not just its own fields.

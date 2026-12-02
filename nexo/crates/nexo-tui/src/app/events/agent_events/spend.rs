@@ -150,7 +150,7 @@ impl App {
         for i in 0..self.blocks.len() {
             if let Block::Tool { id, .. } = &self.blocks[i] {
                 if marks.get(id) != self.marks.get(id) || call_tokens.get(id) != self.call_tokens.get(id) {
-                    self.cache[i] = None;
+                    self.clear_cache_at(i);
                     self.dirty = true;
                 }
             }
@@ -163,6 +163,7 @@ impl App {
         for i in heads.keys().chain(self.topic_heads.keys()) {
             if heads.get(i) != self.topic_heads.get(i) && *i < self.cache.len() {
                 self.cache[*i] = None;
+                self.layout_ver = self.layout_ver.wrapping_add(1);
                 self.dirty = true;
             }
         }

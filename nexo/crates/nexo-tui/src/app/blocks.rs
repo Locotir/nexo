@@ -27,6 +27,7 @@ impl App {
         self.cache.push(None);
         let born = self.opts.animations.then(|| self.now());
         self.looks.push(Look { born, ..Look::default() });
+        self.layout_ver = self.layout_ver.wrapping_add(1);
         self.dirty = true;
         let at = self.blocks.len() - 1;
         if is_call {
@@ -56,7 +57,7 @@ impl App {
             for (look, k) in self.looks[first..=at].iter_mut().zip(first..) {
                 look.group_back = Some((k - m) as u32);
             }
-            self.cache[m] = None;
+            self.clear_cache_at(m);
             return at;
         }
         // what the inline mode already wrote cannot take a block in front of it
@@ -113,7 +114,7 @@ impl App {
             look.spent_plan = if look.spent == 0.0 { plan } else { look.spent_plan.filter(|p| Some(*p) == plan) };
             look.spent += usd;
         }
-        self.cache[m] = None;
+        self.clear_cache_at(m);
         self.dirty = true;
     }
 
@@ -190,6 +191,15 @@ impl App {
         }
     }
 
+    /// Drops the cached lines for block `i` and advances `layout_ver` so `layout` and pointer hover re-run.
+    #[inline]
+    pub(crate) fn clear_cache_at(&mut self, i: usize) {
+        if let Some(c) = self.cache.get_mut(i) {
+            *c = None;
+        }
+        self.layout_ver = self.layout_ver.wrapping_add(1);
+    }
+
     pub fn invalidate(&mut self, i: usize) {
         if let Some(c) = self.cache.get_mut(i) {
             *c = None;
@@ -197,7 +207,10 @@ impl App {
         // a group line is made from its calls
         if let Some(m) = self.group_of(i) {
             self.cache[m] = None;
+            self.live_scan_from = self.live_scan_from.min(m);
         }
+        self.live_scan_from = self.live_scan_from.min(i);
+        self.layout_ver = self.layout_ver.wrapping_add(1);
         self.dirty = true;
     }
 
@@ -216,6 +229,8 @@ impl App {
 
     pub fn invalidate_all(&mut self) {
         self.cache.fill(None);
+        self.live_scan_from = 0;
+        self.layout_ver = self.layout_ver.wrapping_add(1);
         self.dirty = true;
     }
 
@@ -426,7 +441,11 @@ impl App {
                 b => {
                     // A task's description is its launch title, not a command to repeat below it.
                     let mut card;
-                    let b = if matches!(b, Block::Tool { name, .. } if name == "task") {
+                    let b = if matches!(
+                        b,
+                        Block::Tool { name, args, .. }
+                            if name == "task" && args.as_object().is_some_and(|o| o.contains_key("description"))
+                    ) {
                         card = b.clone();
                         if let Block::Tool { args, .. } = &mut card {
                             if let Some(args) = args.as_object_mut() {
@@ -562,6 +581,7 @@ impl App {
             }
             self.looks[i].no_link_rows = None;
             self.wrapped = true;
+            self.layout_ver = self.layout_ver.wrapping_add(1);
             self.cache[i] = Some((width, lines.len(), Some(lines), meta));
         }
         self.cache[i].as_ref().and_then(|(_, _, l, _)| l.as_deref()).unwrap_or(&[])
@@ -571,6 +591,25 @@ impl App {
     /// before a message of the person (a new turn), and none sits between the one-line steps
     /// of a turn, which read as a list.
     pub fn layout(&mut self, width: usize) {
+        let layout_key = (
+            width,
+            self.layout_ver,
+            self.blocks.len(),
+            self.selected,
+            self.follow,
+            self.busy,
+            self.inline_flushed,
+            self.transcript_area.height,
+            self.opts.group_tools,
+            self.opts.detail as u8,
+        );
+        if !self.estimated
+            && !self.has_opening
+            && self.offsets.len() == self.blocks.len()
+            && self.last_layout_key == Some(layout_key)
+        {
+            return;
+        }
         // a new width re-wraps every line: keep the block and the line inside it at the top of the
         // view, so the text the person was reading stays under their eyes
         // Far blocks keep an estimated height until the view comes near them, so the estimate can stand for many
@@ -600,6 +639,8 @@ impl App {
         };
         let range = (lo, hi);
         self.estimated = false;
+        let now = self.now();
+        let mut any_opening = false;
         let mut off = 0;
         self.offsets.clear();
         for i in 0..self.blocks.len() {
@@ -607,12 +648,18 @@ impl App {
             if i < self.inline_flushed {
                 continue;
             }
+            if let Some((at, _)) = self.looks[i].opened {
+                if now.saturating_duration_since(at).as_millis() <= OPEN_MS as u128 {
+                    any_opening = true;
+                }
+            }
             let n = match (lo..hi).contains(&i) {
                 true => self.shown(i, width),
                 false => self.shown_est(i, width),
             };
             off += n + self.gap_after(i, n);
         }
+        self.has_opening = any_opening;
         // following a reply as it streams, the end of the text only moves up: what a live block gives back
         // (a wrapped line that got shorter, thinking that closed to its head) stays as blank space until
         // the reply grows into it, so the lines above never slide down under the reader's eyes. The space is
@@ -660,6 +707,18 @@ impl App {
             }
         }
         self.near = Some(((width, self.scroll, self.blocks.len()), range));
+        self.last_layout_key = (!self.estimated).then_some((
+            width,
+            self.layout_ver,
+            self.blocks.len(),
+            self.selected,
+            self.follow,
+            self.busy,
+            self.inline_flushed,
+            self.transcript_area.height,
+            self.opts.group_tools,
+            self.opts.detail as u8,
+        ));
     }
 
     /// Blank lines after block `i`, which shows `n` lines.
@@ -848,6 +907,9 @@ impl App {
             self.looks[i].folded = !self.looks[i].folded;
         }
         self.looks[i].opened = self.opts.animations.then(|| (self.now(), before));
+        if self.looks[i].opened.is_some() {
+            self.has_opening = true;
+        }
         // a fold or an opening of the person's own takes effect at once: no space is kept for what it gave back
         self.held = None;
         self.invalidate(i);
@@ -870,6 +932,7 @@ impl App {
                 let now = self.now();
                 for k in was_hidden {
                     self.looks[k].opened = Some((now, 0));
+                    self.has_opening = true;
                 }
             }
         } else if !self.follow {
@@ -899,6 +962,7 @@ impl App {
                 self.cache[i] = None;
             }
         }
+        self.layout_ver = self.layout_ver.wrapping_add(1);
         self.held = None;
         self.dirty = true;
         self.flash(if any_open {

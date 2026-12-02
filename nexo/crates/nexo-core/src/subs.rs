@@ -9,7 +9,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -226,9 +226,10 @@ struct Inner {
     /// changes it, with `flows` locked, so a run that reads it under that lock gets the count of the session it
     /// is entered in.
     generation: AtomicU64,
-    /// Held while a run checks the count and sends, and while a clear changes it: a clear and what a run still
-    /// sent before it are in order, so the one who drains the channel after the clear leaves nothing of the old.
-    gate: Mutex<()>,
+    /// Held shared while a run checks the count and sends, and exclusive while a clear changes it:
+    /// concurrent sub-agents never serialize on one mutex, yet a clear and any send before it remain
+    /// ordered so draining the channel after a clear leaves nothing of the old generation.
+    gate: RwLock<()>,
     changes: broadcast::Sender<SubChange>,
 }
 
@@ -256,7 +257,7 @@ impl Subs {
             flows: Mutex::new(Vec::new()),
             flow_seq: AtomicU64::new(0),
             generation: AtomicU64::new(0),
-            gate: Mutex::new(()),
+            gate: RwLock::new(()),
             changes,
         }))
     }
@@ -394,7 +395,7 @@ impl Subs {
         // (and has the old count) or gets the new count and stays
         let mut flows = self.0.flows.lock().unwrap();
         {
-            let _gate = self.0.gate.lock().unwrap();
+            let _gate = self.0.gate.write().unwrap_or_else(|e| e.into_inner());
             self.0.generation.fetch_add(1, Ordering::SeqCst);
         }
         runs.clear();
@@ -404,7 +405,10 @@ impl Subs {
     /// Sends `c` for a run that began at count `generation`, unless the registry was cleared since. Checking and
     /// sending are one step against [`Subs::clear`].
     fn send_if_live(&self, generation: u64, c: SubChange) {
-        let _gate = self.0.gate.lock().unwrap();
+        if self.0.changes.receiver_count() == 0 {
+            return;
+        }
+        let _gate = self.0.gate.read().unwrap_or_else(|e| e.into_inner());
         if self.0.generation.load(Ordering::SeqCst) == generation {
             let _ = self.0.changes.send(c);
         }
@@ -506,12 +510,34 @@ impl SubRun {
     /// Part of the reply being written.
     pub fn delta(&self, text: &str) {
         let mut d = self.entry.data.lock().unwrap();
-        if !d.partial_cut {
-            let combined = format!("{}{}", d.partial, text);
-            d.partial_cut = combined.len() > KEEP_BYTES;
-            d.partial = cut(&combined, KEEP_BYTES);
+        if !d.partial_cut && !text.is_empty() {
+            let total = d.partial.len() + text.len();
+            if total <= KEEP_BYTES {
+                d.partial.push_str(text);
+            } else {
+                let mut keep = KEEP_BYTES.saturating_sub(40);
+                if keep <= d.partial.len() {
+                    while !d.partial.is_char_boundary(keep) {
+                        keep -= 1;
+                    }
+                    d.partial.truncate(keep);
+                } else {
+                    let need = keep - d.partial.len();
+                    let mut take = need.min(text.len());
+                    while !text.is_char_boundary(take) {
+                        take -= 1;
+                    }
+                    d.partial.push_str(&text[..take]);
+                    keep = d.partial.len();
+                }
+                use std::fmt::Write;
+                let _ = write!(&mut d.partial, "… [{} bytes cut]", total - keep);
+                d.partial_cut = true;
+            }
         }
-        self.send(SubChange::Delta { id: self.entry.id.clone(), text: text.to_string() });
+        if self.subs.0.changes.receiver_count() > 0 {
+            self.send(SubChange::Delta { id: self.entry.id.clone(), text: text.to_string() });
+        }
     }
 
     /// Discard an unsuccessful attempt before another is started.

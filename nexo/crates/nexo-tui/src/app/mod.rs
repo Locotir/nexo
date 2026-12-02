@@ -87,9 +87,10 @@ type NearKey = (usize, usize, usize);
 /// Reads the custom command files found under a project folder.
 pub(crate) type CommandLoader = Box<dyn Fn(&std::path::Path) -> Vec<crate::custom::CustomCommand> + Send>;
 
-/// Lookup for task headers and their agent rows, scoped to the transcript on screen.
+/// Lookup for tool cards, task headers and their agent rows, scoped to the transcript on screen.
 #[derive(Default)]
 struct TaskRows {
+    tools: std::collections::HashMap<String, usize>,
     cards: std::collections::HashMap<String, usize>,
     by_call: std::collections::HashMap<String, Vec<usize>>,
     by_run: std::collections::HashMap<String, usize>,
@@ -103,8 +104,11 @@ impl TaskRows {
 
     fn add(&mut self, block: &Block, at: usize) {
         match block {
-            Block::Tool { name, id, .. } if name == "task" => {
-                self.cards.entry(id.clone()).or_insert(at);
+            Block::Tool { name, id, .. } => {
+                self.tools.insert(id.clone(), at);
+                if name == "task" {
+                    self.cards.entry(id.clone()).or_insert(at);
+                }
             }
             Block::Agent(run) => {
                 self.by_run.insert(run.id.clone(), at);
@@ -117,7 +121,13 @@ impl TaskRows {
     }
 
     fn shift(&mut self, from: usize, up: bool) {
-        for at in self.cards.values_mut().chain(self.by_run.values_mut()).chain(self.by_call.values_mut().flatten()) {
+        for at in self
+            .tools
+            .values_mut()
+            .chain(self.cards.values_mut())
+            .chain(self.by_run.values_mut())
+            .chain(self.by_call.values_mut().flatten())
+        {
             if *at >= from {
                 if up {
                     *at += 1;
@@ -128,6 +138,8 @@ impl TaskRows {
         }
     }
 }
+
+type LayoutKey = (usize, u64, usize, Option<usize>, bool, bool, usize, u16, bool, u8);
 
 pub struct App {
     pub opts: TuiOptions,
@@ -149,6 +161,17 @@ pub struct App {
     /// A reasoning block was added since `close_reasoning` last ran, which only then looks for the latest one: it
     /// runs at every piece of a reply that streams in, and with no reasoning block it went over the whole transcript.
     live_reasoning: bool,
+    /// Monotonic counter bumped when cached block layouts/renders change; skips redundant pointer hit-testing.
+    pub(crate) layout_ver: u64,
+    /// Cached `(x, y, scroll, total_lines, blocks_len, layout_ver)` of the last transcript hover check.
+    pub(crate) last_pointer_key: Option<(u16, u16, usize, usize, usize, u64)>,
+    /// Cached key for O(1) `layout(width)` short-circuit when no block heights or visibility changed.
+    last_layout_key: Option<LayoutKey>,
+    /// True while any block has an active fold-opening height animation (`looks[i].opened.is_some()`).
+    has_opening: bool,
+    /// Lower bound for `tick_frame` live/settling scans (blocks strictly before this have neither active
+    /// animations nor live state, avoiding repeated `O(B)` full-history walks at 12–60 Hz).
+    pub(crate) live_scan_from: usize,
     /// A fold the person made: the next layout must not count its rows as new.
     pub scroll: usize,
     pub follow: bool,
@@ -522,6 +545,11 @@ impl App {
             seen_blocks: 0,
             live_reply_from: 0,
             live_reasoning: true,
+            layout_ver: 0,
+            last_pointer_key: None,
+            last_layout_key: None,
+            has_opening: false,
+            live_scan_from: 0,
             scroll: 0,
             follow: true,
             selected: None,
@@ -763,6 +791,10 @@ impl App {
         self.tasks = TaskRows::default();
         self.cache.clear();
         self.looks.clear();
+        self.layout_ver = self.layout_ver.wrapping_add(1);
+        self.last_layout_key = None;
+        self.has_opening = false;
+        self.live_scan_from = 0;
         self.last_call_cached = 0;
         self.last_call_input = 0;
         self.call_inputs.clear();

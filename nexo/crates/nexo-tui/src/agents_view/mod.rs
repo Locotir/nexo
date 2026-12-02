@@ -146,7 +146,10 @@ pub struct AgentsView {
     pub selected: usize,
     panel: Option<Arc<Panel>>,
     seen: u64,
+    last_refresh_sec: Secs,
     rows: Vec<AgentRow>,
+    rows_rev: u64,
+    tree_cache: Option<Arc<tree::TreeCache>>,
     /// The clock the age of an action is told against (seconds).
     clock: Secs,
     pub window: Rect,
@@ -272,7 +275,10 @@ impl AgentsView {
             selected: 0,
             panel,
             seen: u64::MAX,
+            last_refresh_sec: Secs::MIN,
             rows: Vec::new(),
+            rows_rev: 0,
+            tree_cache: None,
             clock: now_secs(),
             window: Rect::default(),
             close: Rect::default(),
@@ -362,7 +368,8 @@ impl AgentsView {
         if let Some(m) = self.mission.as_mut() {
             m.tab = mission::MissionTab::Sessions;
         }
-        if let Some(i) = self.items().iter().position(|it| matches!(it, tree::Item::Head { group: Group::Lanes, .. })) {
+        let cache = self.ensure_tree();
+        if let Some(i) = cache.items.iter().position(|it| matches!(it, tree::Item::Head { group: Group::Lanes, .. })) {
             self.selected = i;
             self.follow = true;
         }
@@ -370,28 +377,30 @@ impl AgentsView {
 
     /// The rows in tree order, each once (a row that needs the person is counted in its own group): what the
     /// totals count and the letters fly to.
+    #[cfg(test)]
     fn shown(&self) -> Vec<AgentRow> {
-        let items = self.items();
+        let items = self.items_ref();
         items.iter().filter(|it| it.group() != &Group::Needs).filter_map(|it| it.row().cloned()).collect()
     }
 
     fn selected_item(&self) -> Option<tree::Item> {
-        self.items().into_iter().nth(self.selected)
+        self.items_ref().get(self.selected).cloned()
     }
 
     fn selected_row(&self) -> Option<AgentRow> {
-        self.selected_item().and_then(|it| it.row().cloned())
+        self.items_ref().get(self.selected).and_then(|it| it.row().cloned())
     }
 
     /// The kind of the selected row; None on a group's header.
     pub fn selected_kind(&self) -> Option<Kind> {
-        self.selected_item().and_then(|it| it.kind())
+        self.items_ref().get(self.selected).and_then(|it| it.kind())
     }
 
     /// A view of fixed rows, no panel behind it (tests).
     pub fn with_rows(rows: Vec<AgentRow>, clock: Secs, still: bool) -> AgentsView {
         let mut v = AgentsView::new(None, still);
         v.rows = rows;
+        v.rows_rev = v.rows_rev.wrapping_add(1);
         v.clock = clock;
         v.note_steps();
         v.retarget(None);
@@ -405,8 +414,9 @@ impl AgentsView {
 
     /// Replaces the rows as a poll would (tests drive the motion with it).
     pub fn set_rows(&mut self, rows: Vec<AgentRow>) {
-        let keep = self.selected_item().map(|it| (it.id(), it.row().map(|r| r.key.clone())));
+        let keep = self.items_ref().get(self.selected).map(|it| (it.id(), it.row().map(|r| r.key.clone())));
         self.rows = rows;
+        self.rows_rev = self.rows_rev.wrapping_add(1);
         self.note_steps();
         self.retarget(keep);
     }
@@ -452,8 +462,13 @@ impl AgentsView {
 
     /// The job id of the selected sub-agent of this session (`<session>.<job id>`).
     fn local_job(&self) -> Option<u32> {
-        let row = self.selected_row()?;
-        if Kind::of(&row) != Kind::Sub {
+        let items = self.items_ref();
+        let row = items.get(self.selected)?.row()?;
+        Self::local_job_of(row)
+    }
+
+    pub(super) fn local_job_of(row: &AgentRow) -> Option<u32> {
+        if Kind::of(row) != Kind::Sub {
             return None;
         }
         row.key.rsplit_once('.')?.1.parse().ok()
@@ -462,7 +477,8 @@ impl AgentsView {
     /// After the rows changed: the selection goes with its line (not its index) when that is still shown, then
     /// with its row in another group, else it stays near where it was.
     fn retarget(&mut self, keep: Option<(String, Option<String>)>) {
-        let items = self.items();
+        let cache = self.ensure_tree();
+        let items = &cache.items;
         // with nothing selected yet the cursor starts on the first row, not on a header: the pane then shows
         // someone at once and the row keys act without a first Down
         if keep.is_none() {
@@ -529,22 +545,30 @@ impl AgentsView {
         let Some(panel) = &self.panel else { return history_changed || waited };
         let now = now_secs();
         let v = panel.version();
+        if v == self.seen && now == self.last_refresh_sec {
+            return history_changed || waited;
+        }
+        self.last_refresh_sec = now;
         let mut rows = panel.rows(now);
         for r in &mut rows {
             r.idle_secs = r.idle_secs.map(bucket);
         }
         let clock = if rows.iter().any(|r| r.idle_secs.is_some_and(|s| s < 120)) { now } else { now / 60 * 60 };
         let lanes_paused = rows.iter().any(|r| r.lane.is_some()) && nexo_core::team::state::paused();
-        let changed = rows != self.rows || clock != self.clock || lanes_paused != self.lanes_paused;
+        let rows_changed = rows != self.rows;
+        let changed = rows_changed || clock != self.clock || lanes_paused != self.lanes_paused;
         self.lanes_paused = lanes_paused;
         let feed = panel.mail_feed(now - 3600);
         self.ingest_mail(feed, &rows, now);
         self.seen = v;
-        let keep = self.selected_item().map(|it| (it.id(), it.row().map(|r| r.key.clone())));
-        self.rows = rows;
         self.clock = clock;
-        self.note_steps();
-        self.retarget(keep);
+        if rows_changed {
+            let keep = self.items_ref().get(self.selected).map(|it| (it.id(), it.row().map(|r| r.key.clone())));
+            self.rows = rows;
+            self.rows_rev = self.rows_rev.wrapping_add(1);
+            self.note_steps();
+            self.retarget(keep);
+        }
         changed || history_changed || waited
     }
 

@@ -41,6 +41,9 @@ pub struct EventTx {
 impl EventTx {
     /// On failure, returns the unsent event inside a boxed channel error.
     pub fn send(&self, event: AgentEvent) -> Result<(), Box<mpsc::error::SendError<AgentEvent>>> {
+        if !Observation::tracks(&event) {
+            return self.sender.send(event).map_err(Box::new);
+        }
         let _guard = self.send_lock.lock().unwrap_or_else(|e| e.into_inner());
         self.observation.publish(&event);
         self.sender.send(event).map_err(Box::new)

@@ -74,13 +74,59 @@ impl Default for State {
     }
 }
 
+#[derive(Default)]
+struct Inner {
+    state: Mutex<State>,
+    identity_notify: tokio::sync::Notify,
+}
+
 /// Cloneable reader of the channel's in-memory registry. Snapshots and writes use the same lock.
 #[derive(Clone, Default)]
-pub struct Observation(Arc<Mutex<State>>);
+pub struct Observation(Arc<Inner>);
 
 impl Observation {
+    /// Whether `publish` inspects `event`. Events that neither alter identity/wait state nor project into
+    /// observation records (e.g. `SubDelta`, `Sub`, `Jobs`, `Usage`, `ContextMap`) bypass the observation lock.
+    pub(super) fn tracks(event: &AgentEvent) -> bool {
+        matches!(
+            event,
+            AgentEvent::HistoryCleared
+                | AgentEvent::Ready { .. }
+                | AgentEvent::SessionChanged { .. }
+                | AgentEvent::History { .. }
+                | AgentEvent::AssistantDone { .. }
+                | AgentEvent::TextDelta { .. }
+                | AgentEvent::ReasoningDelta { .. }
+                | AgentEvent::Preparing { .. }
+                | AgentEvent::Notice { .. }
+                | AgentEvent::ShellOutput { .. }
+                | AgentEvent::PermissionAsk { .. }
+                | AgentEvent::PermissionResolved { .. }
+                | AgentEvent::Question { .. }
+                | AgentEvent::QuestionResolved { .. }
+                | AgentEvent::AssistantStart
+                | AgentEvent::TurnStart { .. }
+                | AgentEvent::TurnEnd { .. }
+                | AgentEvent::ToolCall { .. }
+                | AgentEvent::ToolStart { .. }
+                | AgentEvent::ToolProgress { .. }
+                | AgentEvent::ToolDone { .. }
+        )
+    }
+
+    /// Cheap identity check without cloning the 512 KiB event ring buffer.
+    pub fn identity(&self) -> (Option<String>, u64) {
+        let s = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        (s.session_id.clone(), s.generation)
+    }
+
+    /// Notified whenever the session identity or generation changes (reset, ready, session change).
+    pub fn identity_changed(&self) -> tokio::sync::futures::Notified<'_> {
+        self.0.identity_notify.notified()
+    }
+
     pub fn snapshot(&self) -> ObservationSnapshot {
-        let s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let s = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
         ObservationSnapshot {
             instance_id: s.instance_id.clone(),
             session_id: s.session_id.clone(),
@@ -122,15 +168,19 @@ impl Observation {
         s.question_overflow = false;
     }
     pub(super) fn publish(&self, event: &AgentEvent) {
-        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut s = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
         match event {
             AgentEvent::HistoryCleared => {
                 Self::reset(&mut s, None);
+                drop(s);
+                self.0.identity_notify.notify_waiters();
                 return;
             }
             AgentEvent::Ready { session_id, .. } | AgentEvent::SessionChanged { session_id, .. } => {
                 if s.session_id.as_deref() != Some(session_id) {
                     Self::reset(&mut s, Some(session_id.clone()));
+                    drop(s);
+                    self.0.identity_notify.notify_waiters();
                 }
                 return;
             }
@@ -517,5 +567,22 @@ mod tests {
             t.join().unwrap();
         }
         assert_eq!(handle.observation.snapshot().sequence, 400);
+    }
+
+    #[tokio::test]
+    async fn identity_notifies_on_change_and_untracked_events_skip_observation() {
+        let (handle, ends) = channels();
+        assert_eq!(handle.observation.identity(), (None, 0));
+        let notified = handle.observation.identity_changed();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        identity(&ends.events, "sess-1");
+        tokio::time::timeout(std::time::Duration::from_secs(1), notified).await.expect("identity notify fires");
+        let (id, gen1) = handle.observation.identity();
+        assert_eq!(id.as_deref(), Some("sess-1"));
+        assert!(gen1 > 0);
+        // Untracked subagent delta events bypass Observation without advancing sequence.
+        ends.events.send(AgentEvent::SubDelta { id: "s#1".into(), text: "tok".into() }).unwrap();
+        assert_eq!(handle.observation.snapshot().sequence, 0);
     }
 }

@@ -100,26 +100,36 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
     app.dirty = false;
     // what the window title was built from: the title is rebuilt only when one of these changes
     let mut title_key: Option<(bool, usize, String)> = None;
+    let mut noted_session: Option<String> = None;
     let mut tab = crate::tab_progress::Tab::new(app.opts.tab_progress, &|k| std::env::var(k).ok());
     // a paste coming as keys, in pieces: its text so far and when the last piece came
     let mut pasting: Option<(String, Instant)> = None;
+    // Initial plan usage sync on entry; subsequent syncs run only on usage notifications, ticks, or explicit requests.
+    app.sync_plan_usage();
     loop {
         // an event that comes while the clock rests gets its tick within a frame
         let resting = app.load() == frame::Load::Idle;
+        let dirty_before = app.dirty;
         let mut by_event = true;
+        let mut usage_notified = false;
         let wake = {
             let now = Instant::now();
             let deadline = pasting.as_ref().map(|(_, last)| *last + event::PASTE_GAP * 2);
             pacer.sleep(now, app.load(), app.dirty, deadline).map(|d| tokio::time::Instant::now() + d)
         };
+        // Prioritize keyboard/mouse input over incoming subagent event floods so typing and scrolling stay instant.
         tokio::select! {
+            biased;
             ev = events.next() => match ev {
-                Some(Ok(e)) if event::may_start_paste(&e) => {
+                Some(Ok(e)) if event::may_start_paste(&e) && (pasting.is_some() || app.takes_paste()) => {
                     // keys arriving faster than hands type are a paste (terminals without
                     // bracketed paste, the Windows console): gather them, through the pauses
-                    // a big one comes with, so their Enters are new lines, not sends
+                    // a big one comes with, so their Enters are new lines, not sends.
+                    // On Unix (where bracketed paste is enabled), a short 2 ms probe still
+                    // catches raw pasted bursts without stalling normal typing by 8 ms per key.
                     let mut batch = vec![e];
-                    let mut wait = if pasting.is_some() { event::PASTE_GAP } else { Duration::from_millis(8) };
+                    let first_wait = if cfg!(windows) { Duration::from_millis(8) } else { Duration::from_millis(2) };
+                    let mut wait = if pasting.is_some() { event::PASTE_GAP } else { first_wait };
                     while let Ok(Some(Ok(next))) = tokio::time::timeout(wait, events.next()).await {
                         batch.push(next);
                         if event::presses(&batch) >= event::PASTE_KEYS {
@@ -149,19 +159,24 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
                 Some(Ok(e)) => event::handle(&mut app, e),
                 Some(Err(_)) | None => break,
             },
+            _ = hangup.wait() => break,
             ev = handle.events.recv() => match ev {
                 Some(e) => {
                     app.drain_events(e, &mut handle.events, DRAIN_BUDGET);
                 }
                 None => break,
             },
-            _ = hangup.wait() => break,
-            _ = nexo_providers::usage::changed().notified() => {}
+            _ = nexo_providers::usage::changed().notified() => {
+                usage_notified = true;
+            }
             _ = async { match wake { Some(t) => tokio::time::sleep_until(t).await, None => std::future::pending().await } } => { by_event = false; }
         }
-        // the panic hook names this session in its resume line
-        terminal::note_session(app.resumable_id());
-        app.sync_plan_usage();
+        // the panic hook names this session in its resume line (only update global mutex when id changes)
+        let cur_resumable = app.resumable_id();
+        if noted_session.as_deref() != cur_resumable {
+            terminal::note_session(cur_resumable);
+            noted_session = cur_resumable.map(str::to_owned);
+        }
         if app.should_quit {
             break;
         }
@@ -215,12 +230,15 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
         if pasting.as_ref().is_some_and(|(_, last)| last.elapsed() >= event::PASTE_GAP * 2) {
             end_paste(&mut app, &mut pasting);
         }
-        if by_event && resting {
+        if by_event && resting && ((app.dirty && !dirty_before) || app.load() != frame::Load::Idle) {
             pacer.kick();
         }
         let t = pacer.tick(now, app.load());
         if t.run {
             app.tick_frame(t.beat);
+        }
+        if usage_notified || t.run || app.quota.want.is_some() {
+            app.sync_plan_usage();
         }
         if pacer.draw(now, app.dirty) {
             app.dirty = false;

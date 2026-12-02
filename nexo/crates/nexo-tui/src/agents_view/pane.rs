@@ -331,9 +331,10 @@ impl AgentsView {
         let lines: Vec<Line<'static>> = if self.form.is_some() {
             self.form_lines(w, theme)
         } else {
-            match self.selected_item() {
-                Some(tree::Item::Row { row, kind, .. }) => self.pane_lines(&row, kind, w, theme, now, fx),
-                Some(tree::Item::Head { group, count, .. }) => self.group_lines(&group, count, theme),
+            let cache = self.ensure_tree();
+            match cache.items.get(self.selected) {
+                Some(tree::Item::Row { row, kind, .. }) => self.pane_lines(row, *kind, w, theme, now, fx),
+                Some(tree::Item::Head { group, count, .. }) => self.group_lines(group, *count, theme),
                 // nothing to tell yet (the tree says why): the pane says what each group will hold
                 None => LEGEND
                     .iter()

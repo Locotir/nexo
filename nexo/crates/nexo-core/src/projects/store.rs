@@ -5,10 +5,21 @@
 //! `<root>/events.jsonl` so `/panel` and external watchers detect changes in microseconds without
 //! re-reading unchanged project files.
 
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+/// Per-store-root in-process mutexes so concurrent threads/sub-agents inside the same `nexo` PID
+/// serialize cleanly on an OS futex instead of racing on `.lock` with 8 ms spin-sleeps.
+fn process_lock(root: &Path) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut map = LOCKS.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(map.entry(key).or_insert_with(|| Arc::new(Mutex::new(()))))
+}
 
 use super::{
     clamp_line, clamp_text, knowledge_dedupe_key, normalize_id, normalize_slug, now_unix_secs, BoardNode, InboxEntry,
@@ -98,6 +109,8 @@ impl ProjectStore {
 
     pub(crate) fn with_lock<T>(&self, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         self.ensure_root()?;
+        let in_proc = process_lock(&self.root);
+        let _in_proc_guard = in_proc.lock().unwrap_or_else(|e| e.into_inner());
         let lock = self.lock_path();
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
@@ -129,11 +142,13 @@ impl ProjectStore {
         res
     }
 
-    fn write_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+    fn write_atomic_inner(&self, path: &Path, bytes: &[u8], sync: bool) -> Result<(), String> {
         let tmp = path.with_extension(format!("tmp.{}.{}", std::process::id(), uuid::Uuid::new_v4().simple()));
         let mut f = fs::File::create(&tmp).map_err(|e| format!("write temp {}: {e}", tmp.display()))?;
         f.write_all(bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        let _ = f.sync_all();
+        if sync {
+            let _ = f.sync_all();
+        }
         drop(f);
         if let Err(e) = fs::rename(&tmp, path) {
             // Windows rename fails if destination already exists; fall back to replace.
@@ -146,6 +161,10 @@ impl ProjectStore {
         Ok(())
     }
 
+    fn write_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        self.write_atomic_inner(path, bytes, true)
+    }
+
     pub(crate) fn bump_seq_and_log(
         &self,
         project: &str,
@@ -154,7 +173,8 @@ impl ProjectStore {
         detail: Option<String>,
     ) -> Result<u64, String> {
         let next = self.latest_seq().saturating_add(1);
-        self.write_atomic(&self.seq_path(), format!("{next}\n").as_bytes())?;
+        // Advisory cache-busting counter: atomic rename avoids torn reads without a redundant second fsync.
+        self.write_atomic_inner(&self.seq_path(), format!("{next}\n").as_bytes(), false)?;
         let ev = ProjectEvent {
             seq: next,
             ts: now_unix_secs(),

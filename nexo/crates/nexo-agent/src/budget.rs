@@ -73,10 +73,18 @@ pub fn spent_today() -> f64 {
     }
 }
 
+/// Process-local lock taken before the cross-process `.lock` file so concurrent sub-agents in the
+/// same PID serialize cleanly on a futex instead of spinning in 10 ms lock-file retries.
+static SPEND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Adds `cost` to today's spending; returns the new total. The read, change and write happen
 /// under a lock shared by every nexo process. A file that does not parse is kept as
 /// `spend.json.bak` before a fresh one is started, so the history is never silently lost.
 pub fn add(cost: f64) -> f64 {
+    if !cost.is_finite() || cost <= 0.0 {
+        return spent_today();
+    }
+    let _in_proc = SPEND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let f = file();
     if let Some(d) = f.parent() {
         let _ = std::fs::create_dir_all(d);
@@ -182,7 +190,8 @@ pub fn admit(
     input_tokens: u64,
     max_tokens: u32,
 ) -> Result<(u32, Flight), String> {
-    admit_with(session, session_spent, spent_today(), session_limit, day_limit, pricing, input_tokens, max_tokens)
+    let day_spent = if day_limit.is_some_and(|l| l > 0.0) { spent_today() } else { 0.0 };
+    admit_with(session, session_spent, day_spent, session_limit, day_limit, pricing, input_tokens, max_tokens)
 }
 
 /// [`admit`] with the day's spending given.

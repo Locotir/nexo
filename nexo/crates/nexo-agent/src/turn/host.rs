@@ -45,10 +45,10 @@ pub(super) fn add_usage_priced(
     add_usage_captured(st, events, model, usage, call, pricing, other, kind)
 }
 
-/// Bills with exactly the captured prices, including a captured absence of prices. In-flight
-/// requests must not fall back to a target selected after the request was sent.
+/// Records usage/session/audit state under `st` without running the cross-process `spend.json` file lock.
+/// Returns `(call_cost, session_cost, session_limit, day_limit)`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn add_usage_captured(
+fn record_usage_locked(
     st: &mut State,
     events: &EventTx,
     model: &str,
@@ -57,7 +57,7 @@ pub(super) fn add_usage_captured(
     pricing: Option<Pricing>,
     other: bool,
     kind: UsageKind,
-) -> f64 {
+) -> (f64, f64, Option<f64>, Option<f64>) {
     st.usage += usage;
     let (prov, _, _) = st.target.get();
     let cost = pricing.map(|p| billed(&p, &usage, &call)).unwrap_or(0.0);
@@ -107,6 +107,23 @@ pub(super) fn add_usage_captured(
         });
     }
     emit(events, AgentEvent::Usage { turn: usage, call, session: st.usage, cost_usd: st.cost });
+    (cost, st.cost, st.budget, st.config.agent.max_cost_day)
+}
+
+/// Bills with exactly the captured prices, including a captured absence of prices. In-flight
+/// requests must not fall back to a target selected after the request was sent.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn add_usage_captured(
+    st: &mut State,
+    events: &EventTx,
+    model: &str,
+    usage: Usage,
+    call: Usage,
+    pricing: Option<Pricing>,
+    other: bool,
+    kind: UsageKind,
+) -> f64 {
+    let (cost, ..) = record_usage_locked(st, events, model, usage, call, pricing, other, kind);
     let day = budget::add(cost);
     if let Some(p) = budget::take_problem() {
         notice(events, Level::Warn, p);
@@ -129,6 +146,11 @@ pub(super) fn main_pricing(st: &State, model: &str) -> Option<Pricing> {
 pub(super) struct StateHost {
     pub(super) state: Weak<Mutex<State>>,
     pub(super) events: EventTx,
+    pub(super) has_pre_tool_hook: bool,
+    pub(super) has_post_tool_hook: bool,
+    pub(super) has_audit: bool,
+    pub(super) gate: Arc<dyn PermissionGate>,
+    pub(super) cwd: PathBuf,
 }
 
 #[async_trait::async_trait]
@@ -145,26 +167,53 @@ impl crate::subagent::Host for StateHost {
         let Some(state) = self.state.upgrade() else {
             return Err(("the session has ended".into(), Why::denied("rule")));
         };
-        let (gate, cwd) = {
-            let st = state.lock().await;
-            (st.gate.clone(), st.cwd.clone())
-        };
         let name = tool.name().to_string();
-        match permit_why(&state, &self.events, &gate, &cwd, call_id, &name, tool, args, cancel, hook, Some(agent)).await
+        match permit_why(
+            &state,
+            &self.events,
+            &self.gate,
+            &self.cwd,
+            call_id,
+            &name,
+            tool,
+            args,
+            cancel,
+            hook,
+            Some(agent),
+        )
+        .await
         {
             (Verdict::Run, why) => Ok(why),
             (Verdict::Denied(r) | Verdict::Blocked(r), why) => Err((r, why)),
         }
     }
 
+    fn has_hook(&self, event: &str) -> bool {
+        match event {
+            "pre_tool" => self.has_pre_tool_hook,
+            "post_tool" => self.has_post_tool_hook,
+            _ => true,
+        }
+    }
+
     async fn hook(&self, event: &str, subject: &str, fields: Value) -> crate::hooks::Outcome {
+        if !self.has_hook(event) {
+            return Default::default();
+        }
         match self.state.upgrade() {
             Some(state) => fire(&state, event, Some(subject), fields).await,
             None => Default::default(),
         }
     }
 
+    fn has_audit(&self) -> bool {
+        self.has_audit
+    }
+
     async fn audit(&self, call: crate::subagent::AuditCall<'_>) {
+        if !self.has_audit {
+            return;
+        }
         let Some(state) = self.state.upgrade() else { return };
         let st = state.lock().await;
         let Some(audit) = st.audit.clone() else { return };
@@ -192,27 +241,35 @@ impl crate::subagent::Host for StateHost {
         max_tokens: u32,
     ) -> Result<(u32, budget::Flight), String> {
         let Some(state) = self.state.upgrade() else { return Ok((max_tokens, budget::Flight::default())) };
-        let st = state.lock().await;
-        let pricing = pricing.or_else(|| main_pricing(&st, model));
-        budget::admit(
-            st.session.id(),
-            st.cost,
-            st.budget,
-            st.config.agent.max_cost_day,
-            pricing,
-            input_tokens,
-            max_tokens,
-        )
+        let (sid, session_cost, session_limit, day_limit, pricing) = {
+            let st = state.lock().await;
+            let pricing = pricing.or_else(|| main_pricing(&st, model));
+            (st.session.id().to_string(), st.cost, st.budget, st.config.agent.max_cost_day, pricing)
+        };
+        if day_limit.is_some_and(|l| l > 0.0) {
+            tokio::task::spawn_blocking(move || {
+                budget::admit(&sid, session_cost, session_limit, day_limit, pricing, input_tokens, max_tokens)
+            })
+            .await
+            .map_err(|e| format!("budget check failed: {e}"))?
+        } else {
+            budget::admit(&sid, session_cost, session_limit, day_limit, pricing, input_tokens, max_tokens)
+        }
     }
 
     async fn spent(&self, model: &str, usage: Usage, pricing: Option<Pricing>, other: bool) -> f64 {
-        match self.state.upgrade() {
-            Some(state) => {
-                let mut st = state.lock().await;
-                add_usage_priced(&mut st, &self.events, model, usage, Usage::default(), pricing, other, UsageKind::Sub)
-            }
-            None => 0.0,
+        let Some(state) = self.state.upgrade() else { return 0.0 };
+        let (cost, session_cost, session_limit, day_limit) = {
+            let mut st = state.lock().await;
+            let pricing = pricing.or_else(|| main_pricing(&st, model));
+            record_usage_locked(&mut st, &self.events, model, usage, Usage::default(), pricing, other, UsageKind::Sub)
+        };
+        let day = tokio::task::spawn_blocking(move || budget::add(cost)).await.unwrap_or(0.0);
+        if let Some(p) = budget::take_problem() {
+            notice(&self.events, Level::Warn, p);
         }
+        emit(&self.events, AgentEvent::Budget { session_cost, day_cost: day, session_limit, day_limit });
+        cost
     }
 
     async fn history(&self) -> Arc<Vec<Message>> {
@@ -227,7 +284,7 @@ impl crate::subagent::Host for StateHost {
     /// A sub-agent's write is put back by a rewind like the main agent's.
     async fn before_write(&self, path: PathBuf) {
         if let Some(state) = self.state.upgrade() {
-            let before = std::fs::read(&path).ok();
+            let before = tokio::fs::read(&path).await.ok();
             let mut st = state.lock().await;
             let at = st.history.len();
             st.checkpoints.push((at, path, before));

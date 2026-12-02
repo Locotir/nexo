@@ -88,24 +88,23 @@ impl Seen {
     /// numbers: a change can move them, so only reads made after it count (see `lines`).
     pub fn mark(&self, path: &Path) {
         let Some(stamp) = stamp(path) else { return };
+        let k = key(path);
         let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let coverage = match m.get(&key(path)) {
+        let coverage = match m.get(&k) {
             Some(Entry { coverage: Coverage::Part { .. }, .. }) => {
                 Coverage::Part { spans: Vec::new(), total: 0, cut: Vec::new(), before_change: true }
             }
             _ => Coverage::Whole,
         };
-        m.insert(key(path), Entry { stamp, coverage });
+        m.insert(k, Entry { stamp, coverage });
     }
 
     /// The model was shown all of `path`, or all of it that `read` can show (a picture, a binary, a file too
     /// large to load), or wrote it whole.
     pub fn whole(&self, path: &Path) {
         if let Some(stamp) = stamp(path) {
-            self.0
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(key(path), Entry { stamp, coverage: Coverage::Whole });
+            let k = key(path);
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(k, Entry { stamp, coverage: Coverage::Whole });
         }
     }
 
@@ -115,8 +114,9 @@ impl Seen {
     /// lines shown cover all of it and none was cut: `read` cannot show more of a long line.
     pub fn lines(&self, path: &Path, first: usize, last: usize, total: usize, cut: &[usize]) {
         let Some(stamp) = stamp(path) else { return };
+        let k = key(path);
         let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        let (mut spans, mut cuts) = match m.get(&key(path)) {
+        let (mut spans, mut cuts) = match m.get(&k) {
             Some(Entry { stamp: s, coverage: Coverage::Whole }) if *s == stamp => return,
             Some(Entry { stamp: s, coverage: Coverage::Part { spans, cut, .. } }) if *s == stamp => {
                 (spans.clone(), cut.clone())
@@ -140,13 +140,14 @@ impl Seen {
         } else {
             Coverage::Part { spans: merged, total, cut: cuts, before_change: false }
         };
-        m.insert(key(path), Entry { stamp, coverage });
+        m.insert(k, Entry { stamp, coverage });
     }
 
     /// Whether the model saw `path` and it is not as it was then; false for a file it never saw.
     pub fn changed(&self, path: &Path) -> bool {
         let Some(now) = stamp(path) else { return false };
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key(path)).is_some_and(|e| e.stamp != now)
+        let k = key(path);
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&k).is_some_and(|e| e.stamp != now)
     }
 
     /// The numbers of the lines `read` cut, when they are all that the model has not seen of `path`: every other
@@ -154,7 +155,8 @@ impl Seen {
     /// not help. None in every other case.
     pub fn cut_only(&self, path: &Path) -> Option<Vec<usize>> {
         let now = stamp(path)?;
-        match self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key(path)) {
+        let k = key(path);
+        match self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&k) {
             Some(Entry { stamp: s, coverage: Coverage::Part { spans, total, cut, before_change: false } })
                 if *s == now && !cut.is_empty() && gaps(spans, *total).is_empty() =>
             {
@@ -171,7 +173,8 @@ impl Seen {
         if now.0 == 0 {
             return None;
         }
-        match self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key(path)) {
+        let k = key(path);
+        match self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&k) {
             None => Some("you have not read it in this session".into()),
             Some(e) if e.stamp != now => Some("it changed since you last read or wrote it".into()),
             Some(Entry { coverage: Coverage::Whole, .. }) => None,

@@ -80,9 +80,17 @@ pub trait Host: Send + Sync {
         cancel: &CancellationToken,
         hook: Option<crate::hooks::Decision>,
     ) -> Result<Why, (String, Why)>;
+    /// Fast lock-free check whether any hook is registered for `event`.
+    fn has_hook(&self, _event: &str) -> bool {
+        true
+    }
     /// Runs the hooks of `event` the way the main turn does (they are told which sub-agent in `fields`).
     async fn hook(&self, _event: &str, _subject: &str, _fields: Value) -> crate::hooks::Outcome {
         Default::default()
+    }
+    /// Fast lock-free check whether tool audit logging is enabled.
+    fn has_audit(&self) -> bool {
+        true
     }
     /// A tool call of a sub-agent is over: its line in the audit log (when that is on).
     async fn audit(&self, _call: AuditCall<'_>) {}

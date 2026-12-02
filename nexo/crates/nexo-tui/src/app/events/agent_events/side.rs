@@ -98,8 +98,14 @@ impl App {
     }
 
     pub(crate) fn on_jobs(&mut self, jobs: Vec<nexo_core::jobs::JobInfo>) {
+        let prev_running: Option<std::collections::HashSet<u32>> = (self.jobs.len() > 8).then(|| {
+            self.jobs.iter().filter(|o| o.status.running()).map(|o| o.id).collect()
+        });
         for j in &jobs {
-            let was_running = self.jobs.iter().any(|o| o.id == j.id && o.status.running());
+            let was_running = match &prev_running {
+                Some(set) => set.contains(&j.id),
+                None => self.jobs.iter().any(|o| o.id == j.id && o.status.running()),
+            };
             if was_running && !j.status.running() {
                 let first: String = j.label.lines().next().unwrap_or("").chars().take(40).collect();
                 // a toast with a mark says how it ended; a job the person stopped is no failure

@@ -382,16 +382,28 @@ impl Run {
                     if !beating.load(std::sync::atomic::Ordering::Relaxed) {
                         break;
                     }
-                    let store = nexo_core::projects::ProjectStore::open_default();
-                    let _ = nexo_core::projects::work::heartbeat(&store, &proj, &nid, &token);
+                    let (p, n, t) = (proj.clone(), nid.clone(), token.clone());
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let store = nexo_core::projects::ProjectStore::open_default();
+                        let _ = nexo_core::projects::work::heartbeat(&store, &p, &n, &t);
+                    })
+                    .await;
                 }
             });
         }
         let res = self.rounds(prompt, brief, ctx, say, &mut cut).await;
         beating.store(false, std::sync::atomic::Ordering::Relaxed);
         if let (Some((proj, nid, _)), Some(_)) = (&self.bound_node, &self.lease) {
-            let _ =
-                nexo_core::projects::work::set_job(&nexo_core::projects::ProjectStore::open_default(), proj, nid, None);
+            let (proj, nid) = (proj.clone(), nid.clone());
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = nexo_core::projects::work::set_job(
+                    &nexo_core::projects::ProjectStore::open_default(),
+                    &proj,
+                    &nid,
+                    None,
+                );
+            })
+            .await;
         }
         // Layer A fallback: if a node-bound worker exited without calling `node_report` (crash, cancel,
         // budget/round limit, or model failure), mark the node Blocked so no zombie Working node remains.
@@ -399,11 +411,15 @@ impl Run {
             let reported = recorded.lock().unwrap_or_else(|e| e.into_inner()).is_some();
             if !reported {
                 let reason = match &res {
-                    Err(e) => e.as_str(),
-                    Ok(_) => "worker exited without calling node_report",
+                    Err(e) => e.clone(),
+                    Ok(_) => "worker exited without calling node_report".to_string(),
                 };
-                let store = nexo_core::projects::ProjectStore::open_default();
-                let _ = store.fail_or_wait_node(proj, nid, nexo_core::projects::NodeStatus::Blocked, reason);
+                let (proj, nid) = (proj.clone(), nid.clone());
+                let _ = tokio::task::spawn_blocking(move || {
+                    let store = nexo_core::projects::ProjectStore::open_default();
+                    let _ = store.fail_or_wait_node(&proj, &nid, nexo_core::projects::NodeStatus::Blocked, &reason);
+                })
+                .await;
             }
         }
         match (res, cut) {
@@ -413,19 +429,25 @@ impl Run {
         }
     }
 
-    /// [`ContextPolicy::view`] off the runtime. The policy is not `Sync`, so the blocking thread
-    /// cannot borrow it: it only turns the new messages into the values the curator reads.
+    /// [`ContextPolicy::view`] off the runtime: `BuiltIn` runs all serialization, hashing, RACE curation
+    /// and deserialization in a single `spawn_blocking` hop, while `Plain`/`Compact` run directly.
     async fn view_off_runtime(
         &self,
         policy: &mut Box<dyn crate::context::ContextPolicy>,
         system_tokens: u64,
         messages: &[Message],
     ) -> anyhow::Result<crate::context::View> {
+        if !policy.uses_values() || policy.name() == "curator" {
+            return policy.view(system_tokens, messages).await;
+        }
         let fresh = policy.fresh_tail(messages).to_vec();
-        let values =
+        let values = if fresh.is_empty() {
+            Vec::new()
+        } else {
             tokio::task::spawn_blocking(move || fresh.iter().map(serde_json::to_value).collect::<Result<Vec<_>, _>>())
                 .await
-                .map_err(|e| anyhow::anyhow!("context view worker failed: {e}"))??;
+                .map_err(|e| anyhow::anyhow!("context view worker failed: {e}"))??
+        };
         policy.view_with(system_tokens, messages, values).await
     }
 
@@ -583,6 +605,8 @@ impl Run {
         let mut gate_nudges: u8 = 0;
         // one id for every round of this run: its own prefix, apart from the parent's and the other runs'
         let cache_id = format!("{}-sub-{}", ctx.session_id, &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        let mut history_ver: u64 = 0;
+        let mut last_activity_at: Option<std::time::Instant> = None;
         for round in 0..=rounds {
             // what a person wrote to this sub-agent joins it here, between its rounds
             let mut inbox_words = Vec::new();
@@ -596,6 +620,7 @@ impl Run {
                     s.item(item);
                     inbox_words.push(Message::user(text.clone()));
                     join_person(&mut messages, text);
+                    history_ver = history_ver.wrapping_add(1);
                 }
             }
             // the rounds are over: one more request, told to report what it has
@@ -603,6 +628,7 @@ impl Run {
             if last {
                 if let Some(m) = messages.last_mut() {
                     m.content.push(Part::text(LAST_ROUND));
+                    history_ver = history_ver.wrapping_add(1);
                 }
             }
             if !inbox_words.is_empty() {
@@ -628,21 +654,7 @@ impl Run {
                 policy.cache_pricing(p.input, p.cache_read, p.write_5m(), long_above);
             }
             policy.calls_left(Some((rounds - round + 1) as u64));
-            // Serializing the new messages is synchronous and grows with the history. A blocking
-            // pool thread keeps that off the runtime the TUI shares; the policy stays here.
-            let view = match self.view_off_runtime(&mut policy, system_tokens, &messages).await {
-                Ok(v) => v,
-                Err(e) => {
-                    say(format!("context policy failed ({e}); checking the full history against the window"));
-                    crate::context::View {
-                        tokens: nexo_core::message::estimate_tokens(&messages),
-                        messages: messages.clone(),
-                        note: None,
-                        memory: None,
-                        trailing_ephemeral: 0,
-                    }
-                }
-            };
+            policy.history_version(history_ver);
             // A curator must not discard the explicitly requested skill before the first request.
             let view = if round == 0 && self.skill.is_some() {
                 crate::context::View {
@@ -653,7 +665,21 @@ impl Run {
                     trailing_ephemeral: 0,
                 }
             } else {
-                view
+                // Serializing the new messages is synchronous and grows with the history. A blocking
+                // pool thread keeps that off the runtime the TUI shares; the policy stays here.
+                match self.view_off_runtime(&mut policy, system_tokens, &messages).await {
+                    Ok(v) => v,
+                    Err(e) => {
+                        say(format!("context policy failed ({e}); checking the full history against the window"));
+                        crate::context::View {
+                            tokens: nexo_core::message::estimate_tokens(&messages),
+                            messages: messages.clone(),
+                            note: None,
+                            memory: None,
+                            trailing_ephemeral: 0,
+                        }
+                    }
+                }
             };
             let trailing = view.trailing_ephemeral;
             let (sent, _) = nexo_core::message::well_formed(view.messages);
@@ -855,21 +881,32 @@ impl Run {
             }
             // every call is asked for and shown first: the calls of a run that overlaps start together, so
             // their lines come before any of their results
+            let mut round_activity: Option<String> = None;
             for (id, name, a) in &calls {
                 asked.push(Part::tool_call(id, name, a.clone()));
                 let summary = self.tools.get(name).map_or_else(|| name.clone(), |t| t.summary(a));
-                if let Some((ref proj, ref nid, _)) = self.bound_node {
-                    if name != "node_report" {
-                        let _ =
-                            nexo_core::projects::ProjectStore::open_default().touch_node_activity(proj, nid, &summary);
-                        if let Some(token) = &self.lease {
-                            let store = nexo_core::projects::ProjectStore::open_default();
-                            let _ = nexo_core::projects::work::heartbeat(&store, proj, nid, token);
-                        }
-                    }
+                if name != "node_report" && self.bound_node.is_some() {
+                    round_activity = Some(summary.clone());
                 }
                 if let Some(s) = &self.sub {
                     s.item(SubItem::Call { id: id.clone(), name: name.clone(), summary, args: a.to_string() });
+                }
+            }
+            if let (Some((ref proj, ref nid, _)), Some(summary)) = (&self.bound_node, round_activity) {
+                if last_activity_at.is_none_or(|t| t.elapsed() >= Duration::from_secs(2)) {
+                    last_activity_at = Some(std::time::Instant::now());
+                    let (proj, nid, token) = (proj.clone(), nid.clone(), self.lease.clone());
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let store = nexo_core::projects::ProjectStore::open_default();
+                        let _ = nexo_core::projects::work::touch_and_heartbeat(
+                            &store,
+                            &proj,
+                            &nid,
+                            &summary,
+                            token.as_deref(),
+                        );
+                    })
+                    .await;
                 }
             }
             // as the main turn does: reads, searches, page fetches and pure checks overlap; any other call
@@ -1083,22 +1120,24 @@ impl Run {
         let t0 = std::time::Instant::now();
         let done = self.call_one(id, name, args, ctx, say, gate).await;
         if let Some(h) = &self.host {
-            let status = if done.denied {
-                "denied"
-            } else if done.out.is_error {
-                "error"
-            } else {
-                "ok"
-            };
-            let call = AuditCall {
-                tool: name,
-                args: &done.args,
-                summary: &done.summary,
-                why: done.why,
-                status,
-                duration_ms: t0.elapsed().as_millis() as u64,
-            };
-            h.audit(call).await;
+            if h.has_audit() {
+                let status = if done.denied {
+                    "denied"
+                } else if done.out.is_error {
+                    "error"
+                } else {
+                    "ok"
+                };
+                let call = AuditCall {
+                    tool: name,
+                    args: &done.args,
+                    summary: &done.summary,
+                    why: done.why,
+                    status,
+                    duration_ms: t0.elapsed().as_millis() as u64,
+                };
+                h.audit(call).await;
+            }
         }
         done
     }
@@ -1119,15 +1158,17 @@ impl Run {
         let mut args = args.clone();
         let mut decision = None;
         if let Some(h) = &self.host {
-            let o = h.hook("pre_tool", name, self.fields(name, &args)).await;
-            if let Some(why) = o.blocked {
-                let out = ToolOutput::error(format!("Blocked by a hook: {why}"));
-                return Done::denied(out, args, name, Why::denied("hook"));
+            if h.has_hook("pre_tool") {
+                let o = h.hook("pre_tool", name, self.fields(name, &args)).await;
+                if let Some(why) = o.blocked {
+                    let out = ToolOutput::error(format!("Blocked by a hook: {why}"));
+                    return Done::denied(out, args, name, Why::denied("hook"));
+                }
+                if let Some(u) = o.updated_input {
+                    args = u;
+                }
+                decision = o.decision;
             }
-            if let Some(u) = o.updated_input {
-                args = u;
-            }
-            decision = o.decision;
         }
         let Some(t) = self.tools.get(name) else {
             let can = if self.profile.read_only { " (it can only read)" } else { "" };
@@ -1224,16 +1265,18 @@ impl Run {
             }
         };
         if let Some(h) = &self.host {
-            let mut fields = self.fields(name, args);
-            let response = if name == "skill" { "[worker skill]" } else { &out.content };
-            fields["output"] = json!(response);
-            fields["tool_response"] = json!(response);
-            fields["is_error"] = json!(out.is_error);
-            fields["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
-            let o = h.hook("post_tool", name, fields).await;
-            let notes: Vec<String> = o.context.into_iter().chain(o.blocked).collect();
-            if !notes.is_empty() {
-                out.content = format!("{}\n\n[hook] {}", out.content, notes.join("\n[hook] "));
+            if h.has_hook("post_tool") {
+                let mut fields = self.fields(name, args);
+                let response = if name == "skill" { "[worker skill]" } else { &out.content };
+                fields["output"] = json!(response);
+                fields["tool_response"] = json!(response);
+                fields["is_error"] = json!(out.is_error);
+                fields["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
+                let o = h.hook("post_tool", name, fields).await;
+                let notes: Vec<String> = o.context.into_iter().chain(o.blocked).collect();
+                if !notes.is_empty() {
+                    out.content = format!("{}\n\n[hook] {}", out.content, notes.join("\n[hook] "));
+                }
             }
         }
         Done { out, args: args.clone(), summary, why, denied: false }

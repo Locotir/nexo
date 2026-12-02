@@ -62,6 +62,11 @@ pub trait ContextPolicy: Send {
     fn race_events(&mut self) -> Vec<nexo_race::events::MaskEvent> {
         Vec::new()
     }
+    /// Whether [`Self::view_with`] actually consumes pre-serialized JSON message values.
+    /// Policies that ignore them (`Plain`, `Compact`) return `false` to skip wasted `serde_json::to_value` work.
+    fn uses_values(&self) -> bool {
+        false
+    }
     /// The tail `view` has not seen, so its serialization can run off the runtime. The default is
     /// the whole history.
     fn fresh_tail<'a>(&self, history: &'a [Message]) -> &'a [Message] {

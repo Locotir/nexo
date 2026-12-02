@@ -352,13 +352,35 @@ impl App {
             self.pump_resume_load();
         }
         let mut any = false;
-        // One walk finds the blocks that move by themselves; the passes below visit only those.
-        let live_ix: Vec<usize> = (0..self.blocks.len()).filter(|&i| self.blocks[i].is_live()).collect();
+        let now = self.now();
+        let on = self.opts.animations;
+        let look_settle = FADE_MS.max(OPEN_MS).max(crate::render::markdown::SWEEP_MS) as u128 + 50;
+        let card_settle = crate::motion::RAIL_MS.max(crate::motion::POP_MS) + 30;
+        let start = self.live_scan_from.min(self.blocks.len());
+        let mut live_ix: Vec<usize> = Vec::new();
+        let mut next_scan_from = self.blocks.len();
+        for i in start..self.blocks.len() {
+            let is_live = self.blocks[i].is_live();
+            if is_live {
+                live_ix.push(i);
+                next_scan_from = next_scan_from.min(i);
+            }
+            let l = &self.looks[i];
+            let look_moving = l.born.is_some_and(|t| now.saturating_duration_since(t).as_millis() <= look_settle)
+                || l.opened.is_some_and(|(t, _)| now.saturating_duration_since(t).as_millis() <= look_settle);
+            if look_moving {
+                any = true;
+                next_scan_from = next_scan_from.min(i);
+            } else if l.was_live || l.done_at.is_some() {
+                next_scan_from = next_scan_from.min(i);
+            }
+        }
         let live = !live_ix.is_empty();
         // What a live block shows changes on the beat (spinner, shimmer, caret) or, with animations off, at the
         // once-a-second tick (its clock). A tick between two beats keeps the wrapped lines it has. A reply that
-        // streams is repainted every frame (its ink settles per frame).
+        // streams repaints between beats only while ink is actively settling.
         let repaint = beat || !self.opts.animations;
+        let ink_alive = self.fx.ink.alive(now);
         for &i in &live_ix {
             if let Block::Agent(run) = &self.blocks[i] {
                 if !repaint {
@@ -376,22 +398,15 @@ impl App {
                         *meta = Default::default();
                     }
                 }
-            } else if repaint || matches!(self.blocks[i], Block::Assistant { .. }) {
-                self.cache[i] = None;
+            } else if repaint || (ink_alive && matches!(self.blocks[i], Block::Assistant { .. })) {
+                self.clear_cache_at(i);
             }
         }
-        // a block fades in as it arrives, and opens line by line
-        let settle = FADE_MS.max(OPEN_MS).max(crate::render::markdown::SWEEP_MS) as u128 + 50;
-        let now = self.now();
-        if self.looks.iter().any(|l| {
-            l.born.is_some_and(|t| now.saturating_duration_since(t).as_millis() <= settle)
-                || l.opened.is_some_and(|(t, _)| now.saturating_duration_since(t).as_millis() <= settle)
-        }) {
-            any = true;
-        }
+        let any_streaming_assistant =
+            live_ix.iter().any(|&i| matches!(self.blocks[i], Block::Assistant { streaming: true, .. }));
         // the banner's mark lights up during the first moments
         if self.intro_running() {
-            self.cache[0] = None;
+            self.clear_cache_at(0);
             any = true;
         }
         // cells of the context map that changed blink a moment
@@ -425,50 +440,51 @@ impl App {
             self.dirty = true;
         }
         // the thinking header settles when the reasoning closes, and the rail of an interrupted block warms
-        any |= self.stream_tick();
-        // tool cards: a finished one pops and eases its rail
+        any |= self.stream_tick(start, &mut next_scan_from, any_streaming_assistant);
+        // tool cards: a finished one pops and eases its rail; running ones step on the beat (12 Hz), not 60 FPS
         {
-            let now = self.now();
-            let on = self.opts.animations;
-            let settle = crate::motion::RAIL_MS.max(crate::motion::POP_MS) + 30;
-            // a group is live while one of its calls is: its line shows the spinner and the clock
             let mut live_groups: Vec<usize> = Vec::new();
             for &i in &live_ix {
-                if self.blocks.get(i).is_some_and(Block::is_live) {
-                    if let Some(m) = self.group_of(i) {
-                        if live_groups.last() != Some(&m) {
-                            live_groups.push(m);
-                        }
-                        if repaint {
-                            self.cache[m] = None;
-                        }
+                if let Some(m) = self.group_of(i) {
+                    if live_groups.last() != Some(&m) {
+                        live_groups.push(m);
+                        next_scan_from = next_scan_from.min(m);
+                    }
+                    if repaint {
+                        self.clear_cache_at(m);
                     }
                 }
             }
-            for i in 0..self.blocks.len() {
+            let tool_start = next_scan_from.min(start).min(self.blocks.len());
+            for i in tool_start..self.blocks.len() {
                 if !matches!(self.blocks[i], Block::Tool { .. } | Block::Group { .. }) {
                     continue;
                 }
-                let live = match self.blocks[i] {
+                let is_live = match self.blocks[i] {
                     Block::Group { .. } => live_groups.contains(&i),
                     _ => self.blocks[i].is_live(),
                 };
                 let look = &mut self.looks[i];
-                if look.was_live && !live && on {
+                if look.was_live && !is_live && on {
                     look.done_at = Some(now);
-                    self.cache[i] = None;
+                    self.clear_cache_at(i);
+                } else {
+                    // re-borrow avoided below
                 }
-                look.was_live = live;
-                if live && on {
+                let look = &mut self.looks[i];
+                look.was_live = is_live;
+                if is_live {
+                    next_scan_from = next_scan_from.min(i);
+                } else if crate::motion::within(look.done_at, now, card_settle) {
+                    self.clear_cache_at(i);
                     any = true;
-                } else if crate::motion::within(look.done_at, now, settle) {
-                    self.cache[i] = None;
-                    any = true;
+                    next_scan_from = next_scan_from.min(i);
                 } else if look.done_at.take().is_some() {
-                    self.cache[i] = None;
+                    self.clear_cache_at(i);
                 }
             }
         }
+        self.live_scan_from = next_scan_from;
         // the panel: new rows from the poller, and breathing chips
         let at = self.now();
         if let Some(Modal::Agents(v)) = &mut self.modal {
@@ -543,7 +559,7 @@ impl App {
             self.dirty = true;
         }
         self.moving = any;
-        if any || live || self.busy || self.job_chips_live() || self.context_wait || self.resume_load.is_some() {
+        if any || self.resume_load.is_some() || (repaint && (live || self.busy || self.job_chips_live() || self.context_wait)) {
             self.dirty = true;
         }
         if let Some(t) = self.status.as_ref().map(|(_, t)| *t) {
@@ -633,7 +649,7 @@ impl App {
         if matches!(self.modal, Some(Modal::Permission(_))) {
             return Some(crate::render::phase::Phase::Waiting.label().into());
         }
-        let live = self.blocks.iter().rev().find(|b| b.is_live());
+        let live = self.blocks.iter().rev().take_while(|b| !b.starts_request()).find(|b| b.is_live());
         use crate::render::phase::{phase_of_tool, Phase};
         Some(
             match live {
@@ -1037,27 +1053,32 @@ impl App {
 impl App {
     /// Notices a reasoning block that just closed and keeps the blocks that are still moving fresh
     /// (`fx_stream`); true while one is.
-    fn stream_tick(&mut self) -> bool {
+    fn stream_tick(&mut self, start: usize, next_scan_from: &mut usize, any_streaming_assistant: bool) -> bool {
         use crate::fx_stream as fx;
         let (now, on) = (self.now(), self.fx_on());
-        if !self.blocks.iter().any(|b| matches!(b, Block::Assistant { streaming: true, .. })) {
+        if !any_streaming_assistant {
             self.fx.ink.clear();
         }
         let mut any = false;
-        for i in 0..self.blocks.len() {
+        let from = start.min(self.blocks.len());
+        for i in from..self.blocks.len() {
             if let Block::Reasoning { streaming, .. } = &self.blocks[i] {
                 let look = &mut self.looks[i];
                 if look.was_live && !*streaming && on {
                     look.ended = Some(now);
                 }
                 look.was_live = *streaming;
+                if *streaming {
+                    *next_scan_from = (*next_scan_from).min(i);
+                }
             }
             if on
                 && self.is_error_block(i)
                 && crate::motion::within(self.looks[i].born, now, crate::render::problem::ERR_MS + 30)
             {
                 // the arrival of an error: a frame per tick until its red has settled
-                self.cache[i] = None;
+                self.clear_cache_at(i);
+                *next_scan_from = (*next_scan_from).min(i);
                 any = true;
             }
             let look = self.looks[i];
@@ -1065,14 +1086,15 @@ impl App {
                 && (crate::motion::within(look.ended, now, fx::THINK_MS)
                     || crate::motion::within(look.stopped, now, fx::STOP_MS));
             if moving {
-                self.cache[i] = None;
+                self.clear_cache_at(i);
+                *next_scan_from = (*next_scan_from).min(i);
                 any = true;
             } else if look.ended.is_some() || look.stopped.is_some() {
                 // the last frame is the settled one
                 let look = &mut self.looks[i];
                 look.ended = None;
                 look.stopped = None;
-                self.cache[i] = None;
+                self.clear_cache_at(i);
             }
         }
         any
@@ -1092,7 +1114,8 @@ impl App {
             .filter(|i| !self.blocks[*i + 1..].iter().any(|b| matches!(b, Block::Tool { .. })))
         {
             self.looks[i].stopped = Some(now);
-            self.cache[i] = None;
+            self.live_scan_from = self.live_scan_from.min(i);
+            self.clear_cache_at(i);
         }
     }
 }

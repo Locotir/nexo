@@ -452,7 +452,6 @@ impl Block {
             } => remembered_card(scope, items, path, was.as_deref(), theme, w),
             Block::Tool { name, .. } if name == "skill" => skill::card(self, w, theme, o, &mut meta),
             Block::Tool { name, summary, status, progress, output, started, elapsed_ms, folded, args, .. } => {
-                let running = matches!(status, ToolStatus::Running | ToolStatus::Pending);
                 let (icon, istyle) = match status {
                     ToolStatus::Pending => ("○", theme.dim()),
                     ToolStatus::Running => (SPINNER[o.spinner % SPINNER.len()], theme.style(theme.accent)),
@@ -476,6 +475,44 @@ impl Block {
                 };
                 let body_w = w.saturating_sub(2);
                 let pad: Vec<Span<'static>> = vec![Span::styled("│ ", theme.style(rail_color))];
+                let running = matches!(status, ToolStatus::Running | ToolStatus::Pending);
+                // folded, a card says only what matters: failures and edits show their start,
+                // a list of tasks shows itself, anything else is its head line alone
+                let preview = if running || !*folded {
+                    usize::MAX
+                } else {
+                    match (status, output.as_ref().map(|o| &o.display)) {
+                        (ToolStatus::Failed | ToolStatus::Denied, _) => o.fold_after.clamp(1, FAILED_PREVIEW),
+                        (_, Some(ToolDisplay::Diff { .. })) => o.fold_after.max(1),
+                        // an update says what changed in its head; the list is one click away
+                        (_, Some(ToolDisplay::Todo { .. })) => 0,
+                        // the answer to a question is short and is the point of the card
+                        _ if name == "ask_user" => usize::MAX,
+                        _ => 0,
+                    }
+                };
+                // Skip full syntax highlighting / diffing / wrapping when the folded card hides its body
+                // and its header stat already reads raw fields directly (`File`, `Todo`, non-zero exit).
+                let skip_body = preview == 0
+                    && name != "exit_plan"
+                    && (matches!(
+                        output,
+                        Some(ToolOutput { display: ToolDisplay::File { .. } | ToolDisplay::Todo { .. }, .. })
+                    ) || matches!(
+                        output,
+                        Some(ToolOutput { display: ToolDisplay::Shell { exit_code: Some(c), .. }, .. }) if *c != 0
+                    ));
+                let skipped_has_body = skip_body
+                    && match output {
+                        Some(ToolOutput { display: ToolDisplay::File { text, .. }, .. }) => {
+                            !text.trim_end_matches('\n').is_empty()
+                        }
+                        Some(ToolOutput { display: ToolDisplay::Todo { items }, .. }) => !items.is_empty(),
+                        Some(ToolOutput { display: ToolDisplay::Shell { stdout, stderr, .. }, .. }) => {
+                            !stdout.trim_end_matches('\n').is_empty() || !stderr.trim_end_matches('\n').is_empty()
+                        }
+                        _ => false,
+                    };
                 let mut body_meta = Meta::default();
                 let body: Vec<Line<'static>> = match (status, output) {
                     (ToolStatus::Running | ToolStatus::Pending, _) => {
@@ -497,25 +534,11 @@ impl Block {
                         }
                         lines
                     }
+                    (_, Some(_)) if skip_body => Vec::new(),
                     (_, Some(out)) => {
                         render_output(out, name, args, body_w, theme, &pad, o.interpreted, !*folded, &mut body_meta)
                     }
                     (_, None) => Vec::new(),
-                };
-                // folded, a card says only what matters: failures and edits show their start,
-                // a list of tasks shows itself, anything else is its head line alone
-                let preview = if running || !*folded {
-                    usize::MAX
-                } else {
-                    match (status, output.as_ref().map(|o| &o.display)) {
-                        (ToolStatus::Failed | ToolStatus::Denied, _) => o.fold_after.clamp(1, FAILED_PREVIEW),
-                        (_, Some(ToolDisplay::Diff { .. })) => o.fold_after.max(1),
-                        // an update says what changed in its head; the list is one click away
-                        (_, Some(ToolDisplay::Todo { .. })) => 0,
-                        // the answer to a question is short and is the point of the card
-                        _ if name == "ask_user" => usize::MAX,
-                        _ => 0,
-                    }
                 };
                 let stat = match (status, output) {
                     (ToolStatus::Denied, _) => " · denied".to_string(),
@@ -571,7 +594,7 @@ impl Block {
                 // a chevron says there is more behind the card, and which way it folds
                 let chevron = if running {
                     ""
-                } else if body.len() > preview {
+                } else if body.len() > preview || skipped_has_body {
                     " ▸"
                 } else if !*folded && body.len() > o.fold_after.min(FAILED_PREVIEW) {
                     " ▾"

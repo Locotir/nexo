@@ -64,7 +64,9 @@ struct Call {
     protocol: Arc<dyn Protocol>,
     cfg: ProviderConfig,
     key: Option<String>,
-    req: ModelRequest,
+    /// Populated only when further retries are allowed (`attempt < retries`), avoiding cloning
+    /// large request histories on non-retried calls such as sub-agent rounds (`retries == 0`).
+    req: Option<ModelRequest>,
     retries: u32,
     /// Told of each retry before its wait.
     on_retry: Option<RetryObserver>,
@@ -166,7 +168,15 @@ impl Client {
                 Err(e) => return Err(self.explain(cfg, key.is_some(), e)),
             }
         };
-        let call = Call { protocol, cfg: cfg.clone(), key, req: req.clone(), retries, on_retry };
+        let can_retry = attempt < retries;
+        let call = Call {
+            protocol,
+            cfg: shaped,
+            key,
+            req: can_retry.then(|| req.clone()),
+            retries,
+            on_retry,
+        };
         Ok(self.forward(inner, call, attempt))
     }
 
@@ -195,7 +205,7 @@ impl Client {
                             | StreamEvent::ReasoningMeta { .. }
                             | StreamEvent::Usage(_)
                     );
-                    if preamble && !content {
+                    if preamble && !content && attempt < retries {
                         held.push(ev);
                         // A peer may send preamble forever. Bound this second buffer too; once
                         // exposed, do not retry and duplicate it (including observed usage).
@@ -247,7 +257,7 @@ impl Client {
                                 let reopened = tokio::select! {
                                     biased;
                                     _ = tx.closed() => return,
-                                    result = protocol.stream(&cfg, key.as_deref(), &req) => result,
+                                    result = protocol.stream(&cfg, key.as_deref(), req.as_ref().expect("retry request cloned")) => result,
                                 };
                                 match reopened {
                                     Ok(s) => {
@@ -394,7 +404,7 @@ mod tests {
             protocol,
             cfg: ProviderConfig::new("scripted", "http://127.0.0.1:9", None),
             key: None,
-            req: ModelRequest::new("m", "", vec![Message::user("hi")]),
+            req: Some(ModelRequest::new("m", "", vec![Message::user("hi")])),
             retries,
             on_retry: None,
         };
@@ -563,7 +573,7 @@ mod gone {
             protocol: Arc::new(Counting(calls.clone())),
             cfg: ProviderConfig::new("counting", "http://127.0.0.1:9", None),
             key: None,
-            req: ModelRequest::new("m", "", vec![Message::user("hi")]),
+            req: Some(ModelRequest::new("m", "", vec![Message::user("hi")])),
             retries: 3,
             on_retry: None,
         };

@@ -341,6 +341,41 @@ pub fn heartbeat(store: &ProjectStore, raw_slug: &str, node_id: &str, token: &st
     })
 }
 
+/// Atomically updates `live_activity` and (if a matching lease `token` is provided) extends the lease
+/// in a single lock/save cycle instead of two separate locked disk writes.
+pub fn touch_and_heartbeat(
+    store: &ProjectStore,
+    raw_slug: &str,
+    node_id: &str,
+    activity: &str,
+    token: Option<&str>,
+) -> Result<(), String> {
+    let slug = super::normalize_slug(raw_slug)?;
+    let act = clamp_line(activity, 96);
+    store.with_lock(|| {
+        let mut p = store.load_unlocked(&slug)?;
+        let now = now_unix_secs();
+        let Some(node) = p.node_mut(node_id) else {
+            return Ok(());
+        };
+        node.live_activity = Some(act.clone());
+        node.heartbeat_at = Some(now);
+        node.updated_at = now;
+        if let Some(tok) = token {
+            if let Some(l) = &mut node.lease {
+                if l.token == tok {
+                    l.until = now + LEASE_SECS;
+                }
+            }
+        }
+        p.updated_at = now;
+        p.rev = p.rev.saturating_add(1);
+        store.save_unlocked(&p)?;
+        store.bump_seq_and_log(&slug, "node_activity", Some(node_id.to_string()), Some(act))?;
+        Ok(())
+    })
+}
+
 /// A worker's report. `done` becomes `review`; a stale token writes nothing.
 pub fn settle(
     store: &ProjectStore,

@@ -96,23 +96,19 @@ pub(super) fn replay_points(history: &[Message], covered: usize) -> Vec<usize> {
     points
 }
 
-/// The context curator built into nexo, run in process. It keeps the history
-/// it was last given, so each call converts only the messages that changed.
+/// Mutable curator engine state kept behind an `Arc<Mutex<_>>` so `BuiltIn::view` can move all
+/// synchronous RACE curation, hashing, serialization and deserialization onto `spawn_blocking`
+/// without blocking Tokio async worker threads (while remaining cancel-safe if the future drops).
 #[derive(Clone)]
-pub struct BuiltIn {
+struct BuiltInInner {
     cur: nexo_race::Race,
     /// The settings it was built with, as `Race::new` took them.
     spec: String,
     seen: Vec<Message>,
     values: Vec<serde_json::Value>,
-    /// Messages the last view put in and took out.
-    pub(super) moved: (usize, usize),
     /// The version the caller said the next history has, and the one `seen` was taken at.
     hint: Option<u64>,
     seen_version: Option<u64>,
-    /// The settings asked for that it runs without, and whether the transcript was told.
-    caveat: Option<String>,
-    told: bool,
     /// A hash of each message of `values` (`nexo_race::snapshot::message_hash`), so that saving the state
     /// never goes over the history again.
     hashes: Vec<u64>,
@@ -124,29 +120,7 @@ pub struct BuiltIn {
     compact_pending: bool,
 }
 
-impl BuiltIn {
-    /// The curator with the settings of `spec` (`key=value;...`), or why they cannot run here.
-    pub fn new(spec: &str) -> Result<BuiltIn, String> {
-        Ok(BuiltIn {
-            cur: nexo_race::Race::new(spec.trim())?,
-            spec: spec.trim().to_string(),
-            seen: Vec::new(),
-            values: Vec::new(),
-            moved: (0, 0),
-            hint: None,
-            seen_version: None,
-            caveat: None,
-            told: false,
-            hashes: Vec::new(),
-            views: 0,
-            saved_at: 0,
-            pending: None,
-            compact_pending: false,
-        })
-    }
-
-    /// The curator saved with the session, in place of the fresh one, when it still fits `self.values`; the
-    /// messages it covers (0 when there is none or it does not fit, and the whole history is replayed).
+impl BuiltInInner {
     fn take_saved(&mut self) -> usize {
         let Some(bytes) = self.pending.take() else { return 0 };
         let t = std::time::Instant::now();
@@ -172,6 +146,54 @@ impl BuiltIn {
             }
         }
     }
+}
+
+/// The context curator built into nexo, run in process. It keeps the history
+/// it was last given, so each call converts only the messages that changed.
+pub struct BuiltIn {
+    inner: std::sync::Arc<std::sync::Mutex<BuiltInInner>>,
+    /// Messages the last view put in and took out.
+    pub(super) moved: (usize, usize),
+    /// The settings asked for that it runs without, and whether the transcript was told.
+    caveat: Option<String>,
+    told: bool,
+}
+
+impl Clone for BuiltIn {
+    fn clone(&self) -> Self {
+        let copy = self.inner.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        Self {
+            inner: std::sync::Arc::new(std::sync::Mutex::new(copy)),
+            moved: self.moved,
+            caveat: self.caveat.clone(),
+            told: self.told,
+        }
+    }
+}
+
+impl BuiltIn {
+    /// The curator with the settings of `spec` (`key=value;...`), or why they cannot run here.
+    pub fn new(spec: &str) -> Result<BuiltIn, String> {
+        let inner = BuiltInInner {
+            cur: nexo_race::Race::new(spec.trim())?,
+            spec: spec.trim().to_string(),
+            seen: Vec::new(),
+            values: Vec::new(),
+            hint: None,
+            seen_version: None,
+            hashes: Vec::new(),
+            views: 0,
+            saved_at: 0,
+            pending: None,
+            compact_pending: false,
+        };
+        Ok(BuiltIn {
+            inner: std::sync::Arc::new(std::sync::Mutex::new(inner)),
+            moved: (0, 0),
+            caveat: None,
+            told: false,
+        })
+    }
 
     /// Prepare snapshot bytes for a prospective compaction without mutating the active policy.
     /// The caller must commit these bytes atomically with the replacement history, or discard them.
@@ -183,7 +205,7 @@ impl BuiltIn {
     ) -> anyhow::Result<Vec<u8>> {
         let old_values: Vec<_> = old.iter().map(serde_json::to_value).collect::<Result<_, _>>()?;
         let replacement_values: Vec<_> = replacement.iter().map(serde_json::to_value).collect::<Result<_, _>>()?;
-        let mut copy = self.clone();
+        let mut copy = self.inner.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if copy.pending.is_some() {
             copy.values = old_values.clone();
             copy.hashes = old_values.iter().map(nexo_race::snapshot::message_hash).collect();
@@ -234,50 +256,55 @@ impl ContextPolicy for BuiltIn {
     }
 
     fn directives(&self, tools: &[&str]) -> Option<&'static str> {
-        if !self.cur.directives() {
+        if !self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.directives() {
             return None;
         }
         Some(if tools.contains(&"note") { CURATOR_DIRECTIVES } else { CURATOR_DIRECTIVES_SAID })
     }
 
     fn history_version(&mut self, version: u64) {
-        self.hint = Some(version);
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).hint = Some(version);
     }
 
     fn race_events(&mut self) -> Vec<nexo_race::events::MaskEvent> {
-        self.cur.take_events()
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.take_events()
     }
 
     fn recall(&self) -> bool {
-        self.cur.recall()
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.recall()
     }
 
     fn tools(&mut self, names: &[String]) {
-        self.cur.tools(names);
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.tools(names);
     }
 
     fn window(&mut self, tokens: u64) {
-        self.cur.window(tokens);
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.window(tokens);
     }
 
     fn msg_overhead(&mut self, extra: Vec<u64>) {
-        self.cur.msg_overhead(extra);
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.msg_overhead(extra);
     }
 
     fn prices(&mut self, input: f64, cache_read: f64) {
-        self.cur.prices(input, cache_read);
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.prices(input, cache_read);
     }
 
     fn cache_pricing(&mut self, input: f64, cache_read: f64, cache_write: f64, long_above: Option<u64>) {
-        self.cur.cache_pricing(input, cache_read, cache_write, long_above);
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.cache_pricing(
+            input,
+            cache_read,
+            cache_write,
+            long_above,
+        );
     }
 
     fn usage(&mut self, read: u64, input: u64) {
-        self.cur.cached(read, input);
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.cached(read, input);
     }
 
     fn calls_left(&mut self, calls: Option<u64>) {
-        self.cur.calls_left(calls);
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.calls_left(calls);
     }
 
     fn fits_window(&self) -> bool {
@@ -293,14 +320,19 @@ impl ContextPolicy for BuiltIn {
     }
 
     fn spec(&self) -> Option<String> {
-        Some(self.spec.clone())
+        Some(self.inner.lock().unwrap_or_else(|e| e.into_inner()).spec.clone())
+    }
+
+    fn uses_values(&self) -> bool {
+        true
     }
 
     fn fresh_tail<'a>(&self, history: &'a [Message]) -> &'a [Message] {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         // The same version and no fewer messages: only appends happened, so what was seen still holds.
-        let same = match (self.hint, self.seen_version) {
-            (Some(v), Some(s)) if v == s && history.len() >= self.seen.len() => self.seen.len(),
-            _ => self.seen.iter().zip(history).take_while(|(a, b)| a == b).count(),
+        let same = match (g.hint, g.seen_version) {
+            (Some(v), Some(s)) if v == s && history.len() >= g.seen.len() => g.seen.len(),
+            _ => g.seen.iter().zip(history).take_while(|(a, b)| a == b).count(),
         };
         &history[same..]
     }
@@ -319,39 +351,42 @@ impl ContextPolicy for BuiltIn {
     }
 
     fn reset(&mut self) {
-        self.cur.reset();
-        self.seen.clear();
-        self.seen_version = None;
-        self.hint = None;
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.cur.reset();
+        g.seen.clear();
+        g.seen_version = None;
+        g.hint = None;
+        g.values.clear();
+        g.hashes.clear();
+        g.saved_at = 0;
+        g.pending = None;
+        g.compact_pending = false;
         self.moved = (0, 0);
-        self.values.clear();
-        self.hashes.clear();
-        self.saved_at = 0;
-        self.pending = None;
-        self.compact_pending = false;
     }
 
     fn save(&mut self) -> Option<super::SaveJob> {
-        let covered = self.cur.covered();
-        if covered == 0 || covered == self.saved_at || covered > self.hashes.len() {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let covered = g.cur.covered();
+        if covered == 0 || covered == g.saved_at || covered > g.hashes.len() {
             return None;
         }
-        self.saved_at = covered;
-        let saved = self.cur.save(self.views, nexo_race::snapshot::history_hash(&self.hashes[..covered]));
+        g.saved_at = covered;
+        let saved = g.cur.save(g.views, nexo_race::snapshot::history_hash(&g.hashes[..covered]));
         Some(Box::new(move || saved.encode()))
     }
 
     fn restore(&mut self, saved: Vec<u8>) {
-        self.pending = Some(saved);
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).pending = Some(saved);
     }
 
     fn save_failed(&mut self) {
-        self.saved_at = 0;
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).saved_at = 0;
     }
 
     fn compacted(&mut self) {
-        self.saved_at = 0;
-        self.cur.compacted();
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.saved_at = 0;
+        g.cur.compacted();
     }
 
     fn prepare_compaction_snapshot(
@@ -369,23 +404,25 @@ impl ContextPolicy for BuiltIn {
             Err(_) => return false,
         };
         let hashes: Vec<_> = values.iter().map(nexo_race::snapshot::message_hash).collect();
-        nexo_race::Race::restore(self.cur.spec(), bytes, &values, &hashes).is_ok()
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        nexo_race::Race::restore(g.cur.spec(), bytes, &values, &hashes).is_ok()
     }
 
     fn compacted_prefix(&mut self, old_history: &[Message], from: usize, summary_len: usize) {
         let values: Result<Vec<_>, _> = old_history.iter().map(serde_json::to_value).collect();
         match values {
             Ok(values) => {
+                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 // Restore before truncating, when compaction happens before the first view.
-                if self.pending.is_some() {
-                    self.values = values.clone();
-                    self.hashes = values.iter().map(nexo_race::snapshot::message_hash).collect();
-                    self.take_saved();
-                    self.pending = None;
+                if g.pending.is_some() {
+                    g.values = values.clone();
+                    g.hashes = values.iter().map(nexo_race::snapshot::message_hash).collect();
+                    g.take_saved();
+                    g.pending = None;
                 }
-                self.cur.compacted_prefix(&values[..from.min(values.len())], summary_len);
-                self.saved_at = 0;
-                self.compact_pending = true;
+                g.cur.compacted_prefix(&values[..from.min(values.len())], summary_len);
+                g.saved_at = 0;
+                g.compact_pending = true;
             }
             Err(e) => {
                 tracing::warn!("context: could not read compacted prefix: {e}");
@@ -402,82 +439,99 @@ impl BuiltIn {
         history: &[Message],
         prepared: Option<Vec<serde_json::Value>>,
     ) -> anyhow::Result<View> {
-        let hint = self.hint.take();
-        // the time the view is sent, which tells what the provider's cache still keeps
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-        // the same version and no fewer messages: only appends happened, what was seen still holds
-        let same = match (hint, self.seen_version) {
-            (Some(v), Some(s)) if v == s && history.len() >= self.seen.len() => self.seen.len(),
-            _ => self.seen.iter().zip(history).take_while(|(a, b)| a == b).count(),
-        };
-        let prev_len = self.seen.len();
-        // A new curator replays a resumed session. A rewind is synchronized directly: replaying
-        // intermediate prefixes could discard the explicitly compacted base before the final view.
-        let was_compacted = self.compact_pending;
-        let replay = self.seen.is_empty() && !was_compacted;
-        self.compact_pending = false;
-        let fresh = self.seen.is_empty();
-        self.seen_version = None;
-        // A rewrite may cover the same number of messages as the last snapshot.
-        // Length alone does not identify the state that was saved.
-        if same < self.seen.len() {
-            self.saved_at = 0;
-        }
-        self.seen.truncate(same);
-        self.values.truncate(same);
-        self.hashes.truncate(same);
-        let tail = &history[same..];
-        // `prepared` is that tail, serialized off the runtime. It must cover the tail exactly.
-        let mut prepared = prepared.filter(|v| v.len() == tail.len()).into_iter().flatten();
-        for m in tail {
-            let v = match prepared.next() {
-                Some(v) => v,
-                None => serde_json::to_value(m)?,
+        let (same, tail) = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let same = match (g.hint, g.seen_version) {
+                (Some(v), Some(s)) if v == s && history.len() >= g.seen.len() => g.seen.len(),
+                _ => g.seen.iter().zip(history).take_while(|(a, b)| a == b).count(),
             };
-            self.hashes.push(nexo_race::snapshot::message_hash(&v));
-            self.values.push(v);
-            self.seen.push(m.clone());
-        }
-        self.seen_version = hint;
-        if replay {
-            // a resumed session starts from the curator saved with it, when it still fits the history, and
-            // takes only the replies after the messages it covers
-            let from = if fresh { self.take_saved() } else { 0 };
-            self.pending = None;
-            // Rebuild recent decisions one reply at a time. The older replies that do not fit
-            // the work budget are ingested together, so the cuts can differ from an open session.
-            for p in replay_points(history, from) {
-                self.views += 1;
-                if let Err(e) = self.cur.view(system_tokens, &self.values[..p], now) {
-                    anyhow::bail!("the built-in curator failed: {e}");
+            (same, history[same..].to_vec())
+        };
+        let inner = std::sync::Arc::clone(&self.inner);
+        let (moved, messages, tokens, memory, trailing_ephemeral) = tokio::task::spawn_blocking(move || {
+            let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
+            let hint = g.hint.take();
+            // the time the view is sent, which tells what the provider's cache still keeps
+            let now =
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+            let prev_len = g.seen.len();
+            // A new curator replays a resumed session. A rewind is synchronized directly: replaying
+            // intermediate prefixes could discard the explicitly compacted base before the final view.
+            let was_compacted = g.compact_pending;
+            let replay = g.seen.is_empty() && !was_compacted;
+            g.compact_pending = false;
+            let fresh = g.seen.is_empty();
+            g.seen_version = None;
+            // A rewrite may cover the same number of messages as the last snapshot.
+            // Length alone does not identify the state that was saved.
+            if same < g.seen.len() {
+                g.saved_at = 0;
+            }
+            g.seen.truncate(same);
+            g.values.truncate(same);
+            g.hashes.truncate(same);
+            // `prepared` is that tail, serialized off the runtime. It must cover the tail exactly.
+            let mut prepared = prepared.filter(|v| v.len() == tail.len()).into_iter().flatten();
+            for m in tail {
+                let v = match prepared.next() {
+                    Some(v) => v,
+                    None => serde_json::to_value(&m)?,
+                };
+                g.hashes.push(nexo_race::snapshot::message_hash(&v));
+                g.values.push(v);
+                g.seen.push(m);
+            }
+            g.seen_version = hint;
+            if replay {
+                // a resumed session starts from the curator saved with it, when it still fits the history, and
+                // takes only the replies after the messages it covers
+                let from = if fresh { g.take_saved() } else { 0 };
+                g.pending = None;
+                // Rebuild recent decisions one reply at a time. The older replies that do not fit
+                // the work budget are ingested together, so the cuts can differ from an open session.
+                let points = replay_points(&g.seen, from);
+                for p in points {
+                    g.views += 1;
+                    let BuiltInInner { cur, values, .. } = &mut *g;
+                    if let Err(e) = cur.view(system_tokens, &values[..p], now) {
+                        anyhow::bail!("the built-in curator failed: {e}");
+                    }
                 }
             }
-        }
-        self.views += 1;
-        let verified =
-            if !replay && !was_compacted && same == prev_len && prev_len == self.cur.covered() { prev_len } else { 0 };
-        let r = match self.cur.view_with_prefix(system_tokens, &self.values, verified, now) {
-            Ok(r) => r,
-            Err(e) => anyhow::bail!("the built-in curator failed: {e}"),
-        };
-        let messages = r.view.into_iter().map(serde_json::from_value).collect::<Result<Vec<Message>, _>>()?;
-        // what the curator moved: the messages the conversation appended are always "in", every call,
-        // and would hide the rest
-        self.moved = (r.back, r.removed);
-        let zone =
-            |z: &nexo_race::Zone| nexo_core::ContextZone { label: z.label.to_string(), active: z.active, card: z.card };
-        let cell = |c: &nexo_race::Cell| MemoryCell {
-            zone: u32::try_from(c.zone).unwrap_or(u32::MAX),
-            tokens: u64::try_from(c.tokens).unwrap_or(0),
-            state: c.state.as_str().to_string(),
-        };
-        let memory = Some(Memory {
-            zones: r.memory.zones.iter().map(zone).collect(),
-            cells: r.memory.cells.iter().map(cell).collect(),
-            curated: curated_items(&r.curated),
-            relation_quotes: r.relation_quotes,
-            meter: meter_of(r.stats.iter().map(|(k, v)| (*k, *v))),
-        });
+            g.views += 1;
+            let verified =
+                if !replay && !was_compacted && same == prev_len && prev_len == g.cur.covered() { prev_len } else { 0 };
+            let r = {
+                let BuiltInInner { cur, values, .. } = &mut *g;
+                match cur.view_with_prefix(system_tokens, values, verified, now) {
+                    Ok(r) => r,
+                    Err(e) => anyhow::bail!("the built-in curator failed: {e}"),
+                }
+            };
+            let messages = r.view.into_iter().map(serde_json::from_value).collect::<Result<Vec<Message>, _>>()?;
+            let moved = (r.back, r.removed);
+            let zone = |z: &nexo_race::Zone| nexo_core::ContextZone {
+                label: z.label.to_string(),
+                active: z.active,
+                card: z.card,
+            };
+            let cell = |c: &nexo_race::Cell| MemoryCell {
+                zone: u32::try_from(c.zone).unwrap_or(u32::MAX),
+                tokens: u64::try_from(c.tokens).unwrap_or(0),
+                state: c.state.as_str().to_string(),
+            };
+            let memory = Some(Memory {
+                zones: r.memory.zones.iter().map(zone).collect(),
+                cells: r.memory.cells.iter().map(cell).collect(),
+                curated: curated_items(&r.curated),
+                relation_quotes: r.relation_quotes,
+                meter: meter_of(r.stats.iter().map(|(k, v)| (*k, *v))),
+            });
+            Ok::<_, anyhow::Error>((moved, messages, r.tokens.max(0) as u64, memory, r.tail_blocks))
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("context curator worker failed: {e}"))??;
+        self.moved = moved;
         let note = match &self.caveat {
             Some(c) if !self.told => {
                 self.told = true;
@@ -485,7 +539,7 @@ impl BuiltIn {
             }
             _ => None,
         };
-        Ok(View { messages, tokens: r.tokens.max(0) as u64, note, memory, trailing_ephemeral: r.tail_blocks })
+        Ok(View { messages, tokens, note, memory, trailing_ephemeral })
     }
 }
 

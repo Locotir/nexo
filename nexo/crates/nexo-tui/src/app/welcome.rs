@@ -33,6 +33,8 @@ impl App {
             self.blocks.push(b);
             self.cache.push(None);
             self.looks.push(Look::default());
+            self.layout_ver = self.layout_ver.wrapping_add(1);
+            self.live_scan_from = 0;
             self.dirty = true;
         }
     }
@@ -59,6 +61,9 @@ impl App {
             self.live_reply_from = 0;
             self.cache.remove(0);
             self.looks.remove(0);
+            self.layout_ver = self.layout_ver.wrapping_add(1);
+            self.last_layout_key = None;
+            self.live_scan_from = 0;
             self.selected = self.selected.and_then(|i| i.checked_sub(1));
         }
     }

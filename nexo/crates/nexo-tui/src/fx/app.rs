@@ -318,10 +318,29 @@ impl App {
             return;
         }
         let r = r.intersection(buf.area);
-        let mut cells = Vec::with_capacity(r.width as usize * r.height as usize);
-        for y in r.top()..r.bottom() {
-            for x in r.left()..r.right() {
-                cells.push(buf[(x, y)].clone());
+        let need = r.width as usize * r.height as usize;
+        let stride = buf.area.width as usize;
+        let x0 = (r.x - buf.area.x) as usize;
+        let w = r.width as usize;
+        let mut cells = match self.fx.ghost.take() {
+            Some((_, v)) => v,
+            None => Vec::with_capacity(need),
+        };
+        if cells.len() == need {
+            let mut dst = 0;
+            for y in r.top()..r.bottom() {
+                let row_start = (y - buf.area.y) as usize * stride + x0;
+                for src in &buf.content[row_start..row_start + w] {
+                    cells[dst].clone_from(src);
+                    dst += 1;
+                }
+            }
+        } else {
+            cells.clear();
+            cells.reserve(need.saturating_sub(cells.capacity()));
+            for y in r.top()..r.bottom() {
+                let row_start = (y - buf.area.y) as usize * stride + x0;
+                cells.extend_from_slice(&buf.content[row_start..row_start + w]);
             }
         }
         self.fx.ghost = Some((r, cells));

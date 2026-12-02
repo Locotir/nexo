@@ -174,17 +174,22 @@ fn finish_briefing(result: Result<Option<Brief>, tokio::task::JoinError>) -> Opt
     }
 }
 
-fn build_sync(task: &str, history: &[Message], cwd: &Path, cfg: &BriefConfig) -> Option<Brief> {
+fn build_sync(task: &str, history: &Arc<Vec<Message>>, cwd: &Path, cfg: &BriefConfig) -> Option<Brief> {
     let ledger = Ledger::of(history, cwd, cfg.check_disk, task);
     let (head, facts) = ledger.render(cfg.tokens * 2 / 5);
     // the latest request the ledger states whole is not an excerpt too
     let skip = ledger.request_at.filter(|_| ledger.request.as_deref().is_some_and(|r| head.contains(r)));
     let mut left = cfg.tokens.saturating_sub(tokens(&render(&head, &[])) + 10);
+    // Build the curator wire representation at most once across both budget retries and sibling sub-agents
+    // sharing the same immutable `Arc<Vec<Message>>` history snapshot.
+    let wired = matches!(cfg.engine, Engine::Auto | Engine::Race).then(|| wire_cached(history));
     let mut tries = 0;
     let (spans, engine, text) = loop {
         let (mut spans, engine) = match cfg.engine {
             Engine::Lexical => (lexical_but(task, history, left, skip), "lexical"),
-            Engine::Auto | Engine::Race => (curator_but(task, history, left, skip), "curator"),
+            Engine::Auto | Engine::Race => {
+                (curator_but_wired(task, wired.as_deref().unwrap(), left, skip), "curator")
+            }
         };
         for s in &mut spans {
             annotate(s, cwd, cfg.check_disk);
@@ -337,16 +342,33 @@ fn wire(history: &[Message]) -> Vec<Value> {
         .collect()
 }
 
+/// Caches `wire(history)` keyed by the immutable `Arc<Vec<Message>>` allocation (`Weak` is automatically
+/// dissociated by `Arc::make_mut` before any in-place mutation, so a matching upgrade is guaranteed identical).
+fn wire_cached(history: &Arc<Vec<Message>>) -> Arc<Vec<Value>> {
+    use std::sync::{Mutex, OnceLock, Weak};
+    type WireEntry = (Weak<Vec<Message>>, Arc<Vec<Value>>);
+    static CACHE: OnceLock<Mutex<Option<WireEntry>>> = OnceLock::new();
+    let slot = CACHE.get_or_init(|| Mutex::new(None));
+    if let Some((weak, cached)) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if weak.upgrade().is_some_and(|s| Arc::ptr_eq(&s, history)) {
+            return Arc::clone(cached);
+        }
+    }
+    let built = Arc::new(wire(history));
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((Arc::downgrade(history), Arc::clone(&built)));
+    built
+}
+
 /// The curator's selection, as excerpts.
 /// The selection counts a token per four characters, the briefing per four bytes: text of several bytes
 /// a letter (Cyrillic, CJK) is fitted to `budget` again, the least scored excerpts going first.
 #[cfg(test)]
 fn curator(task: &str, history: &[Message], budget: usize) -> Vec<Span> {
-    curator_but(task, history, budget, None)
+    curator_but_wired(task, &wire(history), budget, None)
 }
 
-fn curator_but(task: &str, history: &[Message], budget: usize, skip: Option<usize>) -> Vec<Span> {
-    let mut spans = curated::select_but(task, &wire(history), i64::try_from(budget).unwrap_or(i64::MAX), skip).spans;
+fn curator_but_wired(task: &str, wired: &[Value], budget: usize, skip: Option<usize>) -> Vec<Span> {
+    let mut spans = curated::select_but(task, wired, i64::try_from(budget).unwrap_or(i64::MAX), skip).spans;
     let mut total: usize = spans.iter().map(|s| tokens(&s.text)).sum();
     while total > budget {
         let Some(k) = (0..spans.len()).min_by(|&a, &b| spans[a].score.total_cmp(&spans[b].score)) else { break };

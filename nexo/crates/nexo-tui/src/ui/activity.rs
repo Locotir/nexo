@@ -59,8 +59,8 @@ pub(crate) fn phrase(app: &App, base: &str) -> String {
     if !PLAIN.contains(&base) {
         return base.to_string();
     }
-    let live: Vec<(&str, &Value)> = app
-        .blocks
+    let start = app.live_scan_from.min(app.blocks.len());
+    let live: Vec<(&str, &Value)> = app.blocks[start..]
         .iter()
         .filter(|b| b.is_live())
         .filter_map(|b| match b {

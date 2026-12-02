@@ -285,7 +285,19 @@ impl Runtime {
             reply_boost: 1,
             audit,
         }));
-        let _ = host.set(Arc::new(StateHost { state: Arc::downgrade(&state), events: events.clone() }));
+        let state_host = {
+            let st = state.lock().await;
+            Arc::new(StateHost {
+                state: Arc::downgrade(&state),
+                events: events.clone(),
+                has_pre_tool_hook: crate::hooks::listens(&st.config.hooks, "pre_tool"),
+                has_post_tool_hook: crate::hooks::listens(&st.config.hooks, "post_tool"),
+                has_audit: st.audit.is_some(),
+                gate: st.gate.clone(),
+                cwd: st.cwd.clone(),
+            })
+        };
+        let _ = host.set(state_host);
         if let Some(hub) = &mcp {
             watch_mcp(hub.clone(), events.clone());
         }

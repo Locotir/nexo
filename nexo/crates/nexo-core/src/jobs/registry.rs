@@ -131,9 +131,13 @@ impl JobHandle {
         let mut o = self.entry.out.lock().unwrap();
         o.chars += line.chars().count() + 1;
         let sequence = o.dropped + o.lines.len();
-        o.lines.push_back(line.clone());
-        // The sequence and snapshot are protected by the same lock.
-        let _ = self.lines.send((self.entry.id, sequence, line));
+        if self.lines.receiver_count() > 0 {
+            o.lines.push_back(line.clone());
+            // The sequence and snapshot are protected by the same lock.
+            let _ = self.lines.send((self.entry.id, sequence, line));
+        } else {
+            o.lines.push_back(line);
+        }
         while o.chars > KEEP_CHARS && o.lines.len() > 1 {
             let l = o.lines.pop_front().unwrap();
             o.chars -= l.chars().count() + 1;
@@ -287,12 +291,12 @@ impl Jobs {
     }
 
     pub fn running(&self) -> usize {
-        self.list().iter().filter(|j| j.status.running()).count()
+        self.0.jobs.lock().unwrap().values().filter(|e| e.status.lock().unwrap().running()).count()
     }
 
     /// The running jobs whose end is awaited: all but those a foreground command left running (`start_held`).
     pub fn awaited(&self) -> usize {
-        self.list().iter().filter(|j| j.status.running() && !j.held).count()
+        self.0.jobs.lock().unwrap().values().filter(|e| !e.held && e.status.lock().unwrap().running()).count()
     }
 
     fn entry(&self, id: u32) -> Option<Arc<Entry>> {

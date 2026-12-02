@@ -19,16 +19,22 @@ pub struct SseEvent {
 /// Bytes of one line kept before it is cut (no provider sends lines this long).
 pub const MAX_LINE: usize = 8 * 1024 * 1024;
 
-/// An incremental SSE parser: feed it bytes, take the events that completed.
 #[derive(Debug, Default)]
-pub struct SseParser {
-    buf: Vec<u8>,
+struct SseState {
     event: Option<String>,
     id: Option<String>,
     data: Vec<String>,
     /// Lines of a plain JSON body spread over several lines, joined at the end.
     raw: Vec<String>,
     raw_len: usize,
+}
+
+/// An incremental SSE parser: feed it bytes, take the events that completed.
+#[derive(Debug, Default)]
+pub struct SseParser {
+    buf: Vec<u8>,
+    pos: usize,
+    state: SseState,
 }
 
 impl SseParser {
@@ -40,37 +46,64 @@ impl SseParser {
     pub fn push(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
         self.buf.extend_from_slice(chunk);
         let mut out = Vec::new();
-        if self.buf.len() > MAX_LINE && !self.buf.contains(&b'\n') {
+        if self.buf.len() - self.pos > MAX_LINE && !self.buf[self.pos..].contains(&b'\n') {
             // a body with no line ends at all (a page, a binary): bounded memory, one line
             self.buf.push(b'\n');
         }
-        while let Some((line, rest)) = next_line(&self.buf) {
-            let line = String::from_utf8_lossy(line).into_owned();
-            self.buf.drain(..rest);
-            if let Some(ev) = self.line(&line) {
+        while let Some((line_len, rest)) = next_line_bounds(&self.buf[self.pos..]) {
+            let line_bytes = &self.buf[self.pos..self.pos + line_len];
+            self.pos += rest;
+            let ev = match std::str::from_utf8(line_bytes) {
+                Ok(s) => self.state.line(s),
+                Err(_) => {
+                    let owned = String::from_utf8_lossy(line_bytes);
+                    self.state.line(&owned)
+                }
+            };
+            if let Some(ev) = ev {
                 out.push(ev);
             }
+        }
+        if self.pos == self.buf.len() {
+            self.buf.clear();
+            self.pos = 0;
+        } else if self.pos > 4096 && self.pos * 2 >= self.buf.len() {
+            self.buf.drain(..self.pos);
+            self.pos = 0;
         }
         out
     }
 
     /// Dispatches what is pending at the end of the stream.
     pub fn finish(&mut self) -> Option<SseEvent> {
-        if !self.buf.is_empty() {
-            // a final lone `\r` is the terminator of the last line (`next_line` held it back for a `\n`)
-            let bytes = self.buf.strip_suffix(b"\r").unwrap_or(&self.buf);
-            let line = String::from_utf8_lossy(bytes).into_owned();
+        if self.pos < self.buf.len() {
+            // a final lone `\r` is the terminator of the last line (`next_line_bounds` held it back for a `\n`)
+            let rem = &self.buf[self.pos..];
+            let bytes = rem.strip_suffix(b"\r").unwrap_or(rem);
+            let ev = match std::str::from_utf8(bytes) {
+                Ok(s) => self.state.line(s),
+                Err(_) => {
+                    let owned = String::from_utf8_lossy(bytes);
+                    self.state.line(&owned)
+                }
+            };
             self.buf.clear();
-            if let Some(ev) = self.line(&line) {
+            self.pos = 0;
+            if let Some(ev) = ev {
                 return Some(ev);
             }
+        } else {
+            self.buf.clear();
+            self.pos = 0;
         }
-        if !self.raw.is_empty() {
-            self.data.push(std::mem::take(&mut self.raw).join("\n"));
+        if !self.state.raw.is_empty() {
+            self.state.data.push(std::mem::take(&mut self.state.raw).join("\n"));
         }
-        self.dispatch()
+        self.state.dispatch()
     }
+}
 
+impl SseState {
     fn line(&mut self, line: &str) -> Option<SseEvent> {
         if line.is_empty() {
             return self.dispatch();
@@ -120,18 +153,18 @@ impl SseParser {
     }
 }
 
-/// The first complete line of `buf` (without its terminator) and where the
+/// The length of the first complete line of `buf` (without its terminator) and where the
 /// next line starts; `\n`, `\r\n` and lone `\r` all end a line. A lone `\r`
 /// at the very end waits for the next chunk, which may bring its `\n`.
-fn next_line(buf: &[u8]) -> Option<(&[u8], usize)> {
+fn next_line_bounds(buf: &[u8]) -> Option<(usize, usize)> {
     for (i, &b) in buf.iter().enumerate() {
         if b == b'\n' {
-            return Some((&buf[..i], i + 1));
+            return Some((i, i + 1));
         }
         if b == b'\r' {
             if i + 1 < buf.len() {
                 let skip = if buf[i + 1] == b'\n' { 2 } else { 1 };
-                return Some((&buf[..i], i + skip));
+                return Some((i, i + skip));
             }
             return None;
         }
@@ -143,25 +176,36 @@ fn next_line(buf: &[u8]) -> Option<(&[u8], usize)> {
 #[derive(Debug, Default)]
 pub struct LineSplitter {
     buf: Vec<u8>,
+    pos: usize,
 }
 
 impl LineSplitter {
     pub fn push(&mut self, chunk: &[u8]) -> Vec<String> {
         self.buf.extend_from_slice(chunk);
         let mut out = Vec::new();
-        while let Some((line, rest)) = next_line(&self.buf) {
-            let s = String::from_utf8_lossy(line).trim().to_string();
-            self.buf.drain(..rest);
-            if !s.is_empty() {
-                out.push(s);
+        while let Some((line_len, rest)) = next_line_bounds(&self.buf[self.pos..]) {
+            let slice = &self.buf[self.pos..self.pos + line_len];
+            self.pos += rest;
+            let s = String::from_utf8_lossy(slice);
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                out.push(trimmed.to_string());
             }
+        }
+        if self.pos == self.buf.len() {
+            self.buf.clear();
+            self.pos = 0;
+        } else if self.pos > 4096 && self.pos * 2 >= self.buf.len() {
+            self.buf.drain(..self.pos);
+            self.pos = 0;
         }
         out
     }
 
     pub fn finish(&mut self) -> Option<String> {
-        let s = String::from_utf8_lossy(&self.buf).trim().to_string();
+        let s = String::from_utf8_lossy(&self.buf[self.pos..]).trim().to_string();
         self.buf.clear();
+        self.pos = 0;
         (!s.is_empty()).then_some(s)
     }
 }

@@ -93,7 +93,7 @@ impl App {
         let turn_start = self.blocks.iter().rposition(Block::starts_request).unwrap_or(0);
         for i in turn_start..self.blocks.len() {
             if matches!(self.blocks[i], Block::Group { .. } | Block::Tool { .. }) {
-                self.cache[i] = None;
+                self.clear_cache_at(i);
             }
         }
         self.dirty = true;
@@ -182,8 +182,9 @@ impl App {
                     && !line.trim().is_empty()
                     && progress.last() != Some(&line);
                 progress.push(line);
-                if progress.len() > MAX_PROGRESS {
-                    progress.remove(0);
+                if progress.len() >= MAX_PROGRESS + 64 {
+                    let drop_n = progress.len() - MAX_PROGRESS;
+                    progress.drain(..drop_n);
                 }
             }
             self.invalidate(i);
@@ -328,14 +329,21 @@ impl App {
                 self.notice(Level::Warn, "stopped: the turn limit was reached; send a message to go on")
             }
         }
-        for b in self.blocks.iter_mut() {
+        let mut flipped = Vec::new();
+        for (i, b) in self.blocks.iter_mut().enumerate() {
             if let Block::Tool { status, .. } = b {
                 if matches!(status, ToolStatus::Pending | ToolStatus::Running) {
                     *status = ToolStatus::Failed;
+                    flipped.push(i);
                 }
             }
         }
-        self.invalidate_all();
+        for i in flipped {
+            self.invalidate(i);
+        }
+        // Only the current turn's tools/groups change when `busy` ends; historical turns stay cached.
+        self.invalidate_turn_tools();
+        self.dirty = true;
         // a turn that ended normally asks for a guess at the next message (nothing waits in the queue)
         if matches!(reason, TurnEnd::Done) && self.opts.suggest && self.queued == 0 {
             self.send(AgentCommand::Suggest);

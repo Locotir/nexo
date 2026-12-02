@@ -11,7 +11,8 @@ pub(super) fn draw_separator(f: &mut Frame, app: &mut App, area: Rect) {
         app.fx.search_on = open;
         app.fx.search_at = on.then_some(now);
     }
-    let working = app.activity().is_some();
+    let activity = app.activity();
+    let working = activity.is_some();
     if app.fx.working != working {
         app.fx.working = working;
         app.fx.turn_start = (working && on).then_some(now);
@@ -48,9 +49,9 @@ pub(super) fn draw_separator(f: &mut Frame, app: &mut App, area: Rect) {
         }
         // a sub-agent's conversation names itself where the mode is named
         None if app.in_sub() => sub_rule(app, w),
-        None => match app.activity() {
-            Some(verb) => {
-                let line = activity_line(app, &super::activity::phrase(app, &verb), w);
+        None => match activity {
+            Some(ref verb) => {
+                let line = activity_line(app, &super::activity::phrase(app, verb), w);
                 // a turn starting: the line comes up out of the plain rule
                 if on && crate::motion::within(app.fx.turn_start, now, crate::motion::MODE_MS) {
                     let k = crate::anim::progress(app.fx.turn_start, now, crate::motion::MODE_MS);
@@ -80,7 +81,7 @@ pub(super) fn draw_separator(f: &mut Frame, app: &mut App, area: Rect) {
     // conversation keep their own rule)
     let mut chips_hit = None;
     if app.search.is_none() && !app.in_sub() {
-        (line, chips_hit) = super::work_chips::overlay(app, line, w);
+        (line, chips_hit) = super::work_chips::overlay(app, line, w, !working);
     }
     app.fx.chips_shown = chips_hit.is_some();
     if let Some((x, cw)) = chips_hit {

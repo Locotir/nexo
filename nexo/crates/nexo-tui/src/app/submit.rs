@@ -85,6 +85,11 @@ impl App {
     }
 
     pub(super) fn tool_index(&self, id: &str) -> Option<usize> {
+        if let Some(&idx) = self.tasks.tools.get(id) {
+            if matches!(self.blocks.get(idx), Some(Block::Tool { id: i, .. }) if i == id) {
+                return Some(idx);
+            }
+        }
         self.blocks.iter().rposition(|b| matches!(b, Block::Tool { id: i, .. } if i == id))
     }
 
@@ -102,7 +107,7 @@ impl App {
                 if *streaming {
                     *streaming = false;
                     *elapsed_ms = started.map(|s| now.saturating_duration_since(s).as_millis() as u64);
-                    self.cache[i] = None;
+                    self.clear_cache_at(i);
                 }
                 break;
             }
@@ -123,7 +128,7 @@ impl App {
                     *streaming = false;
                     *took_ms = started.map(|s| now.saturating_duration_since(s).as_millis() as u64);
                     self.words.feed(text, crate::complete::Src::Other);
-                    self.cache[i] = None;
+                    self.clear_cache_at(i);
                 }
             }
         }

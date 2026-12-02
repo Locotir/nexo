@@ -59,3 +59,4 @@ mod work_wave;
 
 mod panel_cards;
 mod panel_observe;
+mod subagent_tui_perf;

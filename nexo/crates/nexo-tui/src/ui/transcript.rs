@@ -28,9 +28,19 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
             // Other regions' hit boxes are rebuilt later in the frame; don't
             // replace their hover using incomplete geometry here.
             if crate::modal::contains(area, x, y) {
-                app.pointer_moved(x, y);
+                let ptr_key = (x, y, scroll, app.total_lines, app.blocks.len(), app.layout_ver);
+                if app.last_pointer_key != Some(ptr_key) {
+                    app.last_pointer_key = Some(ptr_key);
+                    app.pointer_moved(x, y);
+                }
+            } else {
+                app.last_pointer_key = None;
             }
+        } else {
+            app.last_pointer_key = None;
         }
+    } else {
+        app.last_pointer_key = None;
     }
     let theme = app.theme.clone();
     let hovered_head = match app.hover {

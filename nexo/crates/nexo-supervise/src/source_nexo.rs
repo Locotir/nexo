@@ -76,6 +76,33 @@ impl NexoSource {
     /// Fold one event in.
     pub fn observe(&self, ev: &AgentEvent, now: Secs) {
         let Ok(mut g) = self.inner.lock() else { return };
+        // Fast-path high-frequency sub-agent streaming deltas: coalesce in-place per sub-agent per second
+        // so 25 streaming sub-agents never overflow `QUEUE_MAX` or evict real tool/turn observations.
+        if let AgentEvent::SubDelta { id, text } = ev {
+            if let Some(job) = id.rsplit_once('#').and_then(|(_, n)| n.parse::<u32>().ok()) {
+                let cleaned = one_line(text, STEP_CHARS);
+                if !cleaned.is_empty() {
+                    let agent_key = format!("{}.{}", g.key(), job);
+                    if let Some(existing) = g.queue.iter_mut().rev().take(64).find(|o| {
+                        o.at == now
+                            && o.agent_key == agent_key
+                            && matches!(o.kind, ObsKind::Step { .. })
+                    }) {
+                        existing.kind = ObsKind::Step { text: cleaned };
+                        return;
+                    }
+                    if g.queue.len() >= QUEUE_MAX {
+                        g.queue.pop_front();
+                    }
+                    g.queue.push_back(Observation {
+                        agent_key,
+                        at: now,
+                        kind: ObsKind::Step { text: cleaned },
+                    });
+                }
+            }
+            return;
+        }
         let obs = translate(&mut g, ev, now);
         for o in obs {
             // a stream of text deltas is one sign of life per second

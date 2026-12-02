@@ -138,26 +138,44 @@ pub(crate) fn fit(theme: &Theme, chips: &[Chip], room: usize) -> Vec<Span<'stati
     if n == 0 {
         return Vec::new();
     }
-    let more = |k: usize| if k < n { format!(" +{}", n - k) } else { String::new() };
+    let more_w = |k: usize| -> usize {
+        if k < n {
+            let rem = n - k;
+            // " +" (2) + decimal digits of `rem`
+            2 + if rem < 10 { 1 } else if rem < 100 { 2 } else if rem < 1000 { 3 } else { rem.to_string().len() }
+        } else {
+            0
+        }
+    };
     let build = |k: usize, cap: usize| {
-        let mut v: Vec<Span<'static>> = Vec::new();
+        let mut v: Vec<Span<'static>> = Vec::with_capacity(k * 4 + 1);
         for (i, c) in chips.iter().take(k).enumerate() {
             if i > 0 {
                 v.push(Span::raw("  "));
             }
             v.extend(spans_of(theme, c, cap));
         }
-        let m = more(k);
-        if !m.is_empty() {
-            v.push(Span::styled(m, theme.dim()));
+        if k < n {
+            v.push(Span::styled(format!(" +{}", n - k), theme.dim()));
         }
         v
     };
-    for k in (1..=n).rev() {
-        let v = build(k, NAME_CAP);
-        if w_of(&v) <= room {
-            return v;
+    // Single O(N) prefix-width pass instead of O(N^2) rebuilding spans for every candidate `k`.
+    let mut best_k = 0usize;
+    let mut used = 0usize;
+    for (i, c) in chips.iter().enumerate() {
+        let chip_w = w_of(&spans_of(theme, c, NAME_CAP));
+        let sep = if i > 0 { 2 } else { 0 };
+        used += sep + chip_w;
+        let k = i + 1;
+        if used + more_w(k) <= room {
+            best_k = k;
+        } else if used > room {
+            break;
         }
+    }
+    if best_k > 0 {
+        return build(best_k, NAME_CAP);
     }
     for cap in [10, 6] {
         let v = build(1, cap);
@@ -180,7 +198,7 @@ pub(crate) fn fit(theme: &Theme, chips: &[Chip], room: usize) -> Vec<Span<'stati
 /// counter when there is one, and with `idle · ` before them when the main agent is not working. The left side of
 /// the line is never touched: what does not fit collapses to `+N`. Returns the line and the columns the chips took
 /// (from the right edge of the line, and their width), for the click.
-pub(crate) fn overlay(app: &App, line: Line<'static>, w: usize) -> (Line<'static>, Option<(usize, usize)>) {
+pub(crate) fn overlay(app: &App, line: Line<'static>, w: usize, idle: bool) -> (Line<'static>, Option<(usize, usize)>) {
     let list = chips(app);
     if list.is_empty() {
         return (line, None);
@@ -194,7 +212,6 @@ pub(crate) fn overlay(app: &App, line: Line<'static>, w: usize) -> (Line<'static
     let dashes = cells.iter().rev().take_while(|(g, _)| g == "─").count();
     // the draft counter is painted over the right end of this row: keep clear of it
     let reserve = rule_tag(app, w.min(u16::MAX as usize) as u16).map_or(0, |(x, _)| w.saturating_sub(x as usize));
-    let idle = app.activity().is_none();
     let lead = if idle { width("idle · ") } else { 0 };
     let room = dashes.saturating_sub(reserve + 4 + lead);
     let spans = fit(&app.theme, &list, room);

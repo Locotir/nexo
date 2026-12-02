@@ -1,7 +1,9 @@
 //! A forest built only from unique, acyclic parent keys reported by the supervisor.
 use super::view::{needs_you, Group, Kind};
 use super::*;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Issue {
@@ -12,7 +14,7 @@ pub(super) enum Issue {
 
 /// Invalid and cyclic edges are detached, but their rows remain visible and labelled.
 pub(super) fn relations(rows: &[AgentRow]) -> (Vec<Option<usize>>, Vec<Issue>) {
-    let mut keys = HashMap::new();
+    let mut keys = HashMap::with_capacity(rows.len());
     for (i, row) in rows.iter().enumerate() {
         keys.entry(row.key.as_str()).and_modify(|v| *v = None).or_insert(Some(i));
     }
@@ -30,18 +32,35 @@ pub(super) fn relations(rows: &[AgentRow]) -> (Vec<Option<usize>>, Vec<Issue>) {
             })
         })
         .collect();
+    // 0 = unvisited, 1 = on current path, 2 = finished (O(R) cycle detection).
+    let mut state = vec![0u8; rows.len()];
+    let mut pos_in_path = vec![0usize; rows.len()];
+    let mut path = Vec::new();
     for start in 0..rows.len() {
-        let mut path = Vec::new();
+        if state[start] != 0 {
+            continue;
+        }
+        path.clear();
         let mut cursor = Some(start);
         while let Some(i) = cursor {
-            if let Some(at) = path.iter().position(|&j| j == i) {
-                for &j in &path[at..] {
-                    issue[j] = Issue::Cycle;
+            match state[i] {
+                0 => {
+                    state[i] = 1;
+                    pos_in_path[i] = path.len();
+                    path.push(i);
+                    cursor = parents[i];
                 }
-                break;
+                1 => {
+                    for &j in &path[pos_in_path[i]..] {
+                        issue[j] = Issue::Cycle;
+                    }
+                    break;
+                }
+                _ => break,
             }
-            path.push(i);
-            cursor = parents[i];
+        }
+        for &j in &path {
+            state[j] = 2;
         }
     }
     for i in 0..rows.len() {
@@ -86,17 +105,24 @@ pub(super) fn visible(rows: Vec<AgentRow>, collapsed: &HashSet<String>) -> Vec<A
 /// Prefixes use the actual forest, including continuation bars for later siblings.
 pub(super) fn prefixes(rows: &[AgentRow], ascii: bool) -> Vec<String> {
     let (parents, _) = relations(rows);
+    let mut last_child: Vec<Option<usize>> = vec![None; rows.len()];
+    for (j, &p) in parents.iter().enumerate() {
+        if let Some(p) = p {
+            last_child[p] = Some(j);
+        }
+    }
+    let mut chain = Vec::new();
     (0..rows.len())
         .map(|i| {
-            let mut chain = Vec::new();
+            chain.clear();
             let mut cursor = i;
             while let Some(p) = parents[cursor] {
-                let later = (cursor + 1..rows.len()).any(|j| parents[j] == Some(p));
+                let later = last_child[p].is_some_and(|last| last > cursor);
                 chain.push(later);
                 cursor = p;
             }
             chain.reverse();
-            let mut s = String::new();
+            let mut s = String::with_capacity(chain.len() * 4);
             for (n, later) in chain.iter().enumerate() {
                 let last = n + 1 == chain.len();
                 s.push_str(if ascii {
@@ -178,14 +204,84 @@ impl Item {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TreeKey {
+    rows_rev: u64,
+    filter: Filter,
+    show: Show,
+    find: Option<String>,
+    ascii: bool,
+    lanes_first: bool,
+    collapsed: HashSet<String>,
+    flipped: HashSet<String>,
+}
+
+/// Cached filtered/ordered rows and tree items so `draw()` does not rebuild the forest a dozen times per frame.
+#[derive(Debug, Clone)]
+pub(super) struct TreeCache {
+    pub(super) key: TreeKey,
+    pub(super) listed: Vec<AgentRow>,
+    pub(super) ordered: Vec<AgentRow>,
+    pub(super) items: Vec<Item>,
+    pub(super) shown_idx: HashMap<String, usize>,
+}
+
 impl AgentsView {
+    fn tree_key_matches(&self, k: &TreeKey) -> bool {
+        k.rows_rev == self.rows_rev
+            && k.filter == self.filter
+            && k.show == self.show
+            && k.ascii == self.ascii
+            && k.lanes_first == self.lanes_first
+            && k.find == self.find
+            && k.collapsed == self.collapsed
+            && k.flipped == self.flipped
+    }
+
+    fn tree_key(&self) -> TreeKey {
+        TreeKey {
+            rows_rev: self.rows_rev,
+            filter: self.filter,
+            show: self.show,
+            find: self.find.clone(),
+            ascii: self.ascii,
+            lanes_first: self.lanes_first,
+            collapsed: self.collapsed.clone(),
+            flipped: self.flipped.clone(),
+        }
+    }
+
+    /// Ensures the cached forest matches the current rows and view state, and returns a cheap `Arc` handle.
+    pub(super) fn ensure_tree(&mut self) -> Arc<TreeCache> {
+        if let Some(c) = &self.tree_cache {
+            if self.tree_key_matches(&c.key) {
+                return Arc::clone(c);
+            }
+        }
+        let listed = self.compute_listed();
+        let ordered_rows = ordered(listed.clone());
+        let items = self.compute_items_from(&ordered_rows);
+        let mut shown_idx = HashMap::new();
+        let mut idx = 0usize;
+        for it in &items {
+            if it.group() != &Group::Needs {
+                if let Some(r) = it.row() {
+                    shown_idx.entry(r.key.clone()).or_insert(idx);
+                    idx += 1;
+                }
+            }
+        }
+        let cache = Arc::new(TreeCache { key: self.tree_key(), listed, ordered: ordered_rows, items, shown_idx });
+        self.tree_cache = Some(Arc::clone(&cache));
+        cache
+    }
+
     /// Whether a group is folded now: other programs start folded, the rest open; a fold key flips it.
     pub(super) fn group_folded(&self, g: &Group) -> bool {
         g.folded_at_first() != self.flipped.contains(&g.id())
     }
 
-    /// The rows both filters and the typed text keep, each made safe to lay out.
-    pub(super) fn listed(&self) -> Vec<AgentRow> {
+    fn compute_listed(&self) -> Vec<AgentRow> {
         let needle = self.find.as_deref().map(str::to_lowercase).filter(|s| !s.is_empty());
         let mut v: Vec<AgentRow> = self
             .rows
@@ -206,10 +302,23 @@ impl AgentsView {
         v
     }
 
-    /// The lines of the tree: NEEDS YOU, THIS SESSION, LANES, NEXO SESSIONS, then one group per other program.
-    pub(super) fn items(&self) -> Vec<Item> {
-        let rows = ordered(self.listed());
-        let (parents, _) = relations(&rows);
+    /// Borrowed view of the filtered rows when the tree cache is current, else computed on demand.
+    pub(super) fn listed_ref(&self) -> Cow<'_, [AgentRow]> {
+        if let Some(c) = &self.tree_cache {
+            if self.tree_key_matches(&c.key) {
+                return Cow::Borrowed(&c.listed);
+            }
+        }
+        Cow::Owned(self.compute_listed())
+    }
+
+    /// The rows both filters and the typed text keep, each made safe to lay out.
+    pub(super) fn listed(&self) -> Vec<AgentRow> {
+        self.listed_ref().into_owned()
+    }
+
+    fn compute_items_from(&self, rows: &[AgentRow]) -> Vec<Item> {
+        let (parents, _) = relations(rows);
         let kinds: Vec<Kind> = rows.iter().map(Kind::of).collect();
         let root = |mut i: usize| {
             while let Some(p) = parents[i] {
@@ -253,16 +362,18 @@ impl AgentsView {
                 continue;
             }
             let (all_parents, _) = relations(&members);
-            let kids_of = |key: &str| {
-                members
-                    .iter()
-                    .position(|r| r.key == key)
-                    .map_or(0, |p| all_parents.iter().filter(|q| **q == Some(p)).count())
-            };
-            let shown = visible(members.clone(), &self.collapsed);
+            let mut kid_counts = vec![0usize; members.len()];
+            for p in all_parents.iter().flatten() {
+                kid_counts[*p] += 1;
+            }
+            let mut kids_by_key: HashMap<String, usize> = HashMap::with_capacity(members.len());
+            for (m, count) in members.iter().zip(kid_counts) {
+                kids_by_key.entry(m.key.clone()).or_insert(count);
+            }
+            let shown = visible(members, &self.collapsed);
             let marks = prefixes(&shown, self.ascii);
             for (row, prefix) in shown.into_iter().zip(marks) {
-                let kids = kids_of(&row.key);
+                let kids = kids_by_key.get(&row.key).copied().unwrap_or(0);
                 let prefix = if self.ascii { prefix } else { prefix.replace('└', "╰") };
                 out.push(Item::Row {
                     group: g.clone(),
@@ -276,6 +387,22 @@ impl AgentsView {
         }
         out
     }
+
+    /// Borrowed view of the tree items when the tree cache is current, else computed on demand.
+    pub(super) fn items_ref(&self) -> Cow<'_, [Item]> {
+        if let Some(c) = &self.tree_cache {
+            if self.tree_key_matches(&c.key) {
+                return Cow::Borrowed(&c.items);
+            }
+        }
+        let rows = ordered(self.compute_listed());
+        Cow::Owned(self.compute_items_from(&rows))
+    }
+
+    /// The lines of the tree: NEEDS YOU, THIS SESSION, LANES, NEXO SESSIONS, then one group per other program.
+    pub(super) fn items(&self) -> Vec<Item> {
+        self.items_ref().into_owned()
+    }
 }
 
 impl AgentsView {
@@ -288,8 +415,11 @@ impl AgentsView {
     /// The lookup behind `landing`, built once: a frame with many letters in flight asks for dozens of keys, and
     /// building the tree lines for each one cost about ten times the rest of the frame.
     pub(super) fn landings(&self) -> Landings {
-        let items = self.items();
-        let rows = ordered(self.listed());
+        let items = self.items_ref();
+        let rows: Cow<'_, [AgentRow]> = match &self.tree_cache {
+            Some(c) if self.tree_key_matches(&c.key) => Cow::Borrowed(&c.ordered),
+            _ => Cow::Owned(ordered(self.listed())),
+        };
         let (parents, _) = relations(&rows);
         let mut drawn: HashMap<String, usize> = HashMap::new();
         let mut heads: Vec<(Group, usize)> = Vec::new();
@@ -302,12 +432,12 @@ impl AgentsView {
                 _ => {}
             }
         }
-        let mut at: HashMap<String, usize> = HashMap::new();
+        let mut at: HashMap<String, usize> = HashMap::with_capacity(rows.len());
         for (i, r) in rows.iter().enumerate() {
             at.entry(r.key.clone()).or_insert(i);
         }
         let groups = rows.iter().map(|r| Group::of(Kind::of(r), r)).collect();
-        let keys = rows.into_iter().map(|r| r.key).collect();
+        let keys = rows.iter().map(|r| r.key.clone()).collect();
         Landings { drawn, heads, at, parents, keys, groups }
     }
 }

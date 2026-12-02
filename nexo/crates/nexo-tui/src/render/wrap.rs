@@ -9,11 +9,26 @@ use crate::regions::Cont;
 
 /// Display width of a string.
 pub fn width(s: &str) -> usize {
+    if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        return s.len();
+    }
     UnicodeWidthStr::width(s)
 }
 
 /// Cuts `s` to at most `w` columns, with an ellipsis when cut.
 pub fn truncate(s: &str, w: usize) -> String {
+    if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        if s.len() <= w {
+            return s.to_string();
+        }
+        if w == 0 {
+            return String::new();
+        }
+        let mut out = String::with_capacity(w + 2);
+        out.push_str(&s[..w - 1]);
+        out.push('…');
+        return out;
+    }
     if width(s) <= w {
         return s.to_string();
     }
@@ -91,6 +106,9 @@ pub fn unsafe_char(c: char) -> bool {
 /// `s` on one line: cleaned, and its line breaks as spaces. For labels and names that a bar or a
 /// table draws in a single row.
 pub fn one_line(s: &str) -> String {
+    if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
+        return s.to_string();
+    }
     clean(s).split(['\n', '\r']).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
@@ -98,6 +116,9 @@ pub fn one_line(s: &str) -> String {
 /// sequences (colours from a command's output) dropped, tabs as four spaces, other control
 /// characters, emoji joiners, presentation selectors and skin tones dropped.
 pub fn clean(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.bytes().all(|b| (0x20..0x7f).contains(&b) || b == b'\n') {
+        return std::borrow::Cow::Borrowed(s);
+    }
     if !s.chars().any(unsafe_char) {
         return std::borrow::Cow::Borrowed(s);
     }

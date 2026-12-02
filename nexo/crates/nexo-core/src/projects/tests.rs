@@ -205,3 +205,26 @@ fn coordinator_digest_and_worker_package_respect_budget_and_relevance() {
     assert!(pkg.contains("Zero new C deps"));
     assert!(pkg.contains("node_report"));
 }
+
+#[test]
+fn touch_and_heartbeat_updates_activity_and_extends_lease_in_one_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ProjectStore::open(dir.path());
+    store.create_project("demo", "Demo", "Goal").unwrap();
+    let n = store
+        .upsert_node("demo", NodeUpsert { title: Some("Task A".into()), status: Some(NodeStatus::Todo), ..Default::default() })
+        .unwrap();
+    let mut p = store.load("demo").unwrap();
+    let tok = "lease-tok-123".to_string();
+    p.node_mut(&n.id).unwrap().lease = Some(Lease { owner: "w1".into(), token: tok.clone(), until: 1 });
+    store.save_unlocked(&p).unwrap();
+
+    let seq_before = store.latest_seq();
+    work::touch_and_heartbeat(&store, "demo", &n.id, "grep /foo/", Some(&tok)).unwrap();
+    assert_eq!(store.latest_seq(), seq_before + 1, "must perform a single locked mutation");
+    let loaded = store.load("demo").unwrap();
+    let node = loaded.node(&n.id).unwrap();
+    assert_eq!(node.live_activity.as_deref(), Some("grep /foo/"));
+    assert!(node.heartbeat_at.is_some());
+    assert!(node.lease.as_ref().unwrap().until > 1);
+}

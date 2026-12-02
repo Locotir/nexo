@@ -109,8 +109,8 @@ impl AgentsView {
 
     /// The figures to roll to, learned at each draw with motion on.
     pub(super) fn pulse_note(&mut self, now: Instant) {
-        let rows = self.listed();
-        let t = self.totals(&rows);
+        let cache = self.ensure_tree();
+        let t = self.totals(&cache.listed);
         let primed = self.live.primed;
         let figs: [(&'static str, f64); 9] = [
             ("idle", t.idle as f64),
@@ -243,7 +243,7 @@ impl AgentsView {
     /// The pulse line in `w` columns: the pieces that fit, two blanks apart; the whole line flashes briefly
     /// when a mail, a commit or a test run is new.
     pub(super) fn pulse_line(&self, theme: &Theme, w: usize, now: Instant, fx: bool) -> Vec<Span<'static>> {
-        let rows = self.listed();
+        let rows = self.listed_ref();
         let mut pieces = self.pieces(&rows, theme, now, fx);
         let total = |p: &[Piece]| p.iter().map(Piece::width).sum::<usize>() + 2 * p.len().saturating_sub(1);
         while total(&pieces) > w {

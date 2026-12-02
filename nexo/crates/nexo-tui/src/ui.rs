@@ -284,7 +284,12 @@ fn draw_all(f: &mut Frame, app: &mut App) {
 /// shows a space instead. Every text is cleaned where it arrives; this catches the one that was not.
 pub fn scrub(buf: &mut ratatui::buffer::Buffer) {
     for cell in buf.content.iter_mut() {
-        if cell.symbol().chars().any(crate::render::wrap::unsafe_char) {
+        let s = cell.symbol();
+        let bytes = s.as_bytes();
+        if bytes.len() == 1 && (0x20..0x7f).contains(&bytes[0]) {
+            continue;
+        }
+        if s.chars().any(crate::render::wrap::unsafe_char) {
             cell.set_symbol(" ");
         }
     }

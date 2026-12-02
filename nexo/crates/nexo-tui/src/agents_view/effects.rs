@@ -4,7 +4,7 @@
 //! born at the first draw that sees its cause and is a pure function of the time since; at rest (no motion, a
 //! mono theme, nothing live) nothing asks for a frame and nothing changes between two draws.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use nexo_core::mail::Stage;
@@ -228,7 +228,8 @@ impl AgentsView {
         let first = self.fx.is_empty();
         let primed = self.live.primed;
         let mut blink = false;
-        self.fx.retain(|k, _| self.rows.iter().any(|r| &r.key == k));
+        let row_keys: HashSet<&str> = self.rows.iter().map(|r| r.key.as_str()).collect();
+        self.fx.retain(|k, _| row_keys.contains(k.as_str()));
         self.live.returns.retain(|_, t| within(Some(*t), now, px::RETURN_MS));
         for (i, r) in self.rows.iter().enumerate() {
             if primed
@@ -297,10 +298,15 @@ impl AgentsView {
         let clock = self.clock;
         self.live.bursts.retain(|b| burst_ms(b.kind).is_some_and(|ms| within(Some(b.born), now, ms)));
         self.live.letters.retain(|l| within(Some(l.born), now, l.delay_ms + px::LETTER_MS.max(px::EDGE_MS)));
-        self.live.last_ev.retain(|k, _| self.rows.iter().any(|r| &r.key == k));
+        let row_keys: HashSet<&str> = self.rows.iter().map(|r| r.key.as_str()).collect();
+        self.live.last_ev.retain(|k, _| row_keys.contains(k.as_str()));
         for r in &self.rows {
             let sig = r.ribbon.last().map(|e| (e.at, e.kind, e.n));
-            let old = self.live.last_ev.insert(r.key.clone(), sig);
+            let old = if let Some(slot) = self.live.last_ev.get_mut(&r.key) {
+                Some(std::mem::replace(slot, sig))
+            } else {
+                self.live.last_ev.insert(r.key.clone(), sig)
+            };
             if !primed {
                 continue;
             }
@@ -325,29 +331,45 @@ impl AgentsView {
         }
         // todo bars, spend and cost roll to their new values
         let mut moving = false;
-        let mut have: Vec<String> = Vec::new();
-        let mut paid: Vec<String> = Vec::new();
+        let mut have: HashSet<&str> = HashSet::new();
+        let mut paid: HashSet<&str> = HashSet::new();
         for r in &self.rows {
             if let Some((d, t)) = r.todo.filter(|(_, t)| *t > 0) {
-                let c = self.live.todo.entry(r.key.clone()).or_default();
+                let c = if let Some(c) = self.live.todo.get_mut(&r.key) {
+                    c
+                } else {
+                    self.live.todo.entry(r.key.clone()).or_default()
+                };
                 let (v, mv) = c.sample(d as f64 / t as f64, now, primed);
-                self.live.todo_shown.insert(r.key.clone(), v);
+                if let Some(slot) = self.live.todo_shown.get_mut(&r.key) {
+                    *slot = v;
+                } else {
+                    self.live.todo_shown.insert(r.key.clone(), v);
+                }
                 moving |= mv;
-                have.push(r.key.clone());
+                have.insert(r.key.as_str());
             }
             let money = r.lane.as_ref().map(|l| l.spend_today).or(r.cost_usd);
             if let Some(m) = money {
-                let c = self.live.money.entry(r.key.clone()).or_default();
+                let c = if let Some(c) = self.live.money.get_mut(&r.key) {
+                    c
+                } else {
+                    self.live.money.entry(r.key.clone()).or_default()
+                };
                 let (v, mv) = c.sample(m, now, primed);
-                self.live.money_shown.insert(r.key.clone(), v);
+                if let Some(slot) = self.live.money_shown.get_mut(&r.key) {
+                    *slot = v;
+                } else {
+                    self.live.money_shown.insert(r.key.clone(), v);
+                }
                 moving |= mv;
-                paid.push(r.key.clone());
+                paid.insert(r.key.as_str());
             }
         }
-        self.live.todo.retain(|k, _| have.contains(k));
-        self.live.todo_shown.retain(|k, _| have.contains(k));
-        self.live.money.retain(|k, _| paid.contains(k));
-        self.live.money_shown.retain(|k, _| paid.contains(k));
+        self.live.todo.retain(|k, _| have.contains(k.as_str()));
+        self.live.todo_shown.retain(|k, _| have.contains(k.as_str()));
+        self.live.money.retain(|k, _| paid.contains(k.as_str()));
+        self.live.money_shown.retain(|k, _| paid.contains(k.as_str()));
         self.live.todo_moving = moving;
         self.pulse_note(now);
         self.swarm_note(now);
@@ -637,6 +659,9 @@ impl AgentsView {
     /// the tree's edge for a moment. A row folded away sends and receives on the line that holds it (its parent
     /// or its group's header). A mail that fails turns back half way.
     pub(super) fn draw_flights(&self, f: &mut Frame, rule: Rect, body: Rect, theme: &Theme, now: Instant) {
+        if self.live.letters.is_empty() {
+            return;
+        }
         let land = self.landings();
         let rect_of = |key: &str| {
             let i = land.find(key)?;

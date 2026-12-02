@@ -309,3 +309,21 @@ fn a_run_can_carry_its_own_title_and_its_meter_outlives_the_list() {
     assert!(subs.list().iter().all(|r| r.id != "a"));
     assert_eq!(meter.tokens(), (7, 3));
 }
+
+#[test]
+fn delta_caps_partial_at_utf8_char_boundary_in_place() {
+    let subs = Subs::new();
+    let run = subs.begin("utf8", "explore", "t", true);
+    // Multi-byte UTF-8 chunks crossing KEEP_BYTES - 40 and KEEP_BYTES cleanly.
+    let chunk = "é".repeat(500); // 1000 bytes per chunk (2 bytes/char)
+    for _ in 0..270 {
+        run.delta(&chunk);
+    }
+    let tr = subs.transcript("utf8").unwrap();
+    assert!(tr.partial.len() <= KEEP_BYTES, "len={}", tr.partial.len());
+    assert!(tr.partial.contains("bytes cut]"), "missing cut marker: {}", &tr.partial[tr.partial.len().saturating_sub(40)..]);
+    let snap = tr.partial.clone();
+    // Subsequent deltas after cut must not mutate or allocate onto partial.
+    run.delta("ignored after cut");
+    assert_eq!(subs.transcript("utf8").unwrap().partial, snap);
+}

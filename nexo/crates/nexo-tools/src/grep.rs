@@ -2,8 +2,25 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+static GREP_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+fn grep_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEM: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    SEM.get_or_init(|| {
+        let permits = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(2, 6);
+        tokio::sync::Semaphore::new(permits)
+    })
+}
+
+struct ActiveGrepGuard;
+impl Drop for ActiveGrepGuard {
+    fn drop(&mut self) {
+        GREP_ACTIVE.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 use async_trait::async_trait;
 use globset::GlobBuilder;
@@ -173,8 +190,21 @@ impl Tool for Grep {
             keep: max_per_file.min(max),
             cwd: ctx.cwd.clone(),
         };
+        // Bound concurrent searches across sub-agents so N parallel greps cannot explode OS threads.
+        let _permit = tokio::select! {
+            biased;
+            _ = ctx.cancel.cancelled() => return ToolOutput::error("grep: cancelled"),
+            p = grep_semaphore().acquire() => match p {
+                Ok(p) => p,
+                Err(_) => return ToolOutput::error("grep: the search failed unexpectedly"),
+            },
+        };
         let root2 = root.clone();
         let joined = tokio::task::spawn_blocking(move || {
+            let active = GREP_ACTIVE.fetch_add(1, Ordering::AcqRel) + 1;
+            let _active_guard = ActiveGrepGuard;
+            let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
+            let threads = (cpus / active.max(1)).max(1);
             let deadline = Instant::now() + TIME_CAP;
             let mut cut = false;
             // files that hold keys are searched only when named as `path` (the permission asks then)
@@ -182,11 +212,45 @@ impl Tool for Grep {
             let mut skipped_links = Links::default();
             let mut files: Vec<PathBuf> = if root2.is_file() {
                 vec![root2.clone()]
+            } else if threads <= 1 {
+                let mut v = Vec::new();
+                for entry in walker(&root2).build() {
+                    if Instant::now() > deadline {
+                        cut = true;
+                        break;
+                    }
+                    let Ok(e) = entry else { continue };
+                    let kind = e.file_type();
+                    let is_link = e.depth() > 0 && kind.is_some_and(|t| t.is_symlink());
+                    if !is_link && !kind.is_some_and(|t| t.is_file()) {
+                        continue;
+                    }
+                    let p = e.into_path();
+                    let hit = |g: &globset::GlobMatcher| {
+                        if by_name {
+                            p.file_name().map(|n| g.is_match(std::path::Path::new(n))).unwrap_or(false)
+                        } else {
+                            g.is_match(p.strip_prefix(&root2).unwrap_or(&p))
+                        }
+                    };
+                    if is_link {
+                        skipped_links.count(&p, name_filter.as_ref().map(hit).unwrap_or(true));
+                        continue;
+                    }
+                    if nexo_core::paths::holds_keys(&p) {
+                        kept_out += 1;
+                        continue;
+                    }
+                    if name_filter.as_ref().map(hit).unwrap_or(true) {
+                        v.push(p);
+                    }
+                }
+                v
             } else {
                 let found = Mutex::new((Vec::<PathBuf>::new(), 0usize));
                 let timed_out = AtomicBool::new(false);
                 let links = Mutex::new(Links::default());
-                walker(&root2).build_parallel().run(|| {
+                walker(&root2).threads(threads).build_parallel().run(|| {
                     let (timed_out, root2, name_filter, links) = (&timed_out, &root2, &name_filter, &links);
                     let mut hand = Hand { into: &found, files: Vec::new(), kept_out: 0 };
                     Box::new(move |entry| {
@@ -234,40 +298,51 @@ impl Tool for Grep {
             // the threads finish in any order; the answer is always in path order
             files.sort();
             let mut m = Merge::default();
-            let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
             let mut searched = 0usize;
             for batch in files.chunks(BATCH) {
                 if Instant::now() > deadline {
                     cut = true;
                     break;
                 }
-                // a batch is searched by several threads and merged in path order, so the answer does not
-                // depend on which thread was faster
-                let next = AtomicUsize::new(0);
-                let outs: Vec<Mutex<Option<FileOut>>> = batch.iter().map(|_| Mutex::new(None)).collect();
-                std::thread::scope(|sc| {
-                    for _ in 0..threads.min(batch.len()) {
-                        sc.spawn(|| loop {
-                            let i = next.fetch_add(1, Ordering::Relaxed);
-                            if i >= batch.len() || Instant::now() > deadline {
-                                break;
-                            }
-                            let out = search.file(&batch[i]);
-                            if let Ok(mut slot) = outs[i].lock() {
-                                *slot = Some(out);
-                            }
-                        });
-                    }
-                });
-                for slot in outs {
-                    match slot.into_inner().ok().flatten() {
-                        Some(out) => m.add(out, max, max_per_file, files_only),
-                        None => {
+                if threads <= 1 || batch.len() <= 4 {
+                    for path in batch {
+                        if Instant::now() > deadline {
                             cut = true;
                             break;
                         }
+                        let out = search.file(path);
+                        m.add(out, max, max_per_file, files_only);
+                        searched += 1;
                     }
-                    searched += 1;
+                } else {
+                    // a batch is searched by several threads and merged in path order, so the answer does not
+                    // depend on which thread was faster
+                    let next = AtomicUsize::new(0);
+                    let outs: Vec<Mutex<Option<FileOut>>> = batch.iter().map(|_| Mutex::new(None)).collect();
+                    std::thread::scope(|sc| {
+                        for _ in 0..threads.min(batch.len()) {
+                            sc.spawn(|| loop {
+                                let i = next.fetch_add(1, Ordering::Relaxed);
+                                if i >= batch.len() || Instant::now() > deadline {
+                                    break;
+                                }
+                                let out = search.file(&batch[i]);
+                                if let Ok(mut slot) = outs[i].lock() {
+                                    *slot = Some(out);
+                                }
+                            });
+                        }
+                    });
+                    for slot in outs {
+                        match slot.into_inner().ok().flatten() {
+                            Some(out) => m.add(out, max, max_per_file, files_only),
+                            None => {
+                                cut = true;
+                                break;
+                            }
+                        }
+                        searched += 1;
+                    }
                 }
                 if cut {
                     break;

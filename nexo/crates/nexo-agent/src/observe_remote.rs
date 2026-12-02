@@ -107,10 +107,13 @@ mod unix {
                 let mut clients = JoinSet::new();
                 let mut last_error: Option<String> = None;
                 loop {
-                    let snap = observation.snapshot();
-                    let identity = snap.session_id.as_deref();
+                    let notified = observation.identity_changed();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    let (identity_owned, gen_now) = observation.identity();
+                    let identity = identity_owned.as_deref();
                     if bound.as_ref().is_some_and(|(id, generation, _)| {
-                        Some(id.as_str()) != identity || *generation != snap.generation
+                        Some(id.as_str()) != identity || *generation != gen_now
                     }) {
                         bound = None;
                         clients.abort_all();
@@ -120,7 +123,7 @@ mod unix {
                             match Bound::new(&root, id) {
                                 Ok(b) => {
                                     last_error = None;
-                                    bound = Some((id.to_owned(), snap.generation, b));
+                                    bound = Some((id.to_owned(), gen_now, b));
                                 }
                                 Err(e) => {
                                     let hint = if e.kind() == io::ErrorKind::AddrInUse {
@@ -170,10 +173,15 @@ mod unix {
                                 }
                             }
                             Some(_) = clients.join_next(), if !clients.is_empty() => {}
+                            _ = &mut notified => {}
+                        }
+                    } else if identity.is_some() {
+                        tokio::select! {
+                            _ = &mut notified => {}
                             _ = tokio::time::sleep(Duration::from_millis(100)) => {}
                         }
                     } else {
-                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        notified.await;
                     }
                 }
             }),
@@ -205,19 +213,22 @@ mod unix {
         let mut last_accept_error = None;
         let mut last_client_error = None;
         loop {
-            let snap = observation.snapshot();
+            let notified = observation.identity_changed();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let (identity_owned, gen_now) = observation.identity();
             if bound.as_ref().is_some_and(|(id, generation, _)| {
-                snap.session_id.as_deref() != Some(id) || snap.generation != *generation
+                identity_owned.as_deref() != Some(id) || gen_now != *generation
             }) {
                 bound = None;
                 clients.abort_all();
             }
             if bound.is_none() {
-                if let Some(id) = snap.session_id.as_deref() {
+                if let Some(id) = identity_owned.as_deref() {
                     match Bound::new(&root, id) {
                         Ok(b) => {
                             last_bind_error = None;
-                            bound = Some((id.to_owned(), snap.generation, b));
+                            bound = Some((id.to_owned(), gen_now, b));
                         }
                         Err(e) => {
                             let hint = if e.kind() == io::ErrorKind::AddrInUse {
@@ -294,10 +305,15 @@ mod unix {
                             }
                         }
                     }
+                    _ = &mut notified => {}
+                }
+            } else if identity_owned.is_some() {
+                tokio::select! {
+                    _ = &mut notified => {}
                     _ = tokio::time::sleep(Duration::from_millis(100)) => {}
                 }
             } else {
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                notified.await;
             }
         }
     }
@@ -416,12 +432,15 @@ mod unix {
                 let mut last_bind_error = None;
                 let mut last_accept_error = None;
                 loop {
-                    let snap = observation.snapshot();
-                    if bound.as_ref().is_some_and(|(id, _)| snap.session_id.as_deref() != Some(id)) {
+                    let notified = observation.identity_changed();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    let (identity_owned, _) = observation.identity();
+                    if bound.as_ref().is_some_and(|(id, _)| identity_owned.as_deref() != Some(id)) {
                         bound = None;
                     }
                     if bound.is_none() {
-                        if let Some(id) = snap.session_id.as_deref() {
+                        if let Some(id) = identity_owned.as_deref() {
                             match Bound::new(&root, id) {
                                 Ok(b) => {
                                     last_bind_error = None;
@@ -464,10 +483,15 @@ mod unix {
                                 }
                             }
                             Some(_) = clients.join_next(), if !clients.is_empty() => {}
+                            _ = &mut notified => {}
+                        }
+                    } else if identity_owned.is_some() {
+                        tokio::select! {
+                            _ = &mut notified => {}
                             _ = tokio::time::sleep(Duration::from_millis(100)) => {}
                         }
                     } else {
-                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        notified.await;
                     }
                 }
             }),

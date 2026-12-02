@@ -73,7 +73,8 @@ impl AgentsView {
 
     pub(super) fn draw_cards(&mut self, f: &mut Frame, body: Rect, theme: &Theme) {
         let cols = if body.width >= 100 { 2 } else { 1 };
-        let rows = self.listed();
+        let cache = self.ensure_tree();
+        let rows = &cache.listed;
         let card_h = 7u16;
         let gap = 1u16;
         // the last row of the body is the hint, so a card never covers it
