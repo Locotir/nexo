@@ -72,8 +72,19 @@ where
                 // each request on its own task: a prompt runs for minutes and `session/cancel` must get through
                 let server = server.clone();
                 tokio::spawn(async move {
+                    let loaded = params.get("sessionId").and_then(Value::as_str).map(String::from);
                     let result = server.handle(&method, params).await;
+                    // the commands go out after the response that names the session
+                    let sid = match (&result, method.as_str()) {
+                        (Ok(r), "session/new") => r["sessionId"].as_str().map(String::from),
+                        (Ok(_), "session/load") => loaded,
+                        _ => None,
+                    };
                     server.rpc.respond(id, result);
+                    if let Some(sid) = sid {
+                        let update = json!({"sessionId": sid, "update": convert::available_commands()});
+                        server.rpc.notify("session/update", update);
+                    }
                 });
             }
             Incoming::Notification { method, params } => server.notification(&method, &params),
@@ -97,6 +108,33 @@ struct Server {
 
 fn str_param<'a>(params: &'a Value, key: &str) -> Result<&'a str, RpcError> {
     params.get(key).and_then(Value::as_str).ok_or_else(|| RpcError::invalid_params(format!("`{key}` is required")))
+}
+
+fn list_sessions(params: &Value) -> Result<Value, RpcError> {
+    let cwd = match params.get("cwd") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if PathBuf::from(s).is_absolute() => Some(PathBuf::from(s)),
+        _ => return Err(RpcError::invalid_params("`cwd` must be an absolute path")),
+    };
+    if params.get("cursor").is_some_and(|v| !v.is_null()) {
+        return Err(RpcError::invalid_params("invalid session list cursor"));
+    }
+    let sessions: Vec<Value> = nexo_agent::session::list()
+        .into_iter()
+        .filter(|m| cwd.as_ref().is_none_or(|p| nexo_agent::session::same_folder(&m.cwd, p)))
+        .filter(|m| m.cwd.is_absolute())
+        .map(|m| {
+            let mut item = json!({"sessionId": m.id, "cwd": m.cwd});
+            if !m.title.is_empty() {
+                item["title"] = json!(m.title);
+            }
+            if !m.updated.is_empty() {
+                item["updatedAt"] = json!(m.updated);
+            }
+            item
+        })
+        .collect();
+    Ok(json!({"sessions": sessions}))
 }
 
 impl Server {
@@ -131,6 +169,7 @@ impl Server {
                 let id = str_param(&params, "sessionId")?.to_string();
                 self.new_session(&params, Some(id)).await
             }
+            "session/list" => list_sessions(&params),
             "session/prompt" => {
                 let s = self.session(&params)?;
                 let blocks = params.get("prompt").and_then(Value::as_array).cloned().unwrap_or_default();
@@ -159,7 +198,8 @@ impl Server {
             "protocolVersion": PROTOCOL_VERSION,
             "agentCapabilities": {
                 "loadSession": true,
-                "promptCapabilities": {"image": false, "audio": false, "embeddedContext": true},
+                "sessionCapabilities": {"list": {}},
+                "promptCapabilities": {"image": true, "audio": false, "embeddedContext": true},
                 "mcpCapabilities": {"http": true, "sse": true},
             },
             "agentInfo": {"name": "nexo", "title": "nexo", "version": nexo_core::version::get()},
@@ -198,5 +238,16 @@ impl Server {
         for s in all {
             s.shutdown().await;
         }
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    #[test]
+    fn list_rejects_relative_cwd_and_unknown_cursor() {
+        assert!(list_sessions(&json!({"cwd": "relative"})).is_err());
+        assert!(list_sessions(&json!({"cursor": "unknown"})).is_err());
     }
 }

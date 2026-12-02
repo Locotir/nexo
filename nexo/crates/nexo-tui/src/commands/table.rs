@@ -54,6 +54,8 @@ pub const COMMANDS: &[Spec] = &[
     spec("goal", "common", &["g"], "[text|pause|resume|off]", "keep working towards a goal across turns"),
     spec("loop", "common", &[], "<interval> <prompt>|list|cancel <id>", "repeat a prompt in this session (min 60s)"),
     spec("explore", "common", &[], "<phrase>", "search this session with RACE (preview)"),
+    spec("work", "common", &[], "[objective|resume|pause|stop [slug]]", "plan and run a big job, or see its runs"),
+    spec("worktree", "common", &["wt"], "", "worktrees: changes, merge, remove, prune"),
     spec("context", "context and tools", &["ctx"], "[live]", "window: context estimates"),
     spec("cost", "context and tools", &["usage"], "[budget|sent]", "window: tokens, cost; budget, last request"),
     spec("status", "context and tools", &["info"], "[doctor]", "version, model, key; doctor checks setup"),

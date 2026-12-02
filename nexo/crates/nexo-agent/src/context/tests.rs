@@ -1148,3 +1148,20 @@ fn a_rewrite_keeps_each_context_line_before_the_calls_it_ran() {
     let again = crate::session::Session::open_path(s.path()).unwrap();
     assert_eq!(again.context(), s.context());
 }
+
+#[tokio::test]
+async fn race_snapshot_is_bounded_and_read_only() {
+    let mut policy = BuiltIn::new("").unwrap();
+    assert!(policy.race_snapshot().is_empty());
+    let history: Vec<_> = (0..300).map(|i| Message::user(format!("topic4872 {i} {}", "é".repeat(400)))).collect();
+    policy.view(0, &history).await.unwrap();
+    let items = policy.race_snapshot();
+    assert_eq!(items.len(), 256);
+    assert_eq!(items[0].id, 44);
+    assert_eq!(items.last().unwrap().id, 299);
+    assert!(items.iter().all(|item| item.stub.chars().count() <= 240 && !item.stub.contains('\n')));
+    assert!(items.iter().all(|item| item.related.len() <= 8 && !item.related.contains(&item.id)));
+    assert!(items.iter().all(|item| !item.related.is_empty()));
+    assert!(items.iter().any(|item| item.in_view));
+    assert_eq!(items, policy.race_snapshot());
+}

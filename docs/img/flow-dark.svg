@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 690" width="1120" height="690" role="img" aria-labelledby="t d">
   <title id="t">Where RACE sits inside every model call</title>
-  <desc id="d">The full session history stays on disk and is indexed once. On every call, RACE (Relation Algorithm Context Engine) squeezes logs at birth, masks old tool results into one-line recallable stubs while leaving m0 and prose untouched, rewrites the cached prefix only when provider cache math and the 200k long-context tier say it pays, maintains working state for files, facts, conflicts and open failures, keeps verbatim TurnEvidence across every tool round, and puts all dynamic state in one ephemeral tail after the cache breakpoint. Around each call: reasoning-only loop guard, parallel read and search batching, fail-fast ordering and web_search backoff. Verified on race_bench (2026-11-30, 8bedf33): 92.3% cache hit, 0 rereads, 0 m0 mutations, 42k peak against 249k plain.</desc>
+  <desc id="d">The full session history stays on disk and is indexed once. On every call, RACE (Relation Algorithm Context Engine) squeezes logs at birth, masks old tool results into one-line recallable stubs while leaving m0 and prose untouched, rewrites the cached prefix only when provider cache math and the 200k long-context tier say it pays, maintains working state for files, facts, conflicts and open failures, keeps verbatim TurnEvidence across every tool round, and puts all dynamic state in one ephemeral tail after the cache breakpoint. Around each call: reasoning-only loop guard, parallel read and search batching, fail-fast ordering and web_search backoff. Verified on race_bench (2026-12-02, fce21406): 92.6% cache hit, 0 rereads, 0 m0 mutations, 43k peak against 249k plain.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#080c16"/>
@@ -45,7 +45,7 @@
   <text x="36" y="48" class="sans" font-size="23" font-weight="800" fill="#f8fafc">Where RACE sits</text>
   <text x="230" y="48" class="mono" font-size="13" fill="#38bdf8">Relation Algorithm Context Engine</text>
   <text x="36" y="72" class="sans" font-size="13.5" fill="#94a3b8">The whole history stays on disk. Every call sends a byte-stable cached prefix plus one fresh evidence tail.</text>
-  <text x="1084" y="48" text-anchor="end" class="mono" font-size="12" fill="#64748b">nexo · 8bedf33</text>
+  <text x="1084" y="48" text-anchor="end" class="mono" font-size="12" fill="#64748b">nexo · fce21406</text>
 
   <!-- Column 1: Full History on disk -->
   <rect x="36" y="96" width="236" height="446" rx="14" fill="#0d1322" stroke="#1e293b" stroke-width="1.2"/>
@@ -154,7 +154,7 @@
 
   <rect x="822" y="237" width="244" height="132" rx="8" fill="#16122e" stroke="#6d28d9"/>
   <text x="832" y="256" class="sans" font-size="12" font-weight="700" fill="#ddd6fe">Byte-stable cached prefix</text>
-  <text x="832" y="272" class="mono" font-size="10" fill="#a78bfa">grows between epochs · 92.3% hit</text>
+  <text x="832" y="272" class="mono" font-size="10" fill="#a78bfa">grows between epochs · 92.6% hit</text>
   <g class="mono" font-size="10" fill="#c4b5fd">
     <text x="832" y="294">[m00012 read server.rs ~9.2k; recall]</text>
     <text x="832" y="311">[m00013 cargo test ~14k; recall]</text>
@@ -184,5 +184,5 @@
   <text x="54" y="600" class="sans" font-size="12" fill="#94a3b8">Tool calls run in order (reads &amp; searches batch in parallel; a failed step stops dependent ones). web_search backs off for 2 min after two refusals.</text>
   <text x="54" y="620" class="mono" font-size="11" fill="#64748b">Emergency eviction preserves tool_use/tool_result pairing and your latest ask. Legacy engine remains opt-in (engine=legacy).</text>
 
-  <text x="36" y="666" class="mono" font-size="11.5" fill="#94a3b8">race_bench (2026-11-30, nexo 8bedf33): 92.3% cache hit · 0 rereads · 0 m0 mutations · 42k peak vs 249k plain · 3.15x Claude 5m · 4.65x Gemini</text>
+  <text x="36" y="666" class="mono" font-size="11.5" fill="#94a3b8">race_bench (2026-12-02, nexo fce21406): 92.6% cache hit · 0 rereads · 0 m0 mutations · 43k peak vs 249k plain · 3.20x Claude 5m · 4.72x Gemini</text>
 </svg>

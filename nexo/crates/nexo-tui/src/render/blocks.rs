@@ -29,6 +29,9 @@ pub fn is_status_note(text: &str) -> bool {
 /// A reply without its closing `GOAL DONE` / `GOAL WAIT` line, and which one it was. While the reply
 /// streams in, a last line that is still on its way to one of them (`GOAL`, `GOAL W`) is held back too,
 /// so the bare words never flash on screen.
+///
+/// Models no longer write `GOAL WAIT` (a goal waits when the model calls the `goal` tool), but saved transcripts
+/// of older sessions hold the line, so it is still hidden here.
 pub fn goal_signal(text: &str, streaming: bool) -> (String, Option<nexo_core::agent::GoalSignal<'_>>) {
     if let Some(signal) = nexo_core::agent::parse_goal_signal(text, None) {
         let before = text[..signal.line.start].trim_end();

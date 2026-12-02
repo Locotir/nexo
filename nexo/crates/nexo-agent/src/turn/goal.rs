@@ -87,7 +87,8 @@ pub(super) fn with_goal(system: &str, goal: Option<&str>, brief: Option<&str>) -
          not the person: the goal is not marked done yet, so go on. When it is fully met, call the goal tool \
          with action done; if nothing is left to do, say so. When you cannot go on without the person \
          (a question only they can answer, a decision, an approval, access you lack), ask them in your reply \
-         and call the goal tool with action wait and text describing what you need. Do not write signal lines. \
+         and call the goal tool with action wait and text saying what they must answer or do: that call is \
+         the only way to wait for them, so never write marker lines such as GOAL WAIT. \
          When the goal is met or paused, do not signal anything. Do not stop for what you \
          can decide or check yourself. A message the person sends while you work comes first: answer it plainly, \
          then go on. Only an explicit new /goal changes the goal."
@@ -116,12 +117,8 @@ pub(super) fn goal_done(text: &str) -> bool {
     nexo_core::agent::parse_goal_signal(text, Some(nexo_core::agent::GoalSignalKind::Done)).is_some()
 }
 
-/// Whether a reply stops for the person: `GOAL WAIT`, read as `GOAL DONE` is, or a last line that is
-/// a question (models end a reply with one when they wait for an answer, whether told to or not).
+/// Whether a reply ends in a question, preventing an automatic continuation from talking over it.
 pub(super) fn goal_wait(text: &str) -> bool {
-    if nexo_core::agent::parse_goal_signal(text, Some(nexo_core::agent::GoalSignalKind::Wait)).is_some() {
-        return true;
-    }
     let last = text.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("");
     let bare = last.trim_end_matches(['*', '_', '`', ')', '"', '\'', '»', ' ']);
     !last.starts_with("```") && (bare.ends_with('?') || bare.ends_with('？'))
@@ -234,6 +231,7 @@ pub(super) fn goal_set_words(history: &[Message]) -> Option<String> {
 pub(super) fn reopened_goal(session: &mut Session, events: &EventTx) -> GoalLog {
     let (goal, original) = (session.goal(), session.goal_original());
     let mut log = resumed_log(goal, original, session.goal_progress().clone(), session.messages());
+    log.wait = session.goal_wait().map(String::from);
     // words found again in the history of an older file: the session keeps them, so a compaction does not lose them
     if let Some(words) = &log.original {
         session.adopt_goal_original(words);
@@ -263,7 +261,8 @@ pub(super) fn goal_log(st: &State) -> GoalLog {
         .filter(|m| m.role == Role::Assistant)
         .find_map(|m| m.text().lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string))
         .map(|l| l.chars().take(200).collect());
-    GoalLog { cost_usd: (st.cost - st.goal_cost0).max(0.0), last, ..st.goal_log.clone() }
+    let wait = (st.goal_state == GoalState::Waiting).then(|| st.goal_wait.clone()).flatten();
+    GoalLog { cost_usd: (st.cost - st.goal_cost0).max(0.0), last, wait, ..st.goal_log.clone() }
 }
 
 /// A tool call made while a goal is set counts as one of its steps.
@@ -433,6 +432,10 @@ pub(super) fn emit_goal(st: &State) {
 /// Moves the goal to `to`, saves it with the session (a resumed session finds it as it was) and
 /// says why. The rounds start over: a goal that runs again gets all of them.
 pub(super) fn goal_to(st: &mut State, to: GoalState, say: String) {
+    // a reason (see `goal_waits`) belongs to a waiting goal only
+    if to != GoalState::Waiting {
+        st.goal_wait = None;
+    }
     st.goal_state = to.clone();
     st.goal_round = 0;
     // a goal that runs again (resumed, or with the person's answer) starts with all its reading tools
@@ -444,7 +447,11 @@ pub(super) fn goal_to(st: &mut State, to: GoalState, say: String) {
     if let GoalState::Paused(why) = &to {
         remember_stop(&mut st.goal_log.stops, why);
     }
-    if let Err(e) = st.session.record_goal_state(to, st.goal_log.progress()) {
+    let saved = match to {
+        GoalState::Waiting => st.session.record_goal_wait(st.goal_wait.clone(), st.goal_log.progress()),
+        to => st.session.record_goal_state(to, st.goal_log.progress()),
+    };
+    if let Err(e) = saved {
         notice(&st.events, Level::Warn, format!("cannot save the goal: {e}"));
     }
     // nothing to say: the screen shows the change already (the reply's own mark, the goal chip)
@@ -452,6 +459,14 @@ pub(super) fn goal_to(st: &mut State, to: GoalState, say: String) {
         notice(&st.events, Level::Info, say);
     }
     emit_goal(st);
+}
+
+/// The goal waits for the person, and `why` says what they must answer or do: it is saved with the goal and
+/// shown beside the waiting state.
+pub(super) fn goal_waits(st: &mut State, why: &str, say: String) {
+    let why = why.trim();
+    st.goal_wait = (!why.is_empty()).then(|| why.to_string());
+    goal_to(st, GoalState::Waiting, say);
 }
 
 /// A message of the person starts a turn: a goal waiting for their answer has it, and runs again.
@@ -515,12 +530,15 @@ pub(super) async fn goal_settle(state: &Shared, reason: TurnEnd, run_queue: bool
             if goal_done(&last) {
                 (GoalState::Done, "goal met · /goal resume reopens it, /goal off clears it".to_string())
             } else if goal_wait(&last) {
-                // the reply ends with its own waiting mark: no second line that says the same
+                // the reply ends in a question: a continuation would talk over the person, so it waits for them
+                // (the model should call `goal` with `wait`; this is the net under it)
+                st.goal_wait = Some("the reply ends with a question".to_string());
                 (GoalState::Waiting, String::new())
             } else if (typed || st.person_at > st.turn_start) && answered_in_words(&st) {
                 // the person wrote during the round (their words joined it, or ran right after it) and the model
                 // answered them in words (a stop, a question): a continuation would talk over them, so the goal
                 // waits for their next message
+                st.goal_wait = Some("you wrote during the round".to_string());
                 (
                     GoalState::Waiting,
                     "goal waiting: you wrote during the round · your next message resumes it".to_string(),
@@ -852,7 +870,7 @@ mod goal_tests {
         assert!(goal_done("all set\nGOAL DONE. Thanks for the task!"));
         assert!(goal_done("**GOAL DONE**"));
         assert!(goal_done("done\nGOAL DONE\n\nLet me know if you need more."));
-        assert!(goal_wait("GOAL WAIT: which port should I use"));
+        assert!(!goal_wait("GOAL WAIT: which port should I use"));
     }
 
     #[test]
@@ -869,12 +887,12 @@ mod goal_tests {
     }
 
     #[test]
-    fn goal_wait_reads_a_question_or_the_wait_line() {
+    fn goal_wait_reads_a_question_but_not_the_old_wait_line() {
         assert!(goal_wait("Which branch should I use?"));
         assert!(goal_wait("Two ways.\n\n**Should I drop the old table?**\n"));
         assert!(goal_wait("¿Lo borro (`rm -rf build`)?"));
-        assert!(goal_wait("I need the staging key.\nGOAL WAIT"));
-        assert!(goal_wait("I need the staging key.\n\nGOAL WAIT. I will go on once I have it."));
+        assert!(!goal_wait("I need the staging key.\nGOAL WAIT"));
+        assert!(!goal_wait("I need the staging key.\n\nGOAL WAIT. I will go on once I have it."));
         assert!(!goal_wait("Fixed it. Want more? Not needed: all tests pass."));
         assert!(!goal_wait("```\nwhat?\n```"), "a fence closes the reply, not a question");
         assert!(!goal_wait("all set\nGOAL DONE"));

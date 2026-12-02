@@ -769,6 +769,32 @@ fn an_old_goal_line_reads_with_no_words_or_progress() {
 }
 
 #[test]
+fn a_waiting_goal_keeps_its_reason_and_an_old_waiting_line_has_none() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::create_in(d.path(), Path::new("/p"), "mock", "m").unwrap();
+    s.append(&Message::user("one")).unwrap();
+    s.record_goal(Some("ship it")).unwrap();
+    s.record_goal_wait(Some("pick the port".into()), GoalProgress::default()).unwrap();
+    let o = Session::open_path(s.path()).unwrap();
+    assert_eq!((o.goal_state(), o.goal_wait()), (&GoalState::Waiting, Some("pick the port")));
+    // a fork and a rewrite keep it
+    let f = Session::open_path(s.fork(1).unwrap().path()).unwrap();
+    assert_eq!((f.goal_state(), f.goal_wait()), (&GoalState::Waiting, Some("pick the port")));
+    // any other state drops it
+    s.record_goal_state(GoalState::Active, GoalProgress::default()).unwrap();
+    assert_eq!(s.goal_wait(), None);
+    assert_eq!(Session::open_path(s.path()).unwrap().goal_wait(), None);
+    // a line saved before reasons were kept
+    let p = s.path().to_path_buf();
+    drop(s);
+    let mut file = OpenOptions::new().append(true).open(&p).unwrap();
+    file.write_all(b"{\"type\":\"goal\",\"text\":\"x\",\"state\":{\"state\":\"waiting\"}}\n").unwrap();
+    drop(file);
+    let o = Session::open_path(&p).unwrap();
+    assert_eq!((o.goal(), o.goal_state(), o.goal_wait()), (Some("x"), &GoalState::Waiting, None));
+}
+
+#[test]
 fn opening_a_session_to_list_it_writes_nothing() {
     let d = tempfile::tempdir().unwrap();
     let (s, _) = restated_goal_session(d.path());
@@ -2163,4 +2189,47 @@ fn race_events_are_written_and_a_reopened_session_ignores_them() {
     let o = Session::open_path(&path).unwrap();
     assert_eq!(o.messages().len(), 1);
     assert_eq!(o.meta().messages, 1);
+}
+
+fn loop_record(id: u64, paused: bool) -> LoopRecord {
+    LoopRecord {
+        id,
+        seconds: 300,
+        prompt: format!("p{id}"),
+        due_ms: 1_700_000_000_000 + id,
+        person: id % 2 == 1,
+        paused,
+    }
+}
+
+#[test]
+fn loops_are_saved_kept_by_a_rewrite_and_an_old_file_has_none() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::create_in(d.path(), Path::new("/p"), "mock", "m").unwrap();
+    s.append(&Message::user("one")).unwrap();
+    assert!(Session::open_path(s.path()).unwrap().loops().is_empty(), "an old file has none");
+    s.record_loops(vec![loop_record(1, false)]).unwrap();
+    let both = vec![loop_record(1, false), loop_record(4, true)];
+    s.record_loops(both.clone()).unwrap();
+    assert_eq!(Session::open_path(s.path()).unwrap().loops(), &both[..], "the last one wins");
+    s.reset_with(&[Message::user("one")]).unwrap();
+    assert_eq!(Session::open_path(s.path()).unwrap().loops(), &both[..], "a rewrite keeps it");
+    s.record_loops(Vec::new()).unwrap();
+    assert!(Session::open_path(s.path()).unwrap().loops().is_empty(), "an empty list replaces the last");
+}
+
+#[test]
+fn a_session_holding_only_loops_is_kept() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::create_in(d.path(), Path::new("/p"), "mock", "m").unwrap();
+    s.claim().unwrap();
+    s.record_loops(vec![loop_record(1, false)]).unwrap();
+    let p = s.path().to_path_buf();
+    s.release();
+    assert!(p.exists(), "loops keep the session");
+    let mut e = Session::create_in(d.path(), Path::new("/p"), "mock", "m").unwrap();
+    e.claim().unwrap();
+    let q = e.path().to_path_buf();
+    e.release();
+    assert!(!q.exists());
 }

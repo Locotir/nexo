@@ -92,6 +92,7 @@ pub(super) fn install_session(st: &mut State, session: Session) {
     st.goal_log = reopened_goal(&mut st.session, &st.events);
     st.goal = st.session.goal().map(String::from);
     st.goal_state = st.session.goal_state().clone();
+    st.goal_wait = st.session.goal_wait().map(String::from);
     st.goal_round = 0;
     st.goal_cost0 = st.cost;
     st.goal_idle = GoalIdle::default();
@@ -617,6 +618,7 @@ pub(super) async fn clear(state: &Shared) {
     st.goal_round = 0;
     st.goal_log = GoalLog::default();
     st.goal_state = GoalState::Active;
+    st.goal_wait = None;
     st.goal_unread = false;
     st.goal_pending = None;
     let had_projects = !st.mounted_projects.is_empty();

@@ -212,6 +212,10 @@ pub struct GoalLog {
     pub stops: Vec<GoalStop>,
     /// The first line of the agent's latest reply.
     pub last: Option<String>,
+    /// What the person must answer or do, when the goal waits for them (the text of the `goal` tool's `wait`, or a
+    /// short reason nexo gives); None when it does not wait, or waits with no reason (a file saved before).
+    #[serde(default)]
+    pub wait: Option<String>,
 }
 
 /// How many stops a goal remembers.

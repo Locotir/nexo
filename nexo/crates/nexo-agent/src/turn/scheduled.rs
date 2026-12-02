@@ -1,5 +1,8 @@
-//! Session-local recurring prompts. Never persisted or run concurrently with a turn.
+//! Recurring prompts of a session. They are saved in the session file whenever the list changes and come back when
+//! the session is continued or resumed: a run missed while nexo was closed happens once, soon, never once per missed
+//! interval. Never run concurrently with a turn.
 use super::*;
+use crate::session::LoopRecord;
 
 const MAX_LOOPS: usize = 8;
 const MAX_INTERVAL: u64 = 30 * 24 * 60 * 60;
@@ -20,6 +23,8 @@ pub(super) struct Loops {
     next_id: u64,
     running: Option<u64>,
     pending: Option<Pending>,
+    /// What the session file holds now: (id, next run, paused) of each loop. The rest of a loop never changes.
+    saved: Vec<(u64, Instant, bool)>,
 }
 
 struct Pending {
@@ -138,6 +143,50 @@ async fn admit(rt: &mut Runtime) {
 }
 
 impl Loops {
+    fn key(&self) -> Vec<(u64, Instant, bool)> {
+        self.tasks.iter().map(|t| (t.id, t.due, t.paused)).collect()
+    }
+
+    /// The list as the session file keeps it; the next run becomes wall-clock time.
+    fn records(&self, now_ms: u64, now: Instant) -> Vec<LoopRecord> {
+        self.tasks
+            .iter()
+            .map(|t| LoopRecord {
+                id: t.id,
+                seconds: t.seconds,
+                prompt: t.prompt.clone(),
+                due_ms: if t.due >= now {
+                    now_ms.saturating_add((t.due - now).as_millis() as u64)
+                } else {
+                    now_ms.saturating_sub((now - t.due).as_millis() as u64)
+                },
+                person: t.person,
+                paused: t.paused,
+            })
+            .collect()
+    }
+
+    /// The list read back from a session file. A loop whose time has passed is due now (it runs once, then keeps
+    /// its interval); one still ahead keeps the time left.
+    fn from_records(records: &[LoopRecord], now_ms: u64, now: Instant) -> Loops {
+        let tasks: Vec<Task> = records
+            .iter()
+            .take(MAX_LOOPS)
+            .map(|r| Task {
+                id: r.id,
+                seconds: r.seconds,
+                prompt: r.prompt.clone(),
+                due: now + Duration::from_millis(r.due_ms.saturating_sub(now_ms).min(r.seconds.saturating_mul(1000))),
+                person: r.person,
+                paused: r.paused,
+            })
+            .collect();
+        let next_id = tasks.iter().map(|t| t.id).max().unwrap_or(0);
+        let mut loops = Loops { tasks, next_id, ..Loops::default() };
+        loops.saved = loops.key();
+        loops
+    }
+
     fn finish(&mut self, reason: TurnEnd) -> Option<u64> {
         let id = self.running.take()?;
         if matches!(reason, TurnEnd::Error | TurnEnd::MaxTurns | TurnEnd::Interrupted) {
@@ -163,6 +212,45 @@ fn interval(s: &str) -> Option<u64> {
     }
     let n = number.parse::<u64>().ok()?.checked_mul(factor)?;
     (60..=MAX_INTERVAL).contains(&n).then_some(n)
+}
+
+fn wall_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The loops a session file holds, as a fresh list, with the notice that they came back.
+pub(super) fn restored(records: &[LoopRecord], events: &EventTx) -> Loops {
+    let loops = Loops::from_records(records, wall_ms(), Instant::now());
+    notify_restored(&loops, events);
+    loops
+}
+
+fn notify_restored(loops: &Loops, events: &EventTx) {
+    let n = loops.tasks.len();
+    if n > 0 {
+        notice(events, Level::Info, format!("{n} {} restored · /loop list", if n == 1 { "loop" } else { "loops" }));
+    }
+}
+
+/// Puts the loops of the session just switched to in place of the old ones.
+pub(super) fn restore(rt: &mut Runtime, records: &[LoopRecord]) {
+    rt.loops = restored(records, &rt.events);
+}
+
+/// Writes the list to the session file when it changed since the last write. A busy state is tried again at the
+/// next call.
+pub(super) fn persist(rt: &mut Runtime) {
+    let key = rt.loops.key();
+    if key == rt.loops.saved {
+        return;
+    }
+    let Ok(mut st) = rt.state.try_lock() else { return };
+    let records = rt.loops.records(wall_ms(), Instant::now());
+    if let Err(e) = st.session.record_loops(records) {
+        tracing::debug!("loops not saved: {e}");
+    }
+    drop(st);
+    rt.loops.saved = key;
 }
 
 pub(super) fn command(rt: &mut Runtime, input: &str, person: bool) -> ToolOutput {
@@ -232,7 +320,7 @@ pub(super) fn command(rt: &mut Runtime, input: &str, person: bool) -> ToolOutput
                     paused: false,
                 });
                 ToolOutput::ok(format!(
-                    "loop #{id} scheduled: runs as soon as the session is idle, then every {seconds}s. Closing or switching session stops loops; model calls and tools consume resources. /loop cancel {id} stops future runs."
+                    "loop #{id} scheduled: runs as soon as the session is idle, then every {seconds}s. Loops are saved with the session and come back when it is resumed; model calls and tools consume resources. /loop cancel {id} stops future runs."
                 ))
             } else {
                 ToolOutput::error("loop: ID limit reached")
@@ -244,6 +332,7 @@ pub(super) fn command(rt: &mut Runtime, input: &str, person: bool) -> ToolOutput
         ToolOutput::error(USAGE)
     };
     notice(&rt.events, if out.is_error { Level::Warn } else { Level::Info }, out.content.clone());
+    persist(rt);
     out
 }
 
@@ -261,6 +350,7 @@ fn ready(busy: bool, held: bool, queued: bool) -> bool {
 }
 
 pub(super) async fn tick(rt: &mut Runtime) {
+    persist(rt);
     if rt.loops.pending.is_some() {
         admit(rt).await;
         return;
@@ -301,7 +391,9 @@ pub(super) async fn tick(rt: &mut Runtime) {
 }
 
 pub(super) fn turn_end(rt: &mut Runtime, reason: TurnEnd) {
-    if let Some(id) = rt.loops.finish(reason) {
+    let finished = rt.loops.finish(reason);
+    persist(rt);
+    if let Some(id) = finished {
         notice(
             &rt.events,
             Level::Warn,
@@ -318,7 +410,8 @@ mod tests {
         let make =
             |id| Task { id, seconds: 60, prompt: "test".into(), due: Instant::now(), person: true, paused: false };
         for reason in [TurnEnd::Error, TurnEnd::MaxTurns, TurnEnd::Interrupted] {
-            let mut loops = Loops { tasks: vec![make(1), make(2)], next_id: 2, running: Some(1), pending: None };
+            let mut loops =
+                Loops { tasks: vec![make(1), make(2)], next_id: 2, running: Some(1), pending: None, saved: Vec::new() };
             assert_eq!(loops.finish(reason), Some(1));
             assert!(loops.tasks[0].paused);
             assert!(!loops.tasks[1].paused);
@@ -326,14 +419,59 @@ mod tests {
         }
         {
             let reason = TurnEnd::Done;
-            let mut loops = Loops { tasks: vec![make(1)], next_id: 1, running: Some(1), pending: None };
+            let mut loops =
+                Loops { tasks: vec![make(1)], next_id: 1, running: Some(1), pending: None, saved: Vec::new() };
             assert_eq!(loops.finish(reason), None);
             assert!(!loops.tasks[0].paused);
             assert_eq!(loops.finish(TurnEnd::Error), None);
         }
-        let mut loops = Loops { tasks: vec![make(2)], next_id: 2, running: Some(1), pending: None };
+        let mut loops = Loops { tasks: vec![make(2)], next_id: 2, running: Some(1), pending: None, saved: Vec::new() };
         assert_eq!(loops.finish(TurnEnd::Error), None); // cancelled while running
         assert!(!loops.tasks[0].paused);
+    }
+
+    #[test]
+    fn records_round_trip_keeping_ids_intervals_paused_and_person() {
+        let (now, ms) = (Instant::now(), 1_000_000u64);
+        let mut loops = Loops::default();
+        loops.tasks.push(Task {
+            id: 3,
+            seconds: 300,
+            prompt: "a".into(),
+            due: now + Duration::from_secs(100),
+            person: true,
+            paused: false,
+        });
+        loops.tasks.push(Task { id: 5, seconds: 60, prompt: "b".into(), due: now, person: false, paused: true });
+        loops.next_id = 5;
+        let recs = loops.records(ms, now);
+        assert_eq!(recs[0].due_ms, ms + 100_000);
+        let back = Loops::from_records(&recs, ms, now);
+        assert_eq!(back.tasks.len(), 2);
+        assert_eq!(
+            (back.tasks[0].id, back.tasks[0].seconds, back.tasks[0].person, back.tasks[0].paused),
+            (3, 300, true, false)
+        );
+        assert_eq!(
+            (back.tasks[1].id, back.tasks[1].seconds, back.tasks[1].person, back.tasks[1].paused),
+            (5, 60, false, true)
+        );
+        assert_eq!(back.tasks[0].due, now + Duration::from_secs(100));
+        assert!(back.next_id >= 5);
+        assert_eq!(back.key(), back.saved);
+    }
+
+    #[test]
+    fn an_overdue_loop_is_due_now_once_and_keeps_its_interval() {
+        let (now, ms) = (Instant::now(), 10_000_000u64);
+        let rec = LoopRecord { id: 1, seconds: 60, prompt: "x".into(), due_ms: 1_000, person: true, paused: false };
+        let mut back = Loops::from_records(&[rec], ms, now);
+        assert!(back.tasks[0].due <= now, "runs soon");
+        assert_eq!(back.tasks[0].seconds, 60);
+        assert_eq!(back.next_id, 1);
+        // a run moves the next time one interval on: the missed runs are not replayed
+        back.tasks[0].due = now + Duration::from_secs(back.tasks[0].seconds);
+        assert_eq!(back.records(ms, now)[0].due_ms, ms + 60_000);
     }
 
     #[test]

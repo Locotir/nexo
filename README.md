@@ -43,7 +43,7 @@ It runs as a full-screen TUI, headless for scripts and CI, or inside editors ove
 
 ## Meet RACE
 
-<p align="center"><img src="docs/img/race-engine.svg" width="900" alt="How RACE works: the full history stays on disk; the engine squeezes logs, masks old tool output into stubs that can be recalled by id, remembers files, facts, conflicts and open failures, and rewrites the cached prefix only when it pays. The model sees a locked first message, a byte-stable cached prefix and one fresh tail with the evidence for this step. 11 steps against 24 to 28, 6x smaller peak context, 3.2x more Claude and 4.6x more Gemini per dollar, zero summaries."></p>
+<p align="center"><img src="docs/img/race-engine.svg" width="900" alt="How RACE works: the full history stays on disk; the engine squeezes logs, masks old tool output into stubs that can be recalled by id, remembers files, facts, conflicts and open failures, and rewrites the cached prefix only when it pays. The model sees a locked first message, a byte-stable cached prefix and one fresh tail with the evidence for this step. 11 steps against 26 to 28, 6x smaller peak context, 3.2x more Claude and 4.7x more Gemini per dollar, zero summaries."></p>
 
 1. **Squeeze.** Build logs and test output are folded the moment they arrive. Repeated lines collapse, nothing is guessed or paraphrased.
 2. **Mask.** Once a tool result is old, the model sees a one-line stub with its id, size and path. One `recall` brings back every byte.
@@ -69,6 +69,8 @@ irm https://raw.githubusercontent.com/Locotir/nexo/main/install.ps1 | iex
 On macOS the file is signed ad hoc and fetched with `curl`, so Gatekeeper stays quiet. If you download it in a browser instead, clear the quarantine mark first:
 `xattr -d com.apple.quarantine ./nexo-macos-aarch64 && chmod +x ./nexo-macos-aarch64` (use `nexo-macos-x86_64` on an Intel Mac).
 From source on any system: `cargo install --locked --git https://github.com/Locotir/nexo nexo-cli`.
+From a versioned release (`vX.Y.Z`): `brew tap Locotir/nexo https://github.com/Locotir/nexo && brew install nexo`,
+`scoop bucket add nexo https://github.com/Locotir/nexo && scoop install nexo`, or `cargo binstall --git https://github.com/Locotir/nexo nexo-cli`.
 CI runs both installers on Linux, Windows and macOS, each on x64 and ARM, and all of them pass.
 
 nexo checks for a newer release in the background; `nexo update` installs it. Turn the check off with
@@ -97,15 +99,15 @@ Pick a policy in `~/.nexo/config.toml`: `[context] policy = "race"` (`auto | pla
 
 ## Proof
 
-<p align="center"><a href="#proof"><img src="docs/img/hero.svg" width="900" alt="Proof summary: RACE engine replay (2026-11-30, 8bedf33) achieves 3.15x Claude 5m quota, 4.65x Gemini quota, 11 steps against 24 to 28 on a 20k window, and 42k peak context against 249k plain. Live runs on the same model (2026-11-10, bf57ed4): 40% fewer tokens and 100% completion against Claude Code; 41% fewer input tokens and 0 compactions against Codex CLI."></a></p>
+<p align="center"><a href="#proof"><img src="docs/img/hero.svg" width="900" alt="Proof summary: RACE engine replay (2026-12-02, fce21406) achieves 3.20x Claude 5m quota, 4.72x Gemini quota, 11 steps against 26 to 28 on a 20k window, and 43k peak context against 249k plain. Live runs on the same model (2026-11-10, bf57ed4): 40% fewer tokens and 100% completion against Claude Code; 41% fewer input tokens and 0 compactions against Codex CLI."></a></p>
 
-Engine benchmarks on current main (2026-11-30) and live head-to-head runs on the same model (2026-11-09 to 2026-11-10). Every chart carries its date and commit, and the setup and limits sit one click under it.
+Engine benchmarks on current main (2026-12-02) and live head-to-head runs on the same model (2026-11-09 to 2026-11-10). Every chart carries its date and commit, and the setup and limits sit one click under it.
 
 ### The engine, head to head
 
 **Same 122-call session, five context strategies. RACE never rereads a file, never touches your first message, and costs a third of plain on Claude.**
 
-<p align="center"><img src="docs/img/race-bench.svg" width="900" alt="Same 122-call session at list prices. Claude 5 minute cache: 7.97 dollars plain, 2.53 with RACE, 3.15x. Claude 1 hour cache: 8.55 against 3.14, 2.72x. Gemini: 7.34 against 1.58, 4.65x. Codex and DeepSeek: 1.08 against 0.85, 1.27x. Peak context: plain 249k, masking 199k, autocompact 169k, RACE 42k."></p>
+<p align="center"><img src="docs/img/race-bench.svg" width="900" alt="Same 122-call session at list prices. Claude 5 minute cache: 7.97 dollars plain, 2.49 with RACE, 3.20x. Claude 1 hour cache: 8.55 against 3.09, 2.76x. Gemini: 7.34 against 1.55, 4.72x. Codex and DeepSeek: 1.08 against 0.83, 1.31x. Peak context: plain 249k, masking 199k, autocompact 169k, RACE 43k."></p>
 
 On a tight 20k window, with tasks that need a detail buried in hidden history:
 
@@ -113,7 +115,7 @@ On a tight 20k window, with tasks that need a detail buried in hidden history:
 | --- | --- | --- | --- |
 | Plain | 0 of 8 (37 overflows) | 36 | 0 of 2 |
 | Autocompact | 6 of 8 | 28 | 0 of 2 |
-| Simple observation masking | 8 of 8 | 24 | 0 of 2 |
+| Simple observation masking | 8 of 8 | 26 | 0 of 2 |
 | **RACE** | **8 of 8** | **11** | **2 of 2** |
 
 <details>
@@ -195,10 +197,29 @@ Engine and every setting: [`docs/how-it-works.md`](docs/how-it-works.md). What t
 
 
 - Tools: read, write, edit, bash, glob, grep, ls, web search and fetch, to-do list, language-server diagnostics. `read` returns at most 64,000 characters per call.
-- Diffs before every write, permission rules, plan mode, undo and rewind, sub-agents, background jobs, hooks, [MCP servers](nexo/docs/MCP.md), images, `/goal`, a side panel (`Ctrl+B`).
+- Diffs before every write, permission rules, plan mode, undo and rewind, sub-agents, background jobs, hooks, [MCP servers](nexo/docs/MCP.md), [plugins](nexo/docs/PLUGINS.md), [worktrees](nexo/docs/WORKTREES.md), images, `/goal`, a side panel (`Ctrl+B`).
 - Saves your rules: tell it how you work and its `note` tool writes them to your global or project instructions file.
 
 Every feature with the test that checks it: [`nexo/FEATURES.md`](nexo/FEATURES.md). Full guide: [`nexo/README.md`](nexo/README.md).
+
+## Extend it, box it, run it anywhere
+
+| What | Try it | Docs |
+| --- | --- | --- |
+| Plugins. Claude Code plugins load in nexo and the other way round; a plugin bundles commands, agents, skills, hooks and MCP servers. Marketplaces are a git repository or folder. | `nexo plugin marketplace add <git-url>` then `nexo plugin install name@marketplace` | [PLUGINS](nexo/docs/PLUGINS.md) |
+| MCP: the server's tools, resources and prompts (prompts become `/mcp__server__prompt`). Local over stdio, remote over HTTP with OAuth login. | `nexo mcp add files npx -y @modelcontextprotocol/server-filesystem .` | [MCP](nexo/docs/MCP.md) |
+| Hooks: a shell command at a point of the loop, which can block a tool call. | `[[hooks]]` with `event = "pre_tool"` in `config.toml` | [HOOKS](nexo/docs/HOOKS.md) |
+| Language servers: after an edit the `diagnostics` tool asks the file's server (rust-analyzer, pyright, gopls, clangd and others). | automatic when the server is installed | [nexo/README](nexo/README.md) |
+| Worktrees: a session or sub-agent gets its own checkout and branch `nexo/<name>`; kept if it changed. | `nexo -w fix-login`, `nexo worktree list` | [WORKTREES](nexo/docs/WORKTREES.md) |
+| Lanes: named sessions that run in the background on a clock, each with its folder, model, mode and daily spend cap. | `nexo team add DOCS --dir . --routine "Check the open issues." --every 1h`, then `nexo team start` | [TEAM](nexo/docs/TEAM.md) |
+| Sub-agents: `explore`, `research`, `general` and `lead`. `lead` splits a big job into parts, runs up to 4 workers at once, checks each report with its own command and never edits itself. The `work` tool plans multi-part runs as a graph kept on disk. | ask for a big job in several parts | [work](nexo/docs/work.md) |
+| Sandbox for `bash`: the OS stops writes outside the project and network use (Landlock or bwrap on Linux, `sandbox-exec` on macOS; none on Windows yet). It still reads the whole disk, including keys, and can write inside the project, `.git/hooks` too. | `nexo --sandbox workspace-write` | [SANDBOX](nexo/docs/SANDBOX.md) |
+| Managed policy: an administrator's `managed.toml` pins deny rules, a minimum sandbox, and allowed providers, models, MCP servers and extensions. Users and projects cannot loosen it. | `/etc/nexo/managed.toml` on Linux | [MANAGED-POLICY](nexo/docs/MANAGED-POLICY.md) |
+| Your browser: the `browser` tool drives the Chrome, Edge or Brave you are signed in to, through an extension. `nexo api call --via-browser` sends a request from that session. | `/chrome` in nexo, then `s` | [nexo/README](nexo/README.md#your-own-browser), [api](nexo/docs/api.md) |
+| nexo api: turn a HAR capture into a map of a site's API, then describe, call, watch and check it. | `nexo api analyze cap.har --save map.json` | [api](docs/api.md) |
+| Editors over the Agent Client Protocol: Zed, JetBrains, Neovim. | `"command": "nexo", "args": ["acp"]` in Zed's `agent_servers` | [ACP](nexo/docs/ACP.md) |
+| GitHub Action: `review` a pull request, answer `@nexo` comments, or run a `prompt`. A GitLab template is included. | `uses: Locotir/nexo@main` with `mode: review` | [CI](docs/CI.md), [`examples/github`](examples/github) |
+| Compiled programs: see nexo RE below. | `nexo re overview ./app` | [re](docs/re.md) |
 
 ## nexo RE
 

@@ -94,6 +94,7 @@ pub use views::jobs as jobs_view;
 pub use views::mcp as mcp_view;
 pub use views::sent as sent_view;
 pub use views::todo as todo_view;
+pub use views::worktree as worktree_view;
 
 /// What the binary knows when it starts the interface.
 #[derive(Debug, Clone)]

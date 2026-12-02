@@ -417,6 +417,7 @@ fn search_key(app: &mut App, k: KeyEvent) {
     let shift = k.modifiers.contains(KeyModifiers::SHIFT);
     let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
     match k.code {
+        KeyCode::Enter if app.open_race_search_hit() => {}
         KeyCode::Enter | KeyCode::Down => app.search_jump(!shift && k.code != KeyCode::Up),
         KeyCode::Up => app.search_jump(false),
         KeyCode::Char('n') if ctrl => app.search_jump(true),

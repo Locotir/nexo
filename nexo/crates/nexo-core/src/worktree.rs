@@ -353,6 +353,133 @@ pub fn current(cwd: &Path) -> Option<(String, String)> {
     Some((name, branch))
 }
 
+/// One checkout of the repository, as the `/worktree` window lists it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TreeInfo {
+    pub path: PathBuf,
+    /// The branch checked out (empty when detached).
+    pub branch: String,
+    /// The repository's main checkout.
+    pub main: bool,
+    /// `git status --porcelain` lines.
+    pub dirty: Vec<String>,
+    /// Commits on the branch that the current branch does not have.
+    pub ahead: usize,
+    /// Commits on the current branch that the branch does not have.
+    pub behind: usize,
+}
+
+/// Every checkout of the repository `cwd` is in, with what each one holds.
+pub fn trees(cwd: &Path) -> Result<Vec<TreeInfo>, String> {
+    let root = repo_root(cwd)?;
+    let root = crate::paths::canonical(&root).unwrap_or(root);
+    let listing = git_ok(&root, &["worktree", "list", "--porcelain"])?;
+    let current = git_ok(&root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+    let mut out = Vec::new();
+    for block in listing.split("\n\n") {
+        let mut info = TreeInfo::default();
+        let mut bare = false;
+        for line in block.lines() {
+            if let Some(p) = line.strip_prefix("worktree ") {
+                info.path = PathBuf::from(p);
+            } else if let Some(b) = line.strip_prefix("branch ") {
+                info.branch = b.strip_prefix("refs/heads/").unwrap_or(b).to_string();
+            } else if line == "bare" {
+                bare = true;
+            }
+        }
+        if info.path.as_os_str().is_empty() || bare {
+            continue;
+        }
+        let here = crate::paths::canonical(&info.path).unwrap_or_else(|_| info.path.clone());
+        info.main = here == root;
+        info.dirty = git_ok(&info.path, &["status", "--porcelain"])
+            .map(|s| s.lines().map(str::to_string).collect())
+            .unwrap_or_default();
+        if !info.main && !info.branch.is_empty() && !current.is_empty() {
+            let range = format!("{current}...{}", info.branch);
+            if let Ok(counts) = git_ok(&root, &["rev-list", "--left-right", "--count", &range]) {
+                let mut it = counts.split_whitespace().map(|n| n.parse::<usize>().unwrap_or(0));
+                info.behind = it.next().unwrap_or(0);
+                info.ahead = it.next().unwrap_or(0);
+            }
+        }
+        out.push(info);
+    }
+    Ok(out)
+}
+
+/// What changed in a checkout against its last commit: one line per file, then the new files.
+pub fn diff_summary(path: &Path) -> Result<String, String> {
+    let mut lines = Vec::new();
+    for l in git_ok(path, &["diff", "--numstat", "HEAD"])?.lines() {
+        let mut f = l.splitn(3, '\t');
+        if let (Some(a), Some(d), Some(name)) = (f.next(), f.next(), f.next()) {
+            lines.push(format!("+{a} -{d} {name}"));
+        }
+    }
+    for l in git_ok(path, &["status", "--porcelain"])?.lines().filter(|l| l.starts_with("??")) {
+        lines.push(format!("new {}", l[2..].trim()));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Merges `branch` into the branch checked out in `cwd`, always with a merge commit. A conflict is undone
+/// (`git merge --abort`) and the error names the files; nothing is forced.
+pub fn merge_into_current(cwd: &Path, branch: &str) -> Result<String, String> {
+    if branch.is_empty() || branch.starts_with('-') {
+        return Err(format!("`{branch}` is not a branch to merge"));
+    }
+    let out = git_in(cwd, &["merge", "--no-ff", "--no-edit", branch])?;
+    if out.status.success() {
+        return Ok(format!("merged {branch}"));
+    }
+    let files = git_ok(cwd, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+    let _ = git_ok(cwd, &["merge", "--abort"]);
+    if files.is_empty() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        let err = if err.trim().is_empty() { String::from_utf8_lossy(&out.stdout) } else { err };
+        return Err(format!("merge of {branch} failed: {}", err.trim()));
+    }
+    Err(format!("merge of {branch} conflicts in: {}; it was undone", files.lines().collect::<Vec<_>>().join(", ")))
+}
+
+/// Removes a checkout only when it is clean. A changed one is an error that lists its files and deletes
+/// nothing; so does a git failure. The main checkout is never removed.
+pub fn remove_clean(cwd: &Path, path: &Path) -> Result<(), String> {
+    let root = repo_root(cwd)?;
+    let root = crate::paths::canonical(&root).unwrap_or(root);
+    let here = crate::paths::canonical(path).unwrap_or_else(|_| path.to_path_buf());
+    if here == root {
+        return Err("the main checkout is not removed".to_string());
+    }
+    let status = git_ok(path, &["status", "--porcelain"])?;
+    if !status.is_empty() {
+        let files: Vec<&str> = status.lines().collect();
+        return Err(format!("{} has changes that would be lost: {}", path.display(), files.join(", ")));
+    }
+    let branch = git_ok(path, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+    let p = path.to_string_lossy().to_string();
+    git_ok(&root, &["worktree", "remove", &p])?;
+    // the branch only goes when it is merged
+    if branch.starts_with(BRANCH_PREFIX) {
+        let _ = git_ok(&root, &["branch", "-d", &branch]);
+    }
+    Ok(())
+}
+
+/// Forgets the records of checkouts whose folder is gone.
+pub fn prune_stale(cwd: &Path) -> Result<String, String> {
+    let root = repo_root(cwd)?;
+    let out = git_in(&root, &["worktree", "prune", "-v"])?;
+    if !out.status.success() {
+        return Err(format!("git worktree prune: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let text = text.trim();
+    Ok(if text.is_empty() { "nothing to prune".to_string() } else { text.to_string() })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,5 +559,62 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let err = create(d.path(), None, &[]).unwrap_err();
         assert!(err.contains("not inside a git repository"), "{err}");
+    }
+
+    fn commit_in(dir: &Path, file: &str, text: &str) {
+        std::fs::write(dir.join(file), text).unwrap();
+        git_ok(dir, &["add", "."]).unwrap();
+        git_ok(dir, &["commit", "-qm", "change"]).unwrap();
+    }
+
+    #[test]
+    fn the_list_shows_dirty_and_ahead() {
+        let d = repo();
+        let a = create(d.path(), Some("one"), &[]).unwrap();
+        commit_in(&a.path, "b.txt", "b\n");
+        std::fs::write(a.path.join("c.txt"), "c").unwrap();
+        let list = trees(d.path()).unwrap();
+        assert_eq!(list.len(), 2);
+        let main = list.iter().find(|t| t.main).unwrap();
+        assert!(main.dirty.is_empty());
+        let t = list.iter().find(|t| !t.main).unwrap();
+        assert_eq!((t.branch.as_str(), t.ahead, t.behind), ("nexo/one", 1, 0));
+        assert_eq!(t.dirty.len(), 1);
+        assert!(diff_summary(&a.path).unwrap().contains("new c.txt"));
+    }
+
+    #[test]
+    fn remove_clean_refuses_a_dirty_tree() {
+        let d = repo();
+        let a = create(d.path(), Some("one"), &[]).unwrap();
+        std::fs::write(a.path.join("keep.txt"), "x").unwrap();
+        let err = remove_clean(d.path(), &a.path).unwrap_err();
+        assert!(err.contains("keep.txt"), "{err}");
+        assert!(a.path.join("keep.txt").is_file());
+        std::fs::remove_file(a.path.join("keep.txt")).unwrap();
+        remove_clean(d.path(), &a.path).unwrap();
+        assert!(!a.path.exists());
+        assert!(remove_clean(d.path(), d.path()).is_err());
+    }
+
+    #[test]
+    fn a_clean_branch_merges() {
+        let d = repo();
+        let a = create(d.path(), Some("one"), &[]).unwrap();
+        commit_in(&a.path, "b.txt", "b\n");
+        merge_into_current(d.path(), "nexo/one").unwrap();
+        assert!(d.path().join("b.txt").is_file());
+    }
+
+    #[test]
+    fn a_conflict_is_undone() {
+        let d = repo();
+        let a = create(d.path(), Some("one"), &[]).unwrap();
+        commit_in(&a.path, "a.txt", "theirs\n");
+        commit_in(d.path(), "a.txt", "ours\n");
+        let err = merge_into_current(d.path(), "nexo/one").unwrap_err();
+        assert!(err.contains("a.txt"), "{err}");
+        assert!(!d.path().join(".git/MERGE_HEAD").exists());
+        assert_eq!(std::fs::read_to_string(d.path().join("a.txt")).unwrap(), "ours\n");
     }
 }

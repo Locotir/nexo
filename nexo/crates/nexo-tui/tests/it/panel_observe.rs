@@ -174,8 +174,9 @@ fn observation_message_stays_with_its_target_when_selection_changes() {
         v.refresh();
     }
     assert_eq!(v.rows().len(), 2);
+    // two sessions open on the card board: leave it for the tree this test is about
     // another program's group starts folded to its count: unfold it and go down to its first session
-    for code in [KeyCode::Right, KeyCode::Down] {
+    for code in [KeyCode::Char('c'), KeyCode::Right, KeyCode::Down] {
         v.key(KeyEvent::new(code, KeyModifiers::NONE));
     }
     let target = v.selected_key().unwrap();

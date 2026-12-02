@@ -567,7 +567,9 @@ impl App {
                         self.flash(&format!("resuming {value}…"));
                     }
                     PickKind::Explore => {
-                        if let Ok(i) = value.parse::<usize>() {
+                        if let Some(id) = value.strip_prefix("race:").and_then(|s| s.parse().ok()) {
+                            self.open_race_item(id);
+                        } else if let Ok(i) = value.parse::<usize>() {
                             if i < self.blocks.len() {
                                 if let Some(group) = self.group_of(i).filter(|&g| self.is_folded(g)) {
                                     self.toggle_group(group);

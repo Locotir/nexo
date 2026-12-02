@@ -104,6 +104,13 @@ fn parses_names_aliases_and_arguments() {
     assert_eq!(parse("/sandbox sideways"), Some(Command::BadArgument("sandbox".into(), "sideways".into())));
     assert_eq!(parse("/system"), Some(Command::Prompt));
     assert_eq!(parse("/explore status 4872"), Some(Command::Explore(Some("status 4872".into()))));
+    assert_eq!(parse("/work"), Some(Command::Work(None)));
+    assert_eq!(parse("/work ship the parser"), Some(Command::Work(Some("ship the parser".into()))));
+    assert_eq!(parse("/work resume"), Some(Command::Work(Some("resume".into()))));
+    assert_eq!(parse("/work pause my-run"), Some(Command::Work(Some("pause my-run".into()))));
+    assert_eq!(parse("/work stop my-run"), Some(Command::Work(Some("stop my-run".into()))));
+    assert_eq!(parse("/worktree"), Some(Command::Worktree));
+    assert_eq!(parse("/wt"), Some(Command::Worktree));
     assert_eq!(parse("/sent"), Some(Command::Sent));
     assert_eq!(parse("/request"), Some(Command::Sent));
     assert_eq!(parse("/prompt edit"), Some(Command::PromptEdit));
@@ -228,7 +235,7 @@ fn the_old_names_of_repeated_commands_still_work_without_a_line_of_their_own() {
         assert!(lookup(old).is_some(), "/{old} no longer resolves");
         assert!(COMMANDS.iter().all(|s| s.name != old), "/{old} is a menu command");
     }
-    assert_eq!(COMMANDS.len(), 55, "the menu has grown or shrunk: update this on purpose");
+    assert_eq!(COMMANDS.len(), 57, "the menu has grown or shrunk: update this on purpose");
     for old in ["provider", "keys", "config", "yolo"] {
         assert!(!shown.contains(&old.to_string()), "/{old} still has its own line");
     }
@@ -260,7 +267,7 @@ fn ranks_primary_names_before_aliases_before_fuzzy_matches() {
         tail.iter().any(|r| COMMANDS[r.index].name == "explore" && r.hits.is_empty()),
         "a description match lights no letters"
     );
-    assert_eq!(rank("").len(), 23);
+    assert_eq!(rank("").len(), 25);
     assert_eq!(rank("cmpct")[0].hits, vec![0, 2, 3, 5, 6], "the letters it matched");
     assert_eq!(rank("ses")[0].hits, vec![0, 1, 2], "in the alias it matched through");
     let names: Vec<_> = rank("c").iter().map(|r| COMMANDS[r.index].name).collect();
@@ -327,11 +334,11 @@ fn knows_which_arguments_it_can_list() {
 fn the_palette_lists_only_the_short_set_in_this_order() {
     let rows: Vec<String> = grouped().iter().map(|(g, i)| format!("{g}/{}", COMMANDS[*i].name)).collect();
     let want = "common/help common/model common/permissions common/resume common/session common/plan common/ultracode \
-common/compact common/clear common/goal common/loop common/explore \
+common/compact common/clear common/goal common/loop common/explore common/work common/worktree \
 context and tools/context context and tools/cost context and tools/status context and tools/tools context and tools/panel \
 context and tools/git context and tools/memory context and tools/project nexo/settings nexo/copy nexo/quit";
     assert_eq!(rows.join(" "), want);
-    assert_eq!(rank("").len(), 23);
+    assert_eq!(rank("").len(), 25);
 }
 
 #[test]

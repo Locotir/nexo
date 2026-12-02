@@ -1,20 +1,35 @@
 # Changelog
 
-CI builds a release on every push to `main` and names it `build-<commit>` (the last five are kept).
-`nexo --version` prints the same commit. The version in `nexo/Cargo.toml` is 0.2.0 since 2026-11-17
-(0.1.0 before). Dates are commit dates; newest first.
+CI builds a release on every push to `main` and names it `build-<commit>` (the last five are kept);
+a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same commit. The version in
+`nexo/Cargo.toml` is 0.3.0 since 2026-12-02 (0.2.0 from 2026-11-17, 0.1.0 before). Dates are commit
+dates; newest first.
 
 ## Unreleased
 
 ### Added
 - Status bar and `/context` show prompt-cache breaks with a short animation and a log of recent breaks (cause, age, and kept vs rebuilt tokens).
 - Built-in `lead` sub-agent profile: coordinates up to 4 parallel workers, verifies each report with its own commands, and returns a short verified/failed/unverified summary.
+- `/work` in the TUI: `/work <objective>` starts a Work run, `/work resume|pause|stop [slug]` controls it, a chip shows its progress and `/work` alone opens the run's graph (nodes, status, attempts, cost).
+- `/worktree` (`/wt`) in the TUI: lists worktrees with their state and ahead/behind, shows a diff summary, merges, removes and prunes after a y/n. A dirty worktree is never removed.
+- `/panel` opens on a board of cards when two or more sessions or lanes run: state, latest conclusion, to-do progress and the first pinned request.
+- `Ctrl+F` and `/explore race` also find what RACE evicted from the model's view, marked `evicted` or `in view`, with shared-key relations.
+- ACP: image prompts, slash commands (`available_commands_update`) and `session/list`.
+- `/loop` survives closing nexo: loops are saved in the session and come back on `--continue` and `/resume`; an overdue loop runs once, then keeps its interval.
+- Token savings: test and build output in `bash` is cut to failures and the summary (full log on disk), identical repeated `bash`/`grep`/`glob` output is answered by reference, `read` of a large file without a range returns an outline first, `[agent] explore_model` picks the model of read-only sub-agents, read-only follow-up steps use a lower effort, and sub-agent reports cite `path:line`.
+- Versioned releases from `vX.Y.Z` tags, with a Homebrew formula, a Scoop manifest, WinGet manifests and `cargo binstall --git` metadata; Windows signing and macOS notarization run when their secrets exist.
 
 ### Changed
 - The built-in context engine is now called RACE; `race` is the policy name and `curator` remains an alias.
 - RACE masking upgrade (`3ba0bd75`): prefix-aware suffix cuts excluding unsent tail messages from rewrite cost, marginal per-candidate filtering with tool-kind reuse priors, Wilson EOQ with a Lindy horizon, free cold-cache sweeps past the provider cache TTL, undigested reading-burst protection, and expiry bounds on historical tail evidence.
 - Multi-subagent and TUI performance (`d3565ab7`): incremental `TurnEnd` invalidation, 12 Hz beat pacing instead of 60 FPS polling on active tool cards, input-prioritized event loop, cached `/panel` tree, offloaded RACE curation and `ProjectStore` I/O on `spawn_blocking`, bounded parallel `grep` threads, and reduced lock contention on sub-agent delta streaming and tool dispatch.
 - `/cost` and `/usage` fetch fresh plan usage on demand.
+- A goal waits for the person only when the model calls `goal` with action `wait`. Its text is saved with the goal and shown as `waiting: <reason>`, apart from stall pauses; a `GOAL WAIT` line in a reply no longer drives the state.
+- Codex `ultra` effort is used when asked, and an effort the model does not take is reported instead of silently lowered.
+
+### Fixed
+- RACE on small windows: recent tool results under 2,000 characters, images and bursts of long results could overflow a tight budget; they are now paged and evicted within it.
+- A session that holds only loops is no longer deleted when released.
 
 ## 2026-11-27
 

@@ -16,8 +16,8 @@
  /goal         [text|pause…        keep working towards a goal across turns
  /loop                             repeat a prompt in this session (min 60s)
  /explore      <phrase>            search this session with RACE (preview)
- /context      [live]              window: context estimates
-                                 1/23                                 10 more ↓
+ /work         [objective|resume…  plan and run a big job, or see its runs
+                                 1/25                                 12 more ↓
 ─ ask ──────────────────────────────────────────────────────────────────────────
 › /
  ↑↓ choose · Tab complete · Enter run · PgUp/PgDn page · Esc close        10:00

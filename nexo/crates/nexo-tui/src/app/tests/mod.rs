@@ -256,4 +256,5 @@ mod tool_group_cards;
 mod typed_bang;
 mod usage_cost_provenance;
 mod work_chips;
+mod work_command;
 mod work_verb;

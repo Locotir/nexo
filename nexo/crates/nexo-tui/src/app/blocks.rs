@@ -80,6 +80,9 @@ impl App {
         };
         self.selected.iter_mut().for_each(shift);
         self.reveal.iter_mut().for_each(shift);
+        if !self.in_sub() {
+            self.history_blocks.values_mut().for_each(shift);
+        }
         if matches!(self.hover, Hover::Head(_)) {
             self.hover = Hover::Nothing;
         }
@@ -1146,7 +1149,15 @@ impl App {
 
     pub fn open_search(&mut self) {
         let q = self.search.as_ref().map(|s| s.query.clone()).unwrap_or_default();
-        self.search = Some(Search { query: q, focused: true, matches: Vec::new(), current: 0, groups: Vec::new() });
+        self.search = Some(Search {
+            query: q,
+            focused: true,
+            matches: Vec::new(),
+            race_matches: Vec::new(),
+            current: 0,
+            groups: Vec::new(),
+        });
+        self.request_race();
         self.rematch();
         self.dirty = true;
     }
@@ -1231,7 +1242,8 @@ impl App {
         if let Some(s) = &mut self.search {
             s.matches = matches;
             s.groups = groups;
-            s.current = s.current.min(s.matches.len().saturating_sub(1));
+            s.race_matches = super::explore::race_hits(&self.race_items, &q);
+            s.current = s.current.min((s.matches.len() + s.race_matches.len()).saturating_sub(1));
         }
         self.dirty = true;
     }
@@ -1239,12 +1251,15 @@ impl App {
     pub fn search_jump(&mut self, forward: bool) {
         let h = self.transcript_area.height as usize;
         let Some(s) = &mut self.search else { return };
-        if s.matches.is_empty() {
+        let n = s.matches.len() + s.race_matches.len();
+        if n == 0 {
             return;
         }
-        let n = s.matches.len();
         s.current = if forward { (s.current + 1) % n } else { (s.current + n - 1) % n };
-        let line = s.matches[s.current];
+        let Some(&line) = s.matches.get(s.current) else {
+            self.dirty = true;
+            return;
+        };
         let line = self.open_hit(line);
         self.scroll = line.saturating_sub(h / 3).min(self.max_scroll(h));
         self.follow = false;

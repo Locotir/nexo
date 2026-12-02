@@ -56,3 +56,33 @@ Use `actions/checkout` with `fetch-depth: 0` so the merge base is there. A commi
 - In `prompt`, never put `${{ github.event.* }}` text (PR title, body, comment, branch name) into the `prompt` input of a job that has secrets: it is attacker text read as instructions. The action passes every input through environment variables, not through the shell script text.
 - `pull_request_review_comment` and `issue_comment` run from the default branch with secrets. Comment mode refuses fork branches and non-writers, but keep `allowed_tools` narrow anyway.
 - Linux, macOS and Windows runners (x86_64 and aarch64) have release builds. On macOS the file is signed ad hoc by the release build, and the action downloads it through `curl`, so Gatekeeper does not ask about it.
+
+## Version tags and rolling builds
+
+A push of a `vX.Y.Z` tag builds the same binaries as a main push. The tag must match the workspace version, every target must build successfully, and CI for the commit must pass before publication. The versioned release does not replace GitHub's latest release: the existing install scripts and `nexo update` continue to use the latest rolling `build-<sha>` release. A tag must point to a commit with a successful push CI run. Refresh and commit `nexo/Cargo.lock` after changing workspace versions before tagging; release builds use `--locked`.
+
+## Versioned releases and package managers
+
+Release flow for `vX.Y.Z`:
+
+1. Set the workspace version in `nexo/Cargo.toml`, refresh and commit `nexo/Cargo.lock`, and merge to `main`.
+2. Push the tag `vX.Y.Z` on a commit whose CI run passed. The release workflow builds the six files, signs them when signing secrets exist (below), and creates the release with `SHA256SUMS`. Running the job again on the same tag replaces the files of the existing release instead of failing.
+3. In the same job, `packaging/render.py` fills the templates in `packaging/templates/` with the real version and SHA-256 values. The results (`nexo.rb`, `nexo.json`, `winget-manifests.zip`) are attached to the release, and the job opens a pull request from the branch `packaging/vX.Y.Z` that refreshes `Formula/nexo.rb`, `bucket/nexo.json` and `packaging/winget/`. It opens a pull request rather than pushing to `main`, so no new release run starts by itself; merge it when you are ready. The `Formula/` and `bucket/` files in the repo are placeholders (zero hashes) until the first tag has run.
+
+Where each channel reads from (no new repositories are needed):
+
+- **cargo-binstall**: `[package.metadata.binstall]` in `nexo/crates/nexo-cli/Cargo.toml` points at the bare files of the `vX.Y.Z` release (`pkg-fmt = "bin"`). The crate is not on crates.io, so binstall reads that table from the repository: `cargo binstall --git https://github.com/Locotir/nexo nexo-cli`. It falls back to compiling if the release has no file for the system.
+- **Homebrew**: `brew tap Locotir/nexo https://github.com/Locotir/nexo` works with a repository not named `homebrew-*` because the URL is given explicitly; the tap reads `Formula/`. Then `brew install nexo`.
+- **Scoop**: `scoop bucket add nexo https://github.com/Locotir/nexo` reads `bucket/`. `checkver` and `autoupdate` follow GitHub releases.
+- **WinGet**: the manifests are in `packaging/winget/` (portable installer, schema 1.6.0).
+
+The install scripts and `nexo update` still use the latest rolling `build-<sha>` release.
+
+### What the owner must set up once
+
+- Repository setting: Settings, Actions, General, "Allow GitHub Actions to create and approve pull requests" (needed for the packaging pull request; the workflow already asks for `pull-requests: write`).
+- WinGet: the first submission is manual. After the first tag, run `wingetcreate submit` on the release's `winget-manifests.zip` files (or open a pull request with `packaging/winget/*.yaml` placed in `manifests/l/Locotir/nexo/X.Y.Z/` of `microsoft/winget-pkgs`). Later versions can use `wingetcreate update Locotir.nexo --version X.Y.Z --urls <x64 url> <arm64 url> --submit` with a token that may open pull requests.
+- Windows signing (optional): secrets `WINDOWS_CERT_PFX` (base64 of the code-signing `.pfx`) and `WINDOWS_CERT_PASSWORD`. Without `WINDOWS_CERT_PFX` the files stay unsigned, as before.
+- macOS notarization (optional): secrets `APPLE_CERT_P12` (base64 of the Developer ID Application certificate), `APPLE_CERT_PASSWORD`, `APPLE_SIGN_IDENTITY` (for example `Developer ID Application: Name (TEAMID)`), `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD` (an app-specific password). Without `APPLE_CERT_P12` the ad-hoc signature stays. A bare program cannot carry a stapled ticket; macOS checks notarization online.
+
+These signing and packaging steps have not been run yet: the first tag is their test.

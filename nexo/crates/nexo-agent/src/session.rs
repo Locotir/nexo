@@ -191,6 +191,9 @@ enum Line {
         /// What the goal has run so far (when it was set, its steps, its stops); old files have none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         progress: Option<GoalProgress>,
+        /// What the person must answer or do while the goal waits for them; old files have none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wait: Option<String>,
     },
     /// The context setup in force from here on: the last such line wins. Old readers skip it.
     Context(ContextRecord),
@@ -219,6 +222,27 @@ enum Line {
     /// RACE masked an output or the model took one back (`nexo_race::events`). A record for measuring only: it is
     /// never sent to the model and never changes the history. Old readers count it among the lines they skip.
     Race(nexo_race::events::MaskEvent),
+    /// The whole list of `/loop` tasks as it stands from here on (empty: none): the last such line wins. Old
+    /// readers skip it.
+    Loops {
+        #[serde(default)]
+        loops: Vec<LoopRecord>,
+    },
+}
+
+/// One recurring prompt as a session keeps it, so that it comes back when the session is opened again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoopRecord {
+    pub id: u64,
+    pub seconds: u64,
+    pub prompt: String,
+    /// When it runs next, as wall-clock milliseconds since the Unix epoch (an `Instant` means nothing after a restart).
+    #[serde(default)]
+    pub due_ms: u64,
+    #[serde(default)]
+    pub person: bool,
+    #[serde(default)]
+    pub paused: bool,
 }
 
 pub struct Session {
@@ -238,6 +262,8 @@ pub struct Session {
     goal_original: Option<String>,
     /// What the goal has run so far, as last recorded.
     goal_progress: GoalProgress,
+    /// Why the goal waits for the person, as last recorded (None: not waiting, or no reason given).
+    goal_wait: Option<String>,
     prefix: Option<Prefix>,
     /// The context setup last written, so the same one is not written again.
     context: Option<ContextRecord>,
@@ -245,6 +271,8 @@ pub struct Session {
     stop: Option<String>,
     /// Detached project slugs mounted on this session (`/project`).
     mounted_projects: Vec<String>,
+    /// The `/loop` tasks last recorded.
+    loops: Vec<LoopRecord>,
     /// Whether this session holds the lock next to its file (taken at the first write).
     locked: bool,
     /// When the lock was last touched by this session.
@@ -310,6 +338,7 @@ impl Session {
             && self.meta.messages == 0
             && self.meta.parent.is_none()
             && self.goal.is_none()
+            && self.loops.is_empty()
             && self.cost == 0.0;
         // only a lock still this process's: another nexo may have taken it over
         let lock = lock_path(&self.path);

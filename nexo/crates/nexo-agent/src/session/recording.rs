@@ -259,6 +259,12 @@ impl Session {
         self.goal_original.as_deref()
     }
 
+    /// What the person must answer or do while the goal waits for them, as last recorded; None when it does not
+    /// wait, or waits with no reason (a file saved before reasons were kept).
+    pub fn goal_wait(&self) -> Option<&str> {
+        self.goal_wait.as_deref()
+    }
+
     /// What the goal has run so far, as last recorded.
     pub fn goal_progress(&self) -> &GoalProgress {
         &self.goal_progress
@@ -293,6 +299,10 @@ impl Session {
         progress: GoalProgress,
     ) -> anyhow::Result<()> {
         self.goal = text;
+        // a reason belongs to a waiting goal only
+        if state != GoalState::Waiting {
+            self.goal_wait = None;
+        }
         self.goal_state = state;
         self.goal_original = original;
         self.goal_progress = progress;
@@ -306,6 +316,7 @@ impl Session {
             state: self.goal_state.clone(),
             original: self.goal_original.clone(),
             progress: Some(self.goal_progress.clone()),
+            wait: self.goal_wait.clone(),
         }
     }
 
@@ -370,6 +381,20 @@ impl Session {
         &self.mounted_projects
     }
 
+    /// The `/loop` tasks last recorded.
+    pub fn loops(&self) -> &[LoopRecord] {
+        &self.loops
+    }
+
+    /// Save the whole list of `/loop` tasks (no-op when unchanged; an empty list is written only to replace one).
+    pub fn record_loops(&mut self, loops: Vec<LoopRecord>) -> anyhow::Result<()> {
+        if self.loops == loops {
+            return Ok(());
+        }
+        self.loops = loops.clone();
+        self.write(&Line::Loops { loops })
+    }
+
     /// Save the mounted project slugs (no-op when unchanged).
     pub fn record_projects(&mut self, slugs: Vec<String>) -> anyhow::Result<()> {
         if self.mounted_projects == slugs {
@@ -381,7 +406,14 @@ impl Session {
 
     /// The same goal, standing elsewhere (paused, waiting, met, active again), with what it has run by then.
     pub fn record_goal_state(&mut self, state: GoalState, progress: GoalProgress) -> anyhow::Result<()> {
+        self.goal_wait = None;
         self.record_goal_all(self.goal.clone(), state, self.goal_original.clone(), progress)
+    }
+
+    /// The goal waiting for the person, with what they must answer or do (None: no reason to give).
+    pub fn record_goal_wait(&mut self, why: Option<String>, progress: GoalProgress) -> anyhow::Result<()> {
+        self.goal_wait = why;
+        self.record_goal_all(self.goal.clone(), GoalState::Waiting, self.goal_original.clone(), progress)
     }
 
     pub fn set_title(&mut self, title: &str) -> anyhow::Result<()> {

@@ -274,6 +274,21 @@ impl ContextPolicy for BuiltIn {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.take_events()
     }
 
+    fn race_snapshot(&self) -> Vec<nexo_core::agent::RaceItem> {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.cur
+            .explore(&g.values)
+            .into_iter()
+            .map(|item| nexo_core::agent::RaceItem {
+                id: item.id,
+                kind: item.kind,
+                stub: item.stub,
+                in_view: item.in_view,
+                related: item.related,
+            })
+            .collect()
+    }
+
     fn recall(&self) -> bool {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.recall()
     }

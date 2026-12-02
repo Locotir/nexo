@@ -95,6 +95,10 @@ pub enum Command {
     /// `/sent` (`/request`): a summary of the last prepared request; delivery is not confirmed.
     Sent,
     Explore(Option<String>),
+    /// `/work [objective|resume|pause|stop [slug]]`; alone, the view of the runs.
+    Work(Option<String>),
+    /// `/worktree`: the git worktrees, with merge and remove.
+    Worktree,
     Context,
     ContextLive,
     Theme(Option<String>),
@@ -114,6 +118,7 @@ impl Command {
             Command::Help
                 | Command::Theme(_)
                 | Command::Doctor
+                | Command::Worktree
                 | Command::Quit
                 | Command::Login
                 | Command::Logout(_)
@@ -242,6 +247,8 @@ pub fn parse(line: &str) -> Option<Command> {
         "tools" => Command::Tools,
         "sent" => Command::Sent,
         "explore" => Command::Explore(arg),
+        "work" => Command::Work(arg),
+        "worktree" => Command::Worktree,
         "hooks" => Command::Hooks,
         "mcp" => Command::Mcp,
         "chrome" => Command::Chrome,

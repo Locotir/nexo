@@ -5,6 +5,11 @@ use super::*;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum AgentEvent {
+    /// Read-only preview of the last RACE view; answers `RaceSnapshot`.
+    RaceSnapshot {
+        request: u64,
+        items: Vec<RaceItem>,
+    },
     Ready {
         session_id: String,
         provider: String,
@@ -516,4 +521,15 @@ pub enum MonitorStatus {
     Listening,
     Paused,
     Closing,
+}
+
+/// One message in a bounded preview of the last prepared RACE view.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RaceItem {
+    pub id: usize,
+    pub kind: String,
+    pub stub: String,
+    pub in_view: bool,
+    /// Shared-key links within this preview, not causal claims.
+    pub related: Vec<usize>,
 }

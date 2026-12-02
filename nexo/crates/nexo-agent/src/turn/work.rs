@@ -132,7 +132,11 @@ pub(super) async fn start(rt: &mut Runtime, objective: String) {
         return;
     }
     notice(&rt.events, Level::Info, format!("work: planning \"{objective}\""));
-    rt.state.lock().await.goal = Some(objective);
+    rt.state.lock().await.goal = Some(objective.clone());
+    let request = format!(
+        "Plan this objective as a work run: call the `work` tool with action `propose`, splitting it into nodes with clear dependencies, then wait for approval before running it.\n\nObjective: {objective}"
+    );
+    super::dispatch::on_submit(rt, request, Vec::new()).await;
 }
 
 /// `AgentCommand::WorkControl`: resume, pause or stop the run of `slug` (the run itself is WP1's store).

@@ -92,6 +92,7 @@ impl Runtime {
         let target = Target::new(&provider, pcfg, &model);
         let tools_enabled = add_shared_memory(&mut tools);
         let mounted_projects = session.mounted_projects().to_vec();
+        let restored_loops = session.loops().to_vec();
         let mounted_mirror: crate::project_tool::MountedProjects =
             Arc::new(std::sync::Mutex::new(mounted_projects.clone()));
         if tools_enabled {
@@ -148,6 +149,7 @@ impl Runtime {
         let goal_log = reopened_goal(&mut session, &events);
         let goal = session.goal().map(String::from);
         let goal_state = session.goal_state().clone();
+        let goal_wait = session.goal_wait().map(String::from);
         if goal.is_some() {
             emit(&events, AgentEvent::GoalLog(goal_log.clone()));
             emit(
@@ -233,6 +235,7 @@ impl Runtime {
             goal,
             goal_round: 0,
             goal_state,
+            goal_wait,
             checkpoints: Vec::new(),
             budget: max_cost,
             budget_warned: false,
@@ -340,7 +343,7 @@ impl Runtime {
         tokio::task::spawn_blocking(setup::sweep_trial_keys);
         let (resume_tx, resume_rx) = tokio::sync::mpsc::unbounded_channel::<Resume>();
         Ok(Runtime {
-            loops: scheduled::Loops::default(),
+            loops: scheduled::restored(&restored_loops, &events),
             monitors: monitor::Monitors::default(),
             monitor_lines,
             monitor_lines_open: true,

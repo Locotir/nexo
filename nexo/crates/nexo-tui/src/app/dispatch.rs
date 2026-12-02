@@ -134,7 +134,8 @@ impl App {
                         }
                         GoalState::Active => format!("goal: {t} · /goal pause holds it, /goal off clears it"),
                         GoalState::Waiting => {
-                            format!("goal: {t} · waiting for your answer: your next message resumes it")
+                            let why = crate::views::goal::waiting_text(self.goal_log.wait.as_deref(), 200);
+                            format!("goal: {t} · {why}: your next message resumes it")
                         }
                         GoalState::Paused(why) => format!("goal: {t} · paused ({why}) · /goal resume goes on"),
                         GoalState::Done => format!("goal: {t} · met · /goal resume reopens it, /goal off clears it"),
@@ -197,6 +198,8 @@ impl App {
             Command::Tools => self.send(AgentCommand::ShowTools),
             Command::Sent => self.send(AgentCommand::ShowSent),
             Command::Explore(query) => self.explore(query.as_deref()),
+            Command::Work(arg) => self.work_command(arg.as_deref()),
+            Command::Worktree => self.open_worktrees(),
             Command::Hooks => self.send(AgentCommand::ShowHooks),
             Command::Mcp => self.open_mcp(),
             Command::Chrome => self.open_chrome(),

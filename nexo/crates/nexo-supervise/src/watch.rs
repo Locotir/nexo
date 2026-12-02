@@ -250,7 +250,9 @@ pub fn scan_rounds(history: &[Message]) -> Vec<Finding> {
     out
 }
 
-/// Whether the reply ends handing the word to the person (a question, or `GOAL WAIT`).
+/// Whether the reply ends handing the word to the person (a question, or `GOAL WAIT`). The supervisor also reads the
+/// logs of other programs, which cannot call nexo's `goal` tool, so the text check stays here beside the tool call
+/// that `scan_end` looks for.
 fn hands_over(reply: &str) -> bool {
     let last = reply.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("");
     let bare = last.trim_end_matches(['*', '_', '`', ')', '"', '\'', ' ']);

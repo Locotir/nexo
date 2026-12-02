@@ -177,6 +177,34 @@ async fn goal_signal_calls_change_only_active_goals() {
     }
 }
 
+/// The text of a `wait` call is what the person sees beside the waiting state; it is saved with the goal and a
+/// resumed session finds it again.
+#[tokio::test]
+async fn goal_wait_keeps_what_the_person_must_do_and_a_reload_finds_it() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![
+        Reply::Events(call("w", "goal", json!({"action":"wait", "text":"Pick the port: 8080 or 9090"}))),
+        Reply::Events(text("Waiting for you.")),
+    ]);
+    let mut r = start(client, config(PermissionMode::Auto), None, d.path()).await;
+    let id = match r.next().await {
+        AgentEvent::Ready { session_id, .. } => session_id,
+        other => panic!("{other:?}"),
+    };
+    r.send(AgentCommand::SetGoal { text: Some("work".into()), attachments: vec![] });
+    let evs = r.turn().await;
+    assert_eq!(goal_state_of(&evs), Some(GoalState::Waiting));
+    let log = evs.iter().rev().find_map(|e| match e {
+        AgentEvent::GoalLog(l) => Some(l.clone()),
+        _ => None,
+    });
+    assert_eq!(log.and_then(|l| l.wait).as_deref(), Some("Pick the port: 8080 or 9090"));
+    r.stop().await;
+    let s = nexo_agent::session::Session::open(&id).unwrap();
+    assert_eq!(s.goal_state(), &GoalState::Waiting);
+    assert_eq!(s.goal_wait(), Some("Pick the port: 8080 or 9090"));
+}
+
 #[tokio::test]
 async fn goal_signal_without_goal_does_nothing() {
     let d = test_tmpdir().unwrap();

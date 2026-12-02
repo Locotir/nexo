@@ -1,5 +1,5 @@
  ╭──────────────────────────────────────────────────────────────────────────╮
- │ ●─╮ ╭─●   nexo 0.2.0                                                     │
+ │ ●─╮ ╭─●   nexo 0.3.0                                                     │
  │   ╰●╯     deepseek/deepseek-chat · ask                                   │
  │ ●─╯ ╰─●   /tmp/project                                                   │
  │                                                                          │
@@ -47,11 +47,11 @@
 
 
 
-
  /model                [name|effort|fast|pricing|logout]  model, effort, fast mode, prices, sign-out
  /permissions  (mode)  [ask|accept-edits|plan|yolo…       set the permission mode
  /memory               [user|add <text>|share|init…       instructions, notes, system prompt
  /plan                 [text|off]                         plan mode: reads only, plan to approve
+ /worktree                                                worktrees: changes, merge, remove, prune
  /status               [doctor]                           version, model, key; doctor checks setup
  /project              [new|list|off|archive|delete]      mount detached projects (DAG + vault)
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -63,6 +63,8 @@ pub(super) struct State {
     pub(super) goal_round: u32,
     /// Where the goal stands: only an active goal is continued when a turn ends.
     pub(super) goal_state: GoalState,
+    /// What the person must answer or do while the goal waits for them (see `goal_waits`); None otherwise.
+    pub(super) goal_wait: Option<String>,
     /// What the goal panel shows: both wordings of the goal, its stops, steps and spend (see `goal_log`).
     pub(super) goal_log: GoalLog,
     /// The session's cost when the goal was set, to tell what the goal spent.

@@ -184,8 +184,12 @@ A goal is in one of four states (`GoalState`): `active`, `waiting`,
 loop settles it (`goal_settle`, before the inbox): an interrupt or a failed
 turn pauses it, the tool-round limit pauses it, a reply that declares
 `GOAL DONE` (a line of its own among the last three non-empty lines) marks
-it done, and a reply that asks (`GOAL WAIT`, or a last line ending in `?`)
-makes it wait. A waiting goal goes back to active with the person's next
+it done. The model calls `goal` with action `wait` when it needs the person; its text (what
+they must answer or do) is kept beside the state (`goal_wait` in the turn state, `wait` on the
+session's goal line and on `GoalLog`; old lines have none) and shown as `waiting: <reason>`.
+A reply ending in a question, or a person's message typed during the round, also waits (each
+with a short reason of its own) to avoid talking over the person.
+A waiting goal goes back to active with the person's next
 message, whether it starts a turn or joins one; a paused or done goal stays
 so until `/goal resume` (`ResumeGoal`, which starts a continuation when idle)
 or a new `/goal`. `/goal pause` (`PauseGoal`) holds it. An active goal whose

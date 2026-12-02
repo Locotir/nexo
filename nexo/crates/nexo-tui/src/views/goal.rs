@@ -12,6 +12,15 @@ use crate::modal::ModalOut;
 use crate::render::wrap::{width, wrap_plain};
 use crate::theme::Theme;
 
+/// How a waiting goal reads: what the person must answer or do when the agent said (one line, cut to `max`
+/// characters), else the plain "waiting for your answer".
+pub fn waiting_text(why: Option<&str>, max: usize) -> String {
+    match why.map(|w| nexo_core::agent::one_line(w, max.saturating_sub(9).max(1))).filter(|w| !w.is_empty()) {
+        Some(w) => format!("waiting: {w}"),
+        None => "waiting for your answer".to_string(),
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct GoalView {
     goal: Goal,
@@ -165,7 +174,7 @@ impl GoalView {
         // where it stands
         let (state, tone) = match &self.goal.state {
             GoalState::Active => ("working".to_string(), theme.accent2),
-            GoalState::Waiting => ("waiting for your answer".to_string(), theme.warn),
+            GoalState::Waiting => (waiting_text(log.wait.as_deref(), 2000), theme.warn),
             GoalState::Paused(why) => (format!("paused: {why}"), theme.dim),
             GoalState::Done => ("met ✓".to_string(), theme.success),
         };
@@ -304,6 +313,7 @@ mod tests {
                 GoalStop { at_ms: 1_200_000, why: "the turn failed".into() },
             ],
             last: Some("Fixed the parser".into()),
+            wait: None,
         }
     }
 
@@ -357,6 +367,22 @@ mod tests {
         let t = text(&v, 0);
         assert!(t.contains("Want: green") && t.contains("no interruptions") && t.contains("0 steps"), "{t}");
         assert!(!t.contains("you asked") && !t.contains("running"));
+    }
+
+    #[test]
+    fn a_waiting_goal_says_what_the_person_must_do_and_a_pause_keeps_its_own_word() {
+        let t = |state, wait: Option<&str>| {
+            let v = GoalView::new(goal(state), GoalLog { wait: wait.map(String::from), ..GoalLog::default() });
+            text(&v, 0)
+        };
+        let with = t(GoalState::Waiting, Some("pick the port:\n 8080 or 9090"));
+        assert!(with.contains("waiting: pick the port: 8080 or 9090") && !with.contains("paused"), "{with}");
+        let without = t(GoalState::Waiting, None);
+        assert!(without.contains("waiting for your answer"), "{without}");
+        let paused = t(GoalState::Paused("Esc".into()), Some("left over"));
+        assert!(paused.contains("paused: Esc") && !paused.contains("left over"), "{paused}");
+        assert_eq!(waiting_text(Some("abcdefghijklmnopqrstuvwxyz"), 20), "waiting: abcdefghij…");
+        assert_eq!(waiting_text(Some("  "), 20), "waiting for your answer");
     }
 
     #[test]

@@ -439,7 +439,7 @@ async fn esc_and_a_failed_turn_pause_the_goal_and_resume_goes_on() {
 async fn a_paused_goal_holds_through_messages_until_resume() {
     let dir = test_tmpdir().unwrap();
     let client = Scripted::new(vec![
-        Reply::Events(text("I need one thing from you.\nGOAL WAIT")),
+        Reply::Events(text("What should I do next?")),
         Reply::Events(text("noted")),
         Reply::Events(text("finished\nGOAL DONE")),
     ]);
@@ -451,7 +451,7 @@ async fn a_paused_goal_holds_through_messages_until_resume() {
     r.send(AgentCommand::SetGoal { text: Some("clean the logs".into()), attachments: vec![] });
     r.turn().await;
     let evs = r.until(|e| matches!(e, AgentEvent::Goal { .. })).await;
-    assert_eq!(goal_state_of(&evs), Some(GoalState::Waiting), "GOAL WAIT waits as a question does");
+    assert_eq!(goal_state_of(&evs), Some(GoalState::Waiting), "a question waits for an answer");
     r.send(AgentCommand::PauseGoal);
     let evs = r.until(|e| matches!(e, AgentEvent::Goal { .. })).await;
     assert_eq!(goal_state_of(&evs), Some(GoalState::Paused("paused by you".into())));
@@ -532,7 +532,7 @@ async fn a_met_goal_adds_its_state_line_to_the_next_person_message() {
 #[tokio::test]
 async fn an_active_goal_adds_no_state_line() {
     let dir = test_tmpdir().unwrap();
-    let client = Scripted::new(vec![Reply::Events(text("I need one thing.\nGOAL WAIT")), Reply::Events(text("ok"))]);
+    let client = Scripted::new(vec![Reply::Events(text("What should I do next?")), Reply::Events(text("ok"))]);
     let mut r = start(client.clone(), config(PermissionMode::Auto), None, dir.path()).await;
     r.until(|e| matches!(e, AgentEvent::ModelLimits { .. })).await;
     r.send(AgentCommand::SetGoal { text: Some("ship it".into()), attachments: vec![] });
@@ -549,7 +549,7 @@ async fn an_active_goal_adds_no_state_line() {
 #[tokio::test]
 async fn a_paused_goal_shows_its_reason_in_the_next_person_message() {
     let dir = test_tmpdir().unwrap();
-    let client = Scripted::new(vec![Reply::Events(text("I need one thing.\nGOAL WAIT")), Reply::Events(text("noted"))]);
+    let client = Scripted::new(vec![Reply::Events(text("What should I do next?")), Reply::Events(text("noted"))]);
     let mut r = start(client.clone(), config(PermissionMode::Auto), None, dir.path()).await;
     r.until(|e| matches!(e, AgentEvent::ModelLimits { .. })).await;
     r.send(AgentCommand::SetGoal { text: Some("clean the logs".into()), attachments: vec![] });
@@ -655,7 +655,7 @@ async fn a_goal_set_during_a_turn_is_not_judged_by_that_turns_reply() {
 async fn a_goal_resumed_during_a_turn_is_not_judged_by_that_turns_reply() {
     let dir = test_tmpdir().unwrap();
     let client = Scripted::new(vec![
-        Reply::Events(text("I need one thing from you.\nGOAL WAIT")),
+        Reply::Events(text("What should I do next?")),
         Reply::Events(call("b1", "bash", json!({"command": "sleep 1"}))),
         Reply::Events(text("all done\nGOAL DONE")),
         Reply::Events(text("checked\nGOAL DONE")),
@@ -850,8 +850,10 @@ async fn first_erroneous_brief_cannot_replace_goal_even_after_reopen() {
     let dir = test_tmpdir().unwrap();
     let original = "Take over the billing service on example.com";
     let unrelated = json!({"want":"Fix Race", "why":"context", "how":"edit code", "done":"tests"});
-    let client =
-        Scripted::new(vec![Reply::Events(call("g1", "goal_brief", unrelated)), Reply::Events(text("GOAL WAIT"))]);
+    let client = Scripted::new(vec![
+        Reply::Events(call("g1", "goal_brief", unrelated)),
+        Reply::Events(text("What should I do next?")),
+    ]);
     let mut r = start(client.clone(), config(PermissionMode::Auto), None, dir.path()).await;
     let id = match r.next().await {
         AgentEvent::Ready { session_id, .. } => session_id,

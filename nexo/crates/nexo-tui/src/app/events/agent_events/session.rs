@@ -33,7 +33,15 @@ impl App {
         // the first message after a clear opens the loading cover; each one after grows it
         self.resume_message_boundary();
         let t = crate::trace::span("history");
+        let before = self.blocks.len();
+        let tool = message.content.iter().find_map(|p| match p {
+            Part::ToolResult { call_id, .. } => self.tool_index(call_id),
+            _ => None,
+        });
         self.history(index, message);
+        if let Some(block) = tool.or_else(|| (self.blocks.len() > before).then_some(before)) {
+            self.history_blocks.insert(index, block);
+        }
         drop(t);
         self.note_resume_load();
         if index % 2000 == 1999 || index == 372 {

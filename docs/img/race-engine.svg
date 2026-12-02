@@ -145,7 +145,7 @@
   <g class="sans">
     <rect x="60" y="586" width="1080" height="1" fill="#1f2937"/>
     <text x="150" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#cyan)">11</text>
-    <text x="150" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">steps, vs 24 to 28</text>
+    <text x="150" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">steps, vs 26 to 28</text>
 
     <text x="366" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#violet)">6x</text>
     <text x="366" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">smaller peak context</text>

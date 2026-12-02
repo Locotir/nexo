@@ -162,4 +162,13 @@ runs all of them; the last column names the test function.
 | Hooks | `[[hooks]]` in the configuration (a project's own once trusted: `nexo config trust`) |
 | More tools | MCP servers, `[mcp.<name>]` in the configuration (a project's own once trusted) |
 | Another vendor | a `[providers.<name>]` block, or `/model` |
+| Plugins (Claude Code format, with marketplaces) | `nexo plugin install name@marketplace`, [docs/PLUGINS.md](docs/PLUGINS.md) |
+| Git worktrees for a session or sub-agent | `nexo -w NAME`, `nexo worktree list/remove/prune`, [docs/WORKTREES.md](docs/WORKTREES.md) |
+| Background lanes on a clock | `nexo team`, `team.toml`, [docs/TEAM.md](docs/TEAM.md) |
+| Sub-agent kind `lead` (up to 4 workers, checks each report) and the `work` tool | [docs/work.md](docs/work.md), [docs/agent-profile-survey.md](docs/agent-profile-survey.md) |
+| OS sandbox for `bash` (Landlock or bwrap on Linux, `sandbox-exec` on macOS, none on Windows yet) | `--sandbox`, `[permissions] sandbox`, [docs/SANDBOX.md](docs/SANDBOX.md) |
+| Managed policy pinned by an administrator | `managed.toml`, [docs/MANAGED-POLICY.md](docs/MANAGED-POLICY.md) |
+| Editors over the Agent Client Protocol | `nexo acp`, [docs/ACP.md](docs/ACP.md) |
+| The site API of a capture, called through your own browser if needed | `nexo api`, [docs/api.md](docs/api.md), [../docs/api.md](../docs/api.md) |
+| CI: review, `@nexo` comments, one-off prompts | `Locotir/nexo@main`, [../docs/CI.md](../docs/CI.md) |
 | Another protocol | one adapter in `crates/nexo-providers` |

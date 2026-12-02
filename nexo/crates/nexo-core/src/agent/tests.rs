@@ -84,6 +84,7 @@ fn a_goal_logs_progress_is_what_is_saved_and_comes_back_with_the_words_untouched
         cost_usd: 1.5,
         stops: vec![stop.clone()],
         last: Some("on it".into()),
+        wait: None,
     };
     let p = log.progress();
     assert_eq!(p, GoalProgress { started_ms: 5, steps: 3, stops: vec![stop] });

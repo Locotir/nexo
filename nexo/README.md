@@ -89,6 +89,9 @@ More launch flags: `--cwd DIR`, `-w [NAME]` (work in a new git worktree on `nexo
 | `nexo audit` | the local audit log of tool calls and requests ([docs/AUDIT.md](docs/AUDIT.md)) |
 | `nexo --wire` / `nexo wire --open` | record every request to the model as sent, with its answer, and a live report of the context and window decisions ([docs/WIRE.md](docs/WIRE.md)) |
 | `nexo supervise` | watch long-running sessions and answer their hooks |
+| `nexo api` | turn a HAR capture into a map of a site's API; describe, call, watch, check ([../docs/api.md](../docs/api.md); `--via-browser` in [docs/api.md](docs/api.md)) |
+| `nexo re` | reverse-engineering kit (`--mcp` serves it to other agents), see Compiled programs ([../docs/re.md](../docs/re.md)) |
+| GitHub Action | `uses: Locotir/nexo@main` with `mode: review`, `comment` or `prompt` ([../docs/CI.md](../docs/CI.md)) |
 | `nexo acp` | run as an Agent Client Protocol server for editors ([docs/ACP.md](docs/ACP.md)) |
 | `nexo team` | lanes: named sessions that run on their own in the background on a clock ([docs/TEAM.md](docs/TEAM.md)) |
 | `work` tool, `[work]` | model-planned multi-part runs in the project store, `lead` sub-agent, and `[work]` config ([docs/work.md](docs/work.md)) |
@@ -412,8 +415,8 @@ without the line `GOAL DONE` the agent continues by itself while tools show obse
 progress. The five-round display window (`NEXO_GOAL_ROUNDS`) renews with progress;
 `NEXO_GOAL_ROUNDS=0` disables automatic continuation. Progress means a successful
 change or a new/different tool result, not a semantic guarantee of useful work.
-It stops and tells you why when it needs you (a question
-waits for your answer, and your answer resumes it), when you press Esc, when a
+It stops and tells you why when it needs you (the agent
+says what it needs from you and waits, shown as `waiting: …`; your answer resumes it), when you press Esc, when a
 turn fails or when a round does nothing new; `/goal resume` goes on, `/goal
 pause` holds it, `/goal off` clears it. A question you send while it works is
 answered before the work goes on. RACE takes care of what the model *remembers*; the

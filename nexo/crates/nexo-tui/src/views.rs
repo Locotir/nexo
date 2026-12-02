@@ -6,3 +6,5 @@ pub mod jobs;
 pub mod mcp;
 pub mod sent;
 pub mod todo;
+pub mod work;
+pub mod worktree;

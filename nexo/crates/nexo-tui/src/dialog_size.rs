@@ -128,6 +128,8 @@ pub fn modal_key(m: &Modal) -> u64 {
         Modal::Mcp(v) => v.size_hash(&mut h),
         Modal::Goal(v) => v.size_hash(&mut h),
         Modal::Sent(v) => v.size_hash(&mut h),
+        Modal::Work(v) => v.size_hash(&mut h),
+        Modal::Worktree(v) => v.size_hash(&mut h),
         Modal::Trust(_) => 10u8.hash(&mut h),
         Modal::Chrome(v) => v.size_hash(&mut h),
     }

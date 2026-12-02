@@ -28,6 +28,7 @@ impl App {
             m.observe(&ev);
         }
         match ev {
+            AgentEvent::RaceSnapshot { request, items } => self.on_race_snapshot(request, items),
             AgentEvent::Ready { session_id, provider, model, cwd, permission_mode } => {
                 self.on_ready(session_id, provider, model, cwd, permission_mode)
             }
@@ -167,7 +168,10 @@ impl App {
             AgentEvent::ProjectsMounted { slugs } => {
                 self.mounted_projects = slugs;
             }
-            AgentEvent::Work { .. } | AgentEvent::WorkResumable { .. } => {}
+            AgentEvent::Work { slug, seq } => self.refresh_work_run(&slug, seq),
+            AgentEvent::WorkResumable { slug, title, done, total } => {
+                self.note_work_run(crate::app::work_state::WorkRun { slug, title, done, total, seq: 0 })
+            }
             // handled before this match (see `handle_sub`)
             AgentEvent::Sub { .. }
             | AgentEvent::SubDelta { .. }

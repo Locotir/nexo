@@ -59,12 +59,18 @@ impl App {
             (Some(t), Some(_)) if new_goal => self.flash(&format!("goal: {}", crate::render::wrap::truncate(t, 40))),
             (None, Some(_)) => self.flash("goal cleared"),
             (Some(t), None) => self.flash(&format!("goal: {}", crate::render::wrap::truncate(t, 40))),
-            (Some(_), Some(g)) if g.state != state => self.flash(match &state {
-                GoalState::Active => "goal resumed",
-                GoalState::Waiting => "goal: waiting for your answer",
-                GoalState::Paused(_) => "goal paused · /goal resume",
-                GoalState::Done => "goal met ✓",
-            }),
+            (Some(_), Some(g)) if g.state != state => {
+                // the log of the goal came just before this event: it holds what the person must answer or do
+                let said = match &state {
+                    GoalState::Active => "goal resumed".to_string(),
+                    GoalState::Waiting => {
+                        format!("goal: {}", crate::views::goal::waiting_text(self.goal_log.wait.as_deref(), 70))
+                    }
+                    GoalState::Paused(_) => "goal paused · /goal resume".to_string(),
+                    GoalState::Done => "goal met ✓".to_string(),
+                };
+                self.flash(&said)
+            }
             (Some(_), Some(g)) if state.is_active() && round > g.round => {
                 self.goal_round_said = Some((round, max));
                 self.flash(&format!("goal: continuing, round {round}/{max}"))

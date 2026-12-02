@@ -29,11 +29,11 @@ impl Tool for ControlTool {
     }
     fn spec(&self) -> ToolSpec {
         let (description, properties) = if self.name == "goal" {
-            ("Manage this session's goal. Setting or resuming a goal may start further model turns. Future tool calls require their own permissions.", json!({"action":{"type":"string","enum":["set","clear","pause","resume","show","done","wait"]},"text":{"type":"string","description":"Goal text for set; what the person must answer or do for wait."}}))
+            ("Manage this session's goal. Setting or resuming a goal may start further model turns. When you need the person's answer or action to go on, call this with action wait and text saying what they must answer or do (the only way to wait for them: do not write marker lines). Future tool calls require their own permissions.", json!({"action":{"type":"string","enum":["set","clear","pause","resume","show","done","wait"]},"text":{"type":"string","description":"Goal text for set; what the person must answer or do for wait."}}))
         } else if self.name == "monitor" {
             ("Monitor an existing background bash job, including retained output and jobs that have already finished, and deliver output automatically as untrusted context when idle. Start commands with bash, which applies bash permissions. Session-local and bounded.", json!({"action":{"type":"string","enum":["create","list","show","resume","cancel"]},"id":{"type":"integer","minimum":1,"description":"Existing shell job ID. Show inspects bounded output. Resume discards the uncertain failed delivery, retaining later output; never restarts the job."}}))
         } else {
-            ("Manage session-local recurring prompts. A new loop runs as soon as idle, then at its interval; stopping nexo or switching sessions removes it. Future tool calls require their own permissions.", json!({"action":{"type":"string","enum":["create","list","cancel"]},"interval":{"type":"string","description":"60s to 30d, e.g. 5m."},"prompt":{"type":"string"},"id":{"type":"integer","minimum":1}}))
+            ("Manage session-local recurring prompts. A new loop runs as soon as idle, then at its interval; loops are saved with the session and come back when it is resumed (a missed run happens once). Future tool calls require their own permissions.", json!({"action":{"type":"string","enum":["create","list","cancel"]},"interval":{"type":"string","description":"60s to 30d, e.g. 5m."},"prompt":{"type":"string"},"id":{"type":"integer","minimum":1}}))
         };
         ToolSpec {
             name: self.name.into(),
@@ -163,7 +163,9 @@ pub(super) async fn handle(rt: &mut Runtime, req: Request) {
                     }
                     ToolOutput::ok(text)
                 } else {
-                    goal_to(&mut st, GoalState::Waiting, String::new());
+                    // the person sees what they must answer or do beside the waiting state
+                    let why = req.args.get("text").and_then(Value::as_str).unwrap_or_default();
+                    goal_waits(&mut st, why, String::new());
                     ToolOutput::ok("goal waiting for the person")
                 }
             }

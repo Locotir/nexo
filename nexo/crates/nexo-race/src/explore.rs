@@ -56,3 +56,81 @@ mod tests {
         assert!(search(&sources, "  ").is_empty());
     }
 }
+
+/// A bounded preview of a message in the last prepared view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SnapshotItem {
+    pub id: usize,
+    pub kind: String,
+    pub stub: String,
+    pub in_view: bool,
+    pub related: Vec<usize>,
+}
+
+impl crate::Race {
+    /// Inspect up to 256 recent messages without changing admission or recall state.
+    /// Relations are shared-key links between previews, not causal claims.
+    pub fn explore(&self, messages: &[serde_json::Value]) -> Vec<SnapshotItem> {
+        let end = self.last.len().min(messages.len());
+        let mut items: Vec<_> = (end.saturating_sub(256)..end)
+            .map(|id| {
+                let message = &messages[id];
+                let text = crate::msg::text_of(message.get("content"));
+                let stub = text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(240).collect();
+                let kind = if message.get("content").and_then(serde_json::Value::as_array).is_some_and(|parts| {
+                    parts.iter().any(|part| part.get("type").and_then(serde_json::Value::as_str) == Some("tool_result"))
+                }) {
+                    "tool result"
+                } else {
+                    message.get("role").and_then(serde_json::Value::as_str).unwrap_or("message")
+                };
+                SnapshotItem {
+                    id,
+                    kind: kind.to_owned(),
+                    stub,
+                    in_view: self.last[id] != crate::State::Out,
+                    related: Vec::new(),
+                }
+            })
+            .collect();
+        let keys: Vec<_> = items
+            .iter()
+            .map(|item| {
+                let mut keys = Vec::new();
+                crate::facts::keys(&item.stub, &mut keys);
+                keys
+            })
+            .collect();
+        for i in 0..items.len() {
+            items[i].related = (0..items.len())
+                .filter(|&j| i != j && keys[i].iter().any(|key| keys[j].binary_search(key).is_ok()))
+                .take(8)
+                .map(|j| items[j].id)
+                .collect();
+        }
+        items
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    #[test]
+    fn snapshot_preserves_evicted_state_and_tool_text() {
+        let mut race = crate::Race::new("").unwrap();
+        race.last = vec![crate::State::Whole, crate::State::Out, crate::State::Cut];
+        let messages = vec![
+            serde_json::json!({"role": "user", "content": "topic4872 retained"}),
+            serde_json::json!({"role": "user", "content": [{"type": "tool_result", "content": "topic4872 evicted\nline"}]}),
+            serde_json::json!({"role": "assistant", "content": "topic4872 cut"}),
+        ];
+        let items = race.explore(&messages);
+        assert_eq!(items.len(), 3);
+        assert!(items[0].in_view);
+        assert!(!items[1].in_view);
+        assert!(items[2].in_view);
+        assert_eq!(items[1].kind, "tool result");
+        assert_eq!(items[1].stub, "topic4872 evicted line");
+        assert!(items[0].related.contains(&1));
+        assert_eq!(race.last[1], crate::State::Out);
+    }
+}

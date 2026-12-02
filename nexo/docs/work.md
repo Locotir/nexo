@@ -34,6 +34,13 @@ returns a short summary (`verified` / `failed` / `unverified` with evidence and 
 Only `lead` gets `task` and `jobs` among sub-agents: workers cannot delegate, and a `lead` cannot start another
 `lead`.
 
+## TUI commands
+
+- `/work <objective>` asks the model to plan the objective with the `work` tool (a proposal you approve) and sets it as the goal.
+- `/work resume|pause|stop [slug]` changes the state of a run. Without a slug it uses the only live or resumable run the TUI knows of; with several it asks which.
+- `/work` alone opens the graph view of the runs.
+- While a run is live or resumable, the status line shows a chip `work <title> done/total`. It is cut to fit the width.
+
 ## Configuration
 
 ```toml

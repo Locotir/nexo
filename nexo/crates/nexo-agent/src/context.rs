@@ -62,6 +62,10 @@ pub trait ContextPolicy: Send {
     fn race_events(&mut self) -> Vec<nexo_race::events::MaskEvent> {
         Vec::new()
     }
+    /// Read-only bounded preview of the live curator; empty for other policies.
+    fn race_snapshot(&self) -> Vec<nexo_core::agent::RaceItem> {
+        Vec::new()
+    }
     /// Whether [`Self::view_with`] actually consumes pre-serialized JSON message values.
     /// Policies that ignore them (`Plain`, `Compact`) return `false` to skip wasted `serde_json::to_value` work.
     fn uses_values(&self) -> bool {

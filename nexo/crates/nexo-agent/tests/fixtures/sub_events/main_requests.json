@@ -61,7 +61,7 @@
       },
       {
         "name": "goal",
-        "description": "Manage this session's goal. Setting or resuming a goal may start further model turns. Future tool calls require their own permissions.",
+        "description": "Manage this session's goal. Setting or resuming a goal may start further model turns. When you need the person's answer or action to go on, call this with action wait and text saying what they must answer or do (the only way to wait for them: do not write marker lines). Future tool calls require their own permissions.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -89,7 +89,7 @@
       },
       {
         "name": "loop",
-        "description": "Manage session-local recurring prompts. A new loop runs as soon as idle, then at its interval; stopping nexo or switching sessions removes it. Future tool calls require their own permissions.",
+        "description": "Manage session-local recurring prompts. A new loop runs as soon as idle, then at its interval; loops are saved with the session and come back when it is resumed (a missed run happens once). Future tool calls require their own permissions.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -503,7 +503,7 @@
       },
       {
         "name": "goal",
-        "description": "Manage this session's goal. Setting or resuming a goal may start further model turns. Future tool calls require their own permissions.",
+        "description": "Manage this session's goal. Setting or resuming a goal may start further model turns. When you need the person's answer or action to go on, call this with action wait and text saying what they must answer or do (the only way to wait for them: do not write marker lines). Future tool calls require their own permissions.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -531,7 +531,7 @@
       },
       {
         "name": "loop",
-        "description": "Manage session-local recurring prompts. A new loop runs as soon as idle, then at its interval; stopping nexo or switching sessions removes it. Future tool calls require their own permissions.",
+        "description": "Manage session-local recurring prompts. A new loop runs as soon as idle, then at its interval; loops are saved with the session and come back when it is resumed (a missed run happens once). Future tool calls require their own permissions.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -976,7 +976,7 @@
       },
       {
         "name": "goal",
-        "description": "Manage this session's goal. Setting or resuming a goal may start further model turns. Future tool calls require their own permissions.",
+        "description": "Manage this session's goal. Setting or resuming a goal may start further model turns. When you need the person's answer or action to go on, call this with action wait and text saying what they must answer or do (the only way to wait for them: do not write marker lines). Future tool calls require their own permissions.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1004,7 +1004,7 @@
       },
       {
         "name": "loop",
-        "description": "Manage session-local recurring prompts. A new loop runs as soon as idle, then at its interval; stopping nexo or switching sessions removes it. Future tool calls require their own permissions.",
+        "description": "Manage session-local recurring prompts. A new loop runs as soon as idle, then at its interval; loops are saved with the session and come back when it is resumed (a missed run happens once). Future tool calls require their own permissions.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1467,7 +1467,7 @@
       },
       {
         "name": "goal",
-        "description": "Manage this session's goal. Setting or resuming a goal may start further model turns. Future tool calls require their own permissions.",
+        "description": "Manage this session's goal. Setting or resuming a goal may start further model turns. When you need the person's answer or action to go on, call this with action wait and text saying what they must answer or do (the only way to wait for them: do not write marker lines). Future tool calls require their own permissions.",
         "parameters": {
           "type": "object",
           "properties": {
@@ -1495,7 +1495,7 @@
       },
       {
         "name": "loop",
-        "description": "Manage session-local recurring prompts. A new loop runs as soon as idle, then at its interval; stopping nexo or switching sessions removes it. Future tool calls require their own permissions.",
+        "description": "Manage session-local recurring prompts. A new loop runs as soon as idle, then at its interval; loops are saved with the session and come back when it is resumed (a missed run happens once). Future tool calls require their own permissions.",
         "parameters": {
           "type": "object",
           "properties": {

@@ -342,6 +342,7 @@ impl App {
         self.poll_diffview();
         self.poll_insights();
         self.poll_doctor();
+        self.poll_worktree();
         if !self.branch_read.is_some_and(|t| t.elapsed().as_secs() < 5) {
             self.read_branch();
         }

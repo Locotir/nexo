@@ -74,6 +74,7 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let asked = match &*modal {
         Modal::Todo(v) => v.natural_width(),
         Modal::Goal(v) => v.natural_width(),
+        Modal::Work(v) => v.natural_width(),
         // the help takes two columns of keys on a wide screen
         Modal::Help { .. } => 160,
         _ => 0,
@@ -274,6 +275,18 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                 pinned = rows;
                 (title, lines, None)
             }
+            Modal::Work(v) => {
+                v.sync_if_changed();
+                let (title, lines, rows, at) = v.modal_body(inner_w, &theme);
+                job_rows = rows;
+                job_at = at;
+                (title, lines, None)
+            }
+            Modal::Worktree(v) => {
+                let (title, lines, at) = v.modal_body(inner_w, &theme);
+                job_at = at;
+                (title, lines, None)
+            }
             Modal::Trust(t) => {
                 let (lines, rows) = trust_rows(t, inner_w, &theme);
                 pinned = rows;
@@ -351,6 +364,8 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
         Modal::Todo(v) => v.modal_scroll(todo_sel, &todo_rows, body_h, body.len()),
         Modal::Goal(v) => v.modal_scroll(body_h, body.len()),
         Modal::Sent(v) => v.modal_scroll(body_h, body.len()),
+        Modal::Work(v) => v.modal_scroll(job_at, body_h, body.len()),
+        Modal::Worktree(v) => v.modal_scroll(job_at, body_h, body.len()),
         Modal::Trust(_) => 0,
         Modal::Info(_) | Modal::Agents(_) | Modal::Question(_) => 0,
         Modal::Picker(p) => {
@@ -396,12 +411,24 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
         | Modal::Chrome(_)
         | Modal::Goal(_)
         | Modal::Sent(_)
+        | Modal::Work(_)
+        | Modal::Worktree(_)
         | Modal::Trust(_) => Some(0),
         Modal::Picker(_) | Modal::Setup(_) => rows.map(|(first, _)| first),
         Modal::Info(_) | Modal::Agents(_) | Modal::Question(_) => None,
     };
     let bar = bar.map(|first| (r, body_area.y, body_h, body.len(), scroll, first));
     if let (Modal::Jobs(v), false) = (&*modal, job_rows.is_empty()) {
+        if !v.detail {
+            for (i, &line) in job_rows.iter().enumerate() {
+                if line >= scroll && line < scroll + body_h {
+                    app.picker_rows
+                        .push((Rect::new(body_area.x, body_area.y + (line - scroll) as u16, body_area.width, 1), i));
+                }
+            }
+        }
+    }
+    if let (Modal::Work(v), false) = (&*modal, job_rows.is_empty()) {
         if !v.detail {
             for (i, &line) in job_rows.iter().enumerate() {
                 if line >= scroll && line < scroll + body_h {

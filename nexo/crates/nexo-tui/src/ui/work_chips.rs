@@ -18,6 +18,8 @@ pub(crate) enum Mark {
     /// A sub-agent at work, and the quarter it shows.
     Sub(usize),
     Shell,
+    /// A work run, live or resumable.
+    Work,
     Done,
     Failed,
 }
@@ -83,6 +85,9 @@ pub(crate) fn chips(app: &App) -> Vec<Chip> {
         };
         out.push(Chip { mark, name: job_name(j), secs: Some(secs), fresh: false });
     }
+    for r in &app.work_runs {
+        out.push(Chip { mark: Mark::Work, name: App::work_chip_text(r), secs: None, fresh: false });
+    }
     out
 }
 
@@ -100,6 +105,7 @@ fn glyph(m: Mark) -> &'static str {
         Mark::Sub(f) if crate::ascii::wanted() => ["|", "/", "-", "\\"][f % 4],
         Mark::Sub(f) => TURN[f % TURN.len()],
         Mark::Shell => "$",
+        Mark::Work => "▤",
         Mark::Done => "●",
         Mark::Failed => "✗",
     }
@@ -109,6 +115,7 @@ fn spans_of(theme: &Theme, c: &Chip, cap: usize) -> Vec<Span<'static>> {
     let (mark_style, name_style) = match c.mark {
         Mark::Sub(_) => (theme.bold(theme.accent2), Style::default().fg(theme.fg)),
         Mark::Shell => (theme.style(theme.info), Style::default().fg(theme.fg)),
+        Mark::Work => (theme.bold(theme.accent), Style::default().fg(theme.fg)),
         Mark::Done => (theme.bold(theme.success), theme.dim()),
         Mark::Failed => (theme.bold(theme.error), theme.dim()),
     };
@@ -119,7 +126,7 @@ fn spans_of(theme: &Theme, c: &Chip, cap: usize) -> Vec<Span<'static>> {
     };
     let mut v = vec![
         Span::styled(glyph(c.mark).to_string(), mark_style),
-        Span::styled(format!(" {}", truncate(&c.name, cap)), name_style),
+        Span::styled(format!(" {}", truncate(&c.name, if c.mark == Mark::Work { cap * 2 } else { cap })), name_style),
     ];
     if let Some(s) = c.secs {
         v.push(Span::styled(format!(" {}", short(s)), theme.dim()));

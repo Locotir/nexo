@@ -3,11 +3,11 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use nexo_core::agent::{channels, AgentCommand, AgentEvent, CommandTx, EventRx, Level, TurnEnd};
+use nexo_core::agent::{channels, AgentCommand, AgentEvent, Attachment, CommandTx, EventRx, Level, TurnEnd};
 use nexo_core::config::McpServerConfig;
 use nexo_core::{PermissionDecision, PermissionMode, PermissionRequest, Question, ToolSet};
 use serde_json::{json, Value};
@@ -40,6 +40,9 @@ pub struct Sess {
     /// The editor terminal each running tool call shows (empty without terminal support).
     shown: terminal::Shown,
     cancelled: AtomicBool,
+    /// Where the images of prompts are kept while the session lives, and how many there were.
+    images: tempfile::TempDir,
+    image_count: AtomicUsize,
     agent: Mutex<Option<JoinHandle<anyhow::Result<()>>>>,
 }
 
@@ -177,6 +180,8 @@ pub async fn start(
         tools,
         shown,
         cancelled: AtomicBool::new(false),
+        images: tempfile::tempdir().map_err(|e| RpcError::internal(format!("no folder for images: {e}")))?,
+        image_count: AtomicUsize::new(0),
         agent: Mutex::new(Some(join)),
     };
     Ok((Arc::new(sess), early, mode))
@@ -211,21 +216,125 @@ impl Sess {
         }
     }
 
-    /// Runs one prompt turn: streams the updates, puts the agent's questions to the client,
-    /// and returns the response of `session/prompt`.
+    /// Answers `session/prompt`: a slash command runs as a command, anything else is a turn of the agent.
     pub async fn prompt(&self, rpc: &Arc<Rpc>, blocks: &[Value]) -> Result<Value, RpcError> {
-        let text = convert::prompt_text(blocks);
-        if text.trim().is_empty() {
+        if blocks.iter().any(|b| b.get("type").and_then(Value::as_str) == Some("audio")) {
+            return Err(RpcError::invalid_params("audio input is not supported"));
+        }
+        let images = convert::prompt_images(blocks).map_err(RpcError::invalid_params)?;
+        let mut text = convert::prompt_text(blocks);
+        if text.trim().is_empty() && images.is_empty() {
             return Err(RpcError::invalid_params("the prompt has no text"));
         }
+        if images.is_empty() {
+            if let Some(parsed) = convert::parse_slash(&text) {
+                return self.slash(rpc, parsed.map_err(RpcError::invalid_params)?).await;
+            }
+        }
+        // each image goes to a file of the session's own folder, attached as the interface does with `--image`
+        let mut attachments = Vec::new();
+        for img in images {
+            let dir = self.images.path().to_path_buf();
+            let n = self.image_count.fetch_add(1, Ordering::SeqCst);
+            let path = dir.join(format!("image-{n}.{}", img.ext));
+            std::fs::write(&path, &img.bytes)
+                .map_err(|e| RpcError::internal(format!("could not keep the image: {e}")))?;
+            text = format!("{} '{}'", text.trim_end(), path.display());
+            attachments.push(Attachment { path });
+        }
+        self.turn(rpc, AgentCommand::Submit { text: text.trim_start().to_string(), attachments }).await
+    }
+
+    /// Runs a slash command: the ones that only change the session answer with what the agent says about it; a
+    /// goal that is set starts a turn.
+    async fn slash(&self, rpc: &Arc<Rpc>, cmd: convert::Slash) -> Result<Value, RpcError> {
+        use convert::{GoalAct, Slash};
+        let secs = Duration::from_secs;
+        match cmd {
+            Slash::Goal(GoalAct::Set(text)) => {
+                self.turn(rpc, AgentCommand::SetGoal { text: Some(text), attachments: vec![] }).await
+            }
+            Slash::Goal(GoalAct::Clear) => {
+                self.direct(rpc, AgentCommand::SetGoal { text: None, attachments: vec![] }, secs(3), |ev| {
+                    matches!(ev, AgentEvent::Notice { .. })
+                })
+                .await
+            }
+            Slash::Goal(GoalAct::Pause) => {
+                self.direct(rpc, AgentCommand::PauseGoal, secs(3), |ev| matches!(ev, AgentEvent::Notice { .. })).await
+            }
+            Slash::Goal(GoalAct::Resume) => {
+                self.direct(rpc, AgentCommand::ResumeGoal, secs(3), |ev| matches!(ev, AgentEvent::Notice { .. })).await
+            }
+            Slash::Clear => {
+                self.direct(rpc, AgentCommand::Clear, secs(30), |ev| matches!(ev, AgentEvent::HistoryCleared)).await
+            }
+            Slash::Model { provider, model } => {
+                self.direct(rpc, AgentCommand::SetModel { provider, model }, secs(60), |ev| {
+                    matches!(ev, AgentEvent::ModelChanged { .. })
+                        || matches!(ev, AgentEvent::Notice { level, .. } if *level != Level::Info)
+                })
+                .await
+            }
+            Slash::Compact => {
+                self.direct(rpc, AgentCommand::Compact, secs(600), |ev| match ev {
+                    AgentEvent::Compacted { .. } => true,
+                    AgentEvent::Notice { level, text, .. } => *level != Level::Info || text == "nothing to compact",
+                    _ => false,
+                })
+                .await
+            }
+        }
+    }
+
+    /// Sends one command that is no turn and streams what the agent says about it until `done` holds (or `wait`
+    /// passes); the response of the prompt is a finished turn.
+    async fn direct(
+        &self,
+        rpc: &Arc<Rpc>,
+        cmd: AgentCommand,
+        wait: Duration,
+        done: fn(&AgentEvent) -> bool,
+    ) -> Result<Value, RpcError> {
+        let mut events = self.events.lock().await;
+        while events.try_recv().is_ok() {}
+        self.cmds.send(cmd).map_err(|_| RpcError::internal("the agent stopped"))?;
+        let end = tokio::time::Instant::now() + wait;
+        let mut failed = None::<String>;
+        while let Ok(Some(ev)) = tokio::time::timeout_at(end, events.recv()).await {
+            match &ev {
+                AgentEvent::Notice { level, text, .. } => {
+                    if *level == Level::Error {
+                        failed = Some(text.clone());
+                    }
+                    self.update(rpc, convert::chunk("agent_message_chunk", &format!("{text}\n")));
+                }
+                AgentEvent::Compacted { before_tokens, after_tokens } => {
+                    let line = format!("compacted: {before_tokens} → {after_tokens} tokens\n");
+                    self.update(rpc, convert::chunk("agent_message_chunk", &line));
+                }
+                AgentEvent::Shutdown => return Err(RpcError::internal("the agent shut down")),
+                _ => {}
+            }
+            if done(&ev) {
+                break;
+            }
+        }
+        match failed {
+            Some(why) => Err(RpcError::internal(why)),
+            None => Ok(json!({"stopReason": "end_turn"})),
+        }
+    }
+
+    /// Runs one turn that `first` starts: streams the updates, puts the agent's questions to the client,
+    /// and returns the response of `session/prompt`.
+    async fn turn(&self, rpc: &Arc<Rpc>, first: AgentCommand) -> Result<Value, RpcError> {
         // one turn at a time per session; a second prompt waits for the first
         let mut events = self.events.lock().await;
         // what was left over from the last turn (an Idle, a job notice) is not this turn's
         while events.try_recv().is_ok() {}
         self.cancelled.store(false, Ordering::SeqCst);
-        self.cmds
-            .send(AgentCommand::Submit { text, attachments: vec![] })
-            .map_err(|_| RpcError::internal("the agent stopped"))?;
+        self.cmds.send(first).map_err(|_| RpcError::internal("the agent stopped"))?;
 
         let mut calls: HashMap<String, (Option<PathBuf>, Value)> = HashMap::new();
         let (mut mid_line, mut last_error, mut ended) = (false, None::<String>, None::<TurnEnd>);

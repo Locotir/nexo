@@ -351,3 +351,23 @@ fn a_window_that_opens_drops_the_esc_again_hint_meant_for_the_draft() {
     a.note_popups();
     assert!(a.status.is_none(), "{:?}", a.status);
 }
+
+#[test]
+fn a_goal_that_waits_says_what_the_person_must_do_and_without_it_the_plain_words() {
+    let (mut a, _rx) = app();
+    a.handle_agent(goal_event("ship it", GoalState::Active));
+    a.handle_agent(AgentEvent::GoalLog(nexo_core::agent::GoalLog {
+        wait: Some("pick the port:\n 8080 or 9090".into()),
+        ..Default::default()
+    }));
+    a.handle_agent(goal_event("ship it", GoalState::Waiting));
+    assert_eq!(said(&a), "goal: waiting: pick the port: 8080 or 9090");
+    a.run_command(Command::Goal(GoalArg::Show));
+    assert!(
+        matches!(a.blocks.last(), Some(Block::Notice { text, .. }) if text.contains("waiting: pick the port: 8080 or 9090"))
+    );
+    a.handle_agent(goal_event("ship it", GoalState::Active));
+    a.handle_agent(AgentEvent::GoalLog(Default::default()));
+    a.handle_agent(goal_event("ship it", GoalState::Waiting));
+    assert_eq!(said(&a), "goal: waiting for your answer");
+}

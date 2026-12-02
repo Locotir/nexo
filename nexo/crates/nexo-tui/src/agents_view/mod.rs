@@ -224,6 +224,8 @@ pub struct AgentsView {
     policy_scroll: usize,
     /// The card page is showing instead of the tree (`c`).
     cards_page: bool,
+    /// The first view was chosen (by the list or by `c`): the cards do not open again by themselves.
+    cards_auto: bool,
     cards_scroll: usize,
     /// Recent steps of each row, oldest first, at most four. A card shows the newest bright and up to three
     /// before it dim. Filled as `last_step` changes, and from ribbon notes the first time a row is seen.
@@ -320,6 +322,7 @@ impl AgentsView {
             policy_page: false,
             policy_scroll: 0,
             cards_page: false,
+            cards_auto: false,
             cards_scroll: 0,
             steps: HashMap::new(),
             observing: None,
@@ -568,6 +571,7 @@ impl AgentsView {
             self.rows_rev = self.rows_rev.wrapping_add(1);
             self.note_steps();
             self.retarget(keep);
+            self.show_first_view();
         }
         changed || history_changed || waited
     }

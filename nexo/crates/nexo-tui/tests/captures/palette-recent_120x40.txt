@@ -1,4 +1,4 @@
- │ ●─╮ ╭─●   nexo 0.2.0                                                     │                                          │
+ │ ●─╮ ╭─●   nexo 0.3.0                                                     │                                          │
  │   ╰●╯     deepseek/deepseek-chat · ask                                   │                                          ┃
  │ ●─╯ ╰─●   /tmp/project                                                   │                                          ┃
  │                                                                          │                                          ┃
@@ -33,7 +33,7 @@
  /compact                                    replace the history with a summary
  /clear                                      start a new session here
  /goal         [text|pause|resume|off]       keep working towards a goal across turns
-                                                     1/24                                                     13 more ↓
+                                                     1/26                                                     15 more ↓
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 › /
  ↑↓ choose · Tab complete · Enter run · PgUp/PgDn page · Esc close                                                10:00

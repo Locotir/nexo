@@ -71,7 +71,10 @@ pub(super) fn draw_panel(f: &mut Frame, app: &App, area: Rect) {
                 Some((format!("round {}/{max}", crate::fx_goal::round_shown(round, ms)), theme.dim()))
             }
             GoalState::Active => None,
-            GoalState::Waiting => Some(("waiting for your answer".to_string(), theme.style(theme.warn))),
+            GoalState::Waiting => Some((
+                crate::views::goal::waiting_text(app.goal_log.wait.as_deref(), inner_w.saturating_mul(2)),
+                theme.style(theme.warn),
+            )),
             GoalState::Paused(why) => Some((format!("paused: {why} · /goal resume"), theme.dim())),
             GoalState::Done => Some(("met ✓ · /goal off clears it".to_string(), theme.style(theme.success))),
         };

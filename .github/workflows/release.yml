@@ -6,18 +6,41 @@ name: release
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: write
   actions: read
+  pull-requests: write
 
 env:
   SHA: ${{ github.sha }}
   CARGO_INCREMENTAL: 0
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: verify version tag
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PYCODE'
+          import os, re, tomllib
+          tag = os.environ['TAG']
+          version = tomllib.load(open('nexo/Cargo.toml', 'rb'))['workspace']['package']['version']
+          if not re.fullmatch(r'v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)', tag) or tag != 'v' + version:
+              raise SystemExit(f'tag {tag!r} does not match workspace version {version!r}')
+          PYCODE
   build:
+    needs: version
+    env:
+      # the signing steps run only when these secrets exist; only the yes/no reaches the other steps
+      HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
+      HAS_APPLE_CERT: ${{ secrets.APPLE_CERT_P12 != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -95,6 +118,50 @@ jobs:
               ;;
           esac
           ../out/${{ matrix.asset }} --version
+      - name: sign (Windows)
+        # Runs only when the owner has created the certificate secrets; without them the file stays unsigned.
+        if: ${{ contains(matrix.target, 'windows') && env.HAS_WINDOWS_CERT == 'true' }}
+        shell: pwsh
+        env:
+          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
+          $tool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName | Select-Object -Last 1
+          & $tool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 "..\out\${{ matrix.asset }}"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          & $tool.FullName verify /pa "..\out\${{ matrix.asset }}"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Remove-Item $pfx
+      - name: sign and notarize (macOS)
+        # Runs only when the owner has created the Apple secrets; without them the ad-hoc signature from "collect" stays.
+        if: ${{ contains(matrix.target, 'apple') && env.HAS_APPLE_CERT == 'true' }}
+        env:
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -eu
+          kc="$RUNNER_TEMP/sign.keychain-db"
+          security create-keychain -p "$APPLE_CERT_PASSWORD" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$APPLE_CERT_PASSWORD" "$kc"
+          echo "$APPLE_CERT_P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
+          security import "$RUNNER_TEMP/sign.p12" -k "$kc" -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$APPLE_CERT_PASSWORD" "$kc"
+          security list-keychains -d user -s "$kc" login.keychain-db
+          f="../out/${{ matrix.asset }}"
+          codesign --force --timestamp --options runtime --sign "$APPLE_SIGN_IDENTITY" "$f"
+          codesign --verify --strict --verbose=2 "$f"
+          # notarytool takes a zip; a bare program cannot be stapled, Gatekeeper looks the ticket up online
+          ditto -c -k "$f" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+          security delete-keychain "$kc"
+          "$f" --version
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
@@ -142,9 +209,9 @@ jobs:
           exit 1
 
   release:
-    needs: [build, wait-ci]
+    needs: [version, build, wait-ci]
     # a system whose build failed is left out; the scripts build from source there
-    if: ${{ !cancelled() && needs.build.result != 'skipped' && (github.event_name == 'workflow_dispatch' || needs.wait-ci.result == 'success') }}
+    if: ${{ !cancelled() && needs.version.result == 'success' && needs.build.result != 'skipped' && (github.ref_type != 'tag' || needs.build.result == 'success') && (github.event_name == 'workflow_dispatch' || needs.wait-ci.result == 'success') }}
     concurrency:
       group: release-publish
       cancel-in-progress: false
@@ -171,6 +238,16 @@ jobs:
           ls nexo-* >/dev/null 2>&1 || { echo "no build succeeded"; exit 1; }
           sha256sum nexo-* > SHA256SUMS
           cat SHA256SUMS
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag="$GITHUB_REF_NAME"
+            # safe to run again: an existing release gets its files replaced
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release upload "$tag" nexo-* SHA256SUMS LICENSE THIRD-PARTY-NOTICES.txt --clobber --repo "$GITHUB_REPOSITORY"
+            else
+              gh release create "$tag" nexo-* SHA256SUMS LICENSE THIRD-PARTY-NOTICES.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "$tag" --latest=false --notes "Versioned release $tag."
+            fi
+            exit 0
+          fi
           tag="build-${SHA::7}"
           # only a build that no other build is newer than may become "latest": a run for an older commit
           # that finishes last must not take the label from a newer one
@@ -199,6 +276,34 @@ jobs:
             echo "publish attempt $i failed"; sleep $((i * 20))
           done
           $ok
+      - name: package manifests
+        # Versioned releases only: render the Homebrew formula, Scoop bucket file and WinGet manifests with the real
+        # SHA-256 values, attach them to the release, and open a pull request that refreshes the copies in the repo.
+        if: ${{ github.ref_type == 'tag' }}
+        run: |
+          set -eu
+          version="${GITHUB_REF_NAME#v}"
+          rm -rf pkg && mkdir pkg
+          python3 packaging/render.py "$version" out/SHA256SUMS pkg
+          (cd pkg/packaging/winget && zip -q ../../winget-manifests.zip *.yaml)
+          gh release upload "$GITHUB_REF_NAME" pkg/Formula/nexo.rb pkg/bucket/nexo.json pkg/winget-manifests.zip --clobber --repo "$GITHUB_REPOSITORY"
+          branch="packaging/$GITHUB_REF_NAME"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B "$branch" origin/main
+          mkdir -p Formula bucket packaging/winget
+          cp pkg/Formula/nexo.rb Formula/nexo.rb
+          cp pkg/bucket/nexo.json bucket/nexo.json
+          cp pkg/packaging/winget/*.yaml packaging/winget/
+          git add Formula bucket packaging/winget
+          if git diff --cached --quiet; then echo "packaging files already current"; exit 0; fi
+          git commit -m "packaging: update to $GITHUB_REF_NAME"
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number -q '.[].number' --repo "$GITHUB_REPOSITORY")" ]; then
+            gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch" --title "packaging: update to $GITHUB_REF_NAME" \
+              --body "Real version and SHA-256 values for the Homebrew formula, the Scoop bucket and the WinGet manifests of $GITHUB_REF_NAME."
+          fi
       - name: keep the last 5 builds
         # install.sh and `nexo update` only read releases/latest; the last few stay for going back
         run: |

@@ -17,7 +17,7 @@
  /goal         [text|pause…        keep working towards a goal across turns
  /loop                             repeat a prompt in this session (min 60s)
  /explore      <phrase>            search this session with RACE (preview)
-                                 1/24                                 11 more ↓
+                                 1/26                                 13 more ↓
 ─ ask ──────────────────────────────────────────────────────────────────────────
 › /
  ↑↓ choose · Tab complete · Enter run · PgUp/PgDn page · Esc close        10:00

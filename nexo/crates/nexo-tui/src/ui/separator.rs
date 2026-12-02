@@ -21,9 +21,16 @@ pub(super) fn draw_separator(f: &mut Frame, app: &mut App, area: Rect) {
     let w = area.width as usize;
     let mut line = match &app.search {
         Some(s) => {
-            let n = s.matches.len();
+            let n = s.matches.len() + s.race_matches.len();
             let pos = if n == 0 { "no match".to_string() } else { format!("{}/{n}", s.current + 1) };
-            let label = if s.focused {
+            let race = s
+                .current
+                .checked_sub(s.matches.len())
+                .and_then(|i| s.race_matches.get(i))
+                .and_then(|&i| app.race_search_label(i));
+            let label = if let Some(race) = race {
+                format!(" search: {} {pos} · {race} · Enter ", s.query)
+            } else if s.focused {
                 format!(" search: {}▏ {pos} ", s.query)
             } else {
                 format!(" search: {} {pos} · n/N · Esc ", s.query)

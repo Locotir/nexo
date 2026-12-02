@@ -77,6 +77,17 @@ config/*.key
 
 Files the copy and the setup leave in the tree are not counted as changes when deciding whether to keep it.
 
+## In the terminal UI
+
+`/worktree` (alias `/wt`) opens a window with every checkout of the repository: branch, path, clean or
+dirty, and commits ahead and behind the current branch. Git runs on a thread, so the screen does not wait.
+
+- `Enter`: the changes of the selected checkout (files with added and removed lines, then new files).
+- `m`: merge its branch into the current one with a merge commit. A conflict is undone and the files are named.
+- `d`: remove the checkout. A checkout with changes is not removed; the window lists what would be lost.
+- `p`: forget the records of checkouts whose folder is gone.
+- `m`, `d` and `p` ask `y/n` first. Nothing is forced.
+
 ## Left out
 
 - A worktree is not removed if nexo is killed; `nexo worktree prune` cleans up the clean ones.

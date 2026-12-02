@@ -160,6 +160,16 @@ pub(super) async fn on_command(rt: &mut Runtime, cmd: AgentCommand) -> ControlFl
             let st = rt.state.lock().await;
             notice(&rt.events, Level::Info, crate::hooks::describe(&st.config.hooks));
         }
+        AgentCommand::RaceSnapshot { request } => {
+            let st = rt.state.lock().await;
+            let mut items = st.policy.race_snapshot();
+            if items.is_empty() && st.fit_tokens.is_some() {
+                if let Some(cur) = &st.fit_view {
+                    items = cur.race_snapshot();
+                }
+            }
+            emit(&rt.events, AgentEvent::RaceSnapshot { request, items });
+        }
         AgentCommand::ShowSent => on_show_sent(rt).await,
         AgentCommand::ShowMcp => {
             let hub = rt.state.lock().await.mcp.clone();
@@ -236,7 +246,7 @@ pub(super) async fn on_command(rt: &mut Runtime, cmd: AgentCommand) -> ControlFl
 }
 
 /// A request of the person: queued while a turn runs, else the start of one.
-async fn on_submit(rt: &mut Runtime, text: String, attachments: Vec<Attachment>) {
+pub(super) async fn on_submit(rt: &mut Runtime, text: String, attachments: Vec<Attachment>) {
     let mut st = rt.state.lock().await;
     st.goal_round = 0;
     if rt.turn.is_some() {
@@ -493,6 +503,8 @@ async fn on_resume(rt: &mut Runtime, id: String) {
         resume_session(&rt.state, &id).await;
         if rt.state.lock().await.epoch != before {
             scheduled::clear(rt);
+            let records = rt.state.lock().await.session.loops().to_vec();
+            scheduled::restore(rt, &records);
             monitor::clear(rt);
             flow::forget_old(&rt.jobs, &mut rt.sub_changes, &rt.chan_gate);
         }

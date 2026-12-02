@@ -164,6 +164,10 @@ fn the_card_list_scrolls_and_stops_at_the_end() {
     }
     let end = screen(&draw(&mut v, 80, 24));
     assert!(end.contains("job11") && !end.contains("job00"), "{end}");
+    // the list stopped at the end; the selection steps up first, then the list follows it
+    v.key(key(KeyCode::Char('k')));
+    let still = screen(&draw(&mut v, 80, 24));
+    assert!(still.contains("job11") && !still.contains("job09"), "{still}");
     v.key(key(KeyCode::Char('k')));
     let back = screen(&draw(&mut v, 80, 24));
     assert!(back.contains("job09"), "{back}");
@@ -190,4 +194,76 @@ fn drawing_thirty_cards_stays_under_a_frame() {
     let ms = per.as_secs_f64() * 1000.0;
     eprintln!("panel cards: {ms:.3} ms per frame to draw 30 agents at 140x40");
     assert!(per < Duration::from_millis(50), "{ms:.3} ms a frame for 30 cards");
+}
+
+fn card_row(key: &str, state: State, conclusion: Option<&str>, held: u16, todo: Option<(u16, u16)>) -> AgentRow {
+    let mut r = row(key, state);
+    r.last_conclusion = conclusion.map(Into::into);
+    r.held = held;
+    r.todo = todo;
+    r
+}
+
+fn four_states() -> AgentsView {
+    let long = "a very long conclusion that goes on and on well past the width of any card in this window";
+    AgentsView::with_rows(
+        vec![
+            card_row("working", State::Working, Some("fixed the parser"), 0, Some((2, 5))),
+            card_row("waiting", State::WaitingPermission, None, 1, None),
+            card_row("done", State::Done, Some(long), 0, Some((3, 3))),
+            card_row("blocked", State::Stalled, Some("stuck on a lock"), 0, None),
+        ],
+        NOW,
+        true,
+    )
+}
+
+#[test]
+fn working_waiting_done_and_blocked_cards_say_their_state_and_fit_the_width() {
+    for (w, h) in [(80u16, 40u16), (40, 40)] {
+        let mut v = four_states();
+        v.key(key(KeyCode::Char('c')));
+        let t = Instant::now();
+        let b = draw(&mut v, w, h);
+        eprintln!("panel cards: {} us to draw 4 states at {w}x{h}", t.elapsed().as_micros());
+        let text = screen(&b);
+        for word in ["working", "permission", "done", "stalled", "Approval requests: 1", "To-do: 2/5"] {
+            assert!(text.contains(word), "{w}x{h} lacks {word}\n{text}");
+        }
+        assert!(!text.contains("past the width of any card in this window"), "{w}x{h} long conclusion is cut\n{text}");
+        assert!(text.contains("Result: a very long"), "{w}x{h}\n{text}");
+        for y in 0..b.area.height {
+            let last = b[(b.area.width - 1, y)].symbol().to_string();
+            assert!(!last.is_empty(), "row {y} has a last cell");
+        }
+    }
+}
+
+#[test]
+fn a_long_request_is_cut_to_the_card_and_shown_next_to_the_count() {
+    use nexo_core::mail::Stage;
+    use nexo_supervise::MailRow;
+    let mut waiting = card_row("waiting", State::WaitingPermission, None, 1, None);
+    waiting.key = "nexo:wait1".into();
+    let mut v = AgentsView::with_rows(vec![waiting.clone(), row("other", State::Working)], NOW, true);
+    let mail = MailRow {
+        id: "m1".into(),
+        from: "nexo:other".into(),
+        to: "wait1".into(),
+        summary: "please approve the release of the very long named package to the public registry today".into(),
+        stage: Stage::Held,
+        at: NOW - 5,
+        bytes: 10,
+        n: 0,
+    };
+    v.fly_new_mail(vec![mail], &[waiting]);
+    v.key(key(KeyCode::Char('c')));
+    for w in [40u16, 80] {
+        let t = Instant::now();
+        let b = draw(&mut v, w, 30);
+        eprintln!("panel cards: {} us to draw a request card at {w} cols", t.elapsed().as_micros());
+        let text = screen(&b);
+        assert!(text.contains("Approval requests: 1 ·"), "{w}\n{text}");
+        assert!(!text.contains("public registry today"), "{w} the request is cut\n{text}");
+    }
 }

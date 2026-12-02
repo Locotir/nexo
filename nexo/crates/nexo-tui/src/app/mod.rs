@@ -48,6 +48,9 @@ mod submit;
 mod tests;
 mod types;
 mod welcome;
+mod work_state;
+mod work_view;
+mod worktree;
 
 use cmd_support::{custom_origin, sign_out};
 use lines::{folds_alone, indent_of, is_step, mark_head};
@@ -192,6 +195,9 @@ pub struct App {
     pub kept_draft: Option<crate::input::Draft>,
     pub modal: Option<Modal>,
     explore_state: Option<explore::ExploreState>,
+    race_items: Vec<nexo_core::agent::RaceItem>,
+    race_request: u64,
+    history_blocks: std::collections::HashMap<usize, usize>,
     /// `/diff`: the full-screen change viewer, when open.
     pub diffview: Option<crate::diffview::DiffView>,
     pending_permissions: VecDeque<PermissionRequest>,
@@ -343,6 +349,8 @@ pub struct App {
     pub shared: Vec<(String, String, usize)>,
     /// Detached project slugs currently mounted on this session (`/project`).
     pub mounted_projects: Vec<String>,
+    /// Work runs the agent reported as live or resumable (the status-line chip).
+    pub work_runs: Vec<work_state::WorkRun>,
     /// The person's messages so far, `(index in the history, text)`, for the rewind picker.
     pub user_messages: Vec<(usize, String)>,
     pub selection: Option<Selection>,
@@ -503,6 +511,8 @@ pub struct App {
     pub insights: crate::insights::Scanner,
     /// `/doctor` while it runs on its thread: the answer, when it comes.
     pub doctor: Option<std::sync::mpsc::Receiver<(bool, String)>>,
+    /// `/worktree` while its git job runs on a thread: the answer, when it comes.
+    pub worktree_job: Option<std::sync::mpsc::Receiver<worktree::Done>>,
     /// Turns ended this run: the bar's script runs again after each.
     pub turns_ended: u64,
     /// When the last turn failed (the tab's progress shows an error for a moment).
@@ -566,6 +576,9 @@ impl App {
             palette: None,
             modal: None,
             explore_state: None,
+            race_items: Vec::new(),
+            race_request: 0,
+            history_blocks: Default::default(),
             diffview: None,
             pending_permissions: VecDeque::new(),
             pending_questions: VecDeque::new(),
@@ -657,6 +670,7 @@ impl App {
             sessions_asked: false,
             shared: Vec::new(),
             mounted_projects: Vec::new(),
+            work_runs: Vec::new(),
             user_messages: Vec::new(),
             selection: None,
             press: None,
@@ -740,6 +754,7 @@ impl App {
             status_cmd: crate::status_cmd::StatusCommand::new(&opts.status_command, &opts.cwd),
             insights: crate::insights::Scanner::default(),
             doctor: None,
+            worktree_job: None,
             turns_ended: 0,
             failed_at: None,
             palette_at: None,
@@ -785,6 +800,9 @@ impl App {
 
     /// Forgets the transcript (a resume, a rewind, a new session).
     pub fn clear_transcript(&mut self) {
+        self.race_items.clear();
+        self.history_blocks.clear();
+        self.race_request = self.race_request.wrapping_add(1);
         self.suggestion = None;
         self.words.clear();
         self.blocks.clear();

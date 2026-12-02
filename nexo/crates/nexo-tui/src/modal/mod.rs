@@ -428,6 +428,10 @@ pub enum Modal {
     Goal(Box<crate::goal_view::GoalView>),
     /// `/sent`: a summary of the last prepared request; delivery is not confirmed.
     Sent(Box<crate::sent_view::SentView>),
+    /// `/work`: the graph of a work run, with its controls.
+    Work(Box<crate::views::work::WorkView>),
+    /// `/worktree`: the git worktrees, with diff, merge and remove.
+    Worktree(Box<crate::views::worktree::WorktreeView>),
     /// The start in a folder not trusted yet.
     Trust(Trust),
 }
@@ -791,6 +795,8 @@ impl Modal {
             Modal::Chrome(c) => c.key(key, std::time::Instant::now()),
             Modal::Goal(g) => g.key(key),
             Modal::Sent(v) => v.key(key),
+            Modal::Work(v) => v.key(key),
+            Modal::Worktree(v) => v.key(key),
             Modal::Trust(t) => t.key(key),
             Modal::Info(i) => match key.code {
                 KeyCode::Esc | KeyCode::Char('q') => ModalOut::Close,
@@ -958,6 +964,12 @@ impl Modal {
             },
             // a read-only window: the wheel and the keys move it
             Modal::Sent(_) => ModalOut::Nothing,
+            Modal::Work(v) => match rows.iter().find(|(r, _)| contains(*r, x, y)) {
+                Some((_, i)) => v.click_row(*i),
+                None => ModalOut::Nothing,
+            },
+            // keys only
+            Modal::Worktree(_) => ModalOut::Nothing,
             Modal::Info(i) => {
                 if contains(i.close, x, y) || !contains(i.window, x, y) {
                     return ModalOut::Close;
@@ -1001,6 +1013,8 @@ impl Modal {
             Modal::Chrome(c) => c.scroll_by(delta),
             Modal::Goal(g) => g.scroll_by(delta),
             Modal::Sent(v) => v.scroll_by(delta),
+            Modal::Work(v) => v.scroll_by(delta),
+            Modal::Worktree(v) => v.scroll_by(delta),
             Modal::Trust(_) => {}
         }
     }
@@ -1032,6 +1046,8 @@ impl Modal {
             Modal::Chrome(c) => c.scroll = off,
             Modal::Goal(g) => g.scroll = off,
             Modal::Sent(v) => v.scroll = off,
+            Modal::Work(v) => v.scroll = off,
+            Modal::Worktree(v) => v.scroll = off,
             Modal::Picker(p) => pick(p, off, viewport, first),
             Modal::Setup(s) => pick(&mut s.list, off, viewport, first),
             Modal::Trust(_) => {}

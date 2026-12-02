@@ -723,3 +723,53 @@ fn the_reasoning_of_a_request_sent_again_is_not_joined_to_the_new_one() {
     assert!(!thought.contains("plan second"), "{thought:?}");
     c.finish();
 }
+
+#[test]
+fn new_session_lists_the_slash_commands_and_a_command_prompt_runs_as_one() {
+    let d = dirs(None);
+    let mut c = Client::start(&d);
+    let init = c.initialize(false);
+    assert_eq!(init["agentCapabilities"]["promptCapabilities"]["image"], true);
+    assert_eq!(init["agentCapabilities"]["promptCapabilities"]["audio"], false);
+    let sid = c.new_session(&d.work);
+    // the commands follow the response; a prompt's answer is read after them
+    let r =
+        c.call("session/prompt", json!({"sessionId": sid, "prompt": [{"type": "text", "text": "/compact"}]})).unwrap();
+    assert_eq!(r["stopReason"], "end_turn");
+    let ups = c.updates();
+    let (_, cmds) = ups.iter().find(|(k, _)| k == "available_commands_update").expect("available_commands_update");
+    let names: Vec<&str> =
+        cmds["availableCommands"].as_array().unwrap().iter().filter_map(|m| m["name"].as_str()).collect();
+    assert_eq!(names, ["compact", "clear", "model", "goal"]);
+    // the command ran as a command: the agent said there was nothing to compact, and no model turn came of it
+    let said: String = ups
+        .iter()
+        .filter(|(k, _)| k == "agent_message_chunk")
+        .filter_map(|(_, u)| u["content"]["text"].as_str())
+        .collect();
+    assert!(said.contains("nothing to compact"), "{said}");
+    // a command with wrong arguments is an invalid-params error, not a message to the model
+    let e =
+        c.call("session/prompt", json!({"sessionId": sid, "prompt": [{"type": "text", "text": "/goal"}]})).unwrap_err();
+    assert_eq!(e["code"], -32602, "{e}");
+    c.finish();
+}
+
+#[test]
+fn image_blocks_are_accepted_and_bad_ones_refused() {
+    let d = dirs(None);
+    let mut c = Client::start(&d);
+    c.initialize(false);
+    let sid = c.new_session(&d.work);
+    let png = json!({"type": "image", "data": "iVBORw0KGgo=", "mimeType": "image/png"});
+    let r =
+        c.call("session/prompt", json!({"sessionId": sid, "prompt": [{"type": "text", "text": "what is this"}, png]}));
+    assert_eq!(r.unwrap()["stopReason"], "end_turn");
+    let only_uri = json!({"type": "image", "mimeType": "image/png", "uri": "file:///x.png"});
+    let e = c.call("session/prompt", json!({"sessionId": sid, "prompt": [only_uri]})).unwrap_err();
+    assert_eq!(e["code"], -32602, "{e}");
+    let audio = json!({"type": "audio", "data": "AAAA", "mimeType": "audio/wav"});
+    let e = c.call("session/prompt", json!({"sessionId": sid, "prompt": [audio]})).unwrap_err();
+    assert_eq!(e["code"], -32602, "{e}");
+    c.finish();
+}

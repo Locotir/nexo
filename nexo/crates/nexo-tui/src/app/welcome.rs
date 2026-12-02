@@ -56,6 +56,16 @@ impl App {
     pub fn drop_banner(&mut self) {
         if self.has_welcome() {
             self.blocks.remove(0);
+            if !self.in_sub() {
+                self.history_blocks.retain(|_, block| {
+                    if let Some(previous) = block.checked_sub(1) {
+                        *block = previous;
+                        true
+                    } else {
+                        false
+                    }
+                });
+            }
             self.tasks.shift(1, false);
             self.read_back = None;
             self.live_reply_from = 0;

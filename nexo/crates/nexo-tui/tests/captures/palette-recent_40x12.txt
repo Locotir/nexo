@@ -5,7 +5,7 @@
  /permissions  set the permission mode
  /session      sessions: new, fork, un…
  /plan         plan mode: reads only, …
-             1/24             17 more ↓
+             1/26             19 more ↓
 ─ ask ──────────────────────────────────
 › /
  ↑↓ choose · Tab complete · Enter run

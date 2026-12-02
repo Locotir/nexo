@@ -63,6 +63,8 @@ pub struct Search {
     pub focused: bool,
     /// Absolute line indices of the matches.
     pub matches: Vec<usize>,
+    /// Indices into the current RACE preview, after transcript hits.
+    pub race_matches: Vec<usize>,
     pub current: usize,
     /// Group blocks whose hit stands for calls the fold leaves out (one hit per group).
     pub groups: Vec<usize>,

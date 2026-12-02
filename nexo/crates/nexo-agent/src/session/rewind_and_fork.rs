@@ -137,6 +137,9 @@ impl Session {
             if let Some(line) = &self.stop {
                 writeln!(f, "{}", serde_json::to_string(&Line::Stop { ts: now(), line: line.clone() })?)?;
             }
+            if !self.loops.is_empty() {
+                writeln!(f, "{}", serde_json::to_string(&Line::Loops { loops: self.loops.clone() })?)?;
+            }
             if !self.mounted_projects.is_empty() {
                 writeln!(f, "{}", serde_json::to_string(&Line::Projects { slugs: self.mounted_projects.clone() })?)?;
             }
@@ -204,6 +207,7 @@ impl Session {
         if self.goal.is_some() {
             // as it stands, on disk too, so a resumed fork keeps it: the person's words and the progress are the
             // original's, not the restatement's text and the time of the fork
+            f.goal_wait = self.goal_wait.clone();
             f.record_goal_all(
                 self.goal.clone(),
                 self.goal_state.clone(),

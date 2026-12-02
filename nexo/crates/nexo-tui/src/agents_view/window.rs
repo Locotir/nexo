@@ -356,7 +356,7 @@ impl AgentsView {
         if self.wide() || self.open {
             k.push("Tab pane");
         }
-        k.extend(["/ filter", "f show", "F source", "c cards"]);
+        k.extend(["/ filter", "f show", "F source", if self.cards_page { "c tree" } else { "c cards" }]);
         if sup {
             k.push("P policy");
         }
@@ -402,7 +402,7 @@ impl AgentsView {
             return Line::from(Span::styled(truncate("↑↓ scroll · P/Esc back", w), theme.dim2()));
         }
         if self.cards_page {
-            return Line::from(Span::styled(truncate("↑↓ scroll · c or Esc back", w), theme.dim2()));
+            return Line::from(Span::styled(truncate("↑↓ scroll · c tree · Esc back", w), theme.dim2()));
         }
         if self.observing.is_some() {
             return Line::from(Span::styled(truncate("↑↓ scroll · n message · Esc back", w), theme.dim2()));

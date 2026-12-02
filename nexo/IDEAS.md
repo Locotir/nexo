@@ -94,13 +94,13 @@ Tracked work beyond the current release, grouped by area.
   - Cited `path:line` report contract for sub-agents (#12) and ledger-based compaction without an LLM summary call (#10, #14).
 
 ### TUI UX
-- Card-style `/panel` dashboard (see above).
-- RACE relation search inside `Ctrl+F` and live `/explore`.
-- Explicit `GOAL WAIT` state in `/goal` distinct from stall pauses.
+- Card-style `/panel` dashboard (see above). Done (2026-12): the panel opens on cards when two or more sessions or lanes run.
+- RACE relation search inside `Ctrl+F` and live `/explore`. Done (2026-12): `Ctrl+F` marks RACE hits `evicted` or `in view`; `/explore race` browses them.
+- Explicit waiting state in `/goal` distinct from stall pauses. Done (2026-12): a goal waits when the model calls `goal` with action `wait`; its text is saved with the goal and shown as `waiting: <reason>` in the status bar, `/goal` and the goal window (a reply that ends in a question, or a message typed during the round, also waits, with a short reason of its own). Left: the supervisor still reads a `GOAL WAIT` line in the logs of other programs.
 - Full per-block cost attribution and multi-currency support.
 - Loading indicator and faster resume path for very large sessions.
 
 ### Releases, code signing, and package managers
-- Refresh README/RACE charts and live benchmark comparisons against the upgraded RACE engine, and move from rolling `0.2.0` builds to versioned releases.
-- Code-sign Windows executables (SmartScreen) and notarize macOS binaries (replacing ad-hoc signing).
-- Publish packages for Homebrew, WinGet, Scoop, and `cargo-binstall`.
+- Refresh README/RACE charts and live benchmark comparisons against the upgraded RACE engine, and move from rolling `0.2.0` builds to versioned releases. Versioned releases done (2026-12): a `vX.Y.Z` tag builds one.
+- Code-sign Windows executables (SmartScreen) and notarize macOS binaries (replacing ad-hoc signing). Done (2026-12) in `release.yml`; it runs once the signing secrets exist (see `docs/CI.md`).
+- Publish packages for Homebrew, WinGet, Scoop, and `cargo-binstall`. Done (2026-12): `Formula/`, `bucket/`, `packaging/winget/` and binstall metadata; the first WinGet submission is a manual PR.

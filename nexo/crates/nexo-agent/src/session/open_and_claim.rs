@@ -59,10 +59,12 @@ impl Session {
             goal_state: GoalState::Active,
             goal_original: None,
             goal_progress: GoalProgress::default(),
+            goal_wait: None,
             prefix: None,
             context: None,
             stop: None,
             mounted_projects: Vec::new(),
+            loops: Vec::new(),
             locked: true,
             touched: std::time::Instant::now(),
             open_tail: false,
@@ -106,10 +108,12 @@ impl Session {
             goal_state: GoalState::Active,
             goal_original: None,
             goal_progress: GoalProgress::default(),
+            goal_wait: None,
             prefix: None,
             context: None,
             stop: None,
             mounted_projects: Vec::new(),
+            loops: Vec::new(),
             locked: false,
             touched: std::time::Instant::now(),
             open_tail: false,
@@ -155,10 +159,12 @@ impl Session {
         let mut goal_state = GoalState::Active;
         let mut goal_original = None;
         let mut goal_progress = GoalProgress::default();
+        let mut goal_wait = None;
         let mut prefix = None;
         let mut context = None;
         let mut stop = None;
         let mut mounted_projects = Vec::new();
+        let mut loops = Vec::new();
         let mut skipped = 0;
         // outputs whose line left the text to the tool-result message: filled in from it once the messages are read
         let mut bare = std::collections::BTreeSet::new();
@@ -190,15 +196,17 @@ impl Session {
                     meta.provider = provider;
                     meta.model = model;
                 }
-                Ok(Line::Goal { text, state, original, progress }) => {
+                Ok(Line::Goal { text, state, original, progress, wait }) => {
                     goal = text;
                     goal_state = state;
                     goal_original = original;
                     goal_progress = progress.unwrap_or_default();
+                    goal_wait = wait;
                 }
                 Ok(Line::Prefix(p)) => prefix = Some(p),
                 Ok(Line::Context(c)) => context = Some(c),
                 Ok(Line::Projects { slugs }) => mounted_projects = slugs,
+                Ok(Line::Loops { loops: l }) => loops = l,
                 // the map belongs to the prefix before it (one written after a rewrite already has the last)
                 Ok(Line::PrefixShown { shown }) => {
                     if let Some(p) = &mut prefix {
@@ -241,10 +249,12 @@ impl Session {
             goal_state,
             goal_original,
             goal_progress,
+            goal_wait,
             prefix,
             context,
             stop,
             mounted_projects,
+            loops,
             locked: false,
             touched: std::time::Instant::now(),
             // a process killed mid-write leaves a last line without its end
