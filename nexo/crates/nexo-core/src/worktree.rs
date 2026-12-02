@@ -486,7 +486,13 @@ mod tests {
 
     fn repo() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();
-        for a in [&["init", "-q"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"]] {
+        // autocrlf off: a Windows runner would check files out with \r\n and the byte checks would differ
+        for a in [
+            &["init", "-q"][..],
+            &["config", "user.email", "t@t"],
+            &["config", "user.name", "t"],
+            &["config", "core.autocrlf", "false"],
+        ] {
             git_ok(d.path(), a).unwrap();
         }
         std::fs::write(d.path().join("a.txt"), "a\n").unwrap();
