@@ -1,0 +1,7 @@
+# The interface tests draw in 24-bit colour with the Unicode glyphs, as on the terminals nexo targets.
+# Without this they read the host's terminal: TERM=linux (a container, a VM console) turns the ASCII
+# fallback on and 16 colours, and some 40 TUI tests fail for the environment, not the code.
+# Not forced: a NEXO_ASCII or NEXO_COLORS set in the shell still wins (also for `cargo run`).
+[env]
+NEXO_ASCII = "0"
+NEXO_COLORS = "truecolor"
