@@ -38,9 +38,9 @@ jobs:
   build:
     needs: version
     env:
-      # the signing steps run only when these secrets exist; only the yes/no reaches the other steps
+      # the signing steps run only when these secrets exist (macOS also needs variable APPLE_NOTARIZE=true); only the yes/no reaches the other steps
       HAS_SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
-      HAS_APPLE_CERT: ${{ secrets.APPLE_CERT_P12 != '' && secrets.APPLE_CERT_PASSWORD != '' && secrets.APPLE_SIGN_IDENTITY != '' && secrets.APPLE_API_KEY != '' && secrets.APPLE_API_KEY_ID != '' && secrets.APPLE_API_ISSUER_ID != '' }}
+      HAS_APPLE_CERT: ${{ vars.APPLE_NOTARIZE == 'true' && secrets.APPLE_CERT_P12 != '' && secrets.APPLE_CERT_PASSWORD != '' && secrets.APPLE_SIGN_IDENTITY != '' && secrets.APPLE_API_KEY != '' && secrets.APPLE_API_KEY_ID != '' && secrets.APPLE_API_ISSUER_ID != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -146,7 +146,7 @@ jobs:
           if ((Get-AuthenticodeSignature -FilePath $signed).Status -ne 'Valid') { throw 'Invalid Authenticode signature' }
           Copy-Item -LiteralPath $signed -Destination "../out/${{ matrix.asset }}" -Force
       - name: sign and notarize (macOS)
-        # Without all Apple secrets the ad-hoc signature from "collect" stays.
+        # Without APPLE_NOTARIZE=true and all Apple secrets the ad-hoc signature from "collect" stays.
         if: ${{ contains(matrix.target, 'apple') && env.HAS_APPLE_CERT == 'true' }}
         env:
           APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
@@ -181,7 +181,7 @@ jobs:
           ditto -c -k "$f" "$RUNNER_TEMP/notarize.zip"
           result="$RUNNER_TEMP/notarize.json"
           rc=0
-          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$key" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" --wait --output-format json > "$result" || rc=$?
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$key" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" --wait --timeout 30m --output-format json > "$result" || rc=$?
           cat "$result"
           status=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status", ""))' "$result") || status=''
           if [ "$rc" -ne 0 ] || [ "$status" != Accepted ]; then
