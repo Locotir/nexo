@@ -97,22 +97,16 @@ fn the_phrase_is_capped() {
 }
 
 #[test]
-fn the_plan_shows_after_the_clock_and_goes_first_when_narrow() {
+fn the_plan_stays_in_the_status_bar_not_on_the_work_line() {
     let item = |s| TodoItem { text: "x".into(), status: s };
     let mut a = busy();
     a.todo = vec![item(TodoStatus::Done), item(TodoStatus::Pending), item(TodoStatus::Pending)];
     tool(&mut a, "bash", json!({"command": "cargo test"}));
-    for w in [80u16, 160] {
+    for w in [40u16, 80, 160] {
         let l = line(&screen(&mut a, w));
-        assert!(l.contains("todo 1/3") && l.contains("Esc interrupt") && l.contains("Running cargo test"), "w{w}: {l}");
-        assert!(l.find("0s").unwrap() < l.find("todo 1/3").unwrap(), "after the clock: {l}");
+        assert!(!l.contains("todo"), "w{w}: {l}");
+        assert!(l.contains("Esc interrupt") || l.contains("Running"), "w{w}: {l}");
     }
-    let l = line(&screen(&mut a, 40));
-    assert!(!l.contains("todo"), "dropped at 40: {l}");
-    assert!(l.contains("Esc interrupt") || l.contains("Running"), "{l}");
-    // no plan, no piece
-    let mut b = busy();
-    assert!(!line(&screen(&mut b, 80)).contains("todo"));
 }
 
 #[test]

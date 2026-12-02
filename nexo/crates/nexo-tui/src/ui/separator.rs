@@ -313,11 +313,8 @@ pub fn activity_line(app: &App, verb: &str, w: usize) -> Line<'static> {
     let hint = keep("Esc interrupt").then_some("Esc interrupt");
     let clock = keep(&time).then_some(time.as_str());
     let count = toks.as_deref().filter(|s| keep(s));
-    // the plan's progress goes first when the line is narrow
-    let (done, total) = crate::render::blocks::todo_counts(&app.todo);
-    let plan = (total > 0).then(|| format!("todo {done}/{total}"));
-    let plan = plan.as_deref().filter(|s| keep(s));
-    let parts: Vec<_> = [clock, plan, count, hint].into_iter().flatten().collect();
+    // the plan's progress is the status bar's to-do chip, not this line's
+    let parts: Vec<_> = [clock, count, hint].into_iter().flatten().collect();
     if !parts.is_empty() {
         let rest = format!(" {} ", parts.join(" · "));
         spans.push(Span::styled(rest, theme.dim()));
