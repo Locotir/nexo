@@ -742,7 +742,6 @@ fn config_files(n: usize, chars: usize) -> Vec<Value> {
 }
 
 #[test]
-#[ignore = "suspected bug S1a (SPEC 9): the latest results are sticky and under 2000 chars, so the view stays near 5800 tokens"]
 fn s1a_last_results_under_2000_chars_pass_the_window() {
     let mut c = Race::new("").unwrap();
     c.window(4_000);
@@ -751,7 +750,6 @@ fn s1a_last_results_under_2000_chars_pass_the_window() {
 }
 
 #[test]
-#[ignore = "suspected bug S1b (SPEC 9): an image costs 1500 tokens and is never paged, over a budget of 1000"]
 fn s1b_image_alone_passes_the_window() {
     let mut rng = Rng::new(7);
     let img = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": prop_gen::alpha(&mut rng, 300)}});
@@ -763,7 +761,6 @@ fn s1b_image_alone_passes_the_window() {
 }
 
 #[test]
-#[ignore = "suspected bug S1c (SPEC 9): page() stops after 8 passes, so 4 of the 12 results stay whole"]
 fn s1c_more_than_eight_long_texts_pass_the_window() {
     let mut c = Race::new("").unwrap();
     c.window(4_000);

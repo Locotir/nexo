@@ -127,7 +127,7 @@ pub fn is_person(m: &Value) -> bool {
         Some(Value::Array(a)) => {
             let is =
                 |b: &Value, names: &[&str]| b.get("type").and_then(Value::as_str).is_some_and(|t| names.contains(&t));
-            a.iter().any(|b| is(b, &["text", "image"])) && !a.iter().any(|b| is(b, &["tool_result"]))
+            a.iter().any(|b| is(b, &["text", "image", "audio"])) && !a.iter().any(|b| is(b, &["tool_result"]))
         }
         _ => false,
     }
@@ -149,7 +149,7 @@ fn walk(v: &Value, strip: bool, n: &mut usize, media: &mut i64) {
         Value::Object(m) => {
             if strip {
                 let t = m.get("type").and_then(Value::as_str);
-                if matches!(t, Some("image" | "document")) && m.get("source").is_some_and(Value::is_object) {
+                if matches!(t, Some("image" | "document" | "audio")) && m.get("source").is_some_and(Value::is_object) {
                     *media += 1;
                     object(m, false, n, media, true);
                     return;

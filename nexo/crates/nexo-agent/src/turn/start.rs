@@ -1333,7 +1333,8 @@ async fn view_with_map(st: &mut State, extra_tokens: u64, announce_map: bool) ->
     let (_, cfg, model) = st.target.get();
     let (overhead, has_opaque) = super::window_fit::message_overheads(&st.history, &cfg.protocol, &model, st.tok_ratio);
     st.policy.msg_overhead(overhead);
-    let view_ratio = if has_opaque { st.tok_ratio.map(|r| r.max(1.0)) } else { st.tok_ratio };
+    let has_images = st.history.iter().any(|m| contains_media(&m.content));
+    let view_ratio = if has_opaque || has_images { st.tok_ratio.map(|r| r.max(1.0)) } else { st.tok_ratio };
     // the view never passes the model's window (what it takes less the reply, in estimated tokens through the ratio
     // learned from the provider's counts), nor three quarters of a request refused as too long without a number
     // (0 is no limit: a model switch to one with no ceiling must not keep the last one the policy was given)
@@ -1354,13 +1355,27 @@ async fn view_with_map(st: &mut State, extra_tokens: u64, announce_map: bool) ->
     let mut failed = None;
     let mut view = match st.policy.view(system_tokens, &st.history).await {
         Ok(v) => {
-            st.view_failed = false;
-            // what RACE masked or gave back goes to the session record only, after the view is built
-            let events = st.policy.race_events();
-            if !events.is_empty() {
-                st.session.record_race(events);
+            // Current-turn images are never silently dropped by policy paging: if tight-window
+            // paging evicted a current-turn image, hand the raw history to `window_fit::fit`
+            // so admission can recover historical media or fail closed cleanly.
+            if current_turn_media_dropped(st, &v.messages) {
+                st.view_failed = true;
+                View {
+                    messages: st.history.to_vec(),
+                    tokens: st.history.tokens(),
+                    note: None,
+                    memory: None,
+                    trailing_ephemeral: 0,
+                }
+            } else {
+                st.view_failed = false;
+                // what RACE masked or gave back goes to the session record only, after the view is built
+                let events = st.policy.race_events();
+                if !events.is_empty() {
+                    st.session.record_race(events);
+                }
+                v
             }
-            v
         }
         Err(e) => {
             st.view_failed = true;
@@ -1446,6 +1461,43 @@ async fn view_with_map(st: &mut State, extra_tokens: u64, announce_map: bool) ->
         }
     }
     view
+}
+
+fn contains_media(parts: &[Part]) -> bool {
+    parts.iter().any(|p| match p {
+        Part::Image { .. } => true,
+        Part::ToolResult { content, .. } => contains_media(content),
+        _ => false,
+    })
+}
+
+fn collect_media<'a>(parts: &'a [Part], out: &mut Vec<&'a Part>) {
+    for p in parts {
+        match p {
+            Part::Image { .. } => out.push(p),
+            Part::ToolResult { content, .. } => collect_media(content, out),
+            _ => {}
+        }
+    }
+}
+
+fn current_turn_media_dropped(st: &State, view: &[Message]) -> bool {
+    let Some(turn) = st.history.get(st.turn_start..) else { return false };
+    let mut want = Vec::new();
+    for m in turn {
+        collect_media(&m.content, &mut want);
+    }
+    if want.is_empty() {
+        return false;
+    }
+    let Some(suffix) = view.len().checked_sub(turn.len()).and_then(|i| view.get(i..)) else {
+        return true;
+    };
+    let mut got = Vec::new();
+    for m in suffix {
+        collect_media(&m.content, &mut got);
+    }
+    got != want
 }
 
 /// The words of the project's check command up to its first flag, at most two (`cargo test`); none when there is no

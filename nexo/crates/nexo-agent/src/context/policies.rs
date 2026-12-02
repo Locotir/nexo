@@ -174,8 +174,12 @@ impl Clone for BuiltIn {
 impl BuiltIn {
     /// The curator with the settings of `spec` (`key=value;...`), or why they cannot run here.
     pub fn new(spec: &str) -> Result<BuiltIn, String> {
+        let mut cur = nexo_race::Race::new(spec.trim())?;
+        // The agent loop enforces its own fail-closed media admission (`window_fit`);
+        // leave media blocks intact during RACE tight-window paging.
+        cur.preserve_media(true);
         let inner = BuiltInInner {
-            cur: nexo_race::Race::new(spec.trim())?,
+            cur,
             spec: spec.trim().to_string(),
             seen: Vec::new(),
             values: Vec::new(),

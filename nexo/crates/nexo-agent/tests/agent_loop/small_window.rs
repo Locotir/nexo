@@ -2524,3 +2524,82 @@ async fn old_own_encrypted_reasoning_does_not_block_responses_request() {
     assert!(wire.contains("Earlier answer"));
     r.stop().await;
 }
+
+#[tokio::test]
+async fn mixed_historical_media_and_compaction_on_small_window_stay_within_budget() {
+    let _g = config_lock().lock().await;
+    use base64::Engine;
+    let png = base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII=")
+        .unwrap();
+
+    // 1. Auto/RACE policy on an 8k window: historical images from earlier turns are evicted so a
+    //    new text + single-image turn succeeds within budget while preserving the current image.
+    let d = project();
+    data_dir();
+    let mut session = nexo_agent::Session::create(d.path(), "mock", "m1").unwrap();
+    for i in 0..5 {
+        let mut u = Message::user(format!("Historical turn {i} screenshot."));
+        u.content.push(Part::Image {
+            source: nexo_core::message::ImageSource::Url { url: format!("https://example.invalid/old-{i}.png") },
+        });
+        session.append(&u).unwrap();
+        session.append(&Message::assistant(format!("Noted historical screenshot {i}."))).unwrap();
+    }
+    let id = session.id().to_string();
+    drop(session);
+
+    let shot_path = PathBuf::from("current.png");
+    std::fs::write(d.path().join(&shot_path), &png).unwrap();
+    let client = Scripted::new(vec![Reply::Events(uncounted(text("described current")))]);
+    let mut cfg = cfg_window(8_000);
+    cfg.context.policy = "auto".into();
+    let mut r = start_with(client.clone(), cfg, Some(id.clone()), d.path(), ToolSet::default()).await;
+    r.next().await;
+    r.send(AgentCommand::Submit {
+        text: "Describe only the current screenshot.".into(),
+        attachments: vec![nexo_core::agent::Attachment { path: shot_path }],
+    });
+    let evs = tokio::time::timeout(Duration::from_secs(30), r.turn()).await.unwrap();
+    assert_eq!(end_of(&evs), TurnEnd::Done, "notices={:?}", notices(&evs));
+    let reqs = client.requests();
+    assert_eq!(reqs.len(), 1);
+    assert_fits(&reqs[0], 8_000, 4.0 / 3.0);
+    let last_imgs = reqs[0].messages.last().unwrap().content.iter().filter(|p| matches!(p, Part::Image { .. })).count();
+    assert_eq!(last_imgs, 1, "current-turn image must stay intact");
+    let total_imgs: usize =
+        reqs[0].messages.iter().flat_map(|m| &m.content).filter(|p| matches!(p, Part::Image { .. })).count();
+    assert!(total_imgs < 6, "historical images must be evicted to fit 8k window; got {total_imgs}");
+    r.stop().await;
+
+    // 2. Compact policy on a small window with mixed text + historical images fails closed during
+    //    compaction without corrupting history or dropping saved images.
+    let d2 = project();
+    let mut s2 = nexo_agent::Session::create(d2.path(), "mock", "m1").unwrap();
+    for i in 0..4 {
+        let mut u = Message::user(format!("Turn {i} with image and text {}", "detail ".repeat(400)));
+        u.content.push(Part::Image {
+            source: nexo_core::message::ImageSource::Url { url: format!("https://example.invalid/c-{i}.png") },
+        });
+        s2.append(&u).unwrap();
+        s2.append(&Message::assistant(format!("Answer {i}"))).unwrap();
+    }
+    let id2 = s2.id().to_string();
+    drop(s2);
+    let client2 = Scripted::new(vec![Reply::Events(uncounted(text("continued")))]);
+    let mut cfg2 = cfg_window(8_000);
+    cfg2.context.policy = "compact".into();
+    cfg2.context.compact_at = 2_000;
+    let mut r2 = start_with(client2.clone(), cfg2, Some(id2.clone()), d2.path(), ToolSet::default()).await;
+    r2.next().await;
+    r2.send(AgentCommand::Submit { text: "continue cleanly".into(), attachments: vec![] });
+    let evs2 = tokio::time::timeout(Duration::from_secs(30), r2.turn()).await.unwrap();
+    assert_eq!(end_of(&evs2), TurnEnd::Done, "notices={:?}", notices(&evs2));
+    assert_eq!(client2.requests().len(), 1);
+    assert_fits(&client2.requests()[0], 8_000, 4.0 / 3.0);
+    let saved2 = nexo_agent::Session::open(&id2).unwrap();
+    let saved_imgs =
+        saved2.messages().iter().flat_map(|m| &m.content).filter(|p| matches!(p, Part::Image { .. })).count();
+    assert_eq!(saved_imgs, 4, "saved session must never lose original images");
+    r2.stop().await;
+}
