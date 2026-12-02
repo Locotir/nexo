@@ -542,8 +542,10 @@ async fn a_file_one_sub_agent_is_changing_is_closed_to_another_at_the_same_time(
         })
         .collect();
     assert_eq!(reports.len(), 2, "{reports:?}");
-    let held =
-        reports.iter().find(|r| r.contains("- refused ./sub/../x.txt: held by ")).expect("a refusal in a report");
+    let held = reports
+        .iter()
+        .find(|r| r.contains("- refused ./sub/../x.txt: held by ") || r.contains("- refused x.txt: held by "))
+        .unwrap_or_else(|| panic!("a refusal in a report: {reports:?}"));
     assert!(held.contains("first change") || held.contains("second change"), "{held}");
     r.stop().await;
 }

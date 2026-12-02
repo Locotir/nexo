@@ -275,10 +275,12 @@ async fn a_failure_that_comes_back_is_tagged_and_the_loop_guard_still_stops_the_
     r.stop().await;
 }
 
-/// A tool that sends a command to the agent when it runs the second time.
+/// A tool that sends a command to the agent when it runs the second time, waiting for
+/// the caller to confirm the agent loop queued it before returning.
 struct Nudge {
     tx: CommandTx,
     runs: Mutex<u32>,
+    queued: Arc<tokio::sync::Notify>,
 }
 
 #[async_trait]
@@ -296,10 +298,14 @@ impl Tool for Nudge {
         "nudge".into()
     }
     async fn run(&self, _args: Value, _ctx: &ToolContext) -> ToolOutput {
-        let mut n = self.runs.lock().unwrap();
-        *n += 1;
-        if *n == 2 {
+        let n = {
+            let mut n = self.runs.lock().unwrap();
+            *n += 1;
+            *n
+        };
+        if n == 2 {
             self.tx.send(AgentCommand::Submit { text: "and now read b".into(), attachments: vec![] }).unwrap();
+            self.queued.notified().await;
         }
         ToolOutput::ok("same output")
     }
@@ -315,7 +321,9 @@ async fn a_message_that_joins_after_a_guard_stop_is_answered_with_tools_on() {
         Reply::Events(text("read it")),
     ]);
     let (handle, ends) = channels();
-    let tools = tools().with(Arc::new(Nudge { tx: handle.commands.clone(), runs: Mutex::new(0) }));
+    let queued = Arc::new(tokio::sync::Notify::new());
+    let tools =
+        tools().with(Arc::new(Nudge { tx: handle.commands.clone(), runs: Mutex::new(0), queued: queued.clone() }));
     data_dir();
     let mut cfg = config(PermissionMode::Auto);
     cfg.agent.loop_guard = 2;
@@ -337,6 +345,8 @@ async fn a_message_that_joins_after_a_guard_stop_is_answered_with_tools_on() {
     let mut r = Running { handle, task };
     r.next().await;
     r.send(AgentCommand::Submit { text: "start".into(), attachments: vec![] });
+    r.until(|e| matches!(e, AgentEvent::Queued { pending: 1 })).await;
+    queued.notify_one();
     let evs = r.turn().await;
     let read = evs.iter().find_map(|e| match e {
         AgentEvent::ToolDone { id, output, .. } if id == "c3" => Some(output.clone()),
