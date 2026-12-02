@@ -254,10 +254,11 @@ pub(super) async fn set_effort(state: &Shared, effort: Option<String>) {
     let effort = effort.map(|e| e.trim().to_ascii_lowercase()).filter(|e| !e.is_empty());
     let levels = cfg.efforts.get(&model).cloned().unwrap_or_default();
     if let Some(e) = &effort {
-        let known = levels.iter().any(|l| l == e) || (levels.is_empty() && reasoning_of(&Some(e.clone())).is_some());
+        let known = levels.iter().any(|l| l == e)
+            || (levels.is_empty() && e != "ultra" && reasoning_of(&Some(e.clone())).is_some());
         if !known {
             let take = if levels.is_empty() {
-                "off, minimal, low, medium, high or a token budget".to_string()
+                "off, minimal, low, medium, high, xhigh, max or a token budget".to_string()
             } else {
                 levels.join(", ")
             };

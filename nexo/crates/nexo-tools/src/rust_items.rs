@@ -15,6 +15,23 @@ pub struct Found {
     pub names: Vec<String>,
 }
 
+/// One item in a Rust structural outline (1-based inclusive line span).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutlineEntry {
+    pub kind: &'static str,
+    pub name: String,
+    pub start_line: usize,
+    pub end_line: usize,
+}
+
+/// Parses `text` as Rust and returns every top-level and nested item with its 1-based line span.
+pub fn outline(text: &str) -> Result<Vec<OutlineEntry>, String> {
+    let file = syn::parse_file(text).map_err(|e| e.to_string())?;
+    let mut o = Outliner { stack: Vec::new(), entries: Vec::new() };
+    o.visit_file(&file);
+    Ok(o.entries)
+}
+
 /// Parses `text` as Rust and finds the items `name` points at; the parser's message when it does not parse.
 pub fn find(text: &str, name: &str) -> Result<Found, String> {
     let file = syn::parse_file(text).map_err(|e| e.to_string())?;
@@ -150,6 +167,74 @@ impl<'ast> Visit<'ast> for Find<'_> {
     }
     fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
         self.hit(&item.sig.ident.to_string(), item.span());
+        visit::visit_trait_item_fn(self, item);
+    }
+}
+
+struct Outliner {
+    stack: Vec<String>,
+    entries: Vec<OutlineEntry>,
+}
+
+impl Outliner {
+    fn push(&mut self, kind: &'static str, name: String, span: proc_macro2::Span) {
+        let full =
+            if self.stack.is_empty() || kind == "impl" { name } else { format!("{}::{name}", self.stack.join("::")) };
+        self.entries.push(OutlineEntry { kind, name: full, start_line: span.start().line, end_line: span.end().line });
+    }
+}
+
+impl<'ast> Visit<'ast> for Outliner {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        let info = match item {
+            syn::Item::Fn(i) => Some(("fn", i.sig.ident.to_string())),
+            syn::Item::Struct(i) => Some(("struct", i.ident.to_string())),
+            syn::Item::Enum(i) => Some(("enum", i.ident.to_string())),
+            syn::Item::Trait(i) => Some(("trait", i.ident.to_string())),
+            syn::Item::Mod(i) => Some(("mod", i.ident.to_string())),
+            syn::Item::Type(i) => Some(("type", i.ident.to_string())),
+            syn::Item::Const(i) => Some(("const", i.ident.to_string())),
+            syn::Item::Static(i) => Some(("static", i.ident.to_string())),
+            syn::Item::Union(i) => Some(("union", i.ident.to_string())),
+            syn::Item::Macro(i) => i.ident.as_ref().map(|id| ("macro", id.to_string())),
+            syn::Item::Impl(i) => {
+                let ty = type_name(&i.self_ty);
+                let label = match &i.trait_ {
+                    Some((_, p, _)) => {
+                        format!("impl {} for {ty}", p.segments.last().map(|s| s.ident.to_string()).unwrap_or_default())
+                    }
+                    None => format!("impl {ty}"),
+                };
+                Some(("impl", label))
+            }
+            _ => None,
+        };
+        if let Some((kind, name)) = info {
+            self.push(kind, name, item.span());
+        }
+        let container = match item {
+            syn::Item::Mod(i) => Some(i.ident.to_string()),
+            syn::Item::Trait(i) => Some(i.ident.to_string()),
+            syn::Item::Impl(i) => Some(type_name(&i.self_ty)),
+            _ => None,
+        };
+        match container {
+            Some(c) => {
+                self.stack.push(c);
+                visit::visit_item(self, item);
+                self.stack.pop();
+            }
+            None => visit::visit_item(self, item),
+        }
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        self.push("fn", item.sig.ident.to_string(), item.span());
+        visit::visit_impl_item_fn(self, item);
+    }
+
+    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
+        self.push("fn", item.sig.ident.to_string(), item.span());
         visit::visit_trait_item_fn(self, item);
     }
 }

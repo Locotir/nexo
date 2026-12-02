@@ -214,6 +214,8 @@ async fn context(state: &Shared, cwd: &Path, call_id: &str) -> ToolContext {
         detach: None,
         tool_names: super::state::offered_names(&st),
         room: super::room::result_room(&st),
+        filter_test_output: st.config.tools.filter_test_output,
+        outline_over_lines: st.config.tools.outline_over_lines,
         seen: st.seen.clone(),
         sandbox: st.sandbox.clone(),
         vision,

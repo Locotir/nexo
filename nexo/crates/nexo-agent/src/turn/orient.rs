@@ -223,6 +223,7 @@ pub(super) fn carried(history: &[Message]) -> HashSet<String> {
 /// `Reads` is never rebuilt from the messages.
 pub(super) fn adopt_attached(st: &mut State) {
     st.reads.clear();
+    st.outputs.clear();
     let mut done = HashSet::new();
     for m in st.history.iter().rev().filter(|m| m.role == Role::User) {
         let text = m.text();

@@ -55,6 +55,15 @@ impl Protocol for OpenAiChat {
         key: Option<&str>,
         req: &ModelRequest,
     ) -> Result<EventStream, ProviderError> {
+        if matches!(req.reasoning, Some(nexo_core::ReasoningConfig::Effort(nexo_core::Effort::Ultra))) {
+            return Err(ProviderError::new(
+                nexo_core::ErrorKind::BadRequest,
+                format!(
+                    "{} does not offer effort `ultra` on openai-chat; pick a supported level with /effort",
+                    req.model
+                ),
+            ));
+        }
         validate_tool_image_order(req)?;
         let body =
             http::post_stream(&Self::url(cfg), Self::headers(cfg, key), &Self::body(cfg, req), cfg.idle_timeout())

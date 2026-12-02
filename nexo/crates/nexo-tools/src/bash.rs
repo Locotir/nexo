@@ -170,20 +170,35 @@ impl Tool for Bash {
         let tool_note = tool_not_a_command(&not_found, &ctx.tool_names);
         let missing = if matches!(end, End::Exited(0)) { not_found } else { Vec::new() };
         let outcome = Outcome { output: output.text(), end };
+        let filtered = if ctx.filter_test_output && !outcome.output.trim().is_empty() {
+            filter::filter_output(command, &outcome.output)
+        } else {
+            None
+        };
+        let keep_log = truncated || filtered.is_some();
         let mut content = if outcome.output.trim().is_empty() {
             "(no output)".to_string()
         } else {
+            let source = filtered.as_ref().map_or(outcome.output.as_str(), |f| f.text.as_str());
             // held to what the window leaves of a request, and said so
             let cap = ctx.cap(MAX_OUTPUT_CHARS);
-            let mut text = cap_text(&outcome.output, cap);
+            let mut text = cap_text(source, cap);
             let rest = "run it again with `head`, `tail` or `grep` for a part of the output";
-            if let Some(fact) = ctx.cut_fact(MAX_OUTPUT_CHARS, cap, outcome.output.chars().count(), rest) {
+            if let Some(fact) = ctx.cut_fact(MAX_OUTPUT_CHARS, cap, source.chars().count(), rest) {
                 text.push_str(&format!("\n[{fact}]"));
+            }
+            if let Some(f) = &filtered {
+                text.push_str(&format!(
+                    "\n[filtered test/build output: kept {} of {} lines ({} noise lines omitted)]",
+                    f.kept_lines, f.total_lines, f.omitted_lines
+                ));
             }
             text
         };
-        if truncated {
-            content.push_str(&highlights);
+        if keep_log {
+            if truncated {
+                content.push_str(&highlights);
+            }
             let error = log_error.or_else(|| {
                 log.as_ref().and_then(|l| l.lock().unwrap_or_else(|e| e.into_inner()).as_ref().err().cloned())
             });
@@ -303,6 +318,7 @@ pub use tmp_files::*;
 mod capture;
 use capture::*;
 mod command_hints;
+mod filter;
 use command_hints::*;
 mod background_jobs;
 use background_jobs::*;

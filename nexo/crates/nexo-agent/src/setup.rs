@@ -87,8 +87,8 @@ pub async fn check(
         info.efforts = probe::effort_levels(&probe.protocol, &probe.kind, &probe.base_url, model, info.reasoning);
     }
 
-    // Discovery can advertise modes our typed request API cannot express. Retain them
-    // in the disk cache, but do not offer/send a made-up equivalent (notably ultra).
+    // Retain every typed effort level (including `ultra` when advertised by a provider catalog);
+    // unknown non-typed vendor modes stay in the disk cache without being sent.
     info.efforts.retain(|l| l == "off" || l == "on" || Effort::parse(l).is_some());
     let mut check = ModelCheck { info, sources, ..Default::default() };
     let level = check.info.efforts.iter().find(|l| *l != "off").cloned();

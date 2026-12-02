@@ -244,6 +244,7 @@ impl Runtime {
             mounted_projects,
             mounted_mirror,
             reads: Reads::default(),
+            outputs: Default::default(),
             worked: VecDeque::new(),
             digests: HashMap::new(),
             jobs: jobs.clone(),
@@ -413,6 +414,8 @@ fn add_subagents(
         .with_worktree_setup(config.agent.worktree_setup.clone())
         .with_context(config.context.clone())
         .with_max_tokens(config.agent.max_tokens)
+        .with_explore_model(config.agent.explore_model.clone())
+        .with_report_tokens(config.agent.subagent_report)
         .with_mounted_projects(mounted_projects);
     let sub = Arc::new(sub);
     tools.add(sub.clone());

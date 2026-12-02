@@ -192,25 +192,7 @@ mod tests {
     use super::*;
 
     fn ctx(cwd: &std::path::Path) -> ToolContext {
-        ToolContext {
-            cwd: cwd.to_path_buf(),
-            session_id: "s".into(),
-            call_id: "c".into(),
-            cancel: Default::default(),
-            progress: None,
-            env: Default::default(),
-            jobs: Default::default(),
-            seen: Default::default(),
-            check: None,
-            sandbox: Default::default(),
-            vision: true,
-            post_check: false,
-            check_secs: 45,
-            claims: Default::default(),
-            detach: None,
-            tool_names: Default::default(),
-            room: None,
-        }
+        ToolContext { session_id: "s".into(), call_id: "c".into(), ..ToolContext::new(cwd.to_path_buf()) }
     }
 
     fn make(d: &std::path::Path) -> Vec<Skill> {

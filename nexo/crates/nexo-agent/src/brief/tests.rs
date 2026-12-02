@@ -316,6 +316,15 @@ fn the_report_drops_what_the_briefing_holds_and_is_capped() {
     let long = "a line of the report that goes on\n".repeat(400);
     let cut = compact_report(&long, None, 200);
     assert!(tokens(&cut) <= 220 && cut.ends_with("cut at about 200 tokens)"), "{}", tokens(&cut));
+    // Pasted fenced dumps past 20 lines are collapsed while path:line citations stay.
+    let mut dump = String::from("Answer: see src/lib.rs:10.\n```rust\n");
+    for i in 0..35 {
+        dump.push_str(&format!("fn line_{i}() {{}}\n"));
+    }
+    dump.push_str("```\n");
+    let capped = compact_report(&dump, None, REPORT_TOKENS);
+    assert!(capped.contains("fn line_19()") && !capped.contains("fn line_25()"), "{capped}");
+    assert!(capped.contains("15 pasted code lines omitted; cite path:line instead"), "{capped}");
 }
 
 #[test]

@@ -1402,6 +1402,7 @@ async fn view_with_map(st: &mut State, extra_tokens: u64, announce_map: bool) ->
         }
     }
     st.reads.note_view(&view.messages);
+    st.outputs.note_view(&view.messages);
     // what repeats the last request is neither copied nor measured again
     let (same, view_bytes) = st.last_sent.compare(&view.messages);
     let history_tokens = st.history.tokens();

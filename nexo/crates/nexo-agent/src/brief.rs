@@ -323,7 +323,10 @@ fn wire(history: &[Message]) -> Vec<Value> {
                 .filter(|p| !matches!(p, Part::Image { .. }))
                 .map(|p| match p {
                     Part::ToolResult { call_id, name, content, is_error }
-                        if crate::reads::is_unchanged_note(&result_text(content)) =>
+                        if {
+                            let rt = result_text(content);
+                            crate::reads::is_unchanged_note(&rt) || crate::dedup::is_dedup_note(&rt)
+                        } =>
                     {
                         Part::ToolResult {
                             call_id: call_id.clone(),

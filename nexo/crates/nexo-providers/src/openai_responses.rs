@@ -32,10 +32,25 @@ impl OpenAiResponses {
     }
 
     /// Refuses, before anything is sent, an effort the model's own list does not have: the level is never
-    /// lowered in silence. A model with no list gets the level as asked (the server answers for it).
+    /// lowered in silence. `ultra` is accepted only when the model's catalog explicitly lists it.
     pub fn check_effort(cfg: &ProviderConfig, req: &ModelRequest) -> Result<(), ProviderError> {
-        let Some(ReasoningConfig::Effort(e)) = req.reasoning else { return Ok(()) };
-        let Some(levels) = cfg.efforts.get(&req.model).filter(|l| !l.is_empty()) else { return Ok(()) };
+        let e = match req.reasoning {
+            Some(ReasoningConfig::Effort(e)) => e,
+            Some(ReasoningConfig::Budget(b)) => nexo_core::Effort::from_budget(b),
+            _ => return Ok(()),
+        };
+        let levels = cfg.efforts.get(&req.model).filter(|l| !l.is_empty());
+        if e == nexo_core::Effort::Ultra {
+            let offered = levels.is_some_and(|ls| ls.iter().any(|l| l == "ultra"));
+            if !offered {
+                return Err(ProviderError::new(
+                    ErrorKind::BadRequest,
+                    format!("{} does not offer effort `ultra`; pick a supported level with /effort", req.model),
+                ));
+            }
+            return Ok(());
+        }
+        let Some(levels) = levels else { return Ok(()) };
         if levels.iter().any(|l| l == e.as_str()) {
             return Ok(());
         }

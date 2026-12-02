@@ -96,6 +96,15 @@ pub struct AgentConfig {
     /// Who picks the briefing's excerpts: `auto` or `curator` (the curator's
     /// selection, built into nexo) or `lexical` (plain word overlap).
     pub subagent_brief_engine: String,
+    /// Dedicated model (`model` or `provider/model`) for read-only `explore` sub-agents when no
+    /// explicit model is passed to `task`. None uses the session's current model.
+    pub explore_model: Option<String>,
+    /// Token cap for a sub-agent's final report back to the main agent (default 2000; 0: uncapped).
+    pub subagent_report: u32,
+    /// Step-aware reasoning effort: lowers reasoning effort to the model's lowest non-off rung on
+    /// follow-up rounds whose previous round was purely read-only/search, keeping full configured
+    /// effort on the first round, after edits/commands/errors, and on final answers.
+    pub step_effort: bool,
     /// Stops a request whose latest tool rounds are one block of rounds that ran this many times in a row
     /// with the same calls and the same outputs: nothing new came in, so the next round would not bring
     /// anything either. The request ends as at `max_turns` with `on_limit = "ask"` (0: never).
@@ -172,6 +181,9 @@ impl Default for AgentConfig {
             max_cost_day: None,
             subagent_brief: 3000,
             subagent_brief_engine: "auto".into(),
+            explore_model: None,
+            subagent_report: 2000,
+            step_effort: true,
             loop_guard: 3,
             stale_guard: 6,
             guard_answer: true,

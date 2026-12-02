@@ -72,6 +72,7 @@ pub(super) fn install_session(st: &mut State, session: Session) {
     st.last_call = None;
     st.last_request = None;
     st.repeats = Default::default();
+    st.outputs.clear();
     st.bin_told = crate::bin_hint::told(&st.history);
     st.dbg_told = crate::dbg_hint::told(&st.history);
     st.ask_told = crate::ask_hint::told(&st.history);
@@ -450,6 +451,7 @@ pub(super) async fn rewind(state: &Shared, index: usize) {
     st.last_call = None;
     st.last_request = None;
     st.repeats = Default::default();
+    st.outputs.clear();
     st.bin_told = crate::bin_hint::told(&st.history);
     st.dbg_told = crate::dbg_hint::told(&st.history);
     st.ask_told = crate::ask_hint::told(&st.history);
@@ -589,6 +591,7 @@ pub(super) async fn clear(state: &Shared) {
     st.last_call = None;
     st.last_request = None;
     st.repeats = Default::default();
+    st.outputs.clear();
     st.bin_told = crate::bin_hint::told(&st.history);
     st.dbg_told = crate::dbg_hint::told(&st.history);
     st.ask_told = crate::ask_hint::told(&st.history);
@@ -602,6 +605,7 @@ pub(super) async fn clear(state: &Shared) {
     st.epoch += 1;
     flow::release_slot(&st);
     st.reads.clear();
+    st.outputs.clear();
     st.digests.clear();
     st.inbox.clear();
     st.usage = Usage::default();

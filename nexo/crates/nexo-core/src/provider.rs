@@ -28,7 +28,7 @@ pub struct ToolSpec {
     pub parameters: Value,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Effort {
     Minimal,
@@ -37,22 +37,31 @@ pub enum Effort {
     High,
     Xhigh,
     Max,
+    Ultra,
 }
 
 /// Every level a person can name, lowest first; `off` is the floor.
-pub const LEVEL_ORDER: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub const LEVEL_ORDER: [&str; 8] = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
 /// The level among `levels` that stands closest to `wanted`, when `wanted` is not listed itself (the lower one on a
-/// tie; `off` only for `off`). None when it is listed, when the list is empty, or when a name is not on the ladder (`on`, a budget).
+/// tie; `off` only for `off`; `ultra` only when explicitly asked, never auto-promoted from `max`). None when it is
+/// listed, when the list is empty, or when a name is not on the ladder (`on`, a budget).
 pub fn nearest_level(levels: &[String], wanted: &str) -> Option<String> {
     let rank = |l: &str| LEVEL_ORDER.iter().position(|x| *x == l);
     let w = rank(wanted)?;
     if levels.iter().any(|l| l == wanted) {
         return None;
     }
+    if levels.iter().any(|l| l == "on") {
+        return None;
+    }
     let mut ranked = Vec::new();
     for l in levels {
-        let r = rank(l)?;
+        let Some(r) = rank(l) else { continue };
+        // `ultra` is an explicit special delegation tier (e.g. Codex), never a silent target for lower levels.
+        if l == "ultra" && wanted != "ultra" {
+            continue;
+        }
         // asking for some reasoning never lands on none
         if r > 0 || w == 0 {
             ranked.push((r, l));
@@ -75,6 +84,13 @@ pub fn lowest_level(levels: &[String], off_less: bool) -> Option<ReasoningConfig
     LEVEL_ORDER.iter().skip(1).copied().find(|&l| has(l)).and_then(Effort::parse).map(ReasoningConfig::Effort)
 }
 
+/// The lowest non-`off`, non-`ultra` effort rung listed by a model (used for mid-turn step-aware downgrades
+/// without disabling thinking or breaking prompt caches).
+pub fn lowest_non_off_level(levels: &[String]) -> Option<Effort> {
+    let has = |l: &str| levels.iter().any(|x| x == l);
+    LEVEL_ORDER.iter().skip(1).copied().filter(|&l| l != "ultra").find(|&l| has(l)).and_then(Effort::parse)
+}
+
 impl Effort {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -84,6 +100,7 @@ impl Effort {
             Effort::High => "high",
             Effort::Xhigh => "xhigh",
             Effort::Max => "max",
+            Effort::Ultra => "ultra",
         }
     }
 
@@ -104,6 +121,7 @@ impl Effort {
             "high" => Some(Effort::High),
             "xhigh" => Some(Effort::Xhigh),
             "max" => Some(Effort::Max),
+            "ultra" => Some(Effort::Ultra),
             _ => None,
         }
     }

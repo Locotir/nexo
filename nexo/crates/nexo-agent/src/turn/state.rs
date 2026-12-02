@@ -109,6 +109,8 @@ pub(super) struct State {
     pub(super) mounted_mirror: crate::project_tool::MountedProjects,
     /// Files the model has seen, so an unchanged one is not sent again.
     pub(super) reads: Reads,
+    /// Identical `bash`/`grep`/`glob` outputs already in view, so repeats return a compact note.
+    pub(super) outputs: crate::dedup::OutputDedup,
     /// When the last requests ran (start, end): a file changed inside one was made by the model's own work.
     pub(super) worked: VecDeque<(SystemTime, SystemTime)>,
     /// The notes of the reader passes so far, by material and request.

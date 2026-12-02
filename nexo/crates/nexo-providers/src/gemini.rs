@@ -77,7 +77,7 @@ fn thinking_config(model: &str, r: ReasoningConfig) -> Value {
         Effort::Minimal => 512,
         Effort::Low => 1024,
         Effort::Medium => 8192,
-        Effort::High | Effort::Xhigh | Effort::Max => 24576,
+        Effort::High | Effort::Xhigh | Effort::Max | Effort::Ultra => 24576,
     };
     json!({"thinkingBudget": b, "includeThoughts": true})
 }
@@ -157,6 +157,12 @@ impl Protocol for Gemini {
         key: Option<&str>,
         req: &ModelRequest,
     ) -> Result<EventStream, ProviderError> {
+        if matches!(req.reasoning, Some(ReasoningConfig::Effort(Effort::Ultra))) {
+            return Err(ProviderError::new(
+                nexo_core::ErrorKind::BadRequest,
+                format!("{} does not offer effort `ultra`; pick a supported level with /effort", req.model),
+            ));
+        }
         let body = http::post_stream(
             &Self::url(cfg, &req.model),
             Self::headers(cfg, key),

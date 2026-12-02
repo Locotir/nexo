@@ -24,9 +24,15 @@ fn xhigh_offered(cfg: &ProviderConfig, model: &str) -> bool {
     }
 }
 
-/// Refuses, before anything is sent, `xhigh` on an adaptive model that does not offer it: the level is never
-/// lowered to `high` in silence (`effort_name` keeps that lowering only as a last guard for a body built elsewhere).
+/// Refuses, before anything is sent, `ultra` on any Anthropic model or `xhigh` on an adaptive model that
+/// does not offer it: the level is never lowered in silence (`effort_name` keeps lowering only as a last guard).
 pub(super) fn check_effort(cfg: &ProviderConfig, req: &ModelRequest) -> Result<(), nexo_core::ProviderError> {
+    if matches!(req.reasoning, Some(ReasoningConfig::Effort(Effort::Ultra))) {
+        return Err(nexo_core::ProviderError::new(
+            nexo_core::ErrorKind::BadRequest,
+            format!("{} does not offer effort `ultra`; pick a supported level with /effort", req.model),
+        ));
+    }
     let asked = match req.reasoning {
         Some(ReasoningConfig::Effort(Effort::Xhigh)) => true,
         Some(ReasoningConfig::Budget(b)) => Effort::from_budget(b) == Effort::Xhigh,
@@ -59,7 +65,7 @@ pub(super) fn effort_name(r: ReasoningConfig, cfg: &ProviderConfig, model: &str)
         Effort::High => "high",
         Effort::Xhigh if xhigh_offered(cfg, model) => "xhigh",
         Effort::Xhigh => "high",
-        Effort::Max => "max",
+        Effort::Max | Effort::Ultra => "max",
     })
 }
 

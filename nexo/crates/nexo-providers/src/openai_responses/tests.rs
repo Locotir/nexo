@@ -633,3 +633,17 @@ fn max_is_sent_as_asked_and_refused_before_the_request_where_the_model_lacks_it(
     cfg.efforts.insert("gpt-5.2".into(), vec!["high".into(), "max".into()]);
     assert!(OpenAiResponses::check_effort(&cfg, &req).is_ok());
 }
+
+#[test]
+fn ultra_is_sent_only_when_model_advertises_it_and_never_clamped_up_from_max() {
+    let mut req = ModelRequest::new("codex-5", "sys", vec![Message::user("hi")]);
+    req.reasoning = Some(ReasoningConfig::Effort(nexo_core::Effort::Ultra));
+    let mut cfg = ProviderConfig::new(ID, "https://chatgpt.com/backend-api/codex", None);
+    // Unlisted: refused even with an empty catalog list
+    assert_eq!(OpenAiResponses::check_effort(&cfg, &req).unwrap_err().kind, ErrorKind::BadRequest);
+    cfg.efforts.insert("codex-5".into(), vec!["xhigh".into(), "ultra".into()]);
+    assert!(OpenAiResponses::check_effort(&cfg, &req).is_ok());
+    assert_eq!(OpenAiResponses::body(&cfg, &req)["reasoning"]["effort"], "ultra");
+    // `max` never promotes up to `ultra`: it clamps down to `xhigh`.
+    assert_eq!(nexo_core::provider::nearest_level(&["xhigh".into(), "ultra".into()], "max").as_deref(), Some("xhigh"));
+}

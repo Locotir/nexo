@@ -20,6 +20,14 @@ pub struct ToolsConfig {
     /// strings; the file is never run or changed) to the model. On everywhere; the tool is only a short line in
     /// each request.
     pub bin: bool,
+    /// Filter verbose passing/compiling lines from common test and build runners (`cargo test`, `go test`,
+    /// `npm test`, `pytest`, `tsc`, `cargo build`) in `bash`, keeping failures, errors, summary lines, and
+    /// preserving the full output log on disk.
+    pub filter_test_output: bool,
+    /// When `read` is called on a structured source file longer than this many lines without `offset`, `limit`
+    /// or `symbol`, return its outline (symbols and line ranges) first when substantially shorter than the file
+    /// (0 disables outline-first reads).
+    pub outline_over_lines: u32,
 }
 
 impl Default for ToolsConfig {
@@ -30,6 +38,8 @@ impl Default for ToolsConfig {
             post_write_check_secs: 45,
             debug: cfg!(any(all(target_os = "linux", target_arch = "x86_64"), all(windows, target_arch = "x86_64"))),
             bin: true,
+            filter_test_output: true,
+            outline_over_lines: 500,
         }
     }
 }

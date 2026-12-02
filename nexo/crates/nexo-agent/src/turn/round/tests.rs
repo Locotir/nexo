@@ -49,3 +49,18 @@ fn the_calm_level_is_the_least_the_model_lists() {
     assert_eq!(pick(&["medium", "high"]), None);
     assert_eq!(pick(&[]), None);
 }
+
+#[test]
+fn step_down_effort_lowers_high_without_turning_off() {
+    let levels = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        step_down_effort(Effort::High, &levels(&["off", "low", "medium", "high"])),
+        Some(ReasoningConfig::Effort(Effort::Low))
+    );
+    assert_eq!(
+        step_down_effort(Effort::Max, &levels(&["minimal", "low", "high", "max"])),
+        Some(ReasoningConfig::Effort(Effort::Minimal))
+    );
+    assert_eq!(step_down_effort(Effort::Low, &levels(&["off", "low", "high"])), None);
+    assert_eq!(step_down_effort(Effort::High, &levels(&["off", "on"])), None);
+}

@@ -270,6 +270,7 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
     }
     if st.fit_tokens.is_some() {
         st.reads.note_view(&req.messages);
+        st.outputs.note_view(&req.messages);
         st.last_sent.follow(&req.messages);
     }
     let room = (window - used) as u32;

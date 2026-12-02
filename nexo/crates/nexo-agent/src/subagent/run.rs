@@ -355,6 +355,8 @@ pub(super) struct Run {
     pub(super) context: Option<nexo_core::config::ContextConfig>,
     /// The reply size it asks for (`[agent] max_tokens`), under its model's limits.
     pub(super) max_tokens: u32,
+    /// Token cap for the final report returned to the parent (`[agent] subagent_report`; 0 = uncapped).
+    pub(super) report_tokens: usize,
     /// Optional `(project_slug, node_id, recorded_report)` for automatic lifecycle + completion gate.
     pub(super) bound_node: Option<BoundNode>,
     /// Lease token of a node claimed through a work run; heartbeats and the report carry it.
@@ -492,6 +494,9 @@ impl Run {
         };
         // the window and prices of the model it runs on: its view is kept under the one and priced at the other
         let name = self.provider.as_ref().map_or(main_provider.as_str(), |(n, _)| n.as_str());
+        // Populate resolved reasoning levels for the delegated model so clamping and protocol checks
+        // have the real catalog/family ladder instead of an empty or stale map.
+        crate::setup::fill_levels(name, &mut cfg, &model);
         // The same effective level is published and used for every request of this run.
         if let Some(asked) = &self.effort {
             cfg.effort.insert(model.clone(), asked.clone());
@@ -862,7 +867,7 @@ impl Run {
                         format!("the sub-agent answered nothing{}", progress(&messages, usize::MAX, 0))
                     })
                 } else {
-                    let said = brief::compact_report(report, brief.map(|b| b.text.as_str()), brief::REPORT_TOKENS);
+                    let said = brief::compact_report(report, brief.map(|b| b.text.as_str()), self.report_tokens);
                     let did = ledger::Effects::of(&messages).block();
                     let said = if did.is_empty() { said } else { format!("{said}\n\n{did}") };
                     // a report that broke off says so, with the size it was cut at
@@ -1352,6 +1357,7 @@ mod late_login_guard_tests {
                 sub: None,
                 context: None,
                 max_tokens: 128,
+                report_tokens: brief::REPORT_TOKENS,
                 bound_node: None,
                 lease: None,
             };

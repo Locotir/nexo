@@ -208,6 +208,10 @@ pub struct SubAgent {
     context: Option<nexo_core::config::ContextConfig>,
     /// The reply size a sub-agent asks for, as the main agent's (`[agent] max_tokens`), under its model's limits.
     max_tokens: u32,
+    /// Optional dedicated model (`model` or `provider/model`) for read-only `explore` sub-agents (`[agent] explore_model`).
+    explore_model: Option<String>,
+    /// Token cap for sub-agent reports (`[agent] subagent_report`; 0 = uncapped).
+    report_tokens: usize,
     mounted_projects: crate::project_tool::MountedProjects,
     launch_gate: Arc<tokio::sync::RwLock<()>>,
     /// This is the `task` tool of a `lead`: it refuses another lead and keeps at most [`LEAD_WORKERS`] workers running.
@@ -253,6 +257,8 @@ impl SubAgent {
             worktree_setup: Vec::new(),
             context: None,
             max_tokens: nexo_core::config::DEFAULT_MAX_TOKENS,
+            explore_model: None,
+            report_tokens: crate::brief::REPORT_TOKENS,
             mounted_projects: Arc::new(std::sync::Mutex::new(Vec::new())),
             launch_gate: Arc::new(tokio::sync::RwLock::new(())),
             lead: false,
@@ -275,6 +281,18 @@ impl SubAgent {
     /// The reply size each sub-agent asks for: the main agent's `[agent] max_tokens`.
     pub fn with_max_tokens(mut self, n: u32) -> SubAgent {
         self.max_tokens = n;
+        self
+    }
+
+    /// Dedicated model (`model` or `provider/model`) for read-only `explore` sub-agents (`[agent] explore_model`).
+    pub fn with_explore_model(mut self, model: Option<String>) -> SubAgent {
+        self.explore_model = model.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        self
+    }
+
+    /// Token cap for a sub-agent's final report (`[agent] subagent_report`; 0 = uncapped).
+    pub fn with_report_tokens(mut self, tokens: u32) -> SubAgent {
+        self.report_tokens = tokens as usize;
         self
     }
 
@@ -468,7 +486,28 @@ impl SubAgent {
                 "a lead cannot start another lead: split the work among workers (`general`, `explore`) yourself".into(),
             );
         }
-        let provider = match provider {
+        // Apply `[agent] explore_model` for read-only `explore` runs when neither the caller nor
+        // the profile picked an explicit provider/model. Format: `"model"` or `"provider/model"`.
+        let (provider_arg, model_arg) = match (provider, model) {
+            (None, None) if profile.model.is_none() && profile.name == "explore" => {
+                match self.explore_model.as_deref() {
+                    Some(spec) => {
+                        if let Some((p, m)) = spec.split_once('/') {
+                            if self.providers.keys().any(|k| k.eq_ignore_ascii_case(p)) {
+                                (Some(p), Some(m))
+                            } else {
+                                (None, Some(spec))
+                            }
+                        } else {
+                            (None, Some(spec))
+                        }
+                    }
+                    None => (None, None),
+                }
+            }
+            other => other,
+        };
+        let provider = match provider_arg {
             None => None,
             Some(p) => match self.providers.get_key_value(p).or_else(|| {
                 let mut matches = self.providers.iter().filter(|(n, _)| n.eq_ignore_ascii_case(p));
@@ -487,7 +526,7 @@ impl SubAgent {
                 }
             },
         };
-        let model = model.map(str::to_string);
+        let model = model_arg.map(str::to_string);
         // a model only another provider lists runs there, when no provider was named
         let provider = match (provider, &model) {
             (None, Some(m)) => {
@@ -624,6 +663,7 @@ impl SubAgent {
             sub: None,
             context: self.context.clone(),
             max_tokens: self.max_tokens,
+            report_tokens: self.report_tokens,
             label: own_words.lines().next().unwrap_or("").chars().take(60).collect(),
             bound_node: None,
             lease: None,

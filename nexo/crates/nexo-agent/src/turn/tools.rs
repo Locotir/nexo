@@ -570,6 +570,8 @@ pub(super) async fn run_call(
                 check_secs,
                 tool_names,
                 result_room,
+                filter_test_output,
+                outline_over_lines,
             ) = {
                 let mut st = state.lock().await;
                 let tool_names = super::state::offered_names(&st);
@@ -596,6 +598,8 @@ pub(super) async fn run_call(
                     check_secs,
                     tool_names,
                     super::room::result_room(&st),
+                    st.config.tools.filter_test_output,
+                    st.config.tools.outline_over_lines,
                 )
             };
             let ctx = ToolContext {
@@ -610,6 +614,8 @@ pub(super) async fn run_call(
                 detach: Some(detach),
                 tool_names,
                 room: result_room,
+                filter_test_output,
+                outline_over_lines,
                 seen,
                 sandbox,
                 vision,
@@ -699,11 +705,12 @@ pub(super) async fn run_call(
                 _ => None,
             };
             let mut chained: Option<String> = None;
+            let mut dedup_note: Option<String> = None;
             let seen = {
                 let mut st = state.lock().await;
                 st.session.hold_output(id, &out);
                 saving(&mut st);
-                match (name, &file) {
+                let res = match (name, &file) {
                     ("read", Some((path, p))) if !out.is_error => {
                         let offset = args.get("offset").and_then(Value::as_u64);
                         let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(READ_LIMIT);
@@ -721,6 +728,7 @@ pub(super) async fn run_call(
                             let path = if Path::new(&p).is_absolute() { PathBuf::from(&p) } else { cwd.join(&p) };
                             st.reads.after_change(&path, id, name == "write");
                         }
+                        st.outputs.note_mutation();
                         None
                     }
                     ("read", None) if !out.is_error && nexo_core::tool::has_paths(args) => {
@@ -739,7 +747,16 @@ pub(super) async fn run_call(
                         None
                     }
                     _ => None,
+                };
+                if res.is_none() && chained.is_none() {
+                    if matches!(name, "bash" | "grep" | "glob") {
+                        dedup_note = st.outputs.check(name, args, id, &out);
+                    }
+                    if name == "bash" && tool.call_kind(args) == ToolKind::Exec {
+                        st.outputs.note_mutation();
+                    }
                 }
+                res
             };
             emit(events, AgentEvent::ToolDone { id: id.into(), output: out.clone(), elapsed_ms });
             let mut todo_report: Option<String> = None;
@@ -787,11 +804,14 @@ pub(super) async fn run_call(
             };
             let mut sent = match seen {
                 Some(note) => ToolOutput::ok(note),
-                None if !out.is_error => match digest(state, events, name, args, file, &out, cancel).await {
-                    Some(notes) => ToolOutput::ok(notes),
+                None => match dedup_note {
+                    Some(note) => ToolOutput { content: note, ..out },
+                    None if !out.is_error => match digest(state, events, name, args, file, &out, cancel).await {
+                        Some(notes) => ToolOutput::ok(notes),
+                        None => out,
+                    },
                     None => out,
                 },
-                None => out,
             };
             if let Some(report) = todo_report {
                 sent.content = format!("{}\n\n{report}", sent.content);

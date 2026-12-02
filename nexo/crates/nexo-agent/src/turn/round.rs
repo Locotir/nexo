@@ -56,6 +56,8 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
     let mut stop_blocks = 0u32;
     // an edit, a write or a command that changes things has run in this turn (`agent.close_on_verified`)
     let mut changed = false;
+    // previous tool round executed only read-only/search calls without errors (`agent.step_effort`)
+    let mut prev_read_only = false;
     loop {
         // with checkpoints the limit is met after the tool round that reaches it; here only a request that went
         // on without tools (a guard's answer) stops
@@ -106,6 +108,21 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
             req.reasoning = calm_level(levels, nexo_providers::probe::off_thinks_less(&pcfg.protocol, &model));
             // a level is set only where it changes the request: none left means the same request again
             lowered = req.reasoning.is_some();
+        }
+        // Step-aware reasoning effort: on follow-up rounds after a purely read-only/search round,
+        // lower high/medium/xhigh/max effort to the model's lowest non-off rung (never `Off`, so
+        // adaptive thinking and prompt caches remain intact).
+        if !lowered && prev_read_only && rounds > 1 && answer == Answer::No {
+            if let Some(ReasoningConfig::Effort(cur)) = req.reasoning {
+                let st = state.lock().await;
+                if st.config.agent.step_effort {
+                    let (prov, pcfg, model) = st.target.get();
+                    let levels = crate::setup::resolve_levels(&prov, &pcfg, &model);
+                    if let Some(low) = step_down_effort(cur, &levels) {
+                        req.reasoning = Some(low);
+                    }
+                }
+            }
         }
         // `prepare` saved the request once; keep its snapshot in step with round-only changes,
         // even when cancellation or admission prevents this prepared request from being sent.
@@ -597,6 +614,13 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
                 results.iter().any(|p| matches!(p, Part::ToolResult { call_id, .. } if call_id == id) && succeeded(p))
             })
             .collect();
+        prev_read_only = !kept.is_empty() && ok.iter().all(|&b| b) && {
+            let st = state.lock().await;
+            kept.iter().all(|(_, n, a)| {
+                !matches!(n.as_str(), "task" | "workflow" | "work")
+                    && st.tools.get(n).is_some_and(|t| matches!(t.call_kind(a), ToolKind::Read | ToolKind::Search))
+            })
+        };
         let (lines, new) = if stale_guard > 0 {
             // the curator's view leaves outputs out: what it did not send is not something the model has seen
             let mut shown = {
@@ -903,6 +927,13 @@ pub(super) fn calm_level(levels: &[String], off_thinks_less: bool) -> Option<Rea
     } else {
         None
     }
+}
+
+/// Lower a configured reasoning effort on read-only follow-up rounds without ever switching to
+/// `Off` (which drops thinking blocks and breaks prompt caches).
+pub(super) fn step_down_effort(cur: Effort, levels: &[String]) -> Option<ReasoningConfig> {
+    let low = nexo_core::provider::lowest_non_off_level(levels)?;
+    (low < cur).then_some(ReasoningConfig::Effort(low))
 }
 
 /// The reply without its reasoning: what a reply cut at the budget keeps.

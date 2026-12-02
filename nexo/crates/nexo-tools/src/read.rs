@@ -114,6 +114,7 @@ impl Tool for Read {
 mod ipynb;
 mod many;
 mod one;
+mod outline;
 mod show;
 mod symbol;
 #[cfg(test)]

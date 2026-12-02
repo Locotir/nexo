@@ -184,6 +184,10 @@ pub struct ToolContext {
     pub tool_names: Arc<Vec<String>>,
     /// What one result may take of a small window (see [`ResultRoom`]). None: the window is not known.
     pub room: Option<ResultRoom>,
+    /// Filter verbose test/build runner noise in `bash` while retaining the full raw log on disk.
+    pub filter_test_output: bool,
+    /// Return an outline first for unbounded `read` calls on structured files exceeding this line count (0: off).
+    pub outline_over_lines: u32,
 }
 
 /// The room one tool result may take in the model's context, as the session works it out from the window: the
@@ -251,6 +255,8 @@ impl ToolContext {
             detach: None,
             tool_names: Default::default(),
             room: None,
+            filter_test_output: true,
+            outline_over_lines: 500,
         }
     }
 

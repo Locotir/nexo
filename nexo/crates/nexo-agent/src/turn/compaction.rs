@@ -132,6 +132,7 @@ pub(super) async fn compact_locked(st: &mut State, keep_from: usize, cancel: &Ca
             st.machine.forget();
             // the failures it held are out of the history: a line pointing back at them would point at nothing
             st.repeats = Default::default();
+            st.outputs.clear();
             st.last_prompt = None;
             emit(
                 &events,

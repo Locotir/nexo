@@ -114,11 +114,29 @@ pub(super) async fn read_one(args: &Value, ctx: &ToolContext, p: &str, room: Opt
             start_line: 1,
         });
     }
+    let has_range = args.get("offset").is_some() || args.get("limit").is_some();
     let offset = int_arg(args, "offset").unwrap_or(1).max(1) as usize;
     let limit = int_arg(args, "limit").unwrap_or(DEFAULT_LIMIT).max(1) as usize;
     let total = text.lines().count();
     if offset > total {
         return ToolOutput::error(format!("read: {shown} has {total} lines; offset {offset} is past the end"));
+    }
+    // Large structured files read without an explicit line range answer with a compact structural
+    // outline first (when substantially smaller than reading raw lines). `ctx.seen` is intentionally
+    // left untouched so `write` still requires reading the actual lines first, and `ToolDisplay::Plain`
+    // avoids confusing `Reads` dedup with a full line read.
+    if !has_range
+        && room.is_none()
+        && notebook.is_none()
+        && wide.is_none()
+        && invalid.is_none()
+        && ctx.outline_over_lines > 0
+        && total > ctx.outline_over_lines as usize
+    {
+        let cap = ctx.cap(FILE_CAP);
+        if let Some(outline) = super::outline::build(&path, &shown, &text, total, cap) {
+            return ToolOutput::ok(outline);
+        }
     }
     let mut out = match &notebook {
         Some((n, _)) => {

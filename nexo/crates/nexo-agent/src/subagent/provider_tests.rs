@@ -610,11 +610,46 @@ async fn invalid_task_effort_is_rejected_before_starting_a_job() {
     assert!(sub.compact().unwrap().params.iter().any(|(k, _)| *k == "effort"));
     let dir = tempfile::tempdir().unwrap();
     let ctx = ToolContext::new(dir.path().into());
-    for effort in [json!("ultra"), json!(""), json!(42), json!(null)] {
+    for effort in [json!("turbo"), json!(""), json!(42), json!(null)] {
         let out = sub.run(json!({"prompt": "look", "effort": effort}), &ctx).await;
         assert!(out.is_error && out.content.contains("`effort`"), "{out:?}");
         assert!(ctx.jobs.subs().list().is_empty());
     }
+}
+
+#[tokio::test]
+async fn explore_model_routes_explore_subagents_to_configured_cheap_model() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    struct Capture(Arc<std::sync::Mutex<Vec<String>>>);
+    #[async_trait]
+    impl ModelClient for Capture {
+        async fn stream(
+            &self,
+            _cfg: &ProviderConfig,
+            req: &ModelRequest,
+            _retries: u32,
+        ) -> Result<nexo_core::provider::EventStream, ProviderError> {
+            self.0.lock().unwrap().push(req.model.clone());
+            Ok(Box::pin(futures::stream::iter([
+                StreamEvent::TextDelta("Answer: found at src/a.rs:1.".into()),
+                StreamEvent::Done,
+            ])))
+        }
+    }
+    let main_cfg = cfg("big-model", &["big-model", "mini-model"]);
+    let sub = SubAgent::new(
+        Arc::new(Capture(seen.clone())),
+        Target::new("p", main_cfg, "big-model"),
+        &ToolSet::new(),
+        Vec::new(),
+        Default::default(),
+    )
+    .with_explore_model(Some("mini-model".into()));
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ToolContext::new(dir.path().into());
+    let out = sub.run(json!({"prompt": "find foo", "agent": "explore"}), &ctx).await;
+    assert!(!out.is_error, "{out:?}");
+    assert_eq!(seen.lock().unwrap().as_slice(), &["mini-model"]);
 }
 
 /// A `task` tool over every built-in tool, and the tools a lead gets.
