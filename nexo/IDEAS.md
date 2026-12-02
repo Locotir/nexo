@@ -62,3 +62,45 @@ Make `/panel` read like a mobile agent dashboard: one card per live session with
 (working, waiting for you, done, blocked), the latest conclusion in one line, a progress mark, and the
 requests pinned to it; open a card for its events, todo and mail; message, pause or resume from the card.
 Conclusions first, no step-by-step log on the card. To be designed before any code.
+
+## Roadmap
+
+Tracked work beyond the current release, grouped by area.
+
+### Work mode TUI
+- Wire `/work` commands (`/work <objective>`, `/work resume|pause|stop`), the multi-part suggestion chip, and an interactive node-graph view onto the existing `work` tool and project store (`AgentCommand::WorkStart`/`WorkControl`, `AgentEvent::Work`/`WorkResumable`).
+
+### RACE tight-window edge cases
+- Fix the three open narrow-window invariant cases in `crates/nexo-race/tests/it/invariants.rs`:
+  - `S1a`: sticky recent tool results under 2,000 characters overflowing a tight window.
+  - `S1b`: images (nominal 1,500 tokens) never being paged or evicted under tight budgets.
+  - `S1c`: `page()` stopping after 8 passes, leaving long results unpaged when many arrive together.
+- Validate final-payload admission and compaction with mixed text and media across live providers on small context windows.
+
+### Sandbox and platform parity
+- Add a native OS sandbox backend on Windows (currently falls back to asking per command).
+- Run native macOS `sandbox-exec` tests in CI.
+- Tighten read, environment, and Unix-socket isolation so sandboxed commands cannot read credentials (such as `~/.ssh` or env API keys) or reach host sockets such as Docker.
+
+### Editor integration (ACP)
+- Add image and audio prompt parts, slash commands, and session listing to `nexo acp` (`docs/ACP.md`).
+
+### Providers and token savings
+- Act on Codex `ultra` delegation (currently listed only), expand dynamic reasoning-effort discovery where APIs expose it, and verify account entitlements where supported.
+- Implement the open/partial items from the efficiency table above:
+  - Source-level `bash` filtering for common test/build runners (#1) and deduplication of identical `bash`/`grep`/`glob` outputs (#8).
+  - Dedicated `[agent] explore_model` for read-only sub-agents (#5) and step-aware reasoning effort (#13).
+  - Outline-first `read` for large files requested without a line range (#3).
+  - Cited `path:line` report contract for sub-agents (#12) and ledger-based compaction without an LLM summary call (#10, #14).
+
+### TUI UX
+- Card-style `/panel` dashboard (see above).
+- RACE relation search inside `Ctrl+F` and live `/explore`.
+- Explicit `GOAL WAIT` state in `/goal` distinct from stall pauses.
+- Full per-block cost attribution and multi-currency support.
+- Loading indicator and faster resume path for very large sessions.
+
+### Releases, code signing, and package managers
+- Refresh README/RACE charts and live benchmark comparisons against the upgraded RACE engine, and move from rolling `0.2.0` builds to versioned releases.
+- Code-sign Windows executables (SmartScreen) and notarize macOS binaries (replacing ad-hoc signing).
+- Publish packages for Homebrew, WinGet, Scoop, and `cargo-binstall`.

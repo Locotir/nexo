@@ -91,7 +91,7 @@ More launch flags: `--cwd DIR`, `-w [NAME]` (work in a new git worktree on `nexo
 | `nexo supervise` | watch long-running sessions and answer their hooks |
 | `nexo acp` | run as an Agent Client Protocol server for editors ([docs/ACP.md](docs/ACP.md)) |
 | `nexo team` | lanes: named sessions that run on their own in the background on a clock ([docs/TEAM.md](docs/TEAM.md)) |
-| `/work` | work mode: a plan of nodes carried out by parallel workers, with a live view ([docs/work.md](docs/work.md)) |
+| `work` tool, `[work]` | model-planned multi-part runs in the project store, `lead` sub-agent, and `[work]` config ([docs/work.md](docs/work.md)) |
 
 ## In the interface
 

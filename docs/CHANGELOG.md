@@ -6,7 +6,15 @@ CI builds a release on every push to `main` and names it `build-<commit>` (the l
 
 ## Unreleased
 
+### Added
+- Status bar and `/context` show prompt-cache breaks with a short animation and a log of recent breaks (cause, age, and kept vs rebuilt tokens).
+- Built-in `lead` sub-agent profile: coordinates up to 4 parallel workers, verifies each report with its own commands, and returns a short verified/failed/unverified summary.
+
+### Changed
 - The built-in context engine is now called RACE; `race` is the policy name and `curator` remains an alias.
+- RACE masking upgrade (`3ba0bd75`): prefix-aware suffix cuts excluding unsent tail messages from rewrite cost, marginal per-candidate filtering with tool-kind reuse priors, Wilson EOQ with a Lindy horizon, free cold-cache sweeps past the provider cache TTL, undigested reading-burst protection, and expiry bounds on historical tail evidence.
+- Multi-subagent and TUI performance (`d3565ab7`): incremental `TurnEnd` invalidation, 12 Hz beat pacing instead of 60 FPS polling on active tool cards, input-prioritized event loop, cached `/panel` tree, offloaded RACE curation and `ProjectStore` I/O on `spawn_blocking`, bounded parallel `grep` threads, and reduced lock contention on sub-agent delta streaming and tool dispatch.
+- `/cost` and `/usage` fetch fresh plan usage on demand.
 
 ## 2026-11-27
 
