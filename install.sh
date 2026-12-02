@@ -155,13 +155,13 @@ case ":$PATH:" in
             ;;
         *) [ -e "$rc" ] || continue ;;
         esac
-        grep -qsF "$line" "$rc" || { printf '\n%s\n' "$line" >>"$rc" && changed=1; }
+        grep -qsF "$line" "$rc" || { printf '\n%s\n' "$line" >>"$rc" && changed=1 && say "added a PATH line to $rc"; }
     done
     if [ -d "$HOME/.config/fish" ]; then
         mkdir -p "$HOME/.config/fish/conf.d"
         fish_line="fish_add_path -g $dir"
         grep -qsxF "$fish_line" "$HOME/.config/fish/conf.d/nexo.fish" || {
-            printf '%s\n' "$fish_line" >"$HOME/.config/fish/conf.d/nexo.fish" && changed=1
+            printf '%s\n' "$fish_line" >"$HOME/.config/fish/conf.d/nexo.fish" && changed=1 && say "updated $HOME/.config/fish/conf.d/nexo.fish for PATH"
         }
     fi
     PATH="$dir:$PATH"

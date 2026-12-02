@@ -39,8 +39,8 @@ jobs:
     needs: version
     env:
       # the signing steps run only when these secrets exist; only the yes/no reaches the other steps
-      HAS_WINDOWS_CERT: ${{ secrets.WINDOWS_CERT_PFX != '' }}
-      HAS_APPLE_CERT: ${{ secrets.APPLE_CERT_P12 != '' }}
+      HAS_SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+      HAS_APPLE_CERT: ${{ secrets.APPLE_CERT_P12 != '' && secrets.APPLE_CERT_PASSWORD != '' && secrets.APPLE_SIGN_IDENTITY != '' && secrets.APPLE_API_KEY != '' && secrets.APPLE_API_KEY_ID != '' && secrets.APPLE_API_ISSUER_ID != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -101,7 +101,7 @@ jobs:
           RUSTFLAGS: ${{ contains(matrix.target, 'windows') && '-C target-feature=+crt-static' || '' }}
           # rustc and the C code of the TLS libraries agree on one oldest macOS (11.0 is the oldest an arm64 Mac has)
           MACOSX_DEPLOYMENT_TARGET: ${{ contains(matrix.target, 'apple') && '11.0' || '' }}
-        run: cargo ${BUILD:-build} --release --locked -p nexo-cli --target ${{ matrix.target }}
+        run: cargo "${BUILD:-build}" --release --locked -p nexo-cli --target ${{ matrix.target }}
       - name: collect
         run: |
           src="target/${{ matrix.target }}/release/nexo"
@@ -118,49 +118,79 @@ jobs:
               ;;
           esac
           ../out/${{ matrix.asset }} --version
+      - name: upload unsigned Windows file
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && contains(matrix.target, 'windows') && env.HAS_SIGNPATH_TOKEN == 'true' }}
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-${{ matrix.asset }}
+          path: out/${{ matrix.asset }}
+          if-no-files-found: error
       - name: sign (Windows)
-        # Runs only when the owner has created the certificate secrets; without them the file stays unsigned.
-        if: ${{ contains(matrix.target, 'windows') && env.HAS_WINDOWS_CERT == 'true' }}
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && contains(matrix.target, 'windows') && env.HAS_SIGNPATH_TOKEN == 'true' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'nexo' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: ${{ runner.temp }}/signed
+      - name: verify signed Windows file
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && contains(matrix.target, 'windows') && env.HAS_SIGNPATH_TOKEN == 'true' }}
         shell: pwsh
-        env:
-          WINDOWS_CERT_PFX: ${{ secrets.WINDOWS_CERT_PFX }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
-          $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX))
-          $tool = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' | Sort-Object FullName | Select-Object -Last 1
-          & $tool.FullName sign /fd SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 "..\out\${{ matrix.asset }}"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          & $tool.FullName verify /pa "..\out\${{ matrix.asset }}"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Remove-Item $pfx
+          $signed = Join-Path $env:RUNNER_TEMP "signed/${{ matrix.asset }}"
+          if ((Get-AuthenticodeSignature -FilePath $signed).Status -ne 'Valid') { throw 'Invalid Authenticode signature' }
+          Copy-Item -LiteralPath $signed -Destination "../out/${{ matrix.asset }}" -Force
       - name: sign and notarize (macOS)
-        # Runs only when the owner has created the Apple secrets; without them the ad-hoc signature from "collect" stays.
+        # Without all Apple secrets the ad-hoc signature from "collect" stays.
         if: ${{ contains(matrix.target, 'apple') && env.HAS_APPLE_CERT == 'true' }}
         env:
           APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
           APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
           set -eu
           kc="$RUNNER_TEMP/sign.keychain-db"
+          p12="$RUNNER_TEMP/sign.p12"
+          key="$RUNNER_TEMP/AuthKey_$APPLE_API_KEY_ID.p8"
+          cleanup() {
+            security delete-keychain "$kc" >/dev/null 2>&1 || true
+            rm -f "$p12" "$key"
+          }
+          trap cleanup EXIT
+          umask 077
+          printf '%s' "$APPLE_CERT_P12" | base64 --decode > "$p12"
+          printf '%s' "$APPLE_API_KEY" | base64 --decode > "$key"
           security create-keychain -p "$APPLE_CERT_PASSWORD" "$kc"
           security set-keychain-settings -lut 3600 "$kc"
           security unlock-keychain -p "$APPLE_CERT_PASSWORD" "$kc"
-          echo "$APPLE_CERT_P12" | base64 --decode > "$RUNNER_TEMP/sign.p12"
-          security import "$RUNNER_TEMP/sign.p12" -k "$kc" -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
+          security import "$p12" -k "$kc" -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$APPLE_CERT_PASSWORD" "$kc"
           security list-keychains -d user -s "$kc" login.keychain-db
           f="../out/${{ matrix.asset }}"
           codesign --force --timestamp --options runtime --sign "$APPLE_SIGN_IDENTITY" "$f"
           codesign --verify --strict --verbose=2 "$f"
-          # notarytool takes a zip; a bare program cannot be stapled, Gatekeeper looks the ticket up online
+          # A bare program cannot be stapled; Gatekeeper looks the ticket up online.
           ditto -c -k "$f" "$RUNNER_TEMP/notarize.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
-          security delete-keychain "$kc"
+          result="$RUNNER_TEMP/notarize.json"
+          rc=0
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --key "$key" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" --wait --output-format json > "$result" || rc=$?
+          cat "$result"
+          status=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status", ""))' "$result") || status=''
+          if [ "$rc" -ne 0 ] || [ "$status" != Accepted ]; then
+            id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$result") || id=''
+            if [ -n "$id" ]; then
+              xcrun notarytool log "$id" --key "$key" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID" || true
+            fi
+            exit 1
+          fi
           "$f" --version
       - uses: actions/upload-artifact@v4
         with:
@@ -179,7 +209,7 @@ jobs:
         run: |
           set -eu
           seen=0
-          for i in $(seq 1 220); do
+          for _ in $(seq 1 220); do
             info=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&per_page=5" \
               -q '.workflow_runs | sort_by(.created_at) | reverse | .[0] | "\(.status // "") \(.conclusion // "") \(.html_url // "")"')
             status=$(echo "$info" | awk '{print $1}')
@@ -226,6 +256,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: out
+          pattern: nexo-*
           merge-multiple: true
       - name: licence files
         # LICENSE and the third-party notices travel with every release (not part of SHA256SUMS: that list is for the nexo files)
@@ -244,7 +275,7 @@ jobs:
             if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               gh release upload "$tag" nexo-* SHA256SUMS LICENSE THIRD-PARTY-NOTICES.txt --clobber --repo "$GITHUB_REPOSITORY"
             else
-              gh release create "$tag" nexo-* SHA256SUMS LICENSE THIRD-PARTY-NOTICES.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "$tag" --latest=false --notes "Versioned release $tag."
+              gh release create "$tag" nexo-* SHA256SUMS LICENSE THIRD-PARTY-NOTICES.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "$tag" --latest=false --notes "Versioned release $tag. Code signing policy: https://github.com/$GITHUB_REPOSITORY#code-signing-policy"
             fi
             exit 0
           fi
@@ -285,7 +316,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           rm -rf pkg && mkdir pkg
           python3 packaging/render.py "$version" out/SHA256SUMS pkg
-          (cd pkg/packaging/winget && zip -q ../../winget-manifests.zip *.yaml)
+          (cd pkg/packaging/winget && zip -q ../../winget-manifests.zip ./*.yaml)
           gh release upload "$GITHUB_REF_NAME" pkg/Formula/nexo.rb pkg/bucket/nexo.json pkg/winget-manifests.zip --clobber --repo "$GITHUB_REPOSITORY"
           branch="packaging/$GITHUB_REF_NAME"
           git config user.name "github-actions[bot]"

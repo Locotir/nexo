@@ -76,6 +76,22 @@ CI runs both installers on Linux, Windows and macOS, each on x64 and ARM, and al
 nexo checks for a newer release in the background; `nexo update` installs it. Turn the check off with
 `[ui] update_check = false` or `NEXO_NO_UPDATE_CHECK=1`.
 
+### Uninstall
+
+For the shell installer, remove `~/.local/bin/nexo` (or `nexo` in `NEXO_INSTALL_DIR`) and remove the lines marked `# nexo` from your shell startup files. Remove `~/.config/fish/conf.d/nexo.fish` if the installer created it.
+For the Windows installer, remove `%LOCALAPPDATA%\Programs\nexo` (or the folder set by `NEXO_INSTALL_DIR`) and remove that folder from your user PATH in Windows environment settings.
+For package installs, run `brew uninstall nexo`, `scoop uninstall nexo`, or `cargo uninstall nexo-cli`, respectively.
+The installers may also install Rust and C/C++ build tools when building from source. Remove those separately if no longer needed.
+To remove settings, credentials, sessions and cache, delete `~/.nexo` (`%USERPROFILE%\.nexo` on Windows), and any custom `NEXO_CONFIG_DIR`, `NEXO_DATA_DIR`, `NEXO_CACHE_DIR` or `NEXO_AUTH_FILE` paths. Project `.nexo` folders can contain settings and worktrees; inspect them before removal.
+
+### Code signing policy
+
+Windows builds of tagged releases (`vX.Y.Z`) will be signed through SignPath once the project is accepted.
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+Committers and reviewers: [Locotir](https://github.com/Locotir). Approvers: [Locotir](https://github.com/Locotir).
+
+Privacy: on its own, nexo only makes these requests. It checks GitHub for a newer release, sending its user agent and build commit; turn this off with `[ui] update_check = false` or `NEXO_NO_UPDATE_CHECK=1`. It refreshes the models.dev model catalogue when it is old, asks the providers you set up for their model lists, and reads the plan usage of providers you signed in to, with the credentials you saved. These three have no switch of their own; block them with network controls if you need to. With `[ui] suggest = true` (the default), a finished turn sends one more request to your model provider to suggest your next message; set it to `false` to stop it. Model calls, logins, web tools and MCP servers reach their services only when you use them, under those services' own privacy policies.
+
 ## First run
 
 ```sh

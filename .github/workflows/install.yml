@@ -119,7 +119,7 @@ jobs:
           home="$RUNNER_TEMP/bhome"
           mkdir -p "$home"
           : >"$home/.bash_profile"
-          for run in 1 2; do env -i HOME="$home" PATH=/usr/bin:/bin sh ./install.sh; done
+          for _ in 1 2; do env -i HOME="$home" PATH=/usr/bin:/bin sh ./install.sh; done
           [ "$(grep -cF '# nexo' "$home/.bash_profile")" = 1 ]
 
   windows:
