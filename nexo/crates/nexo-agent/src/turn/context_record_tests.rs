@@ -1908,7 +1908,10 @@ async fn an_answered_image_result_masked_later_in_the_same_turn_keeps_the_curate
     // so must the person's own image of this turn, answered or not
     let with_picture = Message::new(
         Role::User,
-        vec![Part::text("this one"), Part::Image { source: ImageSource::Url { url: "https://example.invalid/p.png".into() } }],
+        vec![
+            Part::text("this one"),
+            Part::Image { source: ImageSource::Url { url: "https://example.invalid/p.png".into() } },
+        ],
     );
     let mut person = vec![with_picture];
     person.extend(history[1..].iter().cloned());
