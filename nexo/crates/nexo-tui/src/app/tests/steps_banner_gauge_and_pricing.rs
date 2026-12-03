@@ -259,3 +259,19 @@ fn pricing_parses_and_reaches_the_agent() {
     assert_eq!(a.mouse_request, Some(false));
     assert!(!a.mouse_on);
 }
+
+#[test]
+fn a_resumed_main_request_wins_over_the_full_retained_history_and_side_calls() {
+    let (mut a, _rx) = bare();
+    let main = Usage { input: 1219, cache_read: 37656, cache_write: 67772, ..Default::default() };
+    a.last_call_input = 0;
+    a.handle_agent(AgentEvent::Usage { turn: Usage::default(), call: main, session: Usage::default(), cost_usd: 0.0 });
+    assert_eq!(a.ctx_tokens(), Some(106647));
+    a.handle_agent(AgentEvent::Usage {
+        turn: Usage { input: 999999, ..Default::default() },
+        call: Usage::default(),
+        session: Usage::default(),
+        cost_usd: 0.0,
+    });
+    assert_eq!(a.ctx_tokens(), Some(106647));
+}

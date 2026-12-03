@@ -46,6 +46,7 @@ impl Session {
         take_lock(&lock_path(&path))?;
         write_line(&mut file, &Line::Meta(meta.clone()))?;
         let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+        let revision = file.metadata().and_then(|m| m.modified()).ok();
         Ok(Session {
             meta,
             path,
@@ -53,6 +54,7 @@ impl Session {
             stamps: Vec::new(),
             outputs: BTreeMap::new(),
             usage: Usage::default(),
+            last_main_usage: Usage::default(),
             cost: 0.0,
             file: Some(file),
             goal: None,
@@ -72,6 +74,7 @@ impl Session {
             tail_removed: false,
             lost: None,
             closed: false,
+            revision,
             size,
             skipped: 0,
             unsaved: false,
@@ -102,6 +105,7 @@ impl Session {
             stamps: Vec::new(),
             outputs: BTreeMap::new(),
             usage: Usage::default(),
+            last_main_usage: Usage::default(),
             cost: 0.0,
             file: None,
             goal: None,
@@ -122,6 +126,7 @@ impl Session {
             lost: None,
             closed: false,
             size: 0,
+            revision: None,
             skipped: 0,
             unsaved: false,
             news: None,
@@ -138,6 +143,13 @@ impl Session {
     pub fn open_path(path: &Path) -> anyhow::Result<Session> {
         // The cause goes into the text itself: callers print the outer error with `{e}`, which would hide a
         // chained io or serde error, and a bare "No such file or directory" does not say which file.
+        let _transaction = transaction::acquire(path).map_err(|e| {
+            if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                read_error(path, &std::io::Error::from(std::io::ErrorKind::NotFound))
+            } else {
+                anyhow::anyhow!("session file {} cannot be locked: {e}", path.display())
+            }
+        })?;
         let bytes = std::fs::read(path).map_err(|e| read_error(path, &e))?;
         let mut lines = bytes
             .split(|b| *b == b'\n')
@@ -154,6 +166,7 @@ impl Session {
         let mut stamps: Vec<String> = Vec::new();
         let mut outputs = BTreeMap::new();
         let mut usage = Usage::default();
+        let mut last_main_usage = Usage::default();
         let mut cost = 0.0;
         let mut goal = None;
         let mut goal_state = GoalState::Active;
@@ -179,7 +192,10 @@ impl Session {
                     messages.push(message)
                 }
                 Ok(Line::Stop { line, .. }) => stop = Some(line),
-                Ok(Line::ToolOutput { call_id, output, result_chars }) => {
+                Ok(Line::ToolOutput { call_id, mut output, result_chars, display_deflate }) => {
+                    if let Some(data) = display_deflate {
+                        output.display = recording::inflate_display(&data)?;
+                    }
                     if result_chars.is_some() {
                         bare.insert(call_id.clone());
                     } else {
@@ -187,7 +203,13 @@ impl Session {
                     }
                     outputs.insert(call_id, output);
                 }
-                Ok(Line::Usage { usage: u, cost_usd, .. }) => {
+                Ok(Line::Usage { usage: u, cost_usd, kind, model, .. }) => {
+                    if matches!(kind, None | Some(UsageKind::Main))
+                        && model.as_ref().is_none_or(|m| *m == meta.model)
+                        && u.total_input() > 0
+                    {
+                        last_main_usage = u;
+                    }
                     usage += u;
                     cost += cost_usd;
                 }
@@ -195,6 +217,7 @@ impl Session {
                 Ok(Line::Model { provider, model }) => {
                     meta.provider = provider;
                     meta.model = model;
+                    last_main_usage = Usage::default();
                 }
                 Ok(Line::Goal { text, state, original, progress, wait }) => {
                     goal = text;
@@ -243,6 +266,7 @@ impl Session {
             stamps,
             outputs,
             usage,
+            last_main_usage,
             cost,
             file: Some(file),
             goal,
@@ -264,6 +288,7 @@ impl Session {
             lost: None,
             closed: false,
             size: bytes.len() as u64,
+            revision: std::fs::metadata(path).and_then(|m| m.modified()).ok(),
             skipped,
             unsaved: false,
             news: None,
@@ -274,6 +299,11 @@ impl Session {
     /// Takes the session for writing now, as a resume does before anything is spent: fails when
     /// another nexo holds it. Reading a session never takes it; its first write does.
     pub fn claim(&mut self) -> anyhow::Result<()> {
+        let _transaction = transaction::acquire(&self.path)?;
+        self.claim_locked()
+    }
+
+    pub(super) fn claim_locked(&mut self) -> anyhow::Result<()> {
         if self.file.is_none() {
             return Ok(());
         }
@@ -285,6 +315,13 @@ impl Session {
                 "session {} was taken over by another nexo (pid {pid}): nothing more is saved here; open it again",
                 self.meta.id
             );
+        }
+        // A second handle (including one in this process) must not write an old snapshot,
+        // truncate a tail observed during an append, or keep appending to a replaced inode.
+        if self.file_changed() {
+            self.lost = Some("unknown".into());
+            self.locked = false;
+            return self.claim_locked();
         }
         let lock = lock_path(&self.path);
         if !self.locked {
@@ -308,7 +345,7 @@ impl Session {
                     if self.file_changed() {
                         self.lost = Some("unknown".into());
                         self.locked = false;
-                        return self.claim();
+                        return self.claim_locked();
                     }
                     take_lock(&lock)?
                 }
@@ -316,7 +353,7 @@ impl Session {
                     // lost for good: the lock is not this one's to take again, even once let go
                     self.lost = Some(t.split_whitespace().next().unwrap_or("unknown").to_string());
                     self.locked = false;
-                    return self.claim();
+                    return self.claim_locked();
                 }
                 Err(e) => return Err(e.into()),
             }

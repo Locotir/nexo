@@ -293,11 +293,10 @@ fn a_rewrite_sums_only_the_usage_that_has_no_line_in_the_file() {
     let mut s = Session::create_in(d.path(), Path::new("/p"), "mock", "m1").unwrap();
     s.append(&Message::user("hello there")).unwrap();
     s.record_usage(Usage { input: 5, output: 1, ..Default::default() }, 0.5).unwrap();
-    s.record_usage(Usage { input: 3, ..Default::default() }, 0.25).unwrap();
-    // a usage write that failed: memory has the call, the file does not
-    let text = std::fs::read_to_string(s.path()).unwrap();
-    let last = text.lines().rfind(|l| l.contains("\"type\":\"usage\"")).unwrap();
-    std::fs::write(s.path(), text.replacen(&format!("{last}\n"), "", 1)).unwrap();
+    // A failed append leaves the call in memory, but no usage line on disk.
+    FAIL_WRITE.with(|v| v.set(true));
+    assert!(s.record_usage(Usage { input: 3, ..Default::default() }, 0.25).is_err());
+    FAIL_WRITE.with(|v| v.set(false));
     s.reset_with(&[Message::user("[summary]")]).unwrap();
     let text = std::fs::read_to_string(s.path()).unwrap();
     let usage: Vec<serde_json::Value> = text
@@ -486,7 +485,8 @@ fn a_released_session_leaves_no_lock_even_while_still_held() {
     s.release();
     drop(s);
     let names: Vec<_> = std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(names.len(), 1, "{names:?}");
+    assert_eq!(names.len(), 2, "session and persistent transaction inode: {names:?}");
+    assert!(names.iter().any(|name| Path::new(name).extension().is_some_and(|ext| ext == "transaction")));
     // one opened and left without a word goes from the list at once
     let mut e = Session::create_in(d.path(), Path::new("/p"), "mock", "m").unwrap();
     e.claim().unwrap();
@@ -567,7 +567,8 @@ fn a_second_writer_is_refused_and_a_stale_lock_taken_over() {
     s.rewind(1).unwrap();
     drop(s);
     let left: Vec<_> = std::fs::read_dir(d.path()).unwrap().flatten().map(|e| e.file_name()).collect();
-    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left.len(), 2, "session and persistent transaction inode: {left:?}");
+    assert!(left.iter().any(|name| Path::new(name).extension().is_some_and(|ext| ext == "transaction")));
 }
 
 #[test]
@@ -1265,12 +1266,6 @@ fn one_empty_or_damaged_file_does_not_hide_the_good_sessions() {
     assert_eq!(l[0].messages, 12);
 }
 
-/// Points the open session file at `target`, as a full disk does to every write.
-#[cfg(target_os = "linux")]
-fn aim_at(s: &mut Session, target: &str) {
-    s.file = Some(OpenOptions::new().write(true).open(target).unwrap());
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn a_full_disk_fails_each_write_but_tells_the_person_once_and_again_when_it_works() {
@@ -1278,8 +1273,7 @@ fn a_full_disk_fails_each_write_but_tells_the_person_once_and_again_when_it_work
     let mut s = Session::create_in(d.path(), Path::new("/p"), "mock", "m1").unwrap();
     s.append(&Message::user("before")).unwrap();
     assert_eq!(s.take_save_news(), None);
-    let good = s.file.take();
-    aim_at(&mut s, "/dev/full");
+    FAIL_WRITE.with(|v| v.set(true));
     for n in 0..4 {
         let e = s.append(&Message::assistant(format!("lost {n}"))).unwrap_err();
         assert!(e.to_string().to_lowercase().contains("space"), "the cause is kept: {e}");
@@ -1292,15 +1286,15 @@ fn a_full_disk_fails_each_write_but_tells_the_person_once_and_again_when_it_work
     }
     assert_eq!(s.take_save_news(), None, "not one per failed line");
     // space is back
-    s.file = good;
+    FAIL_WRITE.with(|v| v.set(false));
     s.append(&Message::assistant("after")).unwrap();
     assert_eq!(s.take_save_news(), Some(SaveNews::Resumed));
     s.append(&Message::assistant("again")).unwrap();
     assert_eq!(s.take_save_news(), None);
     // a fix before anyone was told says nothing
-    aim_at(&mut s, "/dev/full");
+    FAIL_WRITE.with(|v| v.set(true));
     assert!(s.append(&Message::assistant("x")).is_err());
-    s.file = Some(reopen(&s.path).unwrap());
+    FAIL_WRITE.with(|v| v.set(false));
     s.append(&Message::assistant("y")).unwrap();
     assert_eq!(s.take_save_news(), None);
 }
@@ -1313,10 +1307,11 @@ fn a_line_cut_by_a_full_disk_does_not_swallow_the_next_good_line() {
     s.append(&Message::user("one")).unwrap();
     // half a line reaches the file
     s.file.as_mut().unwrap().write_all(b"{\"type\":\"mess").unwrap();
-    let good = s.file.take();
-    aim_at(&mut s, "/dev/full");
+    s.mark();
+    s.open_tail = true;
+    FAIL_WRITE.with(|v| v.set(true));
     assert!(s.append(&Message::assistant("lost")).is_err());
-    s.file = good;
+    FAIL_WRITE.with(|v| v.set(false));
     s.append(&Message::assistant("kept")).unwrap();
     let back = Session::open_path(s.path()).unwrap();
     let texts: Vec<_> = back.messages().iter().map(|m| m.text()).collect();
@@ -1360,13 +1355,14 @@ fn a_cut_last_line_stays_and_is_closed_when_somebody_wrote_after_the_file_was_re
     let mut s = Session::open_path(&p).unwrap();
     // another writer got in between the read and the claim: what follows the cut is theirs
     std::fs::OpenOptions::new().append(true).open(&p).unwrap().write_all(b"x\n").unwrap();
-    s.claim().unwrap();
+    assert!(s.claim().is_err(), "an obsolete snapshot cannot claim or trim the file");
     assert!(!s.cut_tail_removed());
     assert_eq!(s.skipped_lines(), 1);
     assert!(std::fs::read(&p).unwrap().starts_with(&cut));
-    s.append(&Message::assistant("after")).unwrap();
+    assert!(s.append(&Message::assistant("after")).is_err());
     drop(s);
-    let back = Session::open_path(&p).unwrap();
+    let mut back = Session::open_path(&p).unwrap();
+    back.append(&Message::assistant("after")).unwrap();
     assert_eq!(back.messages().last().unwrap().text(), "after");
     assert_eq!(back.skipped_lines(), 1);
 }
@@ -2232,4 +2228,84 @@ fn a_session_holding_only_loops_is_kept() {
     let q = e.path().to_path_buf();
     e.release();
     assert!(!q.exists());
+}
+
+#[test]
+fn a_reader_waits_for_a_whole_append_and_stale_handles_cannot_rewrite_or_append() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::create_in(d.path(), Path::new("/project"), "mock", "model").unwrap();
+    s.append(&Message::user("start")).unwrap();
+    let mut stale = Session::open_path(s.path()).unwrap();
+    let lock = transaction::acquire(s.path()).unwrap();
+    let path = s.path().to_path_buf();
+    let bytes =
+        serde_json::to_vec(&Line::Message { index: 1, ts: now(), message: Message::assistant("x".repeat(16384)) })
+            .unwrap();
+    s.file.as_mut().unwrap().write_all(&bytes[..4096]).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        tx.send(Session::open_path(&path).unwrap()).unwrap();
+    });
+    assert!(rx.recv_timeout(std::time::Duration::from_millis(30)).is_err());
+    s.file.as_mut().unwrap().write_all(&bytes[4096..]).unwrap();
+    s.file.as_mut().unwrap().write_all(b"\n").unwrap();
+    s.file.as_mut().unwrap().sync_data().unwrap();
+    s.mark();
+    drop(lock);
+    let snapshot = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+    reader.join().unwrap();
+    assert_eq!(snapshot.skipped_lines(), 0);
+    assert_eq!(snapshot.messages()[1].text().len(), 16384);
+    let before = std::fs::read(s.path()).unwrap();
+    assert!(stale.reset_with(&[Message::user("obsolete")]).is_err());
+    assert!(stale.append(&Message::user("obsolete")).is_err());
+    assert_eq!(std::fs::read(s.path()).unwrap(), before);
+}
+
+#[test]
+fn compressed_displays_round_trip_rewrite_rewind_fork_and_export() {
+    let d = tempfile::tempdir().unwrap();
+    let text = "synthetic output line\n".repeat(2000);
+    let output = ToolOutput::ok(&text).with_display(file_display(&text));
+    let mut s = answered(d.path(), &output, &text);
+    let bytes = std::fs::read_to_string(s.path()).unwrap();
+    assert!(bytes.contains("display_deflate"));
+    let reopened = Session::open_path(s.path()).unwrap();
+    assert_eq!(serde_json::to_value(&reopened.outputs()["c1"]).unwrap(), serde_json::to_value(&output).unwrap());
+    assert!(reopened
+        .export_markdown(|_: &str, _: &serde_json::Value| "test tool".into())
+        .contains("synthetic output line"));
+    let messages = s.messages().to_vec();
+    s.reset_with(&messages).unwrap();
+    s.rewind(messages.len()).unwrap();
+    let fork = s.fork(messages.len()).unwrap();
+    assert_eq!(fork.outputs()["c1"].content, text);
+    let again = Session::open_path(s.path()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&again.outputs()["c1"].display).unwrap(),
+        serde_json::to_value(&output.display).unwrap()
+    );
+}
+
+#[test]
+fn last_main_usage_survives_side_calls_resume_and_rewrite() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::create_in(d.path(), Path::new("/project"), "mock", "model").unwrap();
+    let main = Usage { input: 1219, cache_read: 37656, cache_write: 67772, ..Default::default() };
+    s.record_usage_meta(
+        main,
+        0.1,
+        UsageMeta { model: Some("model".into()), kind: Some(UsageKind::Main), ..Default::default() },
+    )
+    .unwrap();
+    s.record_usage_meta(
+        Usage { input: 999999, ..Default::default() },
+        0.1,
+        UsageMeta { kind: Some(UsageKind::Sub), ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(s.last_main_usage().total_input(), 106647);
+    s.reset_with(&[Message::user("go")]).unwrap();
+    let back = Session::open_path(s.path()).unwrap();
+    assert_eq!(back.last_main_usage(), main);
 }

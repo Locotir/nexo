@@ -23,6 +23,7 @@ use nexo_core::GoalState;
 use serde::{Deserialize, Serialize};
 
 mod history;
+mod transaction;
 pub use history::{history, HistorySnapshot};
 mod lock_file;
 mod markdown_export;
@@ -149,6 +150,9 @@ enum Line {
         /// Reading the session fills the text back in from the message; old files have none and hold it whole.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         result_chars: Option<usize>,
+        /// Lossless display payload; old output lines keep `display` inline.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_deflate: Option<String>,
     },
     Usage {
         usage: Usage,
@@ -254,6 +258,7 @@ pub struct Session {
     stamps: Vec<String>,
     outputs: BTreeMap<String, ToolOutput>,
     usage: Usage,
+    last_main_usage: Usage,
     cost: f64,
     file: Option<File>,
     goal: Option<String>,
@@ -292,6 +297,7 @@ pub struct Session {
     /// The length of the file after this session's own last write: a longer file, or another one,
     /// holds lines of somebody else.
     size: u64,
+    revision: Option<std::time::SystemTime>,
     /// Lines of the file that could not be read when it was opened (a cut or garbled line): their
     /// content is not in this session.
     skipped: usize,
@@ -436,6 +442,8 @@ impl std::error::Error for NotReopened {}
 thread_local! {
     /// Tests make the next reopenings of a session file fail.
     pub(crate) static FAIL_REOPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Inject ENOSPC without replacing the session inode (which correctly signals takeover).
+    static FAIL_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The session file, opened again to append to it.
@@ -449,9 +457,18 @@ fn reopen(path: &Path) -> std::io::Result<File> {
 
 /// One line in one write, so a line from another writer never lands inside it.
 fn write_line(f: &mut File, line: &Line) -> anyhow::Result<()> {
+    #[cfg(test)]
+    if FAIL_WRITE.with(|v| v.get()) {
+        return Err(std::io::Error::from_raw_os_error(28).into());
+    }
     let mut s = serde_json::to_string(line)?;
     s.push('\n');
-    f.write_all(s.as_bytes())?;
+    let start = f.metadata()?.len();
+    if let Err(e) = f.write_all(s.as_bytes()).and_then(|_| f.sync_data()) {
+        // A short write must not become a permanent broken record on the next append.
+        let _ = f.set_len(start);
+        return Err(e.into());
+    }
     Ok(())
 }
 
@@ -483,9 +500,11 @@ pub fn latest_own_for_in(dir: &Path, cwd: &Path) -> Option<SessionMeta> {
 /// of rewriting the first one, and leaves a session another nexo holds alone: that nexo would take the longer
 /// file for somebody else's writing. Returns whether the line was written.
 pub fn mark_headless_in(dir: &Path, id: &str) -> anyhow::Result<bool> {
-    let Some(meta) = meta_in(dir, id) else { return Ok(false) };
+    let id = checked_id(id)?;
     let path = dir.join(format!("{id}.jsonl"));
-    if meta.headless || lock_file::holder(&lock_path(&path)).is_some_and(|p| p != Some(std::process::id())) {
+    let _transaction = transaction::acquire(&path)?;
+    let Some(meta) = meta_in(dir, id) else { return Ok(false) };
+    if meta.headless || lock_file::holder(&lock_path(&path)).is_some() {
         return Ok(false);
     }
     let mut f = OpenOptions::new().read(true).append(true).open(&path)?;

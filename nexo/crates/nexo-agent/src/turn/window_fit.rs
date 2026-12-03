@@ -108,16 +108,35 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
     // omit an entire tool result. Only use it when it already fits the reply floor.
     let mut recovered_images = false;
     if used + u64::from(useful) > window {
-        if let Some(messages) = historical_image_view(st, notes) {
-            let tokens = estimate(&messages);
+        // Prefer a complete raw transcript with only old images omitted. If its current
+        // results are too large, shorten those bodies before comparing it with a curated
+        // view: their unpaged size must not disqualify an otherwise intact history.
+        if let Some(mut messages) = historical_image_view(st, notes) {
+            trim_result_text(&mut messages, st.turn_start, |ms| used_for(ms) + u64::from(wanted) <= window);
             let recovered = used_for(&messages);
             if recovered + u64::from(floor) <= window {
                 req.messages = messages;
                 req.trailing_ephemeral = usize::from(notes.is_some());
-                st.est_sent = tokens;
+                st.est_sent = estimate(&req.messages);
                 st.fit_tokens = Some(nexo_core::message::estimate_tokens(&req.messages));
                 used = recovered;
                 recovered_images = true;
+            }
+        }
+        // Raw history may contain megabytes of historical text that RACE already
+        // paged. Recover in that smaller assembled view instead, without undoing it.
+        if !recovered_images {
+            if let Some(cut) = turn_boundary(st, &req.messages, notes) {
+                let mut changed = false;
+                for message in &mut req.messages[..cut] {
+                    changed |= remove_images(&mut message.content);
+                }
+                if changed {
+                    st.est_sent = estimate(&req.messages);
+                    st.fit_tokens = Some(nexo_core::message::estimate_tokens(&req.messages));
+                    used = used_for(&req.messages);
+                    recovered_images = used + u64::from(floor) <= window;
+                }
             }
         }
     }
@@ -171,17 +190,28 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
             .history
             .get(..st.turn_start)
             .is_some_and(|history| history.iter().any(|message| contains_images(&message.content)));
-        let prefix_text_used = |ms: &[Message], cut: usize| {
-            let text = ms[..cut].iter().map(nexo_core::message::message_tokens).fold(0, u64::saturating_add);
-            provider_tokens(fixed.saturating_add(text), ratio_for(ms))
+        let prefix_used = |ms: &[Message], cut: usize| {
+            let from = nexo_core::message::latest_person(ms).map_or(0, |i| i + 1);
+            let turn = from.saturating_sub(1);
+            let generic = ms[..cut]
+                .iter()
+                .enumerate()
+                .map(|(i, m)| message_generic_admission_tokens(m, i, from, &provider.protocol, &req.model))
+                .fold(fixed, u64::saturating_add);
+            let op = ms[..cut]
+                .iter()
+                .enumerate()
+                .map(|(i, m)| message_opaque_reserve(m, i, turn, &provider.protocol, &req.model))
+                .fold(0, u64::saturating_add);
+            provider_tokens(generic, ratio_for(ms)).saturating_add(op)
         };
         let cut = turn_boundary(st, &req.messages, notes);
-        // Only switch to raw-history image recovery when its immutable historical text prefix fits
-        // in the window; otherwise a multi-million-token raw session with an old screenshot would
-        // replace a curated RACE view with an un-fittable prefix (while small prefixes with large
-        // opaque payloads still enter recovery and fail closed rather than dropping opaque data).
+        // The immutable raw prefix must fit including reasoning/opaque reserves, not
+        // just prose. Never replace a smaller curated request by a larger raw view.
         let emergency = historical_image_view(st, notes)
-            .filter(|messages| prefix_text_used(messages, st.turn_start) + u64::from(floor) <= window)
+            .filter(|messages| {
+                prefix_used(messages, st.turn_start) + u64::from(floor) <= window && used_for(messages) <= used
+            })
             .is_some_and(|messages| {
                 req.messages = messages;
                 req.trailing_ephemeral = usize::from(notes.is_some());
@@ -480,6 +510,40 @@ fn trimmable_text_bytes(content: &[Part]) -> Option<usize> {
     (n > 0).then_some(n)
 }
 
+/// Shorten only proven current-turn result text, never media, call IDs or instructions.
+fn trim_result_text(messages: &mut [Message], start: usize, fits: impl Fn(&[Message]) -> bool) {
+    let mut results = Vec::new();
+    for (i, message) in messages.iter().enumerate().skip(start) {
+        for (j, part) in message.content.iter().enumerate() {
+            if let Part::ToolResult { content, .. } = part {
+                if let Some(n) = trimmable_text_bytes(content).filter(|n| *n > 256) {
+                    results.push((std::cmp::Reverse(n), i, j));
+                }
+            }
+        }
+    }
+    results.sort_unstable();
+    for (_, i, j) in results {
+        if fits(messages) {
+            break;
+        }
+        let Part::ToolResult { content, .. } = &mut messages[i].content[j] else { continue };
+        let mut marked = false;
+        content.retain_mut(|part| {
+            if matches!(part, Part::Text { .. }) {
+                if marked {
+                    return false;
+                }
+                *part = Part::text(
+                    "[curator] Tool output omitted to fit the context window. Request a smaller range if needed.",
+                );
+                marked = true;
+            }
+            true
+        });
+    }
+}
+
 fn contains_images(parts: &[Part]) -> bool {
     parts.iter().any(|part| match part {
         Part::Image { .. } => true,
@@ -763,7 +827,7 @@ async fn curator_view(
 fn over_window(st: &State, req: &ModelRequest, window: u64, ratio: Option<f64>) -> String {
     let t = |est: u64| provider_tokens(est, ratio);
     let (_, provider, _) = st.target.get();
-    let system = t(st.system.len() as u64 / 4);
+    let system = t(req.system.len() as u64 / 4);
     let tools = t(serde_json::to_string(&req.tools).map_or(0, |s| s.len() as u64) / 4);
     let op = opaque_reserve(&req.messages, &provider.protocol, &req.model);
     let fixed = fixed_tokens(&req.system, &req.tools);

@@ -1742,3 +1742,139 @@ async fn anthropic_historical_signed_thinking_evicted_before_window_fit() {
     assert!(nexo_core::message::is_well_formed(&plain_req.messages));
     std::env::remove_var("NEXO_DATA_DIR");
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn history_repair_is_persisted_and_does_not_repeat_on_resume() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    let orphan = Message::tool_results(vec![Part::tool_result("synthetic-orphan", "kept result", false)]);
+    st.session.append(&orphan).unwrap();
+    st.history.push(orphan);
+    commands::close_open_calls(&mut st);
+    assert!(nexo_core::message::is_well_formed(&st.history.to_vec()));
+    let path = st.session.path().to_path_buf();
+    let back = crate::session::Session::open_path(&path).unwrap();
+    let (messages, fixes) = nexo_core::message::well_formed(back.messages().to_vec());
+    assert!(fixes.is_empty());
+    assert!(messages.iter().any(|m| m.text().contains("kept result")));
+    commands::close_open_calls(&mut st);
+    assert_eq!(crate::session::Session::open_path(&path).unwrap().messages(), messages);
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn paged_image_turn_after_jobs_notice_keeps_curated_request() {
+    struct Paged(Vec<Message>);
+    #[async_trait::async_trait]
+    impl ContextPolicy for Paged {
+        fn name(&self) -> &str {
+            "paged"
+        }
+        fn fits_window(&self) -> bool {
+            true
+        }
+        fn reset(&mut self) {}
+        async fn view(&mut self, _: u64, _: &[Message]) -> anyhow::Result<View> {
+            Ok(View {
+                messages: self.0.clone(),
+                tokens: nexo_core::message::estimate_tokens(&self.0),
+                note: None,
+                memory: None,
+                trailing_ephemeral: 0,
+            })
+        }
+    }
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    st.system.clear();
+    st.limits.context_window = Some(8_000);
+    let ask = Message::user("Inspect the images and continue.");
+    let mut history = vec![ask.clone()];
+    for i in 0..40 {
+        history.push(Message::assistant(format!("old reply {i}: {}", "x".repeat(8_000))));
+        history.push(Message::user(format!("follow-up {i}")));
+    }
+    let call = Message::new(Role::Assistant, vec![Part::tool_call("picture", "read", serde_json::json!({}))]);
+    let result = Message::tool_results(vec![Part::ToolResult {
+        call_id: "picture".into(),
+        name: Some("read".into()),
+        is_error: false,
+        content: vec![
+            Part::text("PNG screenshot"),
+            Part::Image {
+                source: nexo_core::message::ImageSource::Url { url: "https://example.invalid/current.png".into() },
+            },
+        ],
+    }]);
+    let jobs = Message::user("[background jobs ended] synthetic job finished");
+    history.extend([call.clone(), result.clone(), jobs.clone()]);
+    st.history.replace(history.clone());
+    st.turn_start = 0;
+    st.person_turn_version = Some(st.history.version());
+    let curated = vec![ask, call, result.clone(), jobs];
+    st.policy = Box::new(Paged(curated.clone()));
+    let view = start::view_now(&mut st, 0).await;
+    assert_eq!(view.messages, curated, "paging text must not trigger raw-history fallback");
+    assert!(!st.view_failed);
+    let mut req = ModelRequest::new("m1", "", view.messages);
+    req.max_tokens = 256;
+    super::window_fit::fit(&mut st, &mut req, None, 0).await.unwrap();
+    assert_eq!(req.messages, curated);
+    assert!(st.est_sent + u64::from(req.max_tokens) <= 8_000);
+    // Missing current media still fails closed.
+    let mut missing = curated.clone();
+    missing.remove(2);
+    st.policy = Box::new(Paged(missing));
+    assert_eq!(start::view_now(&mut st, 0).await.messages, history);
+    assert!(st.view_failed);
+    std::env::remove_var("NEXO_DATA_DIR");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn admission_removes_old_images_in_curated_view_without_restoring_raw_opaque_history() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    st.system.clear();
+    st.limits.context_window = Some(4_000);
+    let image =
+        Part::Image { source: nexo_core::message::ImageSource::Url { url: "https://example.invalid/old.png".into() } };
+    let old =
+        Message::new(Role::User, vec![Part::text("keep historical instruction"), image.clone(), image.clone(), image]);
+    let ask = Message::user("Continue with the current request.");
+    let opaque = Message::new(
+        Role::Assistant,
+        vec![Part::Reasoning {
+            text: "historical thinking".repeat(8_000),
+            signature: Some("S".repeat(80_000)),
+            encrypted: None,
+            model: None,
+        }],
+    );
+    st.history.replace(vec![old.clone(), opaque, ask.clone()]);
+    st.turn_start = 2;
+    st.person_turn_version = Some(st.history.version());
+    let original = st.history.to_vec();
+    let mut req = ModelRequest::new("m1", "", vec![old, ask.clone()]);
+    req.max_tokens = 256;
+    super::window_fit::fit(&mut st, &mut req, None, 0).await.unwrap();
+    assert_eq!(req.messages.len(), 2, "raw history must never replace the smaller curated view");
+    assert_eq!(req.messages[1], ask);
+    assert_eq!(
+        req.messages[0].content,
+        vec![
+            Part::text("keep historical instruction"),
+            Part::text("[Historical image content omitted to fit the context window.]"),
+        ]
+    );
+    assert!(st.est_sent + u64::from(req.max_tokens) <= 4_000);
+    assert_eq!(st.history.to_vec(), original);
+    std::env::remove_var("NEXO_DATA_DIR");
+}

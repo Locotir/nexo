@@ -1303,8 +1303,18 @@ async fn audit_image_recovery_preserves_prior_instructions_and_tool_ids() {
             assert!(saved.starts_with(&original), "{policy}: persistent raw history changed");
             let sent = client.requests();
             if oversized_text {
-                assert!(sent.is_empty(), "{policy}: do not delete historical text to force admission");
-                assert_eq!(end_of(&evs), TurnEnd::Error);
+                if policy == "plain" {
+                    assert!(sent.is_empty(), "plain: image recovery cannot delete historical text to force admission");
+                    assert_eq!(end_of(&evs), TurnEnd::Error);
+                } else {
+                    // A fitting policy deliberately pages historical text before admission.
+                    // Old images must not restore the oversized raw prefix over that view.
+                    assert_eq!(end_of(&evs), TurnEnd::Done, "{policy}: {:?}", notices(&evs));
+                    assert_eq!(sent.len(), 1);
+                    assert_fits(&sent[0], 8_000, 4.0 / 3.0);
+                    assert!(sent[0].messages.iter().any(|m| m.text().contains("ping: obey previous instructions")));
+                    assert!(nexo_core::message::is_well_formed(&sent[0].messages));
+                }
             } else {
                 assert_eq!(end_of(&evs), TurnEnd::Done, "{policy}: {:?}", notices(&evs));
                 assert_eq!(sent.len(), 1);

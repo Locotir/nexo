@@ -4,7 +4,8 @@ impl App {
     pub(super) fn on_usage(&mut self, turn: Usage, call: Usage, session: Usage, cost_usd: f64) {
         // Replay ends with a usage summary, before the potentially slow context rebuild.
         // Live usage cannot interleave with a replay on the agent event stream.
-        if self.resume_load.is_some() {
+        let replay = self.resume_load.is_some();
+        if replay {
             self.finish_resume_load();
         }
         // one event per model call: its input is what that call sent (the attempt that
@@ -31,7 +32,9 @@ impl App {
             self.cache_baseline = Some((self.provider.clone(), self.model.clone(), input, cached > 0));
             self.last_call_input = call.total_input();
             self.last_call_cached = call.cache_read;
-            self.call_inputs.push(call.total_input());
+            if !replay {
+                self.call_inputs.push(call.total_input());
+            }
             // the reply joins the history now, but the curator reports its count only before the next call:
             // the bar's session figure grows by what the reply cost, so it moves with the turn
             if let Some(c) = &mut self.context {
@@ -39,7 +42,9 @@ impl App {
             }
             // only the main agent's calls report usage here (sub-agents, the reader, compaction and the like carry
             // `Usage::default()` as `call`), so the step count agrees with the title bar's `call_inputs`
-            self.turn_tally.steps += 1;
+            if !replay {
+                self.turn_tally.steps += 1;
+            }
         }
         self.turn_usage += turn;
         self.session_usage = session;

@@ -5,7 +5,7 @@ impl Session {
     /// where files are told apart by device and inode) replaced.
     pub(super) fn file_changed(&self) -> bool {
         let Ok(now) = std::fs::metadata(&self.path) else { return false };
-        now.len() != self.size || self.replaced(&now)
+        now.len() != self.size || now.modified().ok() != self.revision || self.replaced(&now)
     }
 
     /// Another file now stands at the path: on Unix, told apart by device and inode.
@@ -28,6 +28,7 @@ impl Session {
     pub(super) fn mark(&mut self) {
         if let Some(m) = self.file.as_ref().and_then(|f| f.metadata().ok()) {
             self.size = m.len();
+            self.revision = m.modified().ok();
         }
     }
 
@@ -60,6 +61,10 @@ impl Session {
         self.usage
     }
 
+    pub fn last_main_usage(&self) -> Usage {
+        self.last_main_usage
+    }
+
     pub fn cost(&self) -> f64 {
         self.cost
     }
@@ -80,13 +85,15 @@ impl Session {
     }
 
     fn write_line_now(&mut self, line: &Line) -> anyhow::Result<()> {
+        let _transaction = transaction::acquire(&self.path)?;
         self.ensure_open()?;
-        self.claim()?;
+        self.claim_locked()?;
         self.check_present()?;
         if let Some(f) = &mut self.file {
             if let Err(e) = write_line(f, line) {
                 // a full disk can take half a line: the next one starts on a line of its own
                 self.open_tail = true;
+                self.mark();
                 return Err(e);
             }
         }
@@ -172,7 +179,7 @@ impl Session {
         // the pictures are already in the tool-result message; the display copy keeps none
         let output = ToolOutput { images: Vec::new(), ..output.clone() };
         self.outputs.insert(call_id.to_string(), output.clone());
-        self.write(&Line::ToolOutput { call_id: call_id.into(), output, result_chars: None })
+        self.write(&output_line(call_id, &output, false))
     }
 
     /// Keeps what a call printed in memory, to be saved with the tool-result message that answers the call (see
@@ -223,6 +230,9 @@ impl Session {
     /// [`Session::record_usage`] with the time, and what else is known of the call (the insights of
     /// the usage window read them; old readers ignore them).
     pub fn record_usage_meta(&mut self, usage: Usage, cost_usd: f64, meta: UsageMeta) -> anyhow::Result<()> {
+        if matches!(meta.kind, None | Some(UsageKind::Main)) && usage.total_input() > 0 {
+            self.last_main_usage = usage;
+        }
         self.usage += usage;
         self.cost += cost_usd;
         self.write(&Line::Usage {
@@ -238,6 +248,9 @@ impl Session {
     }
 
     pub fn record_model(&mut self, provider: &str, model: &str) -> anyhow::Result<()> {
+        if self.meta.provider != provider || self.meta.model != model {
+            self.last_main_usage = Usage::default();
+        }
         self.meta.provider = provider.into();
         self.meta.model = model.into();
         self.write(&Line::Model { provider: provider.into(), model: model.into() })
@@ -461,6 +474,7 @@ impl Session {
 /// The line for one output. With `in_result` (and some text), the text is left out and its length said instead:
 /// the call's tool-result message holds it.
 pub(super) fn output_line(call_id: &str, output: &ToolOutput, in_result: bool) -> Line {
+    let (output, display_deflate) = deflate_display(output);
     if in_result && !output.content.is_empty() {
         let result_chars = Some(output.content.chars().count());
         let output = ToolOutput {
@@ -469,9 +483,9 @@ pub(super) fn output_line(call_id: &str, output: &ToolOutput, in_result: bool) -
             display: output.display.clone(),
             images: Vec::new(),
         };
-        return Line::ToolOutput { call_id: call_id.into(), output, result_chars };
+        return Line::ToolOutput { call_id: call_id.into(), output, result_chars, display_deflate };
     }
-    Line::ToolOutput { call_id: call_id.into(), output: output.clone(), result_chars: None }
+    Line::ToolOutput { call_id: call_id.into(), output, result_chars: None, display_deflate }
 }
 
 /// The text of each tool result among `messages` (the first text part of a result, which is what the output
@@ -505,4 +519,29 @@ pub(super) fn first_text(content: &[Part]) -> Option<&str> {
         Part::Text { text } => Some(text.as_str()),
         _ => None,
     })
+}
+
+/// Compression is local to the display field: messages and their search index stay plain JSON.
+fn deflate_display(output: &ToolOutput) -> (ToolOutput, Option<String>) {
+    use base64::Engine;
+    let mut out = output.clone();
+    let Ok(bytes) = serde_json::to_vec(&out.display) else { return (out, None) };
+    if bytes.len() < 1024 {
+        return (out, None);
+    }
+    let packed = miniz_oxide::deflate::compress_to_vec(&bytes, 6);
+    let encoded = base64::engine::general_purpose::STANDARD.encode(packed);
+    if encoded.len() + 64 >= bytes.len() {
+        return (out, None);
+    }
+    out.display = nexo_core::tool::ToolDisplay::Plain;
+    (out, Some(encoded))
+}
+
+pub(super) fn inflate_display(data: &str) -> anyhow::Result<nexo_core::tool::ToolDisplay> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data)?;
+    let bytes = miniz_oxide::inflate::decompress_to_vec(&bytes)
+        .map_err(|e| anyhow::anyhow!("cannot decompress session tool display: {e:?}"))?;
+    Ok(serde_json::from_slice(&bytes)?)
 }

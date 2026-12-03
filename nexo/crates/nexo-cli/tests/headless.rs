@@ -29,7 +29,11 @@ fn a_headless_request_prints_the_reply_and_saves_the_session() {
     let out = nexo(d.path(), &["-p", "hello there"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "echo: hello there");
-    let sessions = std::fs::read_dir(d.path().join("data/sessions")).unwrap().count();
+    let sessions = std::fs::read_dir(d.path().join("data/sessions"))
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|e| e.path().extension().is_some_and(|ext| ext == "jsonl"))
+        .count();
     assert_eq!(sessions, 1, "the run is kept as a session");
 }
 
@@ -375,7 +379,9 @@ fn output_format_json_is_one_object_with_the_measures() {
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(names.len(), 1, "one session file and nothing left behind: {names:?}");
+    assert_eq!(names.len(), 2, "one session and its persistent transaction inode: {names:?}");
+    assert!(names.iter().any(|n| n.ends_with(".jsonl")));
+    assert!(names.iter().any(|n| n.ends_with(".transaction")));
 }
 
 #[test]
@@ -548,7 +554,10 @@ fn stream_json_input_runs_two_turns_in_one_session() {
     assert_eq!(results[1]["result"], "second");
     assert_eq!(results[0]["session_id"], results[1]["session_id"]);
     assert_eq!(v.iter().filter(|e| e["type"] == "init").count(), 1);
-    assert_eq!(std::fs::read_dir(d.path().join("data/sessions")).unwrap().count(), 1);
+    let files: Vec<_> = std::fs::read_dir(d.path().join("data/sessions")).unwrap().map(Result::unwrap).collect();
+    assert_eq!(files.len(), 2, "one session and its persistent transaction inode");
+    assert_eq!(files.iter().filter(|e| e.path().extension().is_some_and(|ext| ext == "jsonl")).count(), 1);
+    assert_eq!(files.iter().filter(|e| e.path().extension().is_some_and(|ext| ext == "transaction")).count(), 1);
     // a line that is not JSON ends the run as a usage error
     let out = scripted_in(d.path(), "[]", &["-p", "--input-format", "stream-json"], Some("oops\n"));
     assert_eq!(out.status.code(), Some(2), "{}", err(&out));

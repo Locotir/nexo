@@ -29,7 +29,7 @@ pub(super) fn replay_history(events: &EventTx, session: &Session, tools: &ToolSe
         events,
         AgentEvent::Usage {
             turn: Usage::default(),
-            call: Usage::default(),
+            call: session.last_main_usage(),
             session: session.usage(),
             cost_usd: session.cost(),
         },
@@ -124,9 +124,10 @@ pub(super) fn close_open_calls(st: &mut State) {
         Some(m) if m.role == Role::Assistant => {
             m.tool_calls().map(|(i, n, a)| (i.to_string(), n.to_string(), a.clone())).collect()
         }
-        _ => return,
+        _ => Vec::new(),
     };
     if calls.is_empty() {
+        repair_history(st);
         return;
     }
     let msg = Message::tool_results(cancelled_results(&calls, "the session ended before the tools ran"));
@@ -139,6 +140,26 @@ pub(super) fn close_open_calls(st: &mut State) {
         Level::Info,
         format!("{n} tool call(s) left open when the session ended are answered as not run"),
     );
+    repair_history(st);
+}
+
+/// Repair the source history once, not only the temporary request view.
+fn repair_history(st: &mut State) {
+    let (messages, fixes) = nexo_core::message::well_formed(st.history.to_vec());
+    if fixes.is_empty() {
+        return;
+    }
+    match st.session.reset_with(&messages) {
+        Ok(()) => {
+            st.history.replace(messages);
+            st.policy.reset();
+            for fix in fixes {
+                notice(&st.events, Level::Warn, format!("history repaired and saved: {fix}"));
+            }
+        }
+        Err(e) => notice(&st.events, Level::Warn, format!("cannot save repaired history: {e}")),
+    }
+    saving(st);
 }
 
 pub(super) async fn resume_session(state: &Shared, id: &str) {

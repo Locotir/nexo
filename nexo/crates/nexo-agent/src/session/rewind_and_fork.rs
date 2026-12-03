@@ -52,8 +52,9 @@ impl Session {
         if self.path.as_os_str().is_empty() {
             return Ok(()); // saved nowhere
         }
+        let _transaction = transaction::acquire(&self.path)?;
         self.ensure_open()?;
-        self.claim()?;
+        self.claim_locked()?;
         // one temporary name per process: two writers never share it
         let tmp = self.path.with_extension(format!("jsonl.{}.tmp", std::process::id()));
         // a write that fails leaves no partial copy (it holds tool outputs) behind
@@ -165,7 +166,11 @@ impl Session {
                 // Rename committed even when reopening fails: remember the replacement and
                 // clear held outputs so a later retry recognizes our own rewritten file.
                 self.held.clear();
+                self.open_tail = false;
+                self.cut_tail = None;
+                self.skipped = 0;
                 self.size = size;
+                self.revision = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
                 self.file = Some(reopened.map_err(NotReopened)?);
                 self.mark();
                 Ok(())

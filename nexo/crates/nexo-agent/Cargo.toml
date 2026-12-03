@@ -20,6 +20,7 @@ regex = { workspace = true }
 pulldown-cmark = { workspace = true, features = ["html"] }
 toml_edit = { workspace = true }
 base64 = { workspace = true }
+miniz_oxide = { workspace = true }
 time = { workspace = true }
 uuid = { workspace = true }
 anyhow = { workspace = true }

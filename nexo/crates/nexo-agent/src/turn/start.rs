@@ -1491,14 +1491,31 @@ fn current_turn_media_dropped(st: &State, view: &[Message]) -> bool {
     if want.is_empty() {
         return false;
     }
-    let Some(suffix) = view.len().checked_sub(turn.len()).and_then(|i| view.get(i..)) else {
-        return true;
-    };
-    let mut got = Vec::new();
-    for m in suffix {
-        collect_media(&m.content, &mut got);
-    }
-    got != want
+    // A curator may page text-only messages within a long turn. Its message count is
+    // not a source index: comparing an equally long suffix can report lost images
+    // even when every current image is still present. Match result images by call ID,
+    // and top-level images by their containing message, never by view length.
+    turn.iter().any(|message| {
+        message.content.iter().any(|part| {
+            let mut expected = Vec::new();
+            collect_media(std::slice::from_ref(part), &mut expected);
+            if expected.is_empty() {
+                return false;
+            }
+            !view.iter().filter(|m| m.role == message.role).any(|m| match part {
+                Part::ToolResult { call_id, .. } => m.content.iter().any(|candidate| {
+                    let Part::ToolResult { call_id: id, .. } = candidate else { return false };
+                    let mut actual = Vec::new();
+                    collect_media(std::slice::from_ref(candidate), &mut actual);
+                    id == call_id && actual == expected
+                }),
+                // Person messages and assistant image blocks retain their original parts;
+                // request-only text may be appended, but historical duplicates cannot stand
+                // in for a different current message.
+                _ => m.content.starts_with(&message.content),
+            })
+        })
+    })
 }
 
 /// The words of the project's check command up to its first flag, at most two (`cargo test`); none when there is no
