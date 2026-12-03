@@ -226,7 +226,7 @@ impl SentView {
             }
             starts.push(lines.len());
             let tone = match s.tag.as_deref() {
-                Some("curator") => Some(theme.accent2),
+                Some("curator" | "race") => Some(theme.accent2),
                 Some("supervisor") => Some(theme.warn),
                 Some(_) => Some(theme.accent),
                 None => None,

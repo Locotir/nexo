@@ -67,7 +67,7 @@ fn the_line_shows_the_numbers_after_masking_and_recall() {
     assert!(!screen(&mut a).contains("masked"), "nothing masked yet");
     a.handle_agent(AgentEvent::Meter { meter: meter([12, 0, 18, 0, 12], [1, 0, 2, 0, 0], 2) });
     let s = screen(&mut a);
-    assert!(s.contains("curator: 42 masked · 3 recalled (7 %) · 2 re-read"), "{s}");
+    assert!(s.contains("race: 42 masked · 3 recalled (7 %) · 2 re-read"), "{s}");
     assert!(s.contains("read 1/12 · exec 2/18"), "{s}");
     assert!(!s.contains("write 0") && !s.contains("search 0") && !s.contains("other"), "{s}");
 }
@@ -78,7 +78,7 @@ fn nothing_is_shown_when_the_curator_is_off_or_nothing_was_masked() {
     context(&mut a, "curator");
     a.handle_agent(AgentEvent::Meter { meter: meter([5, 0, 0, 0, 0], [0; 5], 0) });
     let s = screen(&mut a);
-    assert!(s.contains("curator: 5 masked"), "{s}");
+    assert!(s.contains("race: 5 masked"), "{s}");
     assert!(!s.contains("recalled") && !s.contains("re-read"), "no zeros: {s}");
     // the policy changed: the meter goes with the curator
     context(&mut a, "plain");
@@ -92,7 +92,7 @@ fn nothing_is_shown_when_the_curator_is_off_or_nothing_was_masked() {
 #[test]
 fn the_share_is_rounded_and_never_zero_once_something_came_back() {
     let line = |m, r| meter_text(&meter([m, 0, 0, 0, 0], [r, 0, 0, 0, 0], 0)).unwrap();
-    assert!(line(3, 1).starts_with("curator: 3 masked · 1 recalled (33 %)"));
+    assert!(line(3, 1).starts_with("race: 3 masked · 1 recalled (33 %)"));
     assert!(line(3, 2).contains("(67 %)"));
     assert!(line(1000, 1).contains("(1 %)"));
     assert!(line(8, 8).contains("(100 %)"));

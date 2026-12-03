@@ -148,7 +148,7 @@ fn title_pieces_leave_in_order_and_the_session_name_is_bounded() {
         messages_total: 1,
         policy: "curator".into(),
         note: None,
-        label: "curator +3.0k tok".into(),
+        label: "race +3.0k tok".into(),
         detail: None,
     });
     let texts = |w: usize| -> Vec<String> {
@@ -186,7 +186,7 @@ fn signed_curator_keeps_its_place_by_shortening_the_model_first() {
     use crate::render::wrap::width;
     use crossterm::event::MouseEventKind as K;
     for theme in [crate::theme::Theme::dark(), crate::theme::Theme::light()] {
-        for label in ["curator +987 tok", "curator -987 tok"] {
+        for label in ["race +987 tok", "race -987 tok"] {
             let (mut a, _rx) = app();
             a.theme = theme.clone();
             a.opts.detail = nexo_core::config::Detail::Quiet;
@@ -258,7 +258,7 @@ fn unsigned_curator_does_not_gain_priority_over_the_provider_name() {
         messages_total: 1,
         policy: "curator".into(),
         note: None,
-        label: "curator idle".into(),
+        label: "race idle".into(),
         detail: None,
     });
     let text = |a: &App, w| {
@@ -270,15 +270,15 @@ fn unsigned_curator_does_not_gain_priority_over_the_provider_name() {
     };
     // Find a width at which dropping the provider actually makes room for the signed label.
     let narrow: Vec<_> = (40..120).map(|w| (w, text(&a, w))).collect();
-    a.context.as_mut().unwrap().label = "curator +987 tok".into();
+    a.context.as_mut().unwrap().label = "race +987 tok".into();
     assert!(
         narrow.iter().any(|(w, unsigned)| {
             let signed = text(&a, *w);
             unsigned.contains("anthropic/claude-opus-4-6")
-                && !unsigned.contains("curator idle")
+                && !unsigned.contains("race idle")
                 && signed.contains("claude-opus-4-6")
                 && !signed.contains("anthropic/claude-opus-4-6")
-                && signed.contains("curator +987 tok")
+                && signed.contains("race +987 tok")
         }),
         "only the signed delta earns priority over the provider prefix"
     );

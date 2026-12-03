@@ -58,6 +58,21 @@ fn empty_list_means_default_pieces_and_unknown_names_are_dropped() {
     assert_eq!(status_pieces(&c(&["cost", "Model", "cost", "nope"])), vec!["cost", "model"]);
     assert!(status_pieces(&c(&["nope"])).is_empty());
     assert_eq!(status_pieces(&c(&["cache"])), vec!["cache"]);
+    assert_eq!(status_pieces(&c(&["context", "race", "CURATOR", "Race"])), vec!["context", "curator"]);
+}
+
+#[test]
+fn race_and_legacy_curator_keys_render_the_same_segment() {
+    for key in ["race", "curator"] {
+        let mut a = app(&["context", key]);
+        a.context = Some(nexo_tui::app::ContextInfo {
+            policy: "curator".into(),
+            label: "race -12k tok".into(),
+            ..Default::default()
+        });
+        let b = bar(&mut a, 200, 60);
+        assert_eq!(b.matches("race -12k tok").count(), 1, "{key}: {b}");
+    }
 }
 
 #[test]

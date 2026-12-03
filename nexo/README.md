@@ -279,7 +279,7 @@ outputs and messages that hold the task's words, picked by RACE's selection
 (`subagent_brief_engine = "auto"` or `"curator"`) or by word overlap alone (`"lexical"`). The same conversation
 and task give the same briefing. The sub-agent is told not to read again what is marked current, and its
 report comes back cut at about 2000 tokens. A line says what it was handed: `briefed: 2.1k tok, 6 spans, 5
-facts · curator`. `nexo brief SESSION|FILE TASK…` prints the briefing a task would get (`--tokens`,
+facts · race`. `nexo brief SESSION|FILE TASK…` prints the briefing a task would get (`--tokens`,
 `--engine`, `--json`).
 
 Measured on a recorded session of 26 sub-agents, a briefing averages 3.1k tokens, takes about 0.1 s for a 300k-token parent, and is read from the cache after its first call: it pays for itself when it spares two or three calls. The sub-agent got the files it needs more often than from the last 3000 tokens (25% against 15%) but less than from the whole parent conversation (53%).
@@ -856,9 +856,9 @@ The status bar says what the policy is doing, next to the gauge:
 | Label | Meaning |
 |---|---|
 | `curator` | RACE is on; this call changed the window by too little to name |
-| `curator -12k tok` / `curator +3.0k tok` | this call's view is 12k tokens smaller (or 3.0k larger, when old messages came back) than the one before, new messages counted out |
-| `curator idle` | the whole history still costs less to send than to rewrite: a rewrite pays the provider's prompt cache again, so RACE steps in as the history grows (in recorded sessions, from 30k to 70k tokens) |
-| `curator off` | RACE stopped; every call sends the whole history (the reason is in `/context`) |
+| `race -12k tok` / `race +3.0k tok` | this call's view is 12k tokens smaller (or 3.0k larger, when old messages came back) than the one before, new messages counted out |
+| `race idle` | the whole history still costs less to send than to rewrite: a rewrite pays the provider's prompt cache again, so RACE steps in as the history grows (in recorded sessions, from 30k to 70k tokens) |
+| `race off` | RACE stopped; every call sends the whole history (the reason is in `/context`) |
 | `plain` | every call sends the whole history; when `auto` chose it, a warning says why |
 
 Each tool card in the transcript also says, at the right of its first line, what the last model call

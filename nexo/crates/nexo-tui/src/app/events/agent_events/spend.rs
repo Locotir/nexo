@@ -93,8 +93,9 @@ impl App {
         // The signed label is the engine's own delta, not a difference in history or usage.
         // A first context, a policy switch and replay while idle are not live changes.
         // Usage adds billed output to the visual history, so it cannot validate the engine delta.
-        let live_delta =
-            self.busy && policy == "curator" && self.context.as_ref().is_some_and(|prev| prev.policy == policy);
+        let live_delta = self.busy
+            && matches!(policy.as_str(), "curator" | "race")
+            && self.context.as_ref().is_some_and(|prev| prev.policy == policy);
         let sign = crate::fx_condense::delta_sign(&label);
         if live_delta && self.fx_on() {
             if let Some(positive) = sign {
@@ -114,7 +115,8 @@ impl App {
                 self.fx.cut_from = self.map.iter().map(|c| c.state).collect();
                 self.fx.cut_shown = false;
                 // Its light belongs to this event, never to a later recall or a change of policy.
-                self.fx.curator_delta.map_cut = policy == "curator" && prev.policy == policy && sign != Some(true);
+                self.fx.curator_delta.map_cut =
+                    matches!(policy.as_str(), "curator" | "race") && prev.policy == policy && sign != Some(true);
             }
         }
         self.context_wait = false;
@@ -125,7 +127,7 @@ impl App {
         self.relation_quotes = None;
         self.quote_heat = None;
         // the meter comes with the curator's own views only
-        if policy != "curator" {
+        if !matches!(policy.as_str(), "curator" | "race") {
             self.curator_meter = None;
         }
         self.context = Some(ContextInfo {

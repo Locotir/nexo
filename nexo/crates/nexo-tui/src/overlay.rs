@@ -403,7 +403,7 @@ fn context_lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
     out
 }
 
-/// The curator's meter as `/context` prints it: `curator: 42 masked · 3 recalled (7 %) · 2 re-read`, then, when
+/// The curator's meter as `/context` prints it: `race: 42 masked · 3 recalled (7 %) · 2 re-read`, then, when
 /// the model recalled anything, `exec 2/18 · read 1/12` (recalled/masked, only the kinds with recalls).
 /// `None` when nothing was masked.
 pub fn meter_text(m: &nexo_core::CuratorMeter) -> Option<String> {
@@ -412,7 +412,7 @@ pub fn meter_text(m: &nexo_core::CuratorMeter) -> Option<String> {
         return None;
     }
     let recalled: u64 = m.recalled.iter().sum();
-    let mut line = format!("curator: {masked} masked");
+    let mut line = format!("race: {masked} masked");
     if recalled > 0 {
         // rounded to the nearest percent, never shown as 0 once something was recalled
         let pct = ((recalled * 100 + masked / 2) / masked).max(1);

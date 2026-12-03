@@ -8,7 +8,7 @@ use ratatui::buffer::Buffer;
 use ratatui::style::Modifier;
 use std::time::Duration;
 
-const LABEL: &str = "curator -2.4k tok";
+const LABEL: &str = "race -2.4k tok";
 
 fn ctx(view: u64, history: u64, label: &str) -> AgentEvent {
     AgentEvent::Context {
@@ -82,7 +82,7 @@ fn rule_row(b: &Buffer) -> u16 {
 
 fn curator_label(a: &App) -> String {
     let segs = crate::ui::title_segments(a, 200).into_iter().flatten();
-    segs.map(|s| s.text).find(|t| t.contains("curator")).expect("the curator label").trim_start().to_string()
+    segs.map(|s| s.text).find(|t| t.contains("race")).expect("the curator label").trim_start().to_string()
 }
 
 #[test]

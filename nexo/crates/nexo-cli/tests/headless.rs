@@ -64,7 +64,7 @@ fn auto_runs_the_built_in_curator_anywhere() {
     assert!(!ctx.is_empty(), "{text}");
     for e in &ctx {
         assert_eq!(e["policy"], "curator", "{e}");
-        assert!(e["label"].as_str().unwrap().starts_with("curator"), "{e}");
+        assert!(e["label"].as_str().unwrap().starts_with("race"), "{e}");
         assert!(!e["label"].as_str().unwrap().contains("off"), "{e}");
     }
     assert!(text.contains("echo: hello there"), "the curator sent the request as written: {text}");

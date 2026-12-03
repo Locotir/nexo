@@ -3,14 +3,14 @@
 use super::ContextPolicy;
 
 /// What the interface shows of the context policy: a short label for the title
-/// bar (`curator`, `curator idle`, `plain`, and `curator off` when `auto`
+/// bar (`race`, `race idle`, `plain`, and `race off` when `auto`
 /// or `curator` fell back to everything) and the line `/context` and `/status` print.
 pub fn describe(policy: &dyn ContextPolicy, history_tokens: u64, view_tokens: u64) -> (String, String) {
     describe_since(policy, history_tokens, view_tokens, None)
 }
 
 /// [`describe`], with the last call's figures (`history_tokens`, `view_tokens`): when the curator moved
-/// messages, the label then says by how many tokens that changed the window in use (`curator -12k tok`).
+/// messages, the label then says by how many tokens that changed the window in use (`race -12k tok`).
 pub fn describe_since(
     policy: &dyn ContextPolicy,
     history_tokens: u64,
@@ -19,7 +19,7 @@ pub fn describe_since(
 ) -> (String, String) {
     let name = policy.name();
     if let Some(why) = policy.detail() {
-        return ("curator off".to_string(), why);
+        return ("race off".to_string(), why);
     }
     let (label, detail) = describe_base(policy, name, history_tokens, view_tokens);
     let detail = match policy.caveat() {
@@ -68,6 +68,7 @@ pub(super) fn describe_base(
     let k = |t: u64| format!("{} tokens", fmt_k(t));
     match name {
         "curator" => {
+            let name = "race";
             let saved = saving(history_tokens, view_tokens);
             if saved > 0 {
                 (

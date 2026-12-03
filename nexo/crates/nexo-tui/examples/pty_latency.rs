@@ -71,7 +71,7 @@ async fn main() -> anyhow::Result<()> {
                 // Both views grow, so the separate map-cut animation stays out of the sample.
                 history += 700;
                 view += if positive { 1300 } else { 100 };
-                let label = if positive { "curator +600 tok" } else { "curator -600 tok" };
+                let label = if positive { "race +600 tok" } else { "race -600 tok" };
                 if events.send(context(view, history, blocks, label)).is_err() {
                     break;
                 }

@@ -107,33 +107,33 @@ async fn the_label_says_what_came_in_and_went_out() {
     let mut c = BuiltIn::new("").unwrap();
     c.view(0, &history()).await.unwrap();
     // the first view of a history puts nothing back and takes nothing out: the conversation's own messages are new
-    assert_eq!(describe(&c, 100_000, 62_000).0, "curator");
+    assert_eq!(describe(&c, 100_000, 62_000).0, "race");
     c.moved = (2, 5);
     // the history grew by 4k and the view fell by 8k: the curator took 12k off the window in use
     let (label, detail) = describe_since(&c, 100_000, 62_000, Some((96_000, 70_000)));
-    assert_eq!(label, "curator -12k tok");
+    assert_eq!(label, "race -12k tok");
     assert!(label.is_ascii(), "{label}");
     assert!(detail.contains("This call:") && detail.contains("brought back"), "{detail}");
     assert!(detail.contains("12k tokens smaller"), "{detail}");
     // what it brought back outweighs what it took out: the window grew by more than the new messages
-    assert_eq!(describe_since(&c, 100_000, 62_000, Some((99_000, 58_000))).0, "curator +3.0k tok");
+    assert_eq!(describe_since(&c, 100_000, 62_000, Some((99_000, 58_000))).0, "race +3.0k tok");
     // nothing to compare with (the first call, a rewound history) or a change too small to name
-    assert_eq!(describe(&c, 100_000, 62_000).0, "curator");
-    assert_eq!(describe_since(&c, 100_000, 62_000, Some((0, 0))).0, "curator");
-    assert_eq!(describe_since(&c, 100_000, 62_000, Some((120_000, 70_000))).0, "curator");
-    assert_eq!(describe_since(&c, 100_000, 62_000, Some((99_000, 61_050))).0, "curator");
+    assert_eq!(describe(&c, 100_000, 62_000).0, "race");
+    assert_eq!(describe_since(&c, 100_000, 62_000, Some((0, 0))).0, "race");
+    assert_eq!(describe_since(&c, 100_000, 62_000, Some((120_000, 70_000))).0, "race");
+    assert_eq!(describe_since(&c, 100_000, 62_000, Some((99_000, 61_050))).0, "race");
     c.moved = (0, 0);
-    assert_eq!(describe(&c, 100_000, 62_000).0, "curator");
+    assert_eq!(describe(&c, 100_000, 62_000).0, "race");
 }
 
 #[test]
 fn the_label_says_what_the_policy_does() {
     let c = BuiltIn::new("").unwrap();
     let (label, detail) = describe(&c, 100_000, 62_000);
-    assert_eq!(label, "curator");
+    assert_eq!(label, "race");
     assert!(detail.contains("62k tokens of the 100k tokens"), "{detail}");
     let (label, detail) = describe(&c, 20_000, 19_900);
-    assert_eq!(label, "curator idle");
+    assert_eq!(label, "race idle");
     assert!(detail.contains("20k tokens"), "{detail}");
     let (label, _) = describe(&Plain::default(), 20_000, 20_000);
     assert_eq!(label, "plain");
@@ -154,7 +154,7 @@ fn a_setting_the_curator_cannot_run_leaves_only_that_setting_out() {
     let cfg = ContextConfig { curator_spec: "dedup=0;rule=lru;apart=5000".into(), ..Default::default() };
     let p = from_config(&cfg);
     let (label, detail) = describe(p.as_ref(), 1000, 1000);
-    assert!(label.starts_with("curator") && label != "curator off", "{label}");
+    assert!(label.starts_with("race") && label != "race off", "{label}");
     assert!(detail.contains("without [context] curator_spec rule=lru ("), "{detail}");
     assert!(!detail.contains("dedup=0") && !detail.contains("apart"), "{detail}");
 }

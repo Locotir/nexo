@@ -445,7 +445,8 @@ pub const STATUS_PIECES: [&str; 12] =
 pub fn status_pieces(cfg: &[String]) -> Vec<&'static str> {
     let mut out: Vec<&'static str> = Vec::new();
     for n in cfg {
-        if let Some(p) = STATUS_PIECES.iter().find(|p| p.eq_ignore_ascii_case(n.trim())) {
+        let name = if n.trim().eq_ignore_ascii_case("race") { "curator" } else { n.trim() };
+        if let Some(p) = STATUS_PIECES.iter().find(|p| p.eq_ignore_ascii_case(name)) {
             if !out.contains(p) {
                 out.push(p);
             }

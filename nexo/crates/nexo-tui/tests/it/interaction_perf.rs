@@ -614,7 +614,7 @@ fn curator_animation_frame_and_typing_latency() {
     draw_frame(&mut term, &mut a).unwrap();
     assert!(a.view_top() > 0);
     for (direction_index, (direction, before, after, sign, label)) in
-        [("up", 4_000, 26_000, '+', "curator +10k tok"), ("down", 14_000, 16_000, '-', "curator -10k tok")]
+        [("up", 4_000, 26_000, '+', "race +10k tok"), ("down", 14_000, 16_000, '-', "race -10k tok")]
             .into_iter()
             .enumerate()
     {
@@ -622,7 +622,7 @@ fn curator_animation_frame_and_typing_latency() {
             let buf = term.backend().buffer();
             let bar: String = (0..100).map(|x| buf[(x, 35)].symbol()).collect();
             assert!(bar.contains("◆ high"), "{bar}");
-            let figure = bar.split_once("curator").expect("visible Race").1.trim_start();
+            let figure = bar.split_once("race").expect("visible Race").1.trim_start();
             assert!(figure.starts_with(sign) && figure.contains("k tok"), "{bar}");
             if settled {
                 assert!(bar.contains(label), "{bar}");

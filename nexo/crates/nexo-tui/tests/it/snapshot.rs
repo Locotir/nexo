@@ -130,7 +130,7 @@ fn fill(a: &mut App) {
         messages_total: 4,
         policy: "curator".into(),
         note: None,
-        label: "curator +1 in".into(),
+        label: "race +1 in".into(),
         detail: None,
     });
     a.handle_agent(AgentEvent::Notice { level: Level::Info, text: "compacted 2 messages".into(), problem: None });
@@ -197,7 +197,7 @@ fn the_layout_at_100_by_30() {
         "the directory is whole or gone: {mid}"
     );
     assert!(
-        wide[wide.len() - 1].contains("━━━━━──━ 69% 6.2k/9.0k curator +1 in │ session 9.0k tok"),
+        wide[wide.len() - 1].contains("━━━━━──━ 69% 6.2k/9.0k race +1 in │ session 9.0k tok"),
         "{}",
         wide[wide.len() - 1]
     );

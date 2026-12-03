@@ -329,8 +329,8 @@ def run(binary, blocks, animations):
             # Only the last row is the status bar, not the draft or transcript.
             # Both signs must actually be drawn, with the known effort chip, before timing.
             for sign in ('+', '-'):
-                frame_until(marker=f'curator {sign}600 tok and effort high in status bar',
-                            predicate=lambda: f'curator {sign}600 tok' in ''.join(screen.cells[35])
+                frame_until(marker=f'race {sign}600 tok and effort high in status bar',
+                            predicate=lambda: f'race {sign}600 tok' in ''.join(screen.cells[35])
                             and '◆ high' in ''.join(screen.cells[35]))
             # SGR 1006: Cb=35 means motion with no button, coordinates are 1-based.
             # Demand the actual rendered link's style transition, not merely any
@@ -371,7 +371,7 @@ def run(binary, blocks, animations):
             # Time pastes during each wave: the first frame with its sign starts the phase clock.
             def signed(sign):
                 bar = ''.join(screen.cells[35])
-                return f'curator {sign}' in bar and '◆ high' in bar
+                return f'race {sign}' in bar and '◆ high' in bar
             phase_end = 0
             for i in range(N):
                 sign = '+' if i < N // 2 else '-'

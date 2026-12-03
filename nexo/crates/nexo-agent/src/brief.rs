@@ -133,7 +133,7 @@ pub struct Brief {
 }
 
 impl Brief {
-    /// The line shown where the sub-agent works: `briefed: 2.1k tok, 6 spans, 4 facts · curator`.
+    /// The line shown where the sub-agent works: `briefed: 2.1k tok, 6 spans, 4 facts · race`.
     pub fn line(&self) -> String {
         format!("briefed: {} tok, {} spans, {} facts · {}", ktok(self.tokens), self.spans, self.facts, self.engine)
     }
@@ -187,7 +187,7 @@ fn build_sync(task: &str, history: &Arc<Vec<Message>>, cwd: &Path, cfg: &BriefCo
     let (spans, engine, text) = loop {
         let (mut spans, engine) = match cfg.engine {
             Engine::Lexical => (lexical_but(task, history, left, skip), "lexical"),
-            Engine::Auto | Engine::Race => (curator_but_wired(task, wired.as_deref().unwrap(), left, skip), "curator"),
+            Engine::Auto | Engine::Race => (curator_but_wired(task, wired.as_deref().unwrap(), left, skip), "race"),
         };
         for s in &mut spans {
             annotate(s, cwd, cfg.check_disk);

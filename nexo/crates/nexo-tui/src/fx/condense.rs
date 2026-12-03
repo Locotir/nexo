@@ -1,6 +1,6 @@
-//! The curator lets context go, shown at a glance: the cells of the context map that it cut condense a step at
+//! The race lets context go, shown at a glance: the cells of the context map that it cut condense a step at
 //! a time (`█ ▓ ▒ ░ ·`, oldest first, so the wave ends at the newest), a light carries the freed space out of
-//! the map, down the panel's border and along the rule to the curator's label, and the label's figure counts
+//! the map, down the panel's border and along the rule to the race's label, and the label's figure counts
 //! up to what was let go as the light lands. The map glyphs and label figure change, but no text moves, no row
 //! is added, and once it is over every cell is the settled one.
 //!
@@ -145,7 +145,7 @@ pub fn paint(buf: &mut Buffer, theme: &Theme, path: &[(u16, u16)], ms: u64) {
     }
 }
 
-/// The signed curator figure (`-12k` or `+12k`) shows 0
+/// The signed race figure (`-12k` or `+12k`) shows 0
 /// until the light lands, then counts up to its value in `ROLL_MS`, padded to its final width so nothing
 /// beside it moves. A label without such a figure, and every label once the count is over, is shown as it is.
 pub fn roll_label(label: &str, ms: u64) -> String {
@@ -169,12 +169,12 @@ pub fn roll_label(label: &str, ms: u64) -> String {
     rolled().unwrap_or_else(|| label.to_string())
 }
 
-/// Only the engine's signed curator label is evidence of a change in its window.
+/// Only the engine's signed race label is evidence of a change in its window.
 /// `idle` is also a valid base label when a recall returns the whole history.
 pub fn delta_sign(label: &str) -> Option<bool> {
     let body = label.strip_suffix(" tok")?;
     let (base, figure) = body.rsplit_once(' ')?;
-    if !matches!(base, "curator" | "curator idle") {
+    if !matches!(base, "race" | "race idle") {
         return None;
     }
     let (positive, number) =
@@ -230,18 +230,12 @@ mod tests {
 
     #[test]
     fn signed_engine_labels_only() {
-        for label in ["curator -950 tok", "curator +1.2k tok", "curator idle +2.0M tok"] {
+        for label in ["race -950 tok", "race +1.2k tok", "race idle +2.0M tok"] {
             assert!(delta_sign(label).is_some(), "{label}");
         }
-        for label in [
-            "curator",
-            "curator idle",
-            "plain +2k tok",
-            "curator off -2k tok",
-            "curator +0 tok",
-            "curator +NaN tok",
-            "curator +1kk tok",
-        ] {
+        for label in
+            ["race", "race idle", "plain +2k tok", "race off -2k tok", "race +0 tok", "race +NaN tok", "race +1kk tok"]
+        {
             assert_eq!(delta_sign(label), None, "{label}");
         }
     }
@@ -309,17 +303,17 @@ mod tests {
 
     #[test]
     fn the_label_figure_counts_up_from_zero_in_the_same_width() {
-        let label = "curator -12k tok";
+        let label = "race -12k tok";
         let w = unicode_width::UnicodeWidthStr::width;
         for ms in (0..=CONDENSE_MS).step_by(50) {
             assert_eq!(w(roll_label(label, ms).as_str()), w(label), "{ms} ms: {}", roll_label(label, ms));
         }
-        assert_eq!(roll_label(label, 0), "curator - 0k tok");
+        assert_eq!(roll_label(label, 0), "race - 0k tok");
         assert_eq!(roll_label(label, ROLL_FROM_MS + ROLL_MS), label);
-        let mid = roll_label("curator -3.2k tok", ROLL_FROM_MS + ROLL_MS / 2);
-        assert!(mid.starts_with("curator -") && mid != "curator -3.2k tok", "{mid}");
+        let mid = roll_label("race -3.2k tok", ROLL_FROM_MS + ROLL_MS / 2);
+        assert!(mid.starts_with("race -") && mid != "race -3.2k tok", "{mid}");
         // a label without a figure stays as it is
-        assert_eq!(roll_label("curator", 0), "curator");
-        assert_eq!(roll_label("curator +2k tok", 0), "curator +0k tok");
+        assert_eq!(roll_label("race", 0), "race");
+        assert_eq!(roll_label("race +2k tok", 0), "race +0k tok");
     }
 }

@@ -170,7 +170,7 @@ async fn the_curator_label_follows_what_each_call_moved() {
     assert!(labels[..2].iter().all(|l| !l.contains("tok")), "no window pressure yet: {labels:?}");
     // once the window is full each call takes the oldest out, and the label says by how many tokens that
     // made the window in use smaller
-    assert!(labels[2..].iter().all(|l| l.starts_with("curator -") && l.ends_with(" tok")), "{labels:?}");
+    assert!(labels[2..].iter().all(|l| l.starts_with("race -") && l.ends_with(" tok")), "{labels:?}");
     r.stop().await;
 }
 

@@ -277,7 +277,7 @@ async fn a_brief_comes_from_the_curator_by_default() {
     for engine in [Engine::Auto, Engine::Race] {
         let cfg = BriefConfig { tokens: 1500, engine, ..BriefConfig::default() };
         let b = build("Fix parse_line_7 in src/parser.rs", &Arc::new(h.clone()), d.path(), &cfg).await.unwrap();
-        assert_eq!(b.engine, "curator", "{}", b.text);
+        assert_eq!(b.engine, "race", "{}", b.text);
         assert!(b.tokens <= 1500, "{}", b.tokens);
         assert!(b.text.contains("parse_line_7"), "{}", b.text);
         assert!(!b.text.contains("retry_limit_"), "{}", b.text);

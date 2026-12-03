@@ -33,7 +33,7 @@ fn bar_of(width: u16, model: &str) -> String {
         view_tokens: 4_000,
         history_tokens: 30_000,
         policy: "curator".into(),
-        label: "curator -12k tok".into(),
+        label: "race -12k tok".into(),
         ..ContextInfo::default()
     });
     let mut t = Terminal::new(TestBackend::new(width, 30)).unwrap();
@@ -46,7 +46,7 @@ fn bar_of(width: u16, model: &str) -> String {
 fn at_80_columns_the_label_and_counts_stay_while_they_fit() {
     let b = bar(80);
     println!("{b}");
-    assert!(b.contains("curator -12k tok"), "{b}");
+    assert!(b.contains("race -12k tok"), "{b}");
 }
 
 #[test]
@@ -55,7 +55,7 @@ fn the_label_outlives_the_counts_as_the_bar_narrows() {
         let b = bar(w);
         let has_counts = b.contains('/') && b.contains('k');
         if has_counts && b.contains("%") {
-            assert!(b.contains("curator -12k tok") || !b.contains("curator"), "{w}: {b}");
+            assert!(b.contains("race -12k tok") || !b.contains("race"), "{w}: {b}");
         }
     }
 }

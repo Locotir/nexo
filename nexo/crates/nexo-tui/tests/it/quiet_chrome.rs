@@ -157,14 +157,14 @@ fn the_bar_keeps_the_cost_and_drops_the_billed_total_and_the_curator_figures() {
     a.session_usage.output = 412;
     a.context = Some(nexo_tui::app::ContextInfo {
         policy: "curator".into(),
-        label: "curator +2 in -1 out".into(),
+        label: "race +2 in -1 out".into(),
         history_tokens: 14_900,
         ..Default::default()
     });
     let bar = render(&mut a, 120, 36).pop().unwrap();
     assert!(bar.contains("$0.0042"), "{bar:?}");
     assert!(!bar.contains("billed") && !bar.contains('Σ'), "{bar:?}");
-    assert!(!bar.contains("curator"), "{bar:?}");
+    assert!(!bar.contains("race"), "{bar:?}");
     let (mut f, _rx) = app(Detail::Full);
     f.cost = 0.0042;
     f.cost_shown = 0.0042;
@@ -172,7 +172,7 @@ fn the_bar_keeps_the_cost_and_drops_the_billed_total_and_the_curator_figures() {
     f.session_usage.output = 412;
     f.context = a.context.clone();
     let bar = render(&mut f, 120, 36).pop().unwrap();
-    assert!(bar.contains("billed") && bar.contains("curator +2 in -1 out"), "{bar:?}");
+    assert!(bar.contains("billed") && bar.contains("race +2 in -1 out"), "{bar:?}");
 }
 
 #[test]
@@ -182,13 +182,10 @@ fn a_hand_listed_bar_still_gets_the_pieces_it_names() {
     a.cost = 0.5;
     a.cost_shown = 0.5;
     a.session_usage.input = 2_000;
-    a.context = Some(nexo_tui::app::ContextInfo {
-        policy: "curator".into(),
-        label: "curator idle".into(),
-        ..Default::default()
-    });
+    a.context =
+        Some(nexo_tui::app::ContextInfo { policy: "curator".into(), label: "race idle".into(), ..Default::default() });
     let bar = render(&mut a, 120, 36).pop().unwrap();
-    assert!(bar.contains("billed") && bar.contains("curator idle"), "{bar:?}");
+    assert!(bar.contains("billed") && bar.contains("race idle"), "{bar:?}");
 }
 
 #[test]

@@ -47,7 +47,7 @@ fn label_col(b: &Buffer, label: &str) -> usize {
 }
 
 fn cut(a: &mut App) {
-    for (view, label) in [(14_000, "curator"), (4_000, "curator -10k tok")] {
+    for (view, label) in [(14_000, "race"), (4_000, "race -10k tok")] {
         a.handle_agent(AgentEvent::Context {
             view_tokens: view,
             history_tokens: 15_000,
@@ -70,7 +70,7 @@ fn status_pulse_cut_ripples_out_of_the_figure_without_moving_the_mode_or_its_hit
         let (mut a, t) = app(theme);
         cut(&mut a);
         let rest = bar(&mut a, 48, t, motion::CUT_MS + 100);
-        assert!(text(&rest).contains("curator -10k tok │ ask"));
+        assert!(text(&rest).contains("race -10k tok │ ask"));
         let hits = a.status_hits.clone();
         let mode = text(&rest).find("ask").unwrap();
         for (after, near, far) in [(50, 1, 5), (250, 5, 0)] {
@@ -80,7 +80,7 @@ fn status_pulse_cut_ripples_out_of_the_figure_without_moving_the_mode_or_its_hit
             let base = super::super::title_segments(&a, 48)
                 .into_iter()
                 .flatten()
-                .find(|s| s.text.contains("curator"))
+                .find(|s| s.text.contains("race"))
                 .unwrap()
                 .style
                 .fg
@@ -97,7 +97,7 @@ fn status_pulse_cut_ripples_out_of_the_figure_without_moving_the_mode_or_its_hit
         }
         a.opts.animations = true;
         let tight = bar(&mut a, 19, t, 1200);
-        assert!(!text(&tight).contains("curator"));
+        assert!(!text(&tight).contains("race"));
         assert!(a.fx.cut_col.get().is_none());
         assert_eq!(bar(&mut a, 19, t, motion::CUT_MS + 200), tight);
     }
@@ -159,9 +159,9 @@ fn signed_curator_wave_is_bounded_retargeted_and_visible_in_default_quiet() {
         let (mut a, t) = app(Theme::dark());
         a.opts.detail = nexo_core::config::Detail::Quiet;
         a.opts.status_line.clear();
-        a.handle_agent(context_event("curator", 5000, "curator"));
+        a.handle_agent(context_event("race", 5000, "curator"));
         a.busy = true;
-        let label = if positive { "curator +3.0k tok" } else { "curator -3.0k tok" };
+        let label = if positive { "race +3.0k tok" } else { "race -3.0k tok" };
         a.handle_agent(context_event(label, 5000, "curator"));
         let rest = bar(&mut a, 200, t, 1300);
         assert!(text(&rest).contains(label));
@@ -169,7 +169,7 @@ fn signed_curator_wave_is_bounded_retargeted_and_visible_in_default_quiet() {
         // At 300 ms the eased 3.0k count already rounds to 3.0k; sample while it is still changing.
         let live = bar(&mut a, 200, t, 150);
         let live_text = text(&live);
-        assert!(live_text.contains(if positive { "curator +" } else { "curator -" }));
+        assert!(live_text.contains(if positive { "race +" } else { "race -" }));
         assert!(!live_text.contains(label), "the figure counts while moving");
         assert_eq!(a.status_hits, hits);
         assert_ne!(live, rest);
@@ -180,13 +180,13 @@ fn signed_curator_wave_is_bounded_retargeted_and_visible_in_default_quiet() {
             }
         }
         a.fx.clock = Some(t + Duration::from_millis(400));
-        a.handle_agent(context_event("curator idle +2k tok", 5000, "curator"));
+        a.handle_agent(context_event("race idle +2k tok", 5000, "curator"));
         assert_eq!(a.fx.curator_delta.elapsed(t + Duration::from_millis(400)), Some(0));
         assert!(a.fx.curator_delta.positive);
         a.opts.animations = false;
-        assert!(text(&bar(&mut a, 200, t, 500)).contains("curator idle +2k tok"));
+        assert!(text(&bar(&mut a, 200, t, 500)).contains("race idle +2k tok"));
         a.opts.animations = true;
-        assert!(!text(&bar(&mut a, 19, t, 600)).contains("curator"));
+        assert!(!text(&bar(&mut a, 19, t, 600)).contains("race"));
         assert!(!a.fx.curator_delta.alive(t + Duration::from_millis(1600)));
     }
 }
@@ -194,11 +194,11 @@ fn signed_curator_wave_is_bounded_retargeted_and_visible_in_default_quiet() {
 #[test]
 fn unsigned_replay_rewind_and_policy_switch_do_not_start_a_wave() {
     let (mut a, _) = app(Theme::dark());
-    a.handle_agent(context_event("curator -2k tok", 5000, "curator"));
+    a.handle_agent(context_event("race -2k tok", 5000, "curator"));
     assert!(a.fx.curator_delta.at.is_none());
     a.busy = true;
     for (label, history, policy) in
-        [("curator", 5000, "curator"), ("plain +2k tok", 5000, "plain"), ("curator", 4000, "curator")]
+        [("race", 5000, "curator"), ("plain +2k tok", 5000, "plain"), ("race", 4000, "curator")]
     {
         a.handle_agent(context_event(label, history, policy));
         assert!(a.fx.curator_delta.at.is_none());
@@ -231,9 +231,9 @@ fn signed_bar_direction_count_and_geometry_survive_quiet_and_opt_out() {
             if quiet {
                 a.opts.detail = nexo_core::config::Detail::Quiet;
             }
-            a.handle_agent(context_event("curator", 5000, "curator"));
+            a.handle_agent(context_event("race", 5000, "curator"));
             a.busy = true;
-            let label = if positive { "curator +987 tok" } else { "curator -987 tok" };
+            let label = if positive { "race +987 tok" } else { "race -987 tok" };
             a.handle_agent(context_event(label, 5000, "curator"));
             let final_bar = bar(&mut a, 120, t, 1300);
             let start = label_col(&final_bar, label);
@@ -244,7 +244,7 @@ fn signed_bar_direction_count_and_geometry_survive_quiet_and_opt_out() {
             let len = label.chars().count();
             assert_eq!(&early.content[..start], &final_bar.content[..start]);
             assert_eq!(&early.content[start + len..], &final_bar.content[start + len..]);
-            assert!(early_text.contains(if positive { "curator +" } else { "curator -" }));
+            assert!(early_text.contains(if positive { "race +" } else { "race -" }));
             assert!(!early_text.contains(label));
             bars.push((early, start, len));
             a.opts.animations = false;
@@ -272,7 +272,7 @@ fn older_cut_does_not_land_on_a_new_positive_delta() {
     cut(&mut a);
     a.busy = true;
     a.fx.clock = Some(t + Duration::from_millis(1000));
-    a.handle_agent(context_event("curator +987 tok", 15_000, "curator"));
+    a.handle_agent(context_event("race +987 tok", 15_000, "curator"));
     let with_cut = bar(&mut a, 120, t, 1100);
     assert!(a.fx.cut_col.get().is_none());
     let old_cut = a.fx.cut.take();
@@ -285,14 +285,14 @@ fn older_cut_does_not_land_on_a_new_positive_delta() {
 #[test]
 fn every_live_event_restarts_even_identical_and_non_curator_cannot_spoof() {
     let (mut a, t) = app(Theme::dark());
-    a.handle_agent(context_event("curator", 5000, "curator"));
+    a.handle_agent(context_event("race", 5000, "curator"));
     a.busy = true;
-    a.handle_agent(context_event("curator +987 tok", 5000, "curator"));
+    a.handle_agent(context_event("race +987 tok", 5000, "curator"));
     a.fx.clock = Some(t + Duration::from_millis(1199));
-    a.handle_agent(context_event("curator +987 tok", 5000, "curator"));
+    a.handle_agent(context_event("race +987 tok", 5000, "curator"));
     assert_eq!(a.fx.curator_delta.elapsed(t + Duration::from_millis(1199)), Some(0));
-    a.handle_agent(context_event("curator +987 tok", 5000, "plain"));
-    a.handle_agent(context_event("curator +987 tok", 5000, "plain"));
+    a.handle_agent(context_event("race +987 tok", 5000, "plain"));
+    a.handle_agent(context_event("race +987 tok", 5000, "plain"));
     assert!(a.fx.curator_delta.at.is_none());
 }
 
@@ -301,16 +301,16 @@ fn billed_output_does_not_override_signed_context_and_unsigned_rewind_stays_quie
     for positive in [false, true] {
         let (mut a, t) = app(Theme::dark());
         a.busy = true;
-        a.handle_agent(context_event("curator", 5000, "curator"));
+        a.handle_agent(context_event("race", 5000, "curator"));
         let call = nexo_core::Usage { input: 100, output: 20_000, ..Default::default() };
         a.handle_agent(AgentEvent::Usage { turn: call, call, session: call, cost_usd: 0.0 });
-        let label = if positive { "curator +987 tok" } else { "curator -987 tok" };
+        let label = if positive { "race +987 tok" } else { "race -987 tok" };
         a.handle_agent(context_event(label, 5100, "curator"));
         assert_eq!(a.fx.curator_delta.elapsed(t), Some(0));
         assert_eq!(a.fx.curator_delta.positive, positive);
         bar(&mut a, 120, t, 200);
         assert!(a.fx.curator_delta.visible);
-        a.handle_agent(context_event("curator", 1000, "curator"));
+        a.handle_agent(context_event("race", 1000, "curator"));
         assert!(a.fx.curator_delta.at.is_none());
         bar(&mut a, 120, t, 200);
         assert!(!a.fx.curator_delta.visible);
@@ -333,7 +333,7 @@ fn signed_count_never_restarts_when_the_map_clock_outlives_it() {
                 messages_total: 5,
                 policy: "curator".into(),
                 note: None,
-                label: "curator".into(),
+                label: "race".into(),
                 detail: None,
             });
             let map = |state| AgentEvent::ContextMap {
@@ -343,7 +343,7 @@ fn signed_count_never_restarts_when_the_map_clock_outlives_it() {
                 call_tokens: vec![],
             };
             a.handle_agent(map(CellState::Whole));
-            let label = if positive { "curator +987 tok" } else { "curator -987 tok" };
+            let label = if positive { "race +987 tok" } else { "race -987 tok" };
             a.handle_agent(context_event(label, 15_000, "curator"));
             a.handle_agent(map(CellState::Dropped));
             assert!(a.fx.cut.is_some());
