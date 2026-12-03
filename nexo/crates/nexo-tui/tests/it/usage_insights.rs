@@ -228,6 +228,7 @@ fn write_session(dir: &std::path::Path) {
             held: None,
             fallback: None,
             fitted: None,
+            estimated_input: None,
         };
         s.record_usage_meta(Usage { input, output: 100, ..Default::default() }, 0.5, meta).unwrap();
     }
