@@ -91,7 +91,7 @@ impl Buffers {
                     NetEntry::new(self.next_seq(), text(r, "method"), &text(r, "url"), wall, tab.to_string(), id);
                 entry.request_headers = super::redact::header_list(&r["headers"]);
                 entry.started = now;
-                push(&self.net, entry);
+                self.requested(entry);
             }
             "Network.responseReceived" => {
                 let r = &p["response"];

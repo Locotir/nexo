@@ -127,6 +127,40 @@ pub(crate) struct Buffers {
     capture: Arc<Mutex<capture::Capture>>,
     /// Bodies being read from the browser for the capture.
     pending: Arc<AtomicU64>,
+    /// Answers and ends that arrived before their request; see [`Buffers::requested`].
+    early: Arc<Mutex<Vec<(String, Early)>>>,
+}
+
+/// What the browser said about a request before the request itself reached the buffer. Each kind of event has its
+/// own channel and task, so a fast local reply can be handled before the request that caused it.
+#[derive(Default)]
+struct Early {
+    answer: Option<Answer>,
+    first_byte_ms: Option<f64>,
+    end: Option<(Option<f64>, Option<String>)>,
+}
+
+struct Answer {
+    status: Option<u16>,
+    text: String,
+    mime: String,
+    headers: Vec<(String, String)>,
+}
+
+impl NetEntry {
+    fn answer(&mut self, a: Answer) {
+        self.status = a.status;
+        self.status_text = a.text;
+        self.mime = a.mime;
+        self.response_headers = a.headers;
+    }
+
+    fn end(&mut self, now: Option<f64>, error: Option<String>) {
+        self.duration_ms = self.since(now);
+        if error.is_some() {
+            self.error = error;
+        }
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -298,7 +332,7 @@ impl Buffers {
                 );
                 entry.request_headers = redact::header_list(e.request.headers.inner());
                 entry.started = now;
-                push(&buffers.net, entry);
+                buffers.requested(entry);
             })
             .await?,
         );
@@ -324,9 +358,7 @@ impl Buffers {
                 buffers.answered(id, u16::try_from(r.status).ok(), &r.status_text, &r.mime_type, r.headers.inner());
                 buffers.cap_answered(id, u16::try_from(r.status).ok(), &r.status_text, &r.mime_type, r.headers.inner());
                 if let Some(t) = &r.timing {
-                    if let Some(hit) = lock(&buffers.net).iter_mut().rev().find(|n| &n.id == id) {
-                        hit.first_byte_ms = Some(t.receive_headers_end);
-                    }
+                    buffers.first_byte(id, t.receive_headers_end);
                 }
             })
             .await?,
@@ -420,23 +452,128 @@ impl Buffers {
         self.seq.fetch_add(1, Ordering::Relaxed) + 1
     }
 
+    /// A new request; an answer or end that arrived before it is applied to it here.
+    pub(crate) fn requested(&self, mut entry: NetEntry) {
+        let early = {
+            let mut early = lock(&self.early);
+            early.iter().position(|(id, _)| *id == entry.id).map(|i| early.remove(i).1)
+        };
+        if let Some(early) = early {
+            if let Some(a) = early.answer {
+                entry.answer(a);
+            }
+            if early.first_byte_ms.is_some() {
+                entry.first_byte_ms = early.first_byte_ms;
+            }
+            if let Some((now, error)) = early.end {
+                entry.end(now, error);
+            }
+        }
+        push(&self.net, entry);
+    }
+
+    /// Runs `apply` on the latest request with this id that `open` accepts. A request not seen yet keeps the event
+    /// for later through `keep`; one already answered or ended ignores it.
+    fn update(
+        &self,
+        id: &str,
+        open: impl Fn(&NetEntry) -> bool,
+        apply: impl FnOnce(&mut NetEntry),
+        keep: impl FnOnce(&mut Early),
+    ) {
+        let mut net = lock(&self.net);
+        if let Some(hit) = net.iter_mut().rev().find(|n| n.id == id && open(n)) {
+            apply(hit);
+            return;
+        }
+        if net.iter().any(|n| n.id == id) {
+            return;
+        }
+        // Still under the net lock, so `requested` cannot push this request between the check and the stash.
+        let mut early = lock(&self.early);
+        let i = match early.iter().position(|(e, _)| e == id) {
+            Some(i) => i,
+            None => {
+                if early.len() >= BUFFER_CAP {
+                    early.remove(0);
+                }
+                early.push((id.to_string(), Early::default()));
+                early.len() - 1
+            }
+        };
+        keep(&mut early[i].1);
+    }
+
     /// The response of the latest unanswered request with this id; its headers are redacted here.
     pub(crate) fn answered(&self, id: &str, status: Option<u16>, text: &str, mime: &str, headers: &serde_json::Value) {
-        if let Some(hit) = lock(&self.net).iter_mut().rev().find(|n| n.id == id && n.status.is_none()) {
-            hit.status = status;
-            hit.status_text = text.to_string();
-            hit.mime = mime.to_string();
-            hit.response_headers = redact::header_list(headers);
-        }
+        let a =
+            Answer { status, text: text.to_string(), mime: mime.to_string(), headers: redact::header_list(headers) };
+        let a = std::cell::Cell::new(Some(a));
+        self.update(id, |n| n.status.is_none(), |n| n.answer(a.take().expect("one answer")), |e| e.answer = a.take());
+    }
+
+    /// When the first byte of the latest response with this id came, as the browser measured it.
+    pub(crate) fn first_byte(&self, id: &str, ms: f64) {
+        self.update(id, |_| true, |n| n.first_byte_ms = Some(ms), |e| e.first_byte_ms = Some(ms));
     }
 
     /// The end of the latest request with this id: its duration (from the monotonic `now`) and why it failed.
     pub(crate) fn ended(&self, id: &str, now: Option<f64>, error: Option<String>) {
-        if let Some(hit) = lock(&self.net).iter_mut().rev().find(|n| n.id == id && n.duration_ms.is_none()) {
-            hit.duration_ms = hit.since(now);
-            if error.is_some() {
-                hit.error = error;
-            }
+        let error = std::cell::Cell::new(error);
+        self.update(
+            id,
+            |n| n.duration_ms.is_none(),
+            |n| n.end(now, error.take()),
+            |e| e.end = Some((now, error.take())),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(b: &Buffers, id: &str, started: f64) {
+        let mut entry = NetEntry::new(b.next_seq(), "POST".into(), "http://h/api", 0.0, "tab".into(), id.into());
+        entry.started = Some(started);
+        b.requested(entry);
+    }
+
+    /// Each kind of event comes through its own channel, so the answer and the end of a fast request can be
+    /// handled before the request itself; they must not be lost.
+    #[test]
+    fn an_answer_and_end_that_beat_their_request_are_kept_for_it() {
+        let b = Buffers::default();
+        b.answered("7", Some(200), "OK", "application/json", &serde_json::json!({"X-Reply": "here"}));
+        b.first_byte("7", 3.5);
+        b.ended("7", Some(10.25), None);
+        assert!(b.network(None).unwrap().is_empty());
+        request(&b, "7", 10.0);
+        let all = b.network(None).unwrap();
+        assert_eq!(all.len(), 1);
+        let e = &all[0];
+        assert_eq!((e.status, e.status_text.as_str(), e.mime.as_str()), (Some(200), "OK", "application/json"));
+        assert_eq!(e.response_headers, vec![("X-Reply".to_string(), "here".to_string())]);
+        assert_eq!((e.first_byte_ms, e.duration_ms), (Some(3.5), Some(250.0)));
+        assert!(lock(&b.early).is_empty());
+    }
+
+    #[test]
+    fn events_in_order_still_update_the_request_and_a_failure_keeps_its_reason() {
+        let b = Buffers::default();
+        request(&b, "1", 1.0);
+        b.answered("1", Some(404), "Not Found", "text/html", &serde_json::json!({}));
+        b.ended("1", Some(1.5), Some("net::ERR_ABORTED".into()));
+        // A second answer or end for a request already done changes nothing and is not kept.
+        b.answered("1", Some(500), "x", "x", &serde_json::json!({}));
+        b.ended("1", Some(9.0), None);
+        let e = &b.network(None).unwrap()[0];
+        assert_eq!((e.status, e.duration_ms, e.error.as_deref()), (Some(404), Some(500.0), Some("net::ERR_ABORTED")));
+        assert!(lock(&b.early).is_empty());
+        // The early events of a request that never comes are bounded.
+        for i in 0..BUFFER_CAP + 5 {
+            b.ended(&format!("gone{i}"), None, None);
         }
+        assert_eq!(lock(&b.early).len(), BUFFER_CAP);
     }
 }
