@@ -1837,6 +1837,93 @@ async fn paged_image_turn_after_jobs_notice_keeps_curated_request() {
 
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
+async fn an_answered_image_result_masked_later_in_the_same_turn_keeps_the_curated_view() {
+    struct Paged(Vec<Message>);
+    #[async_trait::async_trait]
+    impl ContextPolicy for Paged {
+        fn name(&self) -> &str {
+            "paged"
+        }
+        fn fits_window(&self) -> bool {
+            true
+        }
+        fn reset(&mut self) {}
+        async fn view(&mut self, _: u64, _: &[Message]) -> anyhow::Result<View> {
+            Ok(View {
+                messages: self.0.clone(),
+                tokens: nexo_core::message::estimate_tokens(&self.0),
+                note: None,
+                memory: None,
+                trailing_ephemeral: 0,
+            })
+        }
+    }
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    st.system.clear();
+    let read = |id: &str, url: &str| {
+        Message::tool_results(vec![Part::ToolResult {
+            call_id: id.into(),
+            name: Some("read".into()),
+            is_error: false,
+            content: vec![Part::text("PNG screenshot"), Part::Image { source: ImageSource::Url { url: url.into() } }],
+        }])
+    };
+    let call = |id: &str| Message::new(Role::Assistant, vec![Part::tool_call(id, "read", serde_json::json!({}))]);
+    let ask = Message::user("Look at the screenshot and fix the layout.");
+    // round 1 reads an image; the model answers it and goes on in later rounds of the same turn
+    let first = read("shot", "https://example.invalid/shot.png");
+    let answer = Message::new(
+        Role::Assistant,
+        vec![Part::text("The header overlaps the menu."), Part::tool_call("edit", "edit", serde_json::json!({}))],
+    );
+    let edited = Message::tool_results(vec![Part::tool_result("edit", "edited", false)]);
+    let history = vec![ask.clone(), call("shot"), first, answer.clone(), edited.clone()];
+    st.history.replace(history.clone());
+    st.turn_start = 0;
+    st.person_turn_version = Some(st.history.version());
+    // the context policy pages the answered image result behind a recall pointer
+    let stub = Message::tool_results(vec![Part::tool_result(
+        "shot",
+        "[curator] m00003 (read shot.png, ~1600t, older tool output; recall m00003)",
+        false,
+    )]);
+    let curated = vec![ask.clone(), call("shot"), stub.clone(), answer.clone(), edited.clone()];
+    st.policy = Box::new(Paged(curated.clone()));
+    let view = start::view_now(&mut st, 0).await;
+    assert!(!st.view_failed, "an answered, paged image result is not a dropped image");
+    assert_eq!(view.messages, curated, "the curated view is sent, not the raw history");
+    // an image result the model has not answered yet must still be there
+    let mut unanswered = history.clone();
+    unanswered.extend([call("next"), read("next", "https://example.invalid/next.png")]);
+    st.history.replace(unanswered.clone());
+    st.person_turn_version = Some(st.history.version());
+    let mut paged = curated.clone();
+    paged.extend([call("next"), Message::tool_results(vec![Part::tool_result("next", "[curator] paged", false)])]);
+    st.policy = Box::new(Paged(paged));
+    assert_eq!(start::view_now(&mut st, 0).await.messages, unanswered);
+    assert!(st.view_failed, "an unanswered image result that is missing falls back");
+    // so must the person's own image of this turn, answered or not
+    let with_picture = Message::new(
+        Role::User,
+        vec![Part::text("this one"), Part::Image { source: ImageSource::Url { url: "https://example.invalid/p.png".into() } }],
+    );
+    let mut person = vec![with_picture];
+    person.extend(history[1..].iter().cloned());
+    st.history.replace(person.clone());
+    st.person_turn_version = Some(st.history.version());
+    let mut without = curated.clone();
+    without[0] = Message::user("this one");
+    st.policy = Box::new(Paged(without));
+    assert_eq!(start::view_now(&mut st, 0).await.messages, person);
+    assert!(st.view_failed, "a missing image of the person falls back");
+    std::env::remove_var("NEXO_DATA_DIR");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn admission_removes_old_images_in_curated_view_without_restoring_raw_opaque_history() {
     let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let d = tempfile::tempdir().unwrap();

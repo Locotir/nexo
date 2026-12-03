@@ -1495,8 +1495,15 @@ fn current_turn_media_dropped(st: &State, view: &[Message]) -> bool {
     // not a source index: comparing an equally long suffix can report lost images
     // even when every current image is still present. Match result images by call ID,
     // and top-level images by their containing message, never by view length.
-    turn.iter().any(|message| {
+    // A tool result the model has already answered (a reply of the model follows it) may be
+    // paged like any older tool output, behind a recall pointer: that is not a drop. Only the
+    // person's images of this turn and results the model has not seen answered yet must stay.
+    let answered_before = turn.iter().rposition(|m| m.role == Role::Assistant).unwrap_or(0);
+    turn.iter().enumerate().any(|(at, message)| {
         message.content.iter().any(|part| {
+            if matches!(part, Part::ToolResult { .. }) && at < answered_before {
+                return false;
+            }
             let mut expected = Vec::new();
             collect_media(std::slice::from_ref(part), &mut expected);
             if expected.is_empty() {
