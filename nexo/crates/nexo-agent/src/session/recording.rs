@@ -236,6 +236,7 @@ impl Session {
         self.usage += usage;
         self.cost += cost_usd;
         self.write(&Line::Usage {
+            estimated_input: meta.estimated_input,
             usage,
             cost_usd,
             ts: Some(now()),

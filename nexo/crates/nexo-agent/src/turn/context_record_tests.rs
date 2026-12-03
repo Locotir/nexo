@@ -1878,3 +1878,31 @@ async fn admission_removes_old_images_in_curated_view_without_restoring_raw_opaq
     assert_eq!(st.history.to_vec(), original);
     std::env::remove_var("NEXO_DATA_DIR");
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn image_recovery_cannot_resurrect_more_text_than_the_selected_view() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    st.system.clear();
+    st.limits.context_window = Some(32_000);
+    st.limits.max_output = Some(5_000);
+    st.tok_ratio = Some(1.0);
+    let image = Part::Image { source: ImageSource::Url { url: "https://example.invalid/shot.png".into() } };
+    let mut content = vec![Part::text("old request")];
+    content.extend(std::iter::repeat_n(image, 19));
+    let old = Message::new(Role::User, content);
+    let omitted = Message::assistant("synthetic omitted historical body ".repeat(3_550));
+    let ask = Message::user("current task");
+    st.history.replace(vec![old.clone(), omitted.clone(), ask.clone()]);
+    st.turn_start = 2;
+    st.person_turn_version = Some(st.history.version());
+    let mut req = ModelRequest::new("m1", "", vec![old, ask]);
+    req.max_tokens = 5_000;
+    super::window_fit::fit(&mut st, &mut req, None, 0).await.unwrap();
+    assert!(!req.messages.contains(&omitted), "image recovery must not undo the policy's text selection");
+    assert_eq!(st.history[1], omitted, "raw history is untouched");
+    std::env::remove_var("NEXO_DATA_DIR");
+}

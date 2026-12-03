@@ -108,6 +108,7 @@ pub enum UsageKind {
 /// What a `usage` line says besides the counts; every field is optional on disk.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct UsageMeta {
+    pub estimated_input: Option<u64>,
     pub model: Option<String>,
     pub kind: Option<UsageKind>,
     pub held: Option<u64>,
@@ -155,6 +156,8 @@ enum Line {
         display_deflate: Option<String>,
     },
     Usage {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        estimated_input: Option<u64>,
         usage: Usage,
         cost_usd: f64,
         /// When the call was paid (RFC 3339); old files have none.

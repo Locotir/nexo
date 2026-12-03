@@ -267,6 +267,7 @@ impl Runtime {
             last_prompt: None,
             pauses: Default::default(),
             est_sent: 0,
+            estimated_input: None,
             compact_failed_at: None,
             tok_ratio: None,
             refused: None,

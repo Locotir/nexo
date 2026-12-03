@@ -113,6 +113,7 @@ impl Session {
                     f,
                     "{}",
                     serde_json::to_string(&Line::Usage {
+                        estimated_input: None,
                         usage: rest,
                         cost_usd: rest_cost,
                         ts: Some(now()),

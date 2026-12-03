@@ -114,7 +114,9 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
         if let Some(mut messages) = historical_image_view(st, notes) {
             trim_result_text(&mut messages, st.turn_start, |ms| used_for(ms) + u64::from(wanted) <= window);
             let recovered = used_for(&messages);
-            if recovered + u64::from(floor) <= window {
+            // Removing media must not undo the policy's text selection merely
+            // because the raw transcript fits the physical model window.
+            if recovered <= used && recovered + u64::from(floor) <= window {
                 req.messages = messages;
                 req.trailing_ephemeral = usize::from(notes.is_some());
                 st.est_sent = estimate(&req.messages);

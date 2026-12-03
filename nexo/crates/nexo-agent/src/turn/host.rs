@@ -80,7 +80,8 @@ fn record_usage_locked(
     let held = (kind == UsageKind::Main).then(|| st.last_view.0.saturating_sub(sent));
     let fallback = (kind == UsageKind::Main && st.view_failed).then_some(true);
     let fitted = (kind == UsageKind::Main && st.fit_tokens.is_some()).then_some(true);
-    let meta = UsageMeta { model: Some(model.to_string()), kind: Some(kind), held, fallback, fitted };
+    let estimated_input = if kind == UsageKind::Main { st.estimated_input } else { None };
+    let meta = UsageMeta { estimated_input, model: Some(model.to_string()), kind: Some(kind), held, fallback, fitted };
     let _ = st.session.record_usage_meta(usage, cost, meta);
     saving(st);
     if let Some(audit) = &st.audit {

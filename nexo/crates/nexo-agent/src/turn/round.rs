@@ -139,8 +139,11 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
         // what is in flight counts against the limits, and a reply the rest of the budget could not pay is asked
         // for shorter: the request goes out with the cap this leaves
         let flight = {
-            let st = state.lock().await;
-            let input = (st.est_sent as f64 * st.tok_ratio.unwrap_or(1.0)).round() as u64;
+            // counting a long request takes a moment: once per round, and not under the lock the screen reads
+            let ratio = state.lock().await.tok_ratio;
+            let input = super::token_count::estimate(&req, ratio);
+            let mut st = state.lock().await;
+            st.estimated_input = Some(input);
             let priced = request_pricing;
             let admitted = budget::admit(
                 st.session.id(),

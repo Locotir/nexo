@@ -707,6 +707,7 @@ fn a_compacted_session_keeps_its_calls_and_its_split_by_model() {
         held: None,
         fallback: None,
         fitted: None,
+        estimated_input: None,
     };
     let one = nexo_core::stream::Usage { input: 100, output: 10, ..Default::default() };
     s.record_usage_meta(one, 0.5, main("big")).unwrap();
