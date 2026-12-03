@@ -114,14 +114,14 @@ fn title_core(app: &App, avail: usize, policy: Option<&str>) -> Vec<Vec<Seg>> {
         let counts = if guessed { fmt_k(num) } else { format!("{}/{}", fmt_k(num), fmt_k(den)) };
         (cells, Seg { text: counts, style: base.fg(theme.dim) })
     };
-    // every token of the session so far (what each call sends is the gauge); "tok" so nobody reads it as RAM
+    // every token of the stored history (not what a call sends: that is the gauge, so a larger number here is no overrun); "tok" so nobody reads it as RAM
     let mem = app
         .context
         .as_ref()
         .map(|c| c.history_tokens)
         .or(app.replay_history_tokens)
         .filter(|&tokens| tokens > 0)
-        .map(|tokens| Seg { text: format!("session {} tok", fmt_k(tokens)), style: base.fg(theme.warn2) })
+        .map(|tokens| Seg { text: format!("history {} tok", fmt_k(tokens)), style: base.fg(theme.warn2) })
         // a loaded conversation the curator is still counting
         .or_else(|| {
             (app.context.is_none() && app.context_wait)

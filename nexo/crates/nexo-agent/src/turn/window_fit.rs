@@ -223,9 +223,30 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
         // If raw history contains old media and full image recovery did not run, never delete
         // historical text or strip unrecovered historical media. Only a curated view whose prefix
         // already dropped those old images may proceed to trim current-turn tool results.
+        // The policy's view failed (or dropped a current image) and the curator could not give a provable view
+        // either: the request is the whole stored history. Send the newest turns that fit instead, on a person
+        // message boundary so no call is parted from its result, old images marked as omitted and the current
+        // turn whole. Only then may its result bodies be shortened below; the session history stays as it is.
+        let mut rebuilt_at = None;
+        if !emergency && st.view_failed {
+            let fits = |ms: &[Message]| used_for(ms) + u64::from(floor) <= window;
+            if let Some((messages, at)) = newest_turns_view(st, notes, fits) {
+                req.messages = messages;
+                req.trailing_ephemeral = usize::from(notes.is_some());
+                st.est_sent = estimate(&req.messages);
+                rebuilt_at = Some(at);
+                if st.noticed.insert("newest turns only".to_string()) {
+                    notice(
+                        &st.events,
+                        Level::Warn,
+                        "the context view was not available for this request: sent the newest turns that fit the window; older ones stay in the session".to_string(),
+                    );
+                }
+            }
+        }
         let view_prefix_has_images =
             cut.is_none_or(|b| req.messages[..b].iter().any(|message| contains_images(&message.content)));
-        if !emergency && has_hist_images && view_prefix_has_images {
+        if !emergency && rebuilt_at.is_none() && has_hist_images && view_prefix_has_images {
             req.max_tokens = floor;
             let message = over_window(st, req, window, ratio_for(&req.messages));
             wire_fit(window, used, floor, tries, shrink, Some(&message));
@@ -237,6 +258,8 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
         {
             let result_start = if emergency {
                 st.turn_start
+            } else if let Some(at) = rebuilt_at {
+                at
             } else if has_hist_images {
                 cut.unwrap_or(req.messages.len())
             } else {
@@ -284,7 +307,7 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
             // Drop only the prefix before the verified turn, never up to a later queued request or
             // job note, and never when raw history carries old media (which must fail closed rather
             // than silently deleting historical text).
-            if !emergency && !has_hist_images && used + u64::from(floor) > window {
+            if !emergency && rebuilt_at.is_none() && !has_hist_images && used + u64::from(floor) > window {
                 if let Some(i) = cut.filter(|i| *i > 0) {
                     req.messages.drain(..i);
                     st.est_sent = estimate(&req.messages);
@@ -613,6 +636,33 @@ fn historical_image_view(st: &State, notes: Option<&str>) -> Option<Vec<Message>
         attach_hidden(&mut messages, note.to_string());
     }
     Some(messages)
+}
+
+/// The newest part of the stored history that fits, for a request whose curated view is gone: it starts at a
+/// message the person wrote (so no call is parted from its result), keeps the current turn whole, and marks the
+/// images of older turns as omitted. Returns the messages and where the current turn starts in them; `None` when
+/// the history is not well formed or has no current turn.
+fn newest_turns_view(
+    st: &State,
+    notes: Option<&str>,
+    fits: impl Fn(&[Message]) -> bool,
+) -> Option<(Vec<Message>, usize)> {
+    let at = st.turn_start;
+    let mut all = st.history.to_vec();
+    if at >= all.len() || !nexo_core::message::is_well_formed(&all) {
+        return None;
+    }
+    for message in &mut all[..at] {
+        remove_images(&mut message.content);
+    }
+    let starts: Vec<usize> = (0..at).filter(|i| all[*i].is_person()).collect();
+    let first = starts.partition_point(|s| !fits(&all[*s..]));
+    let best = starts.get(first).copied().unwrap_or(at);
+    let mut out = all[best..].to_vec();
+    if let Some(note) = notes {
+        attach_hidden(&mut out, note.to_string());
+    }
+    Some((out, at - best))
 }
 
 fn collect_images<'a>(parts: &'a [Part], out: &mut Vec<&'a Part>) {

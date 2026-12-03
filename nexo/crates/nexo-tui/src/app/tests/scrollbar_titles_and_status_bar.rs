@@ -100,7 +100,7 @@ fn the_memory_figure_spins_while_the_curator_counts_a_loaded_session() {
     a.spinner += 2;
     assert_ne!(texts(&a), before, "the frame advances with the beat");
     a.handle_agent(AgentEvent::HistoryReplay { total: 1, history_tokens: Some(2000) });
-    assert!(texts(&a).contains("session 2.0k tok"));
+    assert!(texts(&a).contains("history 2.0k tok"));
     assert!(a.context.is_none() && a.context_wait, "the early count is not a full context");
     a.handle_agent(AgentEvent::Context {
         view_tokens: 400,
@@ -116,7 +116,7 @@ fn the_memory_figure_spins_while_the_curator_counts_a_loaded_session() {
     });
     assert!(!a.context_wait);
     let after = texts(&a);
-    assert!(after.contains("session 1.0k tok") && !after.contains("counting"), "{after}");
+    assert!(after.contains("history 1.0k tok") && !after.contains("counting"), "{after}");
     assert!(a.replay_history_tokens.is_none());
     a.handle_agent(AgentEvent::HistoryCleared);
     a.handle_agent(AgentEvent::HistoryReplay { total: 1, history_tokens: Some(2000) });
@@ -155,7 +155,7 @@ fn title_pieces_leave_in_order_and_the_session_name_is_bounded() {
         title_segments(&a, w).iter().map(|g| g.iter().map(|s| s.text.clone()).collect::<String>()).collect()
     };
     let full = texts(400);
-    assert!(full.iter().any(|t| t == "session 1.0k tok"), "{full:?}");
+    assert!(full.iter().any(|t| t == "history 1.0k tok"), "{full:?}");
     // mem and the gauge already say it; a separate "kept out" figure was the same number twice
     assert!(!full.iter().any(|t| t.contains("kept out")), "{full:?}");
     assert!(full.iter().any(|t| t.contains("main")), "{full:?}");
@@ -171,7 +171,7 @@ fn title_pieces_leave_in_order_and_the_session_name_is_bounded() {
     let first_without = |needle: &str| order.iter().position(|t| !t.iter().any(|x| x.contains(needle)));
     let dir = first_without("project-alpha").unwrap();
     let branch = first_without("main").unwrap();
-    let mem = first_without("session ").unwrap();
+    let mem = first_without("history ").unwrap();
     let counts = first_without("/1.0k").unwrap();
     assert!(dir <= branch && branch <= mem && mem <= counts, "{dir} {branch} {mem} {counts}");
     a.session_title = "a very long session name that would eat the key hints".into();

@@ -1925,6 +1925,191 @@ async fn an_answered_image_result_masked_later_in_the_same_turn_keeps_the_curate
     std::env::remove_var("NEXO_DATA_DIR");
 }
 
+/// A long history, an old image, and a current turn whose image result the model has not answered yet.
+fn long_history_with_unanswered_image() -> Vec<Message> {
+    let mut history = vec![Message::new(
+        Role::User,
+        vec![
+            Part::text("old request"),
+            Part::Image { source: ImageSource::Url { url: "https://example.invalid/old.png".into() } },
+        ],
+    )];
+    for i in 0..60 {
+        history.push(Message::assistant(format!("old reply {i}: {}", "x".repeat(4_000))));
+        history.push(Message::new(
+            Role::User,
+            vec![
+                Part::text(format!("follow-up {i}")),
+                Part::Image { source: ImageSource::Url { url: format!("https://example.invalid/{i}.png") } },
+            ],
+        ));
+    }
+    history.push(Message::user("Look at the screenshot and fix the layout."));
+    history.push(Message::new(Role::Assistant, vec![Part::tool_call("shot", "read", serde_json::json!({}))]));
+    history.push(Message::tool_results(vec![Part::ToolResult {
+        call_id: "shot".into(),
+        name: Some("read".into()),
+        is_error: false,
+        content: vec![
+            Part::text("PNG screenshot"),
+            Part::Image { source: ImageSource::Url { url: "https://example.invalid/shot.png".into() } },
+        ],
+    }]));
+    history
+}
+
+/// What a request built from `view_now` and fitted to the window holds, with the window it was fitted to.
+async fn fitted_request_after_fallback(st: &mut State, window: u64, person: bool) -> anyhow::Result<ModelRequest> {
+    st.system.clear();
+    st.limits.context_window = Some(window as u32);
+    let history = long_history_with_unanswered_image();
+    st.turn_start = history.len() - 3;
+    st.history.replace(history);
+    st.person_turn_version = person.then(|| st.history.version());
+    let view = start::view_now(st, 0).await;
+    assert!(st.view_failed, "the policy's view was not usable");
+    let mut req = ModelRequest::new("m1", "", view.messages);
+    req.max_tokens = 256;
+    super::window_fit::fit(st, &mut req, None, 0).await?;
+    Ok(req)
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_view_that_dropped_an_unanswered_image_still_sends_a_request_inside_the_window() {
+    struct DropsImage;
+    #[async_trait::async_trait]
+    impl ContextPolicy for DropsImage {
+        fn name(&self) -> &str {
+            "drops"
+        }
+        fn fits_window(&self) -> bool {
+            true
+        }
+        fn reset(&mut self) {}
+        async fn view(&mut self, _: u64, history: &[Message]) -> anyhow::Result<View> {
+            let mut messages = history[history.len() - 3..].to_vec();
+            messages[2] = Message::tool_results(vec![Part::tool_result("shot", "[curator] paged", false)]);
+            Ok(View {
+                tokens: nexo_core::message::estimate_tokens(&messages),
+                messages,
+                note: None,
+                memory: None,
+                trailing_ephemeral: 0,
+            })
+        }
+    }
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    st.policy = Box::new(DropsImage);
+    let req = fitted_request_after_fallback(&mut st, 8_000, false).await.expect("the request is fitted, not refused");
+    assert!(st.est_sent + u64::from(req.max_tokens) <= 8_000, "est {} tokens", st.est_sent);
+    let last = req.messages.last().unwrap();
+    assert!(last.content.iter().any(|p| matches!(p, Part::ToolResult { call_id, .. } if call_id == "shot")));
+    assert!(nexo_core::message::is_well_formed(&req.messages));
+    std::env::remove_var("NEXO_DATA_DIR");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_failed_view_still_sends_a_request_inside_the_window() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    st.policy = Box::new(Failing);
+    let req = fitted_request_after_fallback(&mut st, 8_000, false).await.expect("the request is fitted, not refused");
+    assert!(st.est_sent + u64::from(req.max_tokens) <= 8_000, "est {} tokens", st.est_sent);
+    assert!(req.messages.len() < 60, "newest turns only, got {}", req.messages.len());
+    assert!(nexo_core::message::is_well_formed(&req.messages));
+    std::env::remove_var("NEXO_DATA_DIR");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_failed_view_in_a_long_unattended_run_still_sends_a_request_inside_the_window() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    st.system.clear();
+    st.limits.context_window = Some(8_000);
+    st.policy = Box::new(Failing);
+    // the person's last words are far back; since then the model has worked alone, reading screenshots
+    let mut history = vec![Message::user("keep the tests green")];
+    for i in 0..60 {
+        let id = format!("c{i}");
+        history.push(Message::new(Role::Assistant, vec![Part::tool_call(&id, "read", serde_json::json!({}))]));
+        history.push(Message::tool_results(vec![Part::ToolResult {
+            call_id: id,
+            name: Some("read".into()),
+            is_error: false,
+            content: vec![
+                Part::text("x".repeat(3_000)),
+                Part::Image { source: ImageSource::Url { url: format!("https://example.invalid/{i}.png") } },
+            ],
+        }]));
+    }
+    history.push(Message::user("[background jobs ended] a job finished"));
+    st.turn_start = history.len() - 1;
+    st.history.replace(history);
+    st.person_turn_version = None;
+    let view = start::view_now(&mut st, 0).await;
+    assert!(st.view_failed);
+    let mut req = ModelRequest::new("m1", "", view.messages);
+    req.max_tokens = 256;
+    super::window_fit::fit(&mut st, &mut req, None, 0).await.expect("the request is fitted, not refused");
+    assert!(st.est_sent + u64::from(req.max_tokens) <= 8_000, "est {} tokens", st.est_sent);
+    assert!(nexo_core::message::is_well_formed(&req.messages));
+    assert_eq!(req.messages.last().unwrap().text(), "[background jobs ended] a job finished");
+    std::env::remove_var("NEXO_DATA_DIR");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_failed_view_with_a_picture_in_the_request_still_fits_the_window() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    st.system.clear();
+    st.limits.context_window = Some(8_000);
+    st.policy = Box::new(Failing);
+    let mut history = long_history_with_unanswered_image();
+    // the person's request carries a picture and the model has since worked through many rounds
+    let at = history.len() - 3;
+    history[at] = Message::new(
+        Role::User,
+        vec![
+            Part::text("Look at this screenshot and fix the layout."),
+            Part::Image { source: ImageSource::Url { url: "https://example.invalid/mine.png".into() } },
+        ],
+    );
+    for i in 0..30 {
+        let id = format!("w{i}");
+        history.push(Message::new(Role::Assistant, vec![Part::tool_call(&id, "read", serde_json::json!({}))]));
+        history.push(Message::tool_results(vec![Part::ToolResult {
+            call_id: id,
+            name: Some("read".into()),
+            is_error: false,
+            content: vec![Part::text("y".repeat(2_000))],
+        }]));
+    }
+    st.turn_start = at;
+    st.history.replace(history);
+    st.person_turn_version = Some(st.history.version());
+    let view = start::view_now(&mut st, 0).await;
+    assert!(st.view_failed);
+    let mut req = ModelRequest::new("m1", "", view.messages);
+    req.max_tokens = 256;
+    super::window_fit::fit(&mut st, &mut req, None, 0).await.expect("the request is fitted, not refused");
+    assert!(st.est_sent + u64::from(req.max_tokens) <= 8_000, "est {} tokens", st.est_sent);
+    assert!(nexo_core::message::is_well_formed(&req.messages));
+    std::env::remove_var("NEXO_DATA_DIR");
+}
+
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
 async fn admission_removes_old_images_in_curated_view_without_restoring_raw_opaque_history() {

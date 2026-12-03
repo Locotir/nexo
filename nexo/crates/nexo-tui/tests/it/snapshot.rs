@@ -197,7 +197,7 @@ fn the_layout_at_100_by_30() {
         "the directory is whole or gone: {mid}"
     );
     assert!(
-        wide[wide.len() - 1].contains("━━━━━──━ 69% 6.2k/9.0k race +1 in │ session 9.0k tok"),
+        wide[wide.len() - 1].contains("━━━━━──━ 69% 6.2k/9.0k race +1 in │ history 9.0k tok"),
         "{}",
         wide[wide.len() - 1]
     );

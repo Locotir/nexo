@@ -1380,7 +1380,7 @@ async fn view_with_map(st: &mut State, extra_tokens: u64, announce_map: bool) ->
         Err(e) => {
             st.view_failed = true;
             failed = Some(format!("{e:#}"));
-            notice(&st.events, Level::Warn, format!("context policy failed ({e}); sending everything"));
+            notice(&st.events, Level::Warn, format!("context policy failed ({e}); sending what fits the window"));
             View {
                 messages: st.history.to_vec(),
                 tokens: st.history.tokens(),
