@@ -128,11 +128,6 @@ impl Runtime {
         let policy = context::from_config(&config.context);
         context::record(&mut session, policy.as_ref(), &config.context.policy);
         let perm = Policy::from_config(&config.permissions);
-        let config_sandbox = (
-            config.permissions.sandbox,
-            config.permissions.sandbox_network,
-            config.permissions.sandbox_write_dirs.clone(),
-        );
         plan.lock().unwrap_or_else(|e| e.into_inner()).set(perm.mode);
         if let Some(m) = &mail {
             m.set_bypass(perm.mode == PermissionMode::Auto);
@@ -144,7 +139,7 @@ impl Runtime {
         if (provider.as_str(), model.as_str()) != (launch_model.0.as_str(), launch_model.1.as_str()) {
             emit(&events, AgentEvent::ModelChanged { provider: provider.clone(), model: model.clone() });
         }
-        warn_setup(&events, &config, &tools);
+        warn_setup(&events, &config);
         // the goal before the replay: the interface draws the replayed goal against the one it now has
         let goal_log = reopened_goal(&mut session, &events);
         let goal = session.goal().map(String::from);
@@ -187,6 +182,7 @@ impl Runtime {
         let job_changes = jobs.changes();
         let monitor_lines = jobs.lines();
         let sub_changes = jobs.subs().changes();
+        let tok_ratio = session.learned_tok_ratio();
         let state: Shared = Arc::new(Mutex::new(State {
             config,
             cwd,
@@ -205,7 +201,6 @@ impl Runtime {
             last_request: None,
             mended: HashSet::new(),
             perm,
-            sandbox: nexo_core::sandbox::SandboxSettings::new(config_sandbox.0, config_sandbox.1, config_sandbox.2),
             gate,
             alone: headless,
             events: events.clone(),
@@ -269,7 +264,7 @@ impl Runtime {
             est_sent: 0,
             estimated_input: None,
             compact_failed_at: None,
-            tok_ratio: None,
+            tok_ratio,
             refused: None,
             last_call: None,
             // the tools given may predate servers that connected since: the first turn brings them in
@@ -513,18 +508,10 @@ fn announce_session(
     );
 }
 
-/// The warnings of the configuration, and the sandbox's when it is on but cannot work here.
-fn warn_setup(events: &EventTx, config: &Config, tools: &ToolSet) {
+/// The warnings of the configuration.
+fn warn_setup(events: &EventTx, config: &Config) {
     for n in &config.notices {
         notice(events, Level::Warn, n.clone());
-    }
-    let s = nexo_core::sandbox::SandboxSettings::new(
-        config.permissions.sandbox,
-        config.permissions.sandbox_network,
-        vec![],
-    );
-    if let Some((line, false)) = tools.get("bash").and_then(|t| t.sandbox_status(&s)).filter(|_| s.mode.is_on()) {
-        notice(events, Level::Warn, format!("sandbox: {line}"));
     }
 }
 

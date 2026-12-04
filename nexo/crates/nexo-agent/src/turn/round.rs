@@ -110,13 +110,16 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
             lowered = req.reasoning.is_some();
         }
         // Step-aware reasoning effort: on follow-up rounds after a purely read-only/search round,
-        // lower high/medium/xhigh/max effort to the model's lowest non-off rung (never `Off`, so
-        // adaptive thinking and prompt caches remain intact).
+        // lower high/medium/xhigh/max effort to the model's lowest non-off rung (never `Off`).
+        // Skip on OpenAI/Codex protocols where changing `reasoning.effort` mid-turn invalidates the
+        // entire prompt cache.
         if !lowered && prev_read_only && rounds > 1 && answer == Answer::No {
             if let Some(ReasoningConfig::Effort(cur)) = req.reasoning {
                 let st = state.lock().await;
-                if st.config.agent.step_effort {
-                    let (prov, pcfg, model) = st.target.get();
+                let (prov, pcfg, model) = st.target.get();
+                let cache_sensitive_effort =
+                    matches!(pcfg.protocol.as_str(), "openai-responses" | "openai-chat" | "copilot");
+                if st.config.agent.step_effort && !cache_sensitive_effort {
                     let levels = crate::setup::resolve_levels(&prov, &pcfg, &model);
                     if let Some(low) = step_down_effort(cur, &levels) {
                         req.reasoning = Some(low);
@@ -414,6 +417,15 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
             }
             if !usage.is_empty() {
                 let model = req.model.clone();
+                // Learn the text-tokenization ratio before recording usage so the session file
+                // persists `tok_ratio` for `-c` resumes without waiting for a second round.
+                if !estimated {
+                    st.policy.usage(call.cache_read, call.total_input());
+                    let est_for_ratio = fixed_tokens(&req.system, &req.tools)
+                        .saturating_add(nexo_core::message::estimate_tokens(&req.messages));
+                    st.tok_ratio = learn_ratio(st.tok_ratio, est_for_ratio, call.total_input());
+                    st.last_call = Some(call);
+                }
                 // Bill at the original request's prices, including when they were unknown.
                 let cost = super::host::add_usage_captured(
                     &mut st,
@@ -428,16 +440,6 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
                 // Only a captured price is reliable enough for the per-group event.
                 group_cost = request_pricing.map(|_| cost);
                 drop(flight);
-                // an estimate has no input side: it says nothing about the cache or the token ratio
-                if !estimated {
-                    st.policy.usage(call.cache_read, call.total_input());
-                    // Learn the text-tokenization ratio against the non-opaque estimate so 1-byte/token
-                    // opaque safety reserves do not distort `tok_ratio`.
-                    let est_for_ratio = fixed_tokens(&req.system, &req.tools)
-                        .saturating_add(nexo_core::message::estimate_tokens(&req.messages));
-                    st.tok_ratio = learn_ratio(st.tok_ratio, est_for_ratio, call.total_input());
-                    st.last_call = Some(call);
-                }
             }
             if !kept.content.is_empty() && call.total_input() > 0 {
                 let len = st.history.len();

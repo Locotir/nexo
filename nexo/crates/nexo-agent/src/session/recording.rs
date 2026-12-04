@@ -65,6 +65,10 @@ impl Session {
         self.last_main_usage
     }
 
+    pub fn learned_tok_ratio(&self) -> Option<f64> {
+        self.learned_tok_ratio
+    }
+
     pub fn cost(&self) -> f64 {
         self.cost
     }
@@ -232,11 +236,15 @@ impl Session {
     pub fn record_usage_meta(&mut self, usage: Usage, cost_usd: f64, meta: UsageMeta) -> anyhow::Result<()> {
         if matches!(meta.kind, None | Some(UsageKind::Main)) && usage.total_input() > 0 {
             self.last_main_usage = usage;
+            if let Some(r) = meta.tok_ratio.filter(|r| r.is_finite() && *r >= 0.5 && *r <= 3.0) {
+                self.learned_tok_ratio = Some(r);
+            }
         }
         self.usage += usage;
         self.cost += cost_usd;
         self.write(&Line::Usage {
             estimated_input: meta.estimated_input,
+            tok_ratio: meta.tok_ratio,
             usage,
             cost_usd,
             ts: Some(now()),
@@ -251,6 +259,7 @@ impl Session {
     pub fn record_model(&mut self, provider: &str, model: &str) -> anyhow::Result<()> {
         if self.meta.provider != provider || self.meta.model != model {
             self.last_main_usage = Usage::default();
+            self.learned_tok_ratio = None;
         }
         self.meta.provider = provider.into();
         self.meta.model = model.into();

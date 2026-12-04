@@ -297,6 +297,14 @@ impl ContextPolicy for BuiltIn {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.tools(names);
     }
 
+    fn pin_tails(&mut self, on: bool) {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.pin_tails(on);
+    }
+
+    fn host_tail(&mut self, tail: Option<String>) {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.host_tail(tail);
+    }
+
     fn window(&mut self, tokens: u64) {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.window(tokens);
     }

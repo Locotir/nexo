@@ -248,6 +248,37 @@ fn large_window_cheap_cache_refuses_premature_cut_and_defends_long_tier() {
 }
 
 #[test]
+fn long_tier_does_not_thrash_when_prose_alone_exceeds_cliff() {
+    let mut cur = Race::new("").unwrap();
+    cur.window(256_000);
+    cur.cache_pricing(1.0, 0.05, 1.0, Some(100_000));
+
+    // Pasted user prompt alone sits above the 100k LongTier cliff (~110k est tokens),
+    // well below the 256k model window.
+    let big_paste = "log line alpha beta gamma delta epsilon zeta eta theta iota kappa\n".repeat(7_500);
+    let mut h = vec![msg("user", format!("Analyze this pasted log and inspect two files:\n{big_paste}"))];
+    let r0 = cur.view(8_000, &h, 1.0).unwrap();
+    assert!(r0.tokens + 8_000 > 100_000, "test setup must start above tier_cliff");
+
+    // Small recent file reads inside this turn must NOT trigger forced LongTier thrashing
+    // because masking them cannot drop total meaningfully below the 100k cliff.
+    for i in 0..4 {
+        push_read(
+            &mut h,
+            &format!("r_{i}"),
+            &format!("src/file_{i}.rs"),
+            &format!("pub fn f_{i}() -> i32 {{ {i} }}\n").repeat(30),
+        );
+        let r = cur.view(8_000, &h, (i + 2) as f64).unwrap();
+        assert_eq!(
+            r.stats.get("epochs").copied().unwrap_or(0),
+            0,
+            "must not force-mask small/recent reads when prose alone stays above tier_cliff (step {i})"
+        );
+    }
+}
+
+#[test]
 fn persistent_step2_evidence_and_tool_failure_trigger() {
     let mut cur = Race::new("").unwrap();
     cur.window(12_000);
@@ -402,6 +433,54 @@ fn snapshot_save_and_restore_roundtrip_is_exact() {
     assert_eq!(r_orig.stats, r_rest.stats);
     assert_eq!(r_orig.memory, r_rest.memory);
     assert!(r_rest.memory.cells.iter().any(|c| c.state == State::Cut));
+}
+
+#[test]
+fn restore_keeps_pinned_tails_and_epoch_across_small_window_drift() {
+    let mut cur = Race::new("").unwrap();
+    cur.window(24_000);
+    cur.pin_tails(true);
+
+    let mut h = vec![msg("user", "Inspect modules and keep the pinned coordination tail.")];
+    for t in 0..5 {
+        if t > 0 {
+            h.push(msg("user", format!("Now inspect module {t}.")));
+        }
+        cur.host_tail(Some(format!("<coordination-graph>\nObjective: step {t}\n</coordination-graph>")));
+        push_read(
+            &mut h,
+            &format!("r_{t}"),
+            &format!("src/m_{t}.rs"),
+            &format!("pub const V_{t}: i32 = {t};\n").repeat(120),
+        );
+        cur.view(1_000, &h, t as f64).unwrap();
+        h.push(msg("assistant", format!("Checked module {t}.")));
+    }
+
+    let hashes: Vec<u64> = h.iter().map(message_hash).collect();
+    let covered = cur.covered();
+    let bytes = cur.save(10, history_hash(&hashes[..covered])).encode();
+
+    // Simulate a resumed process with a small tok_ratio window drift (~1.25%) and pin_tails enabled.
+    let mut host = Race::new("").unwrap();
+    host.window(23_700);
+    host.pin_tails(true);
+    let (mut restored, _) = Race::restore("", &bytes, &h, &hashes).expect("restore RACE snapshot");
+    restored.take_host_settings(&host);
+    assert_eq!(restored.covered(), covered, "small window drift must not reset restored state");
+
+    cur.window(23_700);
+    h.push(msg("user", "Next turn after resume."));
+    let r_orig = cur.view(1_000, &h, 20.0).unwrap();
+    let r_rest = restored.view(1_000, &h, 20.0).unwrap();
+    assert_eq!(r_orig.view, r_rest.view, "resumed view must match live prefix byte-for-byte");
+
+    // A genuinely different model window (>=25% shift) still resets cleanly.
+    let mut big_host = Race::new("").unwrap();
+    big_host.window(100_000);
+    let (mut reset_cur, _) = Race::restore("", &bytes, &h, &hashes).expect("restore RACE snapshot");
+    reset_cur.take_host_settings(&big_host);
+    assert_eq!(reset_cur.covered(), 0, "large model window shift must reset restored state");
 }
 
 #[test]

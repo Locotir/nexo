@@ -1331,6 +1331,15 @@ async fn view_with_map(st: &mut State, extra_tokens: u64, announce_map: bool) ->
     let names: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
     st.policy.tools(&names);
     let (_, cfg, model) = st.target.get();
+    if announce_map {
+        // Previewing the view on open/load: keep pin_tails in sync with the protocol without
+        // injecting a transient host tail.
+        st.policy.pin_tails(
+            st.policy.name() == "curator"
+                && matches!(cfg.protocol.as_str(), "openai-responses" | "openai-chat" | "copilot"),
+        );
+        st.policy.host_tail(None);
+    }
     let (overhead, has_opaque) = super::window_fit::message_overheads(&st.history, &cfg.protocol, &model, st.tok_ratio);
     st.policy.msg_overhead(overhead);
     let has_images = st.history.iter().any(|m| contains_media(&m.content));

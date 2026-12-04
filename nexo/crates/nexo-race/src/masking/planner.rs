@@ -304,7 +304,27 @@ impl MaskPlanner {
         let over_budget = budget > 0 && view_tokens > budget;
         let over_hard = hard_ceiling > 0 && total > hard_ceiling;
         let over_tier = tier_cliff > 0 && total > tier_cliff;
-        let forced = over_budget || over_hard || over_tier;
+        let hard_forced = over_budget || over_hard;
+        let last_msg = history.len().saturating_sub(1);
+        // Defend the LongTier pricing cliff only when masking eligible tool results can actually buy
+        // meaningful headroom below `tier_cliff` (>= 4k tokens and <= 92% of the cliff). Otherwise
+        // unmasked prose already keeps the prompt near/above LongTier, and forcing tiny or recent
+        // masks on every call destroys warm prefix cache without escaping the tier.
+        let tier_target = ((tier_cliff as f64) * 0.92) as i64;
+        let can_escape_tier = over_tier && !hard_forced && {
+            let max_maskable: i64 = results
+                .iter()
+                .filter(|r| {
+                    r.msg >= self.evicted_until
+                        && r.msg != last_msg
+                        && !self.masked.contains_key(&(r.msg, r.block))
+                        && r.raw_tokens >= MIN_MASK_SAVING
+                })
+                .map(|r| r.raw_tokens)
+                .sum();
+            max_maskable >= 4_000 && (total - max_maskable) <= tier_target
+        };
+        let forced = hard_forced || can_escape_tier;
 
         // Cold cache after a pause > cache_ttl: the provider will rewrite the whole prefix anyway,
         // so sweeping dead outputs costs zero extra rewrite penalty and saves write + future rent.
@@ -350,7 +370,6 @@ impl MaskPlanner {
             }
         }
 
-        let last_msg = history.len().saturating_sub(1);
         let total_results = results.len();
         let recent_results = (cfg.protect_turns * 3).max(4);
         let mut cands = Vec::new();
@@ -579,6 +598,9 @@ impl MaskPlanner {
                 sim_total -= c.saving;
                 sim_saved += c.saving;
                 sim_first = sim_first.min(c.msg);
+            }
+            if !hard_forced && (sim_saved < 4_000 || (total - sim_saved) > tier_target) {
+                return outcome;
             }
         } else if try_cold {
             // Cache expired after a pause > TTL: rewriting costs nothing extra (`C_rewrite = 0`),

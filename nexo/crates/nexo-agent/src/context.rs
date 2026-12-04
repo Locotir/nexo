@@ -127,6 +127,11 @@ pub trait ContextPolicy: Send {
     }
     /// The tools the model is offered (their names), before each view.
     fn tools(&mut self, _names: &[String]) {}
+    /// Pin appended tail blocks per prefix epoch (for automatic prefix-cache providers without
+    /// explicit cache breakpoints, where replacing an ephemeral tail invalidates the KV cache).
+    fn pin_tails(&mut self, _on: bool) {}
+    /// Optional host coordination digest folded into the pinned tail when `pin_tails` is active.
+    fn host_tail(&mut self, _tail: Option<String>) {}
     /// The tokens the model takes in one call, less its reply, before each view (the curator keeps
     /// the view under it).
     fn window(&mut self, _tokens: u64) {}

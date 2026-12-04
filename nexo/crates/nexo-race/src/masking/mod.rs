@@ -439,6 +439,19 @@ pub(crate) struct MaskingEngine {
     /// Mask and recall events not yet taken by the host (`take_events`); capped, never part of a view.
     #[serde(skip)]
     events: Vec<crate::events::MaskEvent>,
+    /// When true (automatic prefix-cache providers without explicit breakpoints, e.g. OpenAI/Codex),
+    /// appended tail blocks stay pinned in place until the next prefix epoch rewrite so every call
+    /// remains strictly append-only and preserves the provider's KV cache.
+    #[serde(skip)]
+    pin_tails: bool,
+    /// Transient host-supplied coordination digest (`<coordination-graph>`) to merge into the pinned
+    /// tail when `pin_tails` is active.
+    #[serde(skip)]
+    host_tail: Option<String>,
+    /// Tail blocks already sent on earlier messages in the current prefix epoch (`msg_index -> text`).
+    /// Persisted in snapshots so resumed sessions replay the exact same prefix; cleared on epoch rewrite.
+    #[serde(default)]
+    pinned_tails: std::collections::BTreeMap<usize, String>,
 }
 
 impl MaskingEngine {
@@ -490,6 +503,9 @@ impl MaskingEngine {
             rounds: 0,
             logged: std::collections::HashMap::new(),
             events: Vec::new(),
+            pin_tails: false,
+            host_tail: None,
+            pinned_tails: std::collections::BTreeMap::new(),
         }
     }
 
@@ -550,11 +566,29 @@ impl MaskingEngine {
         let has_recall = self.has_recall;
         let window = self.window;
         let left = self.left;
+        let pin_tails = self.pin_tails;
         *self = Self::new(cfg);
         self.pricing = pricing;
         self.has_recall = has_recall;
         self.window = window;
         self.left = left;
+        self.pin_tails = pin_tails;
+    }
+
+    pub(crate) fn set_pin_tails(&mut self, on: bool) {
+        self.pin_tails = on;
+    }
+
+    pub(crate) fn pin_tails(&self) -> bool {
+        self.pin_tails
+    }
+
+    pub(crate) fn set_host_tail(&mut self, tail: Option<String>) {
+        self.host_tail = tail;
+    }
+
+    pub(crate) fn host_tail(&self) -> Option<&str> {
+        self.host_tail.as_deref()
     }
 
     pub(crate) fn set_tools(&mut self, names: &[String]) {
@@ -1017,6 +1051,11 @@ impl MaskingEngine {
                 if op > 0 {
                     *slot = slot.saturating_add(op);
                 }
+                if self.pin_tails {
+                    if let Some(p) = self.pinned_tails.get(&mi) {
+                        *slot = slot.saturating_add(est_str(p) + 8);
+                    }
+                }
             }
         }
         let outcome = self.planner.plan_epoch(
@@ -1046,7 +1085,11 @@ impl MaskingEngine {
             *self.stats.entry("masked").or_insert(0) += outcome.newly_masked as i64;
             *self.stats.entry("evicted").or_insert(0) += outcome.newly_evicted_msgs as i64;
             *self.stats.entry("miss").or_insert(0) += outcome.predicted_miss_tokens;
+            // Prefix was rewritten in this epoch; discard previously pinned tails so the new
+            // epoch starts with a single fresh, cleanly deduplicated tail.
+            self.pinned_tails.clear();
         }
+        self.pinned_tails.retain(|&mi, _| mi == 0 || (mi >= self.planner.evicted_until && mi < msgs.len()));
         if !outcome.newly_masked_msgs.is_empty() {
             for &mi in &outcome.newly_masked_msgs {
                 self.msg_exact_sizes.remove(&mi);
@@ -1109,6 +1152,7 @@ impl MaskingEngine {
         self.last_msg_tokens.clear();
         self.last_msg_tokens.resize(msgs.len(), 0);
         let mut view_tokens = 0i64;
+        let last_mi = msgs.len().saturating_sub(1);
         for (mi, msg) in msgs.iter().enumerate() {
             if mi > 0 && mi < self.planner.evicted_until {
                 continue;
@@ -1140,6 +1184,14 @@ impl MaskingEngine {
                 self.msg_exact_sizes.insert(mi, t);
                 t
             };
+            // Re-attach previously pinned tail blocks on earlier messages so automatic prefix-cache
+            // providers see a byte-identical prefix across calls in the same epoch.
+            if self.pin_tails && mi < last_mi {
+                if let Some(pinned) = self.pinned_tails.get(&mi) {
+                    append_tail_block(&mut m, pinned.clone());
+                    tok = tok.saturating_add(est_str(pinned) + 8);
+                }
+            }
             let op = if use_host_overhead {
                 let extra = self.extra_msg_tokens[mi].max(0);
                 if extra > 0 && crate::json::has_reasoning_block(&m) {
@@ -1160,10 +1212,26 @@ impl MaskingEngine {
             view.push(m);
         }
 
-        // Single unified ephemeral tail block on `view.last_mut()` (only in `Mode::Auto`).
+        // Single unified tail block on `view.last_mut()` (only in `Mode::Auto`).
         let mut relation_quotes = None;
         let mut tail_blocks = 0usize;
         if self.cfg.mode == Mode::Auto && view.last().is_some_and(|m| get_str(m, "role") == "user") {
+            let host_tail = self.host_tail.take();
+            if self.pin_tails {
+                if let Some(existing) = self.pinned_tails.get(&last_mi).cloned() {
+                    if let Some(last) = view.last_mut() {
+                        let before = est(last);
+                        append_tail_block(last, existing);
+                        let after = est(last);
+                        let delta = (after - before).max(0);
+                        self.tail_tokens = delta;
+                        view_tokens += delta;
+                        self.last_msg_tokens[last_mi] = after;
+                    }
+                    self.last_view_tokens = view_tokens;
+                    return (view, view_tokens, Some(0), 0);
+                }
+            }
             // Reserve ~48 tokens for section headings & JSON wrapper overhead so tail never exceeds budget.
             let headroom =
                 if self.budget > 0 { (self.budget - view_tokens - 48).max(0) } else { self.cfg.evidence_tokens };
@@ -1171,10 +1239,25 @@ impl MaskingEngine {
             let mut sections: Vec<String> = Vec::new();
             let mut ev_count = 0usize;
 
-            if available > 40 {
+            // In `pin_tails` mode, avoid re-emitting identical lines already pinned earlier in this epoch
+            // and bound total pinned blocks per epoch so append-only history stays compact.
+            let pinned_lines: FxHashSet<&str> = if self.pin_tails {
+                self.pinned_tails.values().flat_map(|s| s.lines().map(str::trim)).filter(|l| !l.is_empty()).collect()
+            } else {
+                FxHashSet::default()
+            };
+            let allow_new_pin = !self.pin_tails || self.pinned_tails.len() < 4;
+
+            if available > 40 && allow_new_pin {
                 let query_set: FxHashSet<u64> = self.evidence.active_query_keys.iter().copied().collect();
                 let ledger_cap = available * 30 / 100;
-                let ledger_lines = self.state.ledger.render(&query_set, &visible_msgs, &masked_msgs, ledger_cap);
+                let ledger_lines: Vec<String> = self
+                    .state
+                    .ledger
+                    .render(&query_set, &visible_msgs, &masked_msgs, ledger_cap)
+                    .into_iter()
+                    .filter(|l| !self.pin_tails || !pinned_lines.contains(l.trim()))
+                    .collect();
                 let used_ledger: i64 = ledger_lines.iter().map(|l| est_str(l) + 2).sum();
                 if !ledger_lines.is_empty() {
                     sections.push(format!(
@@ -1185,7 +1268,13 @@ impl MaskingEngine {
 
                 let fail_cap = available * 20 / 100;
                 let last_msg = msgs.len().saturating_sub(1);
-                let fail_lines = self.state.failures.render(current_turn, last_msg, fail_cap);
+                let fail_lines: Vec<String> = self
+                    .state
+                    .failures
+                    .render(current_turn, last_msg, fail_cap)
+                    .into_iter()
+                    .filter(|l| !self.pin_tails || !pinned_lines.contains(l.trim()))
+                    .collect();
                 let used_fail: i64 = fail_lines.iter().map(|l| est_str(l) + 2).sum();
                 if !fail_lines.is_empty() {
                     sections.push(format!(
@@ -1195,15 +1284,20 @@ impl MaskingEngine {
                 }
 
                 let ev_cap = (available - used_ledger - used_fail).max(0);
-                let ev_rows = self.evidence.render(
-                    msgs,
-                    current_turn,
-                    last_is_tool_step,
-                    &masked_units,
-                    &evicted_msgs,
-                    &self.state.files,
-                    ev_cap,
-                );
+                let ev_rows: Vec<String> = self
+                    .evidence
+                    .render(
+                        msgs,
+                        current_turn,
+                        last_is_tool_step,
+                        &masked_units,
+                        &evicted_msgs,
+                        &self.state.files,
+                        ev_cap,
+                    )
+                    .into_iter()
+                    .filter(|l| !self.pin_tails || !pinned_lines.contains(l.trim()))
+                    .collect();
                 ev_count = ev_rows.len();
                 if !ev_rows.is_empty() {
                     sections.push(format!(
@@ -1213,9 +1307,21 @@ impl MaskingEngine {
                 }
             }
 
+            if self.pin_tails && allow_new_pin {
+                if let Some(ht) = host_tail.filter(|s| !s.trim().is_empty()) {
+                    let already_same =
+                        self.pinned_tails.values().next_back().is_some_and(|prev| prev.contains(ht.trim()));
+                    if !already_same {
+                        sections.push(ht);
+                    }
+                }
+            }
+
             relation_quotes = Some(ev_count);
             if !sections.is_empty() {
-                let tail = if sections[0].starts_with("Historical evidence (") {
+                let tail = if sections[0].starts_with("Historical evidence (")
+                    || sections[0].starts_with("<coordination-graph>")
+                {
                     sections.join("\n\n")
                 } else {
                     format!("{}\n{}", crate::engine::FACTS_HEAD, sections.join("\n\n"))
@@ -1224,15 +1330,18 @@ impl MaskingEngine {
                 if self.budget == 0 || view_tokens + tail_tok <= self.budget {
                     if let Some(last) = view.last_mut() {
                         let before = est(last);
-                        append_tail_block(last, tail);
+                        append_tail_block(last, tail.clone());
                         let after = est(last);
                         let delta = (after - before).max(0);
                         self.tail_tokens = delta;
                         view_tokens += delta;
                         if let Some(last_mi) = msgs.len().checked_sub(1) {
                             self.last_msg_tokens[last_mi] = after;
+                            if self.pin_tails {
+                                self.pinned_tails.insert(last_mi, tail);
+                            }
                         }
-                        tail_blocks = 1;
+                        tail_blocks = usize::from(!self.pin_tails);
                     }
                 } else {
                     // the tail did not fit: counted, so a full window that loses it shows
@@ -1814,5 +1923,32 @@ mod edit_state_tests {
         assert!(engine.result_of(2, false).is_some());
         assert!(engine.result_of(2, true).is_none(), "nothing is masked yet");
         assert!(engine.result_of(0, false).is_none());
+    }
+
+    #[test]
+    fn pin_tails_keeps_prefix_byte_identical_and_deduplicates_unchanged_tail() {
+        let mut engine = MaskingEngine::new(Config::default());
+        engine.set_pin_tails(true);
+        let mut msgs = vec![
+            json!({"role": "user", "content": "fix parser"}),
+            call("c1", "read", json!({"path": "a.rs"})),
+            result("c1", "fn a() {}", false),
+        ];
+        engine.sync_with_prefix(&msgs, 0);
+        engine.set_host_tail(Some("<coordination-graph>\nNext: check a.rs\n</coordination-graph>".into()));
+        let (v1, _, _, tb1) = engine.build_view(&msgs);
+        assert_eq!(tb1, 0, "pinned tails are part of the stable prefix, not ephemeral");
+        assert!(v1[2].to_string().contains("<coordination-graph>"), "{v1:?}");
+
+        // Next call with identical coordination state: prefix [0..=2] stays 100% byte-identical
+        // and the unchanged coordination graph is not repeated on message 4.
+        msgs.push(call("c2", "read", json!({"path": "b.rs"})));
+        msgs.push(result("c2", "fn b() {}", false));
+        engine.sync_with_prefix(&msgs, 3);
+        engine.set_host_tail(Some("<coordination-graph>\nNext: check a.rs\n</coordination-graph>".into()));
+        let (v2, _, _, tb2) = engine.build_view(&msgs);
+        assert_eq!(tb2, 0);
+        assert_eq!(v2[..v1.len()], v1[..], "earlier prefix including pinned tail must stay byte-identical");
+        assert!(!v2[4].to_string().contains("<coordination-graph>"), "unchanged graph must not repeat: {:?}", v2[4]);
     }
 }

@@ -258,6 +258,22 @@ impl Race {
         self.tools = Some(names.to_vec());
     }
 
+    /// Pin appended tail blocks in place per prefix epoch (for automatic prefix-cache providers
+    /// without explicit breakpoints, such as OpenAI/Codex, where replacing an ephemeral tail
+    /// invalidates the cached prefix).
+    pub fn pin_tails(&mut self, on: bool) {
+        if let Some(masking) = &mut self.masking {
+            masking.set_pin_tails(on);
+        }
+    }
+
+    /// Provide a host-level coordination digest to fold into the pinned tail when `pin_tails` is on.
+    pub fn host_tail(&mut self, tail: Option<String>) {
+        if let Some(masking) = &mut self.masking {
+            masking.set_host_tail(tail);
+        }
+    }
+
     /// The tokens of the system prompt and tools last given.
     pub fn head_tokens(&self) -> u64 {
         self.head_tokens
@@ -550,7 +566,15 @@ impl Race {
     /// `calls_left`), over what this one was saved with: a restored state carries the old run's, and a window,
     /// prices or tools this run does not know are the defaults of a new curator, as in a full replay.
     pub fn take_host_settings(&mut self, host: &Race) {
-        let layout_changed = self.window != host.window || self.left != host.left;
+        // Only reset saved masking state when the model window genuinely changed (switching between
+        // unbounded and bounded, or a >=25% shift), not on sub-percent `tok_ratio` calibration
+        // updates between resumed turns on the same model.
+        let window_shifted = match (self.window, host.window) {
+            (a, b) if a == b => false,
+            (0, _) | (_, 0) => true,
+            (a, b) => a.abs_diff(b).saturating_mul(4) >= a.max(b),
+        };
+        let layout_changed = window_shifted || self.left != host.left;
         self.window = host.window;
         self.left = host.left;
         if layout_changed {
@@ -597,6 +621,10 @@ impl Race {
             if let Some(ttl) = host.ttl_secs {
                 self.ttl_secs = Some(ttl);
                 masking.set_cache_ttl(ttl);
+            }
+            if let Some(host_m) = &host.masking {
+                masking.set_pin_tails(host_m.pin_tails());
+                masking.set_host_tail(host_m.host_tail().map(str::to_string));
             }
         }
         self.msg_overhead = host.msg_overhead.clone();

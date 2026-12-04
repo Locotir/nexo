@@ -55,6 +55,7 @@ impl Session {
             outputs: BTreeMap::new(),
             usage: Usage::default(),
             last_main_usage: Usage::default(),
+            learned_tok_ratio: None,
             cost: 0.0,
             file: Some(file),
             goal: None,
@@ -106,6 +107,7 @@ impl Session {
             outputs: BTreeMap::new(),
             usage: Usage::default(),
             last_main_usage: Usage::default(),
+            learned_tok_ratio: None,
             cost: 0.0,
             file: None,
             goal: None,
@@ -167,6 +169,7 @@ impl Session {
         let mut outputs = BTreeMap::new();
         let mut usage = Usage::default();
         let mut last_main_usage = Usage::default();
+        let mut learned_tok_ratio: Option<f64> = None;
         let mut cost = 0.0;
         let mut goal = None;
         let mut goal_state = GoalState::Active;
@@ -203,12 +206,15 @@ impl Session {
                     }
                     outputs.insert(call_id, output);
                 }
-                Ok(Line::Usage { usage: u, cost_usd, kind, model, .. }) => {
+                Ok(Line::Usage { usage: u, cost_usd, kind, model, tok_ratio, .. }) => {
                     if matches!(kind, None | Some(UsageKind::Main))
                         && model.as_ref().is_none_or(|m| *m == meta.model)
                         && u.total_input() > 0
                     {
                         last_main_usage = u;
+                        if let Some(r) = tok_ratio.filter(|r| r.is_finite() && *r >= 0.5 && *r <= 3.0) {
+                            learned_tok_ratio = Some(r);
+                        }
                     }
                     usage += u;
                     cost += cost_usd;
@@ -218,6 +224,7 @@ impl Session {
                     meta.provider = provider;
                     meta.model = model;
                     last_main_usage = Usage::default();
+                    learned_tok_ratio = None;
                 }
                 Ok(Line::Goal { text, state, original, progress, wait }) => {
                     goal = text;
@@ -267,6 +274,7 @@ impl Session {
             outputs,
             usage,
             last_main_usage,
+            learned_tok_ratio,
             cost,
             file: Some(file),
             goal,

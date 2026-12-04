@@ -68,6 +68,7 @@ pub(super) fn install_session(st: &mut State, session: Session) {
     st.view_failed = false;
     st.fit_tokens = None;
     st.last_prompt = None;
+    st.tok_ratio = st.session.learned_tok_ratio();
     st.pauses = Default::default();
     st.last_call = None;
     st.last_request = None;
@@ -609,6 +610,7 @@ pub(super) async fn clear(state: &Shared) {
     st.view_failed = false;
     st.fit_tokens = None;
     st.last_prompt = None;
+    st.tok_ratio = st.session.learned_tok_ratio();
     st.pauses = Default::default();
     st.last_call = None;
     st.last_request = None;

@@ -224,6 +224,7 @@ fn usage_lines_say_when_whose_and_how_much_was_held_and_old_readers_still_read_t
         fallback: None,
         fitted: None,
         estimated_input: Some(19),
+        tok_ratio: None,
     };
     s.record_usage_meta(Usage { input: 5, ..Default::default() }, 0.5, meta).unwrap();
     s.record_usage(Usage { input: 1, ..Default::default() }, 0.25).unwrap();
@@ -272,6 +273,7 @@ fn a_compaction_keeps_the_line_of_every_call_paid_before_it() {
         fallback: None,
         fitted: None,
         estimated_input: None,
+        tok_ratio: None,
     };
     s.record_usage_meta(Usage { input: 5, ..Default::default() }, 0.5, main("m1", Some(42))).unwrap();
     s.record_model("mock", "m2").unwrap();
@@ -2124,6 +2126,7 @@ fn a_file_without_a_context_line_or_a_fallback_reads_as_before() {
             fallback: None,
             fitted: None,
             estimated_input: None,
+            tok_ratio: None,
         },
     )
     .unwrap();

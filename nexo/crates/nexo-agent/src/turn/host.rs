@@ -81,7 +81,16 @@ fn record_usage_locked(
     let fallback = (kind == UsageKind::Main && st.view_failed).then_some(true);
     let fitted = (kind == UsageKind::Main && st.fit_tokens.is_some()).then_some(true);
     let estimated_input = if kind == UsageKind::Main { st.estimated_input } else { None };
-    let meta = UsageMeta { estimated_input, model: Some(model.to_string()), kind: Some(kind), held, fallback, fitted };
+    let tok_ratio = (kind == UsageKind::Main).then_some(st.tok_ratio).flatten();
+    let meta = UsageMeta {
+        estimated_input,
+        tok_ratio,
+        model: Some(model.to_string()),
+        kind: Some(kind),
+        held,
+        fallback,
+        fitted,
+    };
     let _ = st.session.record_usage_meta(usage, cost, meta);
     saving(st);
     if let Some(audit) = &st.audit {
@@ -313,16 +322,8 @@ pub(super) fn set_mode(st: &mut State, mode: PermissionMode) {
     emit(&st.events, AgentEvent::PermissionModeChanged { mode });
 }
 
-/// What the `bash` tool says of the sandbox, and whether it works (no bash tool: off).
-pub(super) fn sandbox_line(st: &State) -> (String, bool) {
-    match st.tools.get("bash").and_then(|t| t.sandbox_status(&st.sandbox)) {
-        Some(x) => x,
-        None => (st.sandbox.mode.as_str().to_string(), true),
-    }
-}
-
-/// `/add-dir`: the file tools read and write in `dir` without asking, a sandboxed command may write
-/// there, and the system prompt says so (the cached prefix starts again once).
+/// `/add-dir`: the file tools read and write in `dir` without asking, and the system prompt says so
+/// (the cached prefix starts again once).
 pub(super) fn add_dir(st: &mut State, dir: &std::path::Path) {
     let cwd = st.cwd.clone();
     // `~` is the home folder, as in the file tools
@@ -336,10 +337,6 @@ pub(super) fn add_dir(st: &mut State, dir: &std::path::Path) {
             st.perm.allow.push(r);
         }
     }
-    let sandboxed = st.config.permissions.sandbox_write_dirs.contains(&real);
-    if sandboxed && !st.sandbox.extra_dirs.contains(&real) {
-        st.sandbox.extra_dirs.push(real.clone());
-    }
     let shown = real.display().to_string();
     let note = format!("You may also read and write in this folder: {shown}.");
     let extra = st.config.agent.system_prompt_extra.get_or_insert_with(String::new);
@@ -350,23 +347,7 @@ pub(super) fn add_dir(st: &mut State, dir: &std::path::Path) {
         extra.push_str(&note);
         st.system = full_system(st);
     }
-    let bash = if sandboxed { "; a sandboxed command may write there too" } else { "" };
-    notice(&st.events, Level::Info, format!("added {shown}: the file tools read and write there without asking{bash}"));
-}
-/// Changes the sandbox mode of the `bash` tool and says what it is now.
-pub(super) fn set_sandbox(st: &mut State, mode: Option<nexo_core::sandbox::SandboxMode>) {
-    use nexo_core::sandbox::SandboxMode;
-    let mode = mode.unwrap_or(if st.sandbox.mode.is_on() { SandboxMode::Off } else { SandboxMode::WorkspaceWrite });
-    if let Some(p) = &st.config.managed {
-        if let Err(e) = p.check_sandbox(mode) {
-            notice(&st.events, Level::Error, e);
-            return;
-        }
-    }
-    st.sandbox.mode = mode;
-    let (line, ok) = sandbox_line(st);
-    let level = if ok { Level::Info } else { Level::Warn };
-    notice(&st.events, level, format!("sandbox: {line}"));
+    notice(&st.events, Level::Info, format!("added {shown}: the file tools read and write there without asking"));
 }
 
 #[cfg(test)]
