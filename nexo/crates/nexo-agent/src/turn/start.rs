@@ -1056,8 +1056,25 @@ pub(super) async fn prepare_priced(
     let todo = todo_note(st);
     // mounted detached projects digest: bounded and request-only so cached prefix stays intact
     let projects = project_note(st);
-    let extra =
-        request_only_tokens(&hidden.iter().chain(&goal_facts).chain(&todo).chain(&projects).collect::<Vec<_>>());
+    // dual-graph coordination digest: on explicit-cache providers (Anthropic) it rides in the
+    // request-only ephemeral tail; on automatic prefix-cache providers (OpenAI/Codex) it is
+    // folded into RACE's append-only pinned tail so subsequent calls stay byte-identical and
+    // preserve the provider's KV cache.
+    let (_, proto_cfg, _) = st.target.get();
+    let pin_ephemeral = st.policy.name() == "curator"
+        && matches!(proto_cfg.protocol.as_str(), "openai-responses" | "openai-chat" | "copilot");
+    let coord = coordination_note(st, window_of(&st.limits), goal_facts.is_some());
+    let (pinned_coord, ephemeral_coord) = if pin_ephemeral { (coord, None) } else { (None, coord) };
+    let extra = request_only_tokens(
+        &hidden
+            .iter()
+            .chain(&goal_facts)
+            .chain(&todo)
+            .chain(&projects)
+            .chain(&ephemeral_coord)
+            .chain(&pinned_coord)
+            .collect::<Vec<_>>(),
+    );
     super::window_fit::check_words(st, &specs, extra)?;
     if let Some(at) = st.policy.compact_at() {
         let at = compact_threshold(at, st.limits.context_window, reply_tokens(st));
@@ -1077,6 +1094,8 @@ pub(super) async fn prepare_priced(
         }
     }
     let previous = st.last_sent.messages().to_vec();
+    st.policy.pin_tails(pin_ephemeral);
+    st.policy.host_tail(pinned_coord);
     let mut view = view_with_map(st, extra, false).await;
     let policy_messages = view.messages.clone();
     // the goal's words are in the system prompt: the goal's request carries the mark and not the words a second time
@@ -1102,7 +1121,8 @@ pub(super) async fn prepare_priced(
     // the notes of this request only go as one text part, and `req.trailing_ephemeral` counts both
     // any trailing block RACE appended and this note so explicit-cache providers place their
     // breakpoint strictly before all request-only blocks
-    let notes: Vec<String> = hidden.into_iter().chain(goal_facts).chain(todo).chain(projects).collect();
+    let notes: Vec<String> =
+        hidden.into_iter().chain(ephemeral_coord).chain(goal_facts).chain(todo).chain(projects).collect();
     let notes = (!notes.is_empty()).then(|| notes.join("\n\n"));
     if let Some(n) = &notes {
         attach_hidden(&mut req.messages, n.clone());

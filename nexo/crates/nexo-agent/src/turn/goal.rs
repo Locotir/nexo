@@ -70,6 +70,25 @@ pub(super) fn project_note(st: &State) -> Option<String> {
     )
 }
 
+/// Dual-graph coordination digest (Graph 1 entity/coverage + Graph 2 execution frontier & ruled-out
+/// dead ends), injected as a bounded request-only ephemeral tail so the cached prefix never breaks.
+pub(super) fn coordination_note(st: &State, window: Option<u64>, has_goal_note: bool) -> Option<String> {
+    if !st.config.agent.coordination_graph {
+        return None;
+    }
+    if window.is_some_and(|w| w < 4_000) {
+        return None;
+    }
+    let budget = if window.is_some_and(|w| w < 8_000) {
+        crate::dual_graph::SMALL_WINDOW_BUDGET_TOKENS
+    } else {
+        crate::dual_graph::COORDINATOR_BUDGET_TOKENS
+    };
+    let todos = st.tools.get("todo").and_then(|t| t.todo_items());
+    let graph = crate::dual_graph::DualGraph::build(&st.history, st.goal.as_deref(), todos.as_deref());
+    graph.render_coordinator(budget, has_goal_note)
+}
+
 /// The system prompt with the goal pinned at its end. It stays the same whatever the goal's state,
 /// so pausing or resuming does not cost the cached prefix; what the state is reaches the model as a
 /// line in the person's next message (`goal_state_line`), not as a change here.

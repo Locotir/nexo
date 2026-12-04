@@ -176,7 +176,16 @@ fn finish_briefing(result: Result<Option<Brief>, tokio::task::JoinError>) -> Opt
 
 fn build_sync(task: &str, history: &Arc<Vec<Message>>, cwd: &Path, cfg: &BriefConfig) -> Option<Brief> {
     let ledger = Ledger::of(history, cwd, cfg.check_disk, task);
-    let (head, facts) = ledger.render(cfg.tokens * 2 / 5);
+    let (mut head, mut facts) = ledger.render(cfg.tokens * 2 / 5);
+    let graph = crate::dual_graph::DualGraph::build(history, None, None);
+    let graph_budget = (cfg.tokens / 8).min(crate::dual_graph::WORKER_BUDGET_TOKENS);
+    if let Some(slice) = graph.render_for_worker(task, graph_budget) {
+        if !head.is_empty() {
+            head.push('\n');
+        }
+        head.push_str(&slice);
+        facts += slice.lines().count().saturating_sub(1);
+    }
     // the latest request the ledger states whole is not an excerpt too
     let skip = ledger.request_at.filter(|_| ledger.request.as_deref().is_some_and(|r| head.contains(r)));
     let mut left = cfg.tokens.saturating_sub(tokens(&render(&head, &[])) + 10);

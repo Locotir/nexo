@@ -143,6 +143,10 @@ pub struct AgentConfig {
     /// for example `npm ci`. Files named in `.worktreeinclude` are copied there too. A project that is not
     /// trusted cannot set it, as it runs commands.
     pub worktree_setup: Vec<String>,
+    /// Dual-graph coordination digest (linked entity/coverage graph + execution/frontier graph) injected as
+    /// a bounded request-only ephemeral tail during multi-step work so the agent never loses the thread or
+    /// retries ruled-out dead ends without breaking the prompt cache. On by default.
+    pub coordination_graph: bool,
 }
 
 /// The reasoning tokens `agent.reasoning_budget` allows a reply before it says anything.
@@ -192,6 +196,7 @@ impl Default for AgentConfig {
             check_in: true,
             job_review: 600,
             worktree_setup: Vec::new(),
+            coordination_graph: true,
         }
     }
 }

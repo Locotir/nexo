@@ -153,6 +153,13 @@ pub(super) fn status_text(st: &State) -> String {
         lines.push(format!("worktree     {name} on branch {branch} (nexo worktree list)"));
     }
     lines.push(format!("tools        {} (/tools lists them)", st.tools.specs().len()));
+    if st.config.agent.coordination_graph {
+        let todos = st.tools.get("todo").and_then(|t| t.todo_items());
+        let graph = crate::dual_graph::DualGraph::build(&st.history, st.goal.as_deref(), todos.as_deref());
+        if let Some(line) = graph.status_line() {
+            lines.push(format!("graph        {line}"));
+        }
+    }
     if let Some(p) = &st.config.managed {
         lines.extend(p.lines());
     }

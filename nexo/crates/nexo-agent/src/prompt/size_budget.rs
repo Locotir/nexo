@@ -49,6 +49,7 @@ fn both_prompts_name_every_part_nexo_adds_to_the_persons_messages() {
         "[project at the start of this request]",
         nexo_core::agent::SUPERVISOR_RESUME_MARK,
         nexo_core::agent::HOOK_CONTEXT_START,
+        "<coordination-graph>",
         attached,
         "`Standing:`",
         "`Recall`",
@@ -67,7 +68,14 @@ fn both_prompts_name_every_part_nexo_adds_to_the_persons_messages() {
         full.contains(nexo_core::agent::PERSON_MARK) && line(BUILT_IN_COMPACT).contains(nexo_core::agent::PERSON_MARK)
     );
     let compact = line(BUILT_IN_COMPACT);
-    for m in ["`[label]`", nexo_core::agent::HOOK_CONTEXT_START, "`@path (attached", "`Standing:`", "`Recall`"] {
+    for m in [
+        "`[label]`",
+        nexo_core::agent::HOOK_CONTEXT_START,
+        "<coordination-graph>",
+        "`@path (attached",
+        "`Standing:`",
+        "`Recall`",
+    ] {
         assert!(compact.contains(m), "{m} is not named in: {compact}");
     }
     assert!(compact.contains("do not reply to them"), "{compact}");
