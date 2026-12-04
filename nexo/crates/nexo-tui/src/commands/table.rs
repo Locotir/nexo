@@ -82,19 +82,12 @@ pub const COMMANDS: &[Spec] = &[
         "[new|list|off|archive|delete]",
         "mount detached projects (DAG + vault)",
     ),
-    spec(
-        "settings",
-        "nexo",
-        &[],
-        "[mouse|timestamps|vim|sandbox|add-dir|theme]",
-        "switches, sandbox, folders, colours",
-    ),
+    spec("settings", "nexo", &[], "[mouse|timestamps|vim|add-dir|theme]", "switches, folders, colours"),
     spec("copy", "nexo", &[], "[code]", "copy the last reply, or its code block"),
     spec("quit", "nexo", &["exit", "q"], "", "leave nexo"),
     spec("logout", "old", &["signout"], "[provider]", "forget a provider's stored key or sign-in"),
     spec("effort", "old", &["reasoning", "think"], "[level|default]", "how much the model reasons"),
     spec("fast", "old", &[], "[on|off]", "use the model's fast version, and back"),
-    spec("sandbox", "old", &[], "[off|workspace-write|read-only]", "run commands in an OS sandbox, on or off"),
     spec("add-dir", "old", &["adddir"], "<folder>", "let the file tools use one more folder"),
     spec("prompt", "old", &["system"], "[edit]", "show the system prompt; `edit` opens it"),
     spec(
@@ -220,7 +213,6 @@ pub const SUBS: &[(&str, &str, &str)] = &[
     ("memory", "init", "init"),
     ("memory", "prompt", "prompt"),
     ("memory", "shared", "shared-memory"),
-    ("settings", "sandbox", "sandbox"),
     ("settings", "add-dir", "add-dir"),
     ("settings", "theme", "theme"),
 ];

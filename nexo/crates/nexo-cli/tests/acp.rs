@@ -676,32 +676,6 @@ fn an_http_mcp_server_from_session_new_is_registered_and_called() {
 }
 
 #[test]
-fn with_the_sandbox_on_bash_stays_in_nexo_even_if_the_client_has_a_terminal() {
-    let d = dirs(Some(&bash_script("echo hi > made.txt")));
-    let conf = d.config.join("config.toml");
-    let mut toml = std::fs::read_to_string(&conf).unwrap();
-    toml.push_str("[permissions]\nsandbox = \"workspace-write\"\n");
-    std::fs::write(&conf, toml).unwrap();
-    let mut c = Client::start(&d);
-    c.initialize_with(false, true);
-    let sid = c.new_session(&d.work);
-    c.call("session/set_mode", json!({"sessionId": sid, "modeId": "yolo"})).unwrap();
-    let mut term = FakeTerminal::new();
-    let r = c
-        .call_with(
-            "session/prompt",
-            json!({"sessionId": sid, "prompt": [{"type": "text", "text": "run it"}]}),
-            &mut |c, m| term.answer(c, m),
-        )
-        .unwrap();
-    assert_eq!(r["stopReason"], "end_turn");
-    assert!(term.seen.is_empty(), "no terminal/* request with the sandbox on: {:?}", term.methods());
-    let terminal_shown = c.updates().iter().any(|(_, u)| u["content"][0]["type"] == "terminal");
-    assert!(!terminal_shown, "no terminal in the tool call");
-    c.finish();
-}
-
-#[test]
 fn the_reasoning_of_a_request_sent_again_is_not_joined_to_the_new_one() {
     // the first stream is cut inside its reasoning; the agent sends the request again
     let script =

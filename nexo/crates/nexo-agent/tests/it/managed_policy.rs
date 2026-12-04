@@ -221,13 +221,12 @@ async fn a_managed_deny_rule_beats_the_users_allow_rule() {
 #[tokio::test]
 async fn status_lists_what_the_policy_forces_with_its_source() {
     let d = test_tmpdir().unwrap();
-    let p = policy("disable_web = true\n[permissions]\nsandbox = \"workspace-write\"\ndeny = [\"bash(rm *)\"]");
+    let p = policy("disable_web = true\n[permissions]\ndeny = [\"bash(rm *)\"]");
     let mut r = start(config(&p), vec![], d.path()).await;
     r.send(AgentCommand::ShowStatus);
     let ev = r.until(|e| notice_text(e).contains("managed policy /etc")).await;
     let s = notice_text(ev.last().unwrap());
     assert!(s.contains("managed policy /etc/nexo/managed.toml"), "{s}");
-    assert!(s.contains("permissions.sandbox = workspace-write (at least)  (source: managed)"), "{s}");
     assert!(s.contains("permissions.deny = bash(rm *)  (source: managed)"), "{s}");
     assert!(s.contains("disable_web = true  (source: managed)"), "{s}");
     r.stop().await;

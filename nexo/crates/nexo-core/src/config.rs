@@ -275,28 +275,6 @@ impl Config {
             out.push(format!("permissions.mode = \"{}\"", self.permissions.mode.as_str()));
             self.permissions.mode = user.permissions.mode;
         }
-        // a project may tighten the sandbox, never loosen it
-        if self.permissions.sandbox_network && !user.permissions.sandbox_network {
-            out.push("permissions.sandbox_network".into());
-            self.permissions.sandbox_network = false;
-        }
-        if !std::mem::take(&mut self.permissions.sandbox_write_dirs).is_empty() {
-            out.push("permissions.sandbox_write_dirs".into());
-        }
-        {
-            let rank = |m: crate::sandbox::SandboxMode| match m {
-                crate::sandbox::SandboxMode::Off => 0,
-                crate::sandbox::SandboxMode::WorkspaceWrite => 1,
-                crate::sandbox::SandboxMode::ReadOnly => 2,
-            };
-            if rank(self.permissions.sandbox) < rank(user.permissions.sandbox) {
-                // `off` cannot be told from a key left out, so it is put back without a word
-                if self.permissions.sandbox != crate::sandbox::SandboxMode::Off {
-                    out.push(format!("permissions.sandbox = \"{}\"", self.permissions.sandbox.as_str()));
-                }
-                self.permissions.sandbox = user.permissions.sandbox;
-            }
-        }
         // A project may hold mail back, never let more in: `accept` drops the `auto` hold that stops a
         // session running without asking from writing into one that asks. A project's `auto` is put back
         // silently because the default is `auto` too, so it cannot be told from a key left out.
@@ -471,9 +449,8 @@ pub enum ConfigError {
 }
 
 impl Config {
-    /// Lets the file tools read and write in `dir` (relative to `cwd`) besides the project, and a
-    /// sandboxed command write there unless a managed policy fixes those folders; the folder as
-    /// resolved and the allow rules added, or why it is not a folder.
+    /// Lets the file tools read and write in `dir` (relative to `cwd`) besides the project; returns
+    /// the folder as resolved and the allow rules added, or why it is not a folder.
     pub fn add_dir(&mut self, cwd: &Path, dir: &Path) -> Result<(PathBuf, Vec<String>), String> {
         let joined = if dir.is_absolute() { dir.to_path_buf() } else { cwd.join(dir) };
         let real = crate::paths::canonical(&joined)
@@ -503,10 +480,6 @@ impl Config {
                 }
                 added.push(rule);
             }
-        }
-        let fixed = self.managed.as_ref().is_some_and(|m| m.permissions.sandbox_write_dirs.is_some());
-        if !fixed && !self.permissions.sandbox_write_dirs.contains(&real) {
-            self.permissions.sandbox_write_dirs.push(real.clone());
         }
         Ok((real, added))
     }

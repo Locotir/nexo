@@ -60,44 +60,6 @@ fn the_todo_strip_is_off_unless_turned_on() {
 }
 
 #[test]
-fn sandbox_settings_parse_in_every_mode() {
-    use crate::sandbox::SandboxMode;
-    let c = Config::default();
-    assert_eq!(c.permissions.sandbox, SandboxMode::Off);
-    assert!(!c.permissions.sandbox_network);
-    for (text, mode) in [
-        ("off", SandboxMode::Off),
-        ("workspace-write", SandboxMode::WorkspaceWrite),
-        ("read-only", SandboxMode::ReadOnly),
-    ] {
-        let c: Config = toml::from_str(&format!("[permissions]\nsandbox = \"{text}\"\n")).unwrap();
-        assert_eq!(c.permissions.sandbox, mode, "{text}");
-    }
-    let c: Config = toml::from_str(
-        "[permissions]\nsandbox = \"workspace-write\"\nsandbox_network = true\nsandbox_write_dirs = [\"/srv/data\"]\n",
-    )
-    .unwrap();
-    assert!(c.permissions.sandbox_network);
-    assert_eq!(c.permissions.sandbox_write_dirs, vec![PathBuf::from("/srv/data")]);
-    assert!(toml::from_str::<Config>("[permissions]\nsandbox = \"sideways\"\n").is_err());
-}
-
-#[test]
-fn an_untrusted_project_cannot_loosen_the_sandbox() {
-    use crate::sandbox::SandboxMode;
-    let user = "[permissions]\nsandbox = \"workspace-write\"\n";
-    let proj = "[permissions]\nsandbox = \"off\"\nsandbox_network = true\nsandbox_write_dirs = [\"/\"]\n";
-    let c = load_pair(user, proj, false);
-    assert_eq!(c.permissions.sandbox, SandboxMode::WorkspaceWrite);
-    assert!(!c.permissions.sandbox_network && c.permissions.sandbox_write_dirs.is_empty());
-    let t = load_pair(user, proj, true);
-    assert_eq!(t.permissions.sandbox, SandboxMode::Off);
-    assert!(t.permissions.sandbox_network);
-    let c = load_pair(user, "[permissions]\nsandbox = \"read-only\"\n", false);
-    assert_eq!(c.permissions.sandbox, SandboxMode::ReadOnly, "a project may tighten it");
-}
-
-#[test]
 fn an_untrusted_project_cannot_loosen_mail_inbound() {
     let c = load_pair("", "[mail]\ninbound = \"accept\"\n", false);
     assert_eq!(c.mail.inbound, "auto");

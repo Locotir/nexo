@@ -53,24 +53,6 @@ fn a_managed_deny_rule_beats_a_user_allow_rule() {
 }
 
 #[test]
-fn the_sandbox_cannot_be_loosened() {
-    let d = tempfile::tempdir().unwrap();
-    let managed = "[permissions]\nsandbox = \"workspace-write\"\nsandbox_network = false\n";
-    let o = nexo(d.path(), MOCK, Some(managed), &["-p", "hi", "--sandbox", "off"]);
-    assert_eq!(o.status.code(), Some(1), "{}", out(&o));
-    assert!(err(&o).contains("blocked by your organization's policy"), "{}", err(&o));
-    // a stricter choice is the user's to make
-    let o = nexo(d.path(), MOCK, Some(managed), &["-p", "hi", "--sandbox", "read-only"]);
-    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
-    // the user's own file asking for less is raised, and doctor says so
-    let user = format!("{MOCK}[permissions]\nsandbox = \"off\"\nsandbox_network = true\n");
-    let o = nexo(d.path(), &user, Some(managed), &["doctor", "--offline"]);
-    let text = out(&o);
-    assert!(text.contains("sandbox off changed to workspace-write"), "{text}");
-    assert!(text.contains("permissions.sandbox = workspace-write (at least)  (source: managed)"), "{text}");
-}
-
-#[test]
 fn a_denied_model_is_refused_with_dash_p_model() {
     let d = tempfile::tempdir().unwrap();
     let managed = "[models]\ndeny = [\"other\"]\n";
@@ -138,36 +120,13 @@ fn bypass_mode_is_refused() {
 #[test]
 fn a_malformed_managed_file_stops_startup() {
     let d = tempfile::tempdir().unwrap();
-    for bad in ["this is = = not toml", "disable_webb = true\n", "[permissions]\nsandbox = \"loose\"\n"] {
+    for bad in ["this is = = not toml", "disable_webb = true\n", "[permissions]\nunknown_key = true\n"] {
         let o = nexo(d.path(), MOCK, Some(bad), &["-p", "hi"]);
         assert_eq!(o.status.code(), Some(1), "{bad}: {}", out(&o));
         let e = err(&o);
         assert!(e.contains("managed.toml") && e.contains("does not start"), "{e}");
         assert!(out(&o).is_empty(), "nothing ran: {}", out(&o));
     }
-}
-
-/// A folder in the home is outside every writable root of the sandbox (the temp directory is not).
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[test]
-fn add_dir_reaches_the_sandbox_write_dirs() {
-    let d = tempfile::tempdir().unwrap();
-    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else { return };
-    let other = tempfile::Builder::new().prefix(".nexo-adddir-test-").tempdir_in(home).unwrap();
-    let target = other.path().join("b.txt");
-    let cmd = format!("echo x > {}", target.display());
-    let call = format!("tool:bash {}", serde_json::json!({"command": cmd}));
-    let base = ["-p", call.as_str(), "--permission-mode", "yolo", "--sandbox", "workspace-write"];
-    nexo(d.path(), MOCK, None, &base);
-    if target.exists() {
-        eprintln!("skipped: no OS sandbox here");
-        return;
-    }
-    let dir = other.path().to_str().unwrap();
-    let mut args = base.to_vec();
-    args.extend(["--add-dir", dir]);
-    let o = nexo(d.path(), MOCK, None, &args);
-    assert!(target.exists(), "the folder is writable for a sandboxed command: {} {}", out(&o), err(&o));
 }
 
 /// A plugin folder whose only content is a hook that touches `mark` when a prompt is sent.

@@ -164,13 +164,13 @@ mod tests {
     #[tokio::test]
     async fn antigravity_rejects_unsupported_permission_options() {
         let dir = tempfile::tempdir().unwrap();
-        for flags in [&["--permission-mode", "read-only"][..], &["--sandbox", "read-only"], &["--yolo"]] {
+        for flags in [&["--permission-mode", "read-only"][..], &["--yolo"]] {
             let args = Args::try_parse_from(
                 ["nexo"].into_iter().chain(flags.iter().copied()).chain(["antigravity", "models"]),
             )
             .unwrap();
             let error = run_in(args, dir.path().into()).await.unwrap_err();
-            assert!(error.to_string().contains("cannot enforce nexo permission or sandbox options"), "{error:#}");
+            assert!(error.to_string().contains("cannot enforce nexo permission options"), "{error:#}");
         }
     }
 

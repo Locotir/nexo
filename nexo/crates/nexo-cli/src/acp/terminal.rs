@@ -5,8 +5,7 @@
 //! for it with `terminal/wait_for_exit`, reads `terminal/output`, and always ends with
 //! `terminal/release`. A cancelled turn or a timeout kills the command first. Background jobs
 //! stay nexo's own process (the `jobs` tool needs the output in nexo), and so does everything
-//! when the client has no terminal or the OS sandbox is on (the editor's terminal is not
-//! sandboxed, and a command the sandbox holds in is allowed without asking).
+//! when the client has no terminal.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -94,20 +93,7 @@ impl Tool for TerminalBash {
         Bash.summary(args)
     }
 
-    /// As the built-in tool: a command the OS sandbox holds in is allowed without asking. That is
-    /// sound because such a command always runs here, in the sandbox (see `run`).
-    fn sandbox_holds(&self, args: &Value, sandbox: &nexo_core::sandbox::SandboxSettings) -> bool {
-        Bash.sandbox_holds(args, sandbox)
-    }
-    fn sandbox_status(&self, sandbox: &nexo_core::sandbox::SandboxSettings) -> Option<(String, bool)> {
-        Bash.sandbox_status(sandbox)
-    }
-
     async fn run(&self, args: Value, ctx: &ToolContext) -> ToolOutput {
-        // the editor's terminal knows no sandbox: with one on, nexo runs the command itself, inside it
-        if ctx.sandbox.mode.is_on() {
-            return Bash.run(args, ctx).await;
-        }
         // a job outlives the call and its output is read by the `jobs` tool: nexo runs it
         if bool_arg(&args, "background") {
             return Bash.run(args, ctx).await;

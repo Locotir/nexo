@@ -13,7 +13,7 @@ use super::shell::{program, segments};
 ///
 /// It reads one line as written. A caller that wants the commands behind wrappers, `bash -lc '..'`, `eval` and
 /// `$(..)` too passes each of those forms in turn. The floor is best effort: a script written to a file and
-/// run later, or `python -c`, is out of its sight, and the real wall there is the OS sandbox.
+/// run later, or `python -c`, is out of its sight; isolate the process externally when strict boundaries are needed.
 pub fn catastrophic(cmd: &str) -> Option<&'static str> {
     catastrophic_at(cmd, home_dir().as_deref(), None)
 }

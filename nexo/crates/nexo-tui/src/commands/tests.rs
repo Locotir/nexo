@@ -99,9 +99,6 @@ fn parses_names_aliases_and_arguments() {
     assert_eq!(parse("/mode auto"), Some(Command::Permissions(Some(PermissionMode::Auto))));
     assert_eq!(parse("/permissions sideways"), Some(Command::BadArgument("permissions".into(), "sideways".into())));
     assert_eq!(parse("/yolo"), Some(Command::Permissions(Some(PermissionMode::Auto))));
-    assert_eq!(parse("/sandbox"), Some(Command::Sandbox(None)));
-    assert_eq!(parse("/sandbox read-only"), Some(Command::Sandbox(Some(nexo_core::sandbox::SandboxMode::ReadOnly))));
-    assert_eq!(parse("/sandbox sideways"), Some(Command::BadArgument("sandbox".into(), "sideways".into())));
     assert_eq!(parse("/system"), Some(Command::Prompt));
     assert_eq!(parse("/explore status 4872"), Some(Command::Explore(Some("status 4872".into()))));
     assert_eq!(parse("/work"), Some(Command::Work(None)));
@@ -235,7 +232,7 @@ fn the_old_names_of_repeated_commands_still_work_without_a_line_of_their_own() {
         assert!(lookup(old).is_some(), "/{old} no longer resolves");
         assert!(COMMANDS.iter().all(|s| s.name != old), "/{old} is a menu command");
     }
-    assert_eq!(COMMANDS.len(), 57, "the menu has grown or shrunk: update this on purpose");
+    assert_eq!(COMMANDS.len(), 56, "the menu has grown or shrunk: update this on purpose");
     for old in ["provider", "keys", "config", "yolo"] {
         assert!(!shown.contains(&old.to_string()), "/{old} still has its own line");
     }
@@ -440,7 +437,6 @@ fn every_name_and_alias_of_the_old_54_command_table_still_parses_and_resolves() 
         ("effort", &["reasoning", "think"]),
         ("fast", &[]),
         ("permissions", &["permission", "mode", "approvals", "yolo"]),
-        ("sandbox", &[]),
         ("add-dir", &["adddir"]),
         ("plan", &["planning"]),
         ("ultracode", &[]),
@@ -488,7 +484,7 @@ fn every_name_and_alias_of_the_old_54_command_table_still_parses_and_resolves() 
         ("team", &["lanes"]),
         ("queue", &["queued"]),
     ];
-    assert_eq!(old.len(), 53); // 54 old palette rows: context-live was one, tested with `context`
+    assert_eq!(old.len(), 52); // 53 old palette rows without /sandbox: context-live was one, tested with `context`
     for (name, aliases) in old {
         let base = parse(&format!("/{name}"));
         assert!(!matches!(base, None | Some(Command::Unknown(_))), "/{name}: {base:?}");

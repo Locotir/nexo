@@ -159,8 +159,8 @@ pub(super) fn user_text(line: &str) -> Result<Option<String>, String> {
     Ok(Some(text))
 }
 
-/// Lets the tools read and write in each of `dirs` (relative to `cwd`) besides the project, and
-/// lets a sandboxed command write there; the folders as resolved, or why one is not a folder.
+/// Lets the tools read and write in each of `dirs` (relative to `cwd`) besides the project;
+/// returns the folders as resolved, or why one is not a folder.
 pub fn add_dirs(
     config: &mut nexo_core::Config,
     cwd: &std::path::Path,
@@ -215,7 +215,7 @@ mod add_dir_tests {
     use super::*;
 
     #[test]
-    fn a_folder_added_gets_the_file_tools_and_the_sandbox() {
+    fn a_folder_added_gets_the_file_tools() {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir(d.path().join("other")).unwrap();
         let mut config = nexo_core::Config::default();
@@ -231,7 +231,6 @@ mod add_dir_tests {
                 config.permissions.allow
             );
         }
-        assert_eq!(config.permissions.sandbox_write_dirs, vec![real]);
         let e = add_dirs(&mut config, d.path(), &[PathBuf::from("missing")]).unwrap_err();
         assert_eq!(e, "--add-dir missing: not a folder");
     }

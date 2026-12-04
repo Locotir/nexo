@@ -200,12 +200,6 @@ impl Default for AgentConfig {
 #[serde(default)]
 pub struct PermissionsConfig {
     pub mode: PermissionMode,
-    /// OS sandbox for the bash tool: `off`, `workspace-write` or `read-only`.
-    pub sandbox: crate::sandbox::SandboxMode,
-    /// Whether sandboxed commands may use the network (default: no).
-    pub sandbox_network: bool,
-    /// Directories besides the project that sandboxed commands may write (those that exist).
-    pub sandbox_write_dirs: Vec<PathBuf>,
     /// Rules: `bash(git *)`, `write(src/**)`, `read`, `mcp:server:tool`.
     pub allow: Vec<String>,
     pub deny: Vec<String>,

@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use crate::config::{Config, McpServerConfig};
 use crate::permission::PermissionMode;
-use crate::sandbox::SandboxMode;
 
 use super::*;
 
@@ -88,36 +87,11 @@ impl ManagedPolicy {
         }
     }
 
-    // ---- permissions and sandbox
+    // ---- permissions
 
     pub fn check_mode(&self, mode: PermissionMode) -> Result<(), String> {
         if self.disable_bypass_mode && mode == PermissionMode::Auto {
             Err(self.blocked("bypass mode (permission mode yolo)"))
-        } else {
-            Ok(())
-        }
-    }
-
-    /// The sandbox mode a session may have, given what was asked for.
-    pub fn clamp_sandbox(&self, asked: SandboxMode) -> SandboxMode {
-        match self.permissions.sandbox {
-            Some(m) if self.permissions.sandbox_forced => m,
-            Some(m) if rank(asked) < rank(m) => m,
-            _ => asked,
-        }
-    }
-
-    pub fn check_sandbox(&self, asked: SandboxMode) -> Result<(), String> {
-        if self.clamp_sandbox(asked) == asked {
-            Ok(())
-        } else {
-            Err(self.blocked(&format!("sandbox mode {}", asked.as_str())))
-        }
-    }
-
-    pub fn check_sandbox_network(&self, asked: bool) -> Result<(), String> {
-        if asked && self.permissions.sandbox_network == Some(false) {
-            Err(self.blocked("network access for sandboxed commands"))
         } else {
             Ok(())
         }
@@ -227,22 +201,6 @@ impl ManagedPolicy {
                 cfg.permissions.allow.push(r.clone());
             }
         }
-        let asked = cfg.permissions.sandbox;
-        let clamped = self.clamp_sandbox(asked);
-        if clamped != asked {
-            cfg.permissions.sandbox = clamped;
-            say(format!("sandbox {} changed to {}", asked.as_str(), clamped.as_str()));
-        }
-        if cfg.permissions.sandbox_network && self.permissions.sandbox_network == Some(false) {
-            cfg.permissions.sandbox_network = false;
-            say("sandbox network access removed".into());
-        }
-        if let Some(dirs) = &self.permissions.sandbox_write_dirs {
-            if cfg.permissions.sandbox_write_dirs != *dirs {
-                cfg.permissions.sandbox_write_dirs = dirs.clone();
-                say("sandbox write directories replaced".into());
-            }
-        }
 
         // MCP servers
         let names: Vec<String> = cfg.mcp.keys().cloned().collect();
@@ -308,19 +266,6 @@ impl ManagedPolicy {
         }
         if !self.permissions.allow.is_empty() {
             add("permissions.allow", list(&self.permissions.allow));
-        }
-        if let Some(m) = self.permissions.sandbox {
-            let how = if self.permissions.sandbox_forced { "forced" } else { "at least" };
-            add("permissions.sandbox", format!("{} ({how})", m.as_str()));
-        }
-        if let Some(n) = self.permissions.sandbox_network {
-            add("permissions.sandbox_network", if n { "user decides".into() } else { "off".into() });
-        }
-        if let Some(d) = &self.permissions.sandbox_write_dirs {
-            add(
-                "permissions.sandbox_write_dirs",
-                d.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
-            );
         }
         if self.disable_bypass_mode {
             add("disable_bypass_mode", "true".into());

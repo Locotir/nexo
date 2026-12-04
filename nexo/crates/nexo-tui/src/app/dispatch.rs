@@ -39,7 +39,6 @@ impl App {
                 Some(other) => self.notice(Level::Warn, format!("/fast takes on or off, not `{other}`")),
             },
             Command::Permissions(Some(mode)) => self.send(AgentCommand::SetPermissionMode(mode)),
-            Command::Sandbox(mode) => self.send(AgentCommand::SetSandbox(mode)),
             Command::AddDir(arg) => match arg.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
                 Some(dir) => self.send(AgentCommand::AddDir(dir.into())),
                 None => self.notice(Level::Warn, "/add-dir <folder>: name the folder to add"),

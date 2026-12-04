@@ -419,15 +419,8 @@ impl Guard {
     /// Runs the project's check for the start of a request and reports it. It never touches the record the
     /// post-write check keeps (`slow`): a run that timed out is noted for the start only, one that finished clears
     /// that note, and a cancelled one changes nothing.
-    pub async fn run_start(
-        &self,
-        command: &str,
-        dir: &Path,
-        cap: Duration,
-        sandbox: &nexo_core::sandbox::SandboxSettings,
-        cancel: &CancellationToken,
-    ) -> String {
-        let p = crate::bash::prove(command, dir, sandbox, cap, cancel, None).await;
+    pub async fn run_start(&self, command: &str, dir: &Path, cap: Duration, cancel: &CancellationToken) -> String {
+        let p = crate::bash::prove(command, dir, cap, cancel, None).await;
         if !cancel.is_cancelled() {
             self.set_start_slow(command, dir, p.timed_out);
         }
@@ -512,18 +505,11 @@ impl Guard {
     }
 
     /// Runs `command` in `dir` within `cap` and reports it; a command that ran over the cap before is skipped.
-    pub async fn run(
-        &self,
-        command: &str,
-        dir: &Path,
-        cap: Duration,
-        sandbox: &nexo_core::sandbox::SandboxSettings,
-        cancel: &CancellationToken,
-    ) -> String {
+    pub async fn run(&self, command: &str, dir: &Path, cap: Duration, cancel: &CancellationToken) -> String {
         if let Some(note) = self.skip_note(command, dir, cap) {
             return note;
         }
-        let p = crate::bash::prove(command, dir, sandbox, cap, cancel, None).await;
+        let p = crate::bash::prove(command, dir, cap, cancel, None).await;
         self.record_run(command, dir, p.timed_out);
         self.report(command, p.exit, p.timed_out, p.secs, cap, &p.output)
     }
@@ -532,15 +518,7 @@ impl Guard {
 /// The proof command of an `edit` or `write` call (its `check` argument), run in the call's folder.
 pub async fn run_own(command: &str, ctx: &nexo_core::ToolContext) -> String {
     let cap = Duration::from_secs(ctx.check_secs.max(1));
-    let p = crate::bash::prove(
-        command,
-        &ctx.cwd,
-        &ctx.sandbox,
-        cap,
-        &ctx.cancel,
-        Some(&crate::bash::tmp_dir(&ctx.session_id)),
-    )
-    .await;
+    let p = crate::bash::prove(command, &ctx.cwd, cap, &ctx.cancel, Some(&crate::bash::tmp_dir(&ctx.session_id))).await;
     report(command, p.exit, p.timed_out, p.secs, cap, &p.output)
 }
 
@@ -568,14 +546,13 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let g = Guard::new();
         let cap = Duration::from_secs(1);
-        let sb = Default::default();
         let cancel = CancellationToken::new();
-        let first = g.run("sleep 5; echo late", d.path(), cap, &sb, &cancel).await;
+        let first = g.run("sleep 5; echo late", d.path(), cap, &cancel).await;
         assert!(first.starts_with("\ncheck: sleep 5; echo late | exit killed at the 1 s cap | 1."), "{first}");
-        let again = g.run("sleep 5; echo late", d.path(), cap, &sb, &cancel).await;
+        let again = g.run("sleep 5; echo late", d.path(), cap, &cancel).await;
         assert!(again.contains("| skipped | tests not run here: the last run took over 1 s"), "{again}");
         // another command is not affected, and a fast one reports its exit code and output
-        let ok = g.run("echo fine", d.path(), cap, &sb, &cancel).await;
+        let ok = g.run("echo fine", d.path(), cap, &cancel).await;
         assert!(ok.starts_with("\ncheck: echo fine | exit 0 | 0.") && ok.ends_with("\nfine"), "{ok}");
     }
 
@@ -673,10 +650,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let store = d.path().join("state/start_slow");
         let cap = Duration::from_secs(1);
-        let (sb, cancel) = (Default::default(), CancellationToken::new());
+        let cancel = CancellationToken::new();
         let g = Guard::with_store(store.clone());
         assert!(!g.start_skip("cargo test -q", d.path()));
-        g.run_start("sleep 5", d.path(), cap, &sb, &cancel).await;
+        g.run_start("sleep 5", d.path(), cap, &cancel).await;
         assert!(g.start_skip("sleep 5", d.path()));
         let later = Guard::with_store(store);
         assert!(later.start_skip("sleep 5", d.path()), "the record outlives the guard");
@@ -691,7 +668,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let g = Guard::new();
         let cap = Duration::from_secs(1);
-        g.run_start("sleep 5", d.path(), cap, &Default::default(), &CancellationToken::new()).await;
+        g.run_start("sleep 5", d.path(), cap, &CancellationToken::new()).await;
         assert!(g.skip_note("sleep 5", d.path(), cap).is_none(), "the post-write record is a different one");
     }
 

@@ -58,7 +58,6 @@ pub(super) async fn on_command(rt: &mut Runtime, cmd: AgentCommand) -> ControlFl
             }
         }
         AgentCommand::SetPermissionMode(mode) => set_mode(&mut *rt.state.lock().await, mode),
-        AgentCommand::SetSandbox(mode) => set_sandbox(&mut *rt.state.lock().await, mode),
         AgentCommand::AddDir(dir) => add_dir(&mut *rt.state.lock().await, &dir),
         AgentCommand::Compact => {
             if rt.turn.is_some() {

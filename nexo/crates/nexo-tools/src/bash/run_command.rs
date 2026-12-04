@@ -6,13 +6,12 @@ use super::*;
 pub(super) async fn run_command(
     command: &str,
     cwd: &std::path::Path,
-    sandbox: &nexo_core::sandbox::SandboxSettings,
     timeout: Option<Duration>,
     cancel: &CancellationToken,
     tmp: Option<&std::path::Path>,
     on_line: impl FnMut(&str),
 ) -> End {
-    let (end, held) = run_command_logged(command, cwd, sandbox, timeout, cancel, tmp, on_line, None).await;
+    let (end, held) = run_command_logged(command, cwd, timeout, cancel, tmp, on_line, None).await;
     if let Some(held) = held {
         // this caller wants the call to end with the shell, and nothing left reading
         for r in held.readers {
@@ -37,17 +36,13 @@ pub(super) struct Held {
 pub(super) async fn run_command_logged(
     command: &str,
     cwd: &std::path::Path,
-    sandbox: &nexo_core::sandbox::SandboxSettings,
     timeout: Option<Duration>,
     cancel: &CancellationToken,
     tmp: Option<&std::path::Path>,
     mut on_line: impl FnMut(&str),
     log: Option<RawLog>,
 ) -> (End, Option<Held>) {
-    let mut cmd = match build_command(command, cwd, sandbox, false) {
-        Ok(c) => c,
-        Err(e) => return (End::Failed(e), None),
-    };
+    let mut cmd = build_command(command);
     cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     if let Some(tmp) = tmp {
         let _ = std::fs::create_dir_all(tmp);
@@ -195,14 +190,13 @@ pub(crate) struct Proof {
 pub(crate) async fn prove(
     command: &str,
     cwd: &std::path::Path,
-    sandbox: &nexo_core::sandbox::SandboxSettings,
     timeout: Duration,
     cancel: &CancellationToken,
     tmp: Option<&std::path::Path>,
 ) -> Proof {
     let t0 = std::time::Instant::now();
     let mut output = Capture::new();
-    let end = run_command(command, cwd, sandbox, Some(timeout), cancel, tmp, |l| output.push(l)).await;
+    let end = run_command(command, cwd, Some(timeout), cancel, tmp, |l| output.push(l)).await;
     let mut text = output.text();
     let (exit, timed_out) = match end {
         End::Exited(c) => (Some(c), false),

@@ -1,18 +1,14 @@
 use super::*;
 
 /// Starts `command` as a job of the session and returns its number at once.
-pub(super) fn background(command: &str, ctx: &ToolContext, sandbox: nexo_core::sandbox::SandboxSettings) -> ToolOutput {
+pub(super) fn background(command: &str, ctx: &ToolContext) -> ToolOutput {
     let job = ctx.jobs.start(JobKind::Shell, command);
     let id = job.id();
     let (line, cwd) = (command.to_string(), ctx.cwd.clone());
     let tmp = tmp_dir(&ctx.session_id);
-    let guard = crate::guarded::before(&sandbox, &cwd);
     tokio::spawn(async move {
         let cancel = job.cancel();
-        let end = run_command(&line, &cwd, &sandbox, None, &cancel, Some(&tmp), |l| job.line(l)).await;
-        if let Some(note) = guard.and_then(|g| crate::guarded::after(g, &sandbox, &cwd)) {
-            job.line(&note);
-        }
+        let end = run_command(&line, &cwd, None, &cancel, Some(&tmp), |l| job.line(l)).await;
         match end {
             End::Exited(c) => job.finish(c == 0, format!("exit {c}")),
             End::Signalled(n) => job.finish(false, signal_words(n)),
@@ -81,8 +77,8 @@ pub(super) fn hold_as_job(command: &str, ctx: &ToolContext, held: Held) -> (u32,
 
 /// Starts `command` on its own, in a session of its own, with its output in a log file, and leaves it
 /// running when this process exits. It is not a job of the session (the registry kills those at the
-/// end), so nothing here waits for it or stops it; the sandbox is the one of any other command.
-pub(super) fn detached(command: &str, ctx: &ToolContext, sandbox: &nexo_core::sandbox::SandboxSettings) -> ToolOutput {
+/// end), so nothing here waits for it or stops it.
+pub(super) fn detached(command: &str, ctx: &ToolContext) -> ToolOutput {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let dir = std::env::temp_dir().join("nexo-detached");
     let made = {
@@ -109,10 +105,7 @@ pub(super) fn detached(command: &str, ctx: &ToolContext, sandbox: &nexo_core::sa
         Ok(p) => p,
         Err(e) => return ToolOutput::error(format!("bash: cannot open {}: {e}", log.display())),
     };
-    let mut cmd = match build_command(command, &ctx.cwd, sandbox, true) {
-        Ok(c) => c,
-        Err(e) => return ToolOutput::error(cannot_start(&ctx.cwd, &e)),
-    };
+    let mut cmd = build_command(command);
     // no kill_on_drop: the child is left to itself
     cmd.current_dir(&ctx.cwd).stdin(Stdio::null()).stdout(out).stderr(err);
     #[cfg(unix)]

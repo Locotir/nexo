@@ -142,7 +142,6 @@ pub(super) fn status_text(st: &State) -> String {
             format!("context      {label} · {} messages in memory (/context says why)", st.history.len())
         },
         format!("permissions  {}", st.perm.mode.as_str()),
-        format!("sandbox      {}", sandbox_line(st).0),
         format!("session      {} ({})", st.session.id(), short(st.session.path())),
         format!("directory    {}", short(&st.cwd)),
         format!("config       {}", file(&user)),

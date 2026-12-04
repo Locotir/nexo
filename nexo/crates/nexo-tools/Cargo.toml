@@ -39,9 +39,6 @@ image = { workspace = true }
 syn = { workspace = true }
 proc-macro2 = { workspace = true }
 
-[target.'cfg(target_os = "linux")'.dependencies]
-landlock = { workspace = true }
-
 [dev-dependencies]
 tempfile = { workspace = true }
 nexo-bin = { workspace = true, features = ["fixtures"] }

@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::config::HookConfig;
-use crate::sandbox::SandboxMode;
 
 #[derive(Debug, thiserror::Error)]
 #[error(
@@ -35,14 +34,6 @@ pub struct ManagedPermissions {
     pub deny: Vec<String>,
     /// Rules added to the user's own.
     pub allow: Vec<String>,
-    /// The least strict sandbox a session may have (`off`, `workspace-write`, `read-only`).
-    pub sandbox: Option<SandboxMode>,
-    /// With `sandbox`: that mode exactly, not a minimum.
-    pub sandbox_forced: bool,
-    /// `false`: sandboxed commands never get the network. `true` or unset: the user decides.
-    pub sandbox_network: Option<bool>,
-    /// The only extra directories a sandboxed command may write; the user's own and `--add-dir` are dropped.
-    pub sandbox_write_dirs: Option<Vec<PathBuf>>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

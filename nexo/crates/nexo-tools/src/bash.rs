@@ -51,8 +51,7 @@ impl Tool for Bash {
                     "description": {"type": "string", "description": "Few English words: what it does, shown live."},
                     "wait_until": {"type": "string", "description": "Poll condition for `timeout` before running."},
                     "background": {"type": "boolean"},
-                    "detach": {"type": "boolean", "description": "With `background`: outlives nexo, logs to a file; stop it by pid."},
-                    "unsandboxed": {"type": "boolean", "description": "After OS sandbox blocks a command, ask to run outside it."}
+                    "detach": {"type": "boolean", "description": "With `background`: outlives nexo, logs to a file; stop it by pid."}
                 },
                 "required": ["command"]
             }),
@@ -66,7 +65,6 @@ impl Tool for Bash {
                 ("timeout", "Seconds, default 120, max 600"),
                 ("wait_until", "Shell condition polled before running"),
                 ("detach", "With `background`: outlives nexo"),
-                ("unsandboxed", "Rerun outside the sandbox"),
             ],
         })
     }
@@ -76,21 +74,11 @@ impl Tool for Bash {
     }
 
     fn call_kind(&self, args: &Value) -> ToolKind {
-        let plain = !bool_arg(args, "background") && !bool_arg(args, "detach") && !bool_arg(args, "unsandboxed");
+        let plain = !bool_arg(args, "background") && !bool_arg(args, "detach");
         match str_arg(args, "command") {
             Some(c) if plain && only_looks(c) => ToolKind::Read,
             _ => ToolKind::Exec,
         }
-    }
-
-    fn sandbox_holds(&self, args: &Value, sandbox: &nexo_core::sandbox::SandboxSettings) -> bool {
-        // a detached command outlives nexo even in the sandbox: it is asked about
-        !bool_arg(args, "unsandboxed") && !bool_arg(args, "detach") && crate::sandbox::holds(sandbox)
-    }
-
-    fn sandbox_status(&self, sandbox: &nexo_core::sandbox::SandboxSettings) -> Option<(String, bool)> {
-        let works = !sandbox.mode.is_on() || crate::sandbox::holds(sandbox);
-        Some((crate::sandbox::describe(sandbox), works))
     }
 
     fn summary(&self, args: &Value) -> String {
@@ -104,15 +92,14 @@ impl Tool for Bash {
         let Some(command) = str_arg(&args, "command") else {
             return ToolOutput::error("bash: `command` is required");
         };
-        let sandbox = if bool_arg(&args, "unsandboxed") { Default::default() } else { ctx.sandbox.clone() };
         if bool_arg(&args, "detach") {
             if !bool_arg(&args, "background") {
                 return ToolOutput::error("bash: `detach` needs `background: true`");
             }
-            return detached(command, ctx, &sandbox);
+            return detached(command, ctx);
         }
         if bool_arg(&args, "background") {
-            return background(command, ctx, sandbox);
+            return background(command, ctx);
         }
         if let Some(refusal) = blind_sleep(command) {
             return ToolOutput::error(refusal);
@@ -120,13 +107,12 @@ impl Tool for Bash {
         let timeout =
             Duration::from_secs(int_arg(&args, "timeout").unwrap_or(DEFAULT_TIMEOUT_S).clamp(1, MAX_TIMEOUT_S));
         if let Some(cond) = str_arg(&args, "wait_until") {
-            if let Some(stop) = wait_until(cond, timeout, ctx, &sandbox).await {
+            if let Some(stop) = wait_until(cond, timeout, ctx).await {
                 return stop;
             }
         }
         let mut output = Capture::new();
         let tmp = tmp_dir(&ctx.session_id);
-        let guard = crate::guarded::before(&sandbox, &ctx.cwd);
         let log_dir = tmp.join(".bash-logs");
         let log_path = log_dir.join(format!("bash-{}.log", uuid::Uuid::new_v4()));
         // Only save logs where we can explicitly guarantee private file permissions.
@@ -151,7 +137,6 @@ impl Tool for Bash {
         let (end, held) = run_command_logged(
             command,
             &ctx.cwd,
-            &sandbox,
             Some(timeout),
             &ctx.cancel,
             Some(&tmp),
@@ -280,17 +265,6 @@ impl Tool for Bash {
                 content.push('\n');
                 content.push_str(&note);
             }
-        }
-        // a denial by the sandbox is usually a plain exit 1: the note is for any non-zero end
-        if is_error || matches!(outcome.end, End::Exited(c) if c != 0) {
-            if let Some(note) = crate::sandbox::note_for(&sandbox, &outcome.output) {
-                content.push_str("\n\n");
-                content.push_str(&note);
-            }
-        }
-        if let Some(note) = guard.and_then(|g| crate::guarded::after(g, &sandbox, &ctx.cwd)) {
-            content.push_str("\n\n");
-            content.push_str(&note);
         }
         let exit_code = match outcome.end {
             End::Exited(c) => Some(c),

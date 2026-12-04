@@ -183,7 +183,7 @@ impl PermissionGate for HeadlessGate {
                     "{} not allowed in a non-interactive run; use --permission-mode yolo or an allow rule such as {rule}",
                     req.summary
                 ),
-                // a call that is always asked about (outside the sandbox, detached): no rule covers it
+                // a call that is always asked about (e.g. detached): no rule covers it
                 None => format!(
                     "{} not allowed in a non-interactive run; no allow rule covers it, use --permission-mode yolo",
                     req.summary

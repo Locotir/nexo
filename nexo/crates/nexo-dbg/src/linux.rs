@@ -443,9 +443,7 @@ impl Linux {
             pt(SEIZE, pid, 0, O_EXITKILL | O_TRACESYSGOOD | O_TRACECLONE | O_TRACEFORK | O_TRACEVFORK | O_TRACEEXEC)
         {
             let _ = why(pid);
-            return Err(Error::Fail(format!(
-                "the system does not let nexo trace a program here ({e}); inside nexo's sandbox run the dbg command unsandboxed"
-            )));
+            return Err(Error::Fail(format!("the system does not let nexo trace a program here ({e})")));
         }
         // SAFETY: wake our stopped child.
         unsafe { libc::kill(pid, libc::SIGCONT) };
@@ -528,7 +526,7 @@ impl Linux {
                     }
                     let _ = me.detach();
                     return fail(format!(
-                        "cannot attach to {pid}: {e}. With kernel.yama.ptrace_scope=1 only a parent may attach (or the program allows it with PR_SET_PTRACER); inside nexo's sandbox attach needs an unsandboxed command"
+                        "cannot attach to {pid}: {e}. With kernel.yama.ptrace_scope=1 only a parent may attach (or the program allows it with PR_SET_PTRACER)"
                     ));
                 }
                 let _ = pt(INTERRUPT, tid, 0, 0);

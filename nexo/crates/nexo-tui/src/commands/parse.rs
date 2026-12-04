@@ -46,8 +46,6 @@ pub enum Command {
     /// The supervisor's panel: one card per agent session.
     Panel,
     Permissions(Option<PermissionMode>),
-    /// `/sandbox [mode]`: None switches it on or off.
-    Sandbox(Option<nexo_core::sandbox::SandboxMode>),
     /// `/plan` turns plan mode on, `/plan text` also sends the text, `/plan off` leaves it.
     Plan(Option<String>),
     /// Plan a coordinated task before any agents are launched.
@@ -273,13 +271,6 @@ pub fn parse(line: &str) -> Option<Command> {
             Some(a) => match PermissionMode::parse(&a) {
                 Some(m) => Command::Permissions(Some(m)),
                 None => Command::BadArgument("permissions".into(), a),
-            },
-        },
-        "sandbox" => match arg {
-            None => Command::Sandbox(None),
-            Some(a) => match nexo_core::sandbox::SandboxMode::parse(&a) {
-                Some(m) => Command::Sandbox(Some(m)),
-                None => Command::BadArgument("sandbox".into(), a),
             },
         },
         "plan" => Command::Plan(arg),

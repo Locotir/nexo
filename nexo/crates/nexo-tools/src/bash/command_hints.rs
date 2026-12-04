@@ -135,21 +135,14 @@ pub(super) fn wait_command(macos: bool, cap: u64, cond: &str, tail: &str) -> Str
 /// (the command may run); otherwise the result to return at once: the condition never held, the
 /// call was cancelled, or the shell could not start. Plain polling, not inotify: it works the same
 /// for any condition and on every system, and half a second is no wait to speak of.
-pub(super) async fn wait_until(
-    cond: &str,
-    timeout: Duration,
-    ctx: &ToolContext,
-    sandbox: &nexo_core::sandbox::SandboxSettings,
-) -> Option<ToolOutput> {
+pub(super) async fn wait_until(cond: &str, timeout: Duration, ctx: &ToolContext) -> Option<ToolOutput> {
     const EVERY: Duration = Duration::from_millis(500);
     let start = std::time::Instant::now();
     loop {
         let mut last = Capture::new();
         let left = timeout.saturating_sub(start.elapsed()).max(Duration::from_secs(1));
-        match run_command(cond, &ctx.cwd, sandbox, Some(left), &ctx.cancel, Some(&tmp_dir(&ctx.session_id)), |l| {
-            last.push(l)
-        })
-        .await
+        match run_command(cond, &ctx.cwd, Some(left), &ctx.cancel, Some(&tmp_dir(&ctx.session_id)), |l| last.push(l))
+            .await
         {
             End::Exited(0) => return None,
             End::Cancelled => return Some(ToolOutput::error("[cancelled while waiting]")),

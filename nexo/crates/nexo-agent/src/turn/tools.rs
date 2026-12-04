@@ -196,7 +196,6 @@ pub(crate) fn is_pure_check(name: &str, args: &Value) -> bool {
     name == "bash"
         && !flag("background")
         && !flag("detach")
-        && !flag("unsandboxed")
         && args.get("command").and_then(Value::as_str).is_some_and(verify::is_check_command)
 }
 
@@ -313,7 +312,6 @@ async fn step_check(
         report
     } else if let Some(bash) = tools.get("bash") {
         let mut ctx = ToolContext::new(check.dir.clone());
-        ctx.sandbox = state.lock().await.sandbox.clone();
         ctx.cancel = cancel.child_token();
         let t0 = Instant::now();
         let out = bash.run(serde_json::json!({"command": check.command, "timeout": before.secs.max(1)}), &ctx).await;
@@ -564,7 +562,6 @@ pub(super) async fn run_call(
                 seen,
                 perm,
                 rules_cwd,
-                sandbox,
                 vision,
                 post_check,
                 check_secs,
@@ -592,7 +589,6 @@ pub(super) async fn run_call(
                     st.seen.clone(),
                     st.perm.clone(),
                     cwd.to_path_buf(),
-                    st.sandbox.clone(),
                     vision,
                     post_check,
                     check_secs,
@@ -617,7 +613,6 @@ pub(super) async fn run_call(
                 filter_test_output,
                 outline_over_lines,
                 seen,
-                sandbox,
                 vision,
                 post_check,
                 check_secs,
@@ -671,13 +666,6 @@ pub(super) async fn run_call(
             } else {
                 out
             };
-            if name == "bash" {
-                // a sandboxed command changed a path that runs outside the sandbox later: the person is told too
-                if let Some(note) = nexo_tools::guarded::note_in(&out.content) {
-                    let st = state.lock().await;
-                    notice(&st.events, Level::Warn, note.trim_matches(['[', ']']).to_string());
-                }
-            }
             if name == "exit_plan" {
                 let mut st = state.lock().await;
                 let switch = st.plan.lock().unwrap_or_else(|e| e.into_inner()).switch.take();

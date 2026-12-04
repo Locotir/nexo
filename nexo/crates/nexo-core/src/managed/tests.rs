@@ -19,7 +19,7 @@ fn globs() {
 #[test]
 fn unknown_keys_and_bad_hooks_are_errors() {
     assert!(ManagedPolicy::parse("disable_webb = true").is_err());
-    assert!(ManagedPolicy::parse("[permissions]\nsandbox = \"loose\"").is_err());
+    assert!(ManagedPolicy::parse("[permissions]\nunknown_key = true").is_err());
     assert!(ManagedPolicy::parse("[[forced_hooks]]\nevent = \"nope\"\ncommand = \"x\"").is_err());
     assert!(ManagedPolicy::parse("[[forced_hooks]]\nevent = \"stop\"").is_err());
 }
@@ -34,21 +34,6 @@ fn deny_beats_allow_in_the_merged_rules() {
     assert!(c.permissions.allow.contains(&"read".to_string()));
     p.enforce(&mut c);
     assert_eq!(c.permissions.deny.len(), 1, "twice changes nothing more");
-}
-
-#[test]
-fn the_sandbox_only_tightens() {
-    let p = policy("[permissions]\nsandbox = \"workspace-write\"\nsandbox_network = false");
-    assert_eq!(p.clamp_sandbox(SandboxMode::Off), SandboxMode::WorkspaceWrite);
-    assert_eq!(p.clamp_sandbox(SandboxMode::ReadOnly), SandboxMode::ReadOnly);
-    assert!(p.check_sandbox(SandboxMode::Off).is_err());
-    assert!(p.check_sandbox_network(true).is_err());
-    let mut c = Config::default();
-    c.permissions.sandbox_network = true;
-    p.enforce(&mut c);
-    assert_eq!((c.permissions.sandbox, c.permissions.sandbox_network), (SandboxMode::WorkspaceWrite, false));
-    let forced = policy("[permissions]\nsandbox = \"workspace-write\"\nsandbox_forced = true");
-    assert_eq!(forced.clamp_sandbox(SandboxMode::ReadOnly), SandboxMode::WorkspaceWrite);
 }
 
 #[test]

@@ -1,6 +1,4 @@
-//! Case-insensitive globbing and the ranking of sandbox modes the policy compares with.
-
-use crate::sandbox::SandboxMode;
+//! Case-insensitive globbing for managed policy rules.
 
 /// `*` and `?` globbing, case-insensitive.
 pub fn glob_match(pattern: &str, text: &str) -> bool {
@@ -31,12 +29,4 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
 
 pub(super) fn any_match(globs: &[String], text: &str) -> bool {
     globs.iter().any(|g| glob_match(g, text))
-}
-
-pub(super) fn rank(m: SandboxMode) -> u8 {
-    match m {
-        SandboxMode::Off => 0,
-        SandboxMode::WorkspaceWrite => 1,
-        SandboxMode::ReadOnly => 2,
-    }
 }

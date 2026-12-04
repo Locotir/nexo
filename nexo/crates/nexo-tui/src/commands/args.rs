@@ -11,11 +11,6 @@ fn base_args(name: &str) -> &'static [(&'static str, &'static str)] {
             ("yolo", "never ask"),
             ("read-only", "only reads and searches"),
         ],
-        "sandbox" => &[
-            ("off", "commands run with your own rights"),
-            ("workspace-write", "read everything, write only the project and temp"),
-            ("read-only", "read everything, write nothing"),
-        ],
         "prompt" => &[("edit", "open the system prompt in $VISUAL or $EDITOR")],
         "memory" => &[
             ("user", "your own instructions, for every project"),

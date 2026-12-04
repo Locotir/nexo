@@ -28,8 +28,6 @@ pub(super) struct State {
     /// The mends of a broken history already said (each is said once).
     pub(super) mended: HashSet<String>,
     pub(super) perm: Policy,
-    /// The OS sandbox of the `bash` tool (`/sandbox` changes its mode).
-    pub(super) sandbox: nexo_core::sandbox::SandboxSettings,
     pub(super) gate: Arc<dyn PermissionGate>,
     /// No person is there to answer (`nexo -p`, a script): what a person would be left to decide is decided here.
     pub(super) alone: bool,

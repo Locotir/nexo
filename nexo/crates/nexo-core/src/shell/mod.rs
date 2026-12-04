@@ -177,7 +177,7 @@ pub fn pick(
 ) -> Shell {
     if !windows {
         // An absolute path spares execvp a walk over every PATH folder on each spawn, and /bin/sh is
-        // fixed by POSIX (a PATH hit may not exist inside the sandbox). The bare name stays where it is absent.
+        // fixed by POSIX. The bare name stays where it is absent.
         let sh = if is_file(std::path::Path::new("/bin/sh")) { "/bin/sh" } else { "sh" };
         return Shell { program: sh.into(), args: vec!["-c".into()], kind: "sh" };
     }

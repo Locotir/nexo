@@ -13,23 +13,18 @@ pub(super) fn is_flag(args: &Value, key: &str) -> bool {
     nexo_tools::util::bool_arg(args, key)
 }
 
-/// What a call does beyond what its command says, in words for the person: it runs outside the
-/// sandbox (only said while the sandbox is on) or keeps running after nexo exits. Empty for a plain call.
-pub fn flag_words(kind: ToolKind, args: &Value, sandbox_on: bool) -> Vec<&'static str> {
+/// What a call does beyond what its command says, in words for the person: it keeps running after
+/// nexo exits. Empty for a plain call.
+pub fn flag_words(kind: ToolKind, args: &Value) -> Vec<&'static str> {
     let mut out = Vec::new();
-    if kind == ToolKind::Exec {
-        if sandbox_on && is_flag(args, "unsandboxed") {
-            out.push("outside the sandbox");
-        }
-        if is_flag(args, "detach") {
-            out.push("detached: keeps running after nexo exits");
-        }
+    if kind == ToolKind::Exec && is_flag(args, "detach") {
+        out.push("detached: keeps running after nexo exits");
     }
     out
 }
 
 /// The summary of a request with the flag words after the tool name, where a narrow window still shows
-/// them: `bash (outside the sandbox): cargo x`. Unchanged when there are none.
+/// them: `bash (detached: keeps running after nexo exits): cargo x`. Unchanged when there are none.
 pub fn with_flags(summary: String, tool: &str, words: &[&str]) -> String {
     if words.is_empty() {
         return summary;

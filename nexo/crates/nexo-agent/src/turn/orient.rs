@@ -453,12 +453,11 @@ pub(super) async fn start_check(
     code: bool,
     sources: usize,
 ) -> Option<String> {
-    let (guard, perm, sandbox, cwd, secs, on, has_bash) = {
+    let (guard, perm, cwd, secs, on, has_bash) = {
         let st = state.lock().await;
         (
             st.post.clone(),
             st.perm.clone(),
-            st.sandbox.clone(),
             st.cwd.clone(),
             st.config.tools.post_write_check_secs,
             st.config.agent.check_at_start,
@@ -487,7 +486,7 @@ pub(super) async fn start_check(
             // the one step here that can take long (a test run): the person sees it
             let events = state.lock().await.events.clone();
             preparing(&events, check_words(&check.command));
-            let t = guard.run_start(&check.command, &check.dir, cap, &sandbox, &cancel.child_token()).await;
+            let t = guard.run_start(&check.command, &check.dir, cap, &cancel.child_token()).await;
             guard.remember(&check.command, print, &t);
             t
         }

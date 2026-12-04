@@ -168,8 +168,6 @@ pub struct ToolContext {
     /// What the permission rules say of another call, without asking anyone: a tool led somewhere
     /// else on its own (a web page that redirects) checks the new place with it. None: no rules.
     pub check: Option<PolicyCheck>,
-    /// The OS sandbox the `bash` tool runs commands in (mode `off`: none).
-    pub sandbox: crate::sandbox::SandboxSettings,
     /// Whether the model in use can look at pictures (false only where the model catalogue says it cannot).
     pub vision: bool,
     /// The agent runs the compiler and test check once per step after a change: `edit` and `write` leave it out.
@@ -247,7 +245,6 @@ impl ToolContext {
             jobs: crate::jobs::Jobs::new(),
             seen: Default::default(),
             check: None,
-            sandbox: Default::default(),
             vision: true,
             post_check: false,
             check_secs: 45,
@@ -372,14 +369,6 @@ pub trait Tool: Send + Sync {
     /// it decides which calls of one round may run at the same time.
     fn call_kind(&self, _args: &Value) -> ToolKind {
         self.kind()
-    }
-    /// Whether the OS sandbox of the session holds this call in, so it needs no asking (only `bash`).
-    fn sandbox_holds(&self, _args: &Value, _sandbox: &crate::sandbox::SandboxSettings) -> bool {
-        false
-    }
-    /// What the sandbox does for this tool, for `/status`: the line and whether it works.
-    fn sandbox_status(&self, _sandbox: &crate::sandbox::SandboxSettings) -> Option<(String, bool)> {
-        None
     }
     /// The tool ends a call that is cancelled by itself (it has cleanup to do, and answers in time): the
     /// agent does not drop its future when the turn is interrupted.

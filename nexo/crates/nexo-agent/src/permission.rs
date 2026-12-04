@@ -113,7 +113,7 @@ impl Policy {
         // What would wipe the machine beyond doubt runs in no mode and by no rule. Every form of the line is
         // judged (each simple command, what its wrappers run, the scripts it hands a shell), so `sudo -u root
         // rm -rf /` and `bash -lc 'rm -rf ~'` weigh the same as the bare command. Best effort: a script written
-        // to a file and run later, or `python -c`, is out of its sight; the OS sandbox is the wall there.
+        // to a file and run later, or `python -c`, is out of its sight; isolate nexo externally if needed.
         if kind == ToolKind::Exec {
             let why = target_of(kind, args).and_then(|c| {
                 bash::floor_forms(&c).iter().find_map(|f| nexo_supervise::policy::catastrophic_from(f, cwd))
@@ -197,20 +197,6 @@ impl Policy {
             (PermissionMode::AcceptEdits, ToolKind::Write) if editable(args, cwd) => Decision::Allow,
             _ => Decision::Ask,
         }
-    }
-
-    /// `decide`, and with the OS sandbox on a command that asks to run outside it (`unsandboxed`)
-    /// is never allowed by a rule or a mode: it asks. A `deny` still denies; yolo still allows.
-    /// With the sandbox off the flag changes nothing, so it adds no question.
-    pub fn decide_boxed(&self, tool: &str, kind: ToolKind, args: &Value, cwd: &Path, sandbox_on: bool) -> Decision {
-        match self.decide(tool, kind, args, cwd) {
-            Decision::Allow if sandbox_on && self.leaves_the_sandbox(kind, args) => Decision::Ask,
-            d => d,
-        }
-    }
-
-    fn leaves_the_sandbox(&self, kind: ToolKind, args: &Value) -> bool {
-        kind == ToolKind::Exec && self.mode != PermissionMode::Auto && is_flag(args, "unsandboxed")
     }
 
     pub fn add_allow(&mut self, rule: &str) {

@@ -200,11 +200,10 @@ pub(super) enum Verdict {
 }
 
 /// The exact state under which an internal task was authorized. Equality is
-/// deliberately conservative: even a harmless rule or sandbox change invalidates it.
+/// deliberately conservative: even a harmless rule change invalidates it.
 #[derive(Clone, PartialEq)]
 pub(super) struct TaskPolicySnapshot {
     policy: Policy,
-    sandbox: nexo_core::sandbox::SandboxSettings,
     cwd: PathBuf,
     session: String,
     epoch: u64,
@@ -218,7 +217,6 @@ impl TaskPolicySnapshot {
         let mode = st.plan.lock().unwrap_or_else(|e| e.into_inner()).mode;
         Self {
             policy: st.perm.clone(),
-            sandbox: st.sandbox.clone(),
             cwd: st.cwd.clone(),
             session: st.session.id().to_string(),
             epoch: st.epoch,
@@ -281,7 +279,6 @@ impl InternalTaskPermit {
         let plan = st.plan.lock().unwrap_or_else(|e| e.into_inner());
         let current = TaskPolicySnapshot {
             policy: st.perm.clone(),
-            sandbox: st.sandbox.clone(),
             cwd: st.cwd.clone(),
             session: st.session.id().to_string(),
             epoch: st.epoch,
@@ -349,7 +346,7 @@ pub(super) async fn permit_internal_task(
             return Err("plan authorization changed before step".into());
         }
         let tool = st.tools.get("task").ok_or("unknown tool `task`")?;
-        let d = st.perm.decide_boxed("task", tool.kind(), args, &st.cwd, st.sandbox.mode.is_on());
+        let d = st.perm.decide("task", tool.kind(), args, &st.cwd);
         (snapshot, d)
     };
     let (verdict, why) = authorize_internal_task(state, id, args, cancel).await;
@@ -404,10 +401,8 @@ pub(super) async fn permit_why(
     let kind = tool.call_kind(args);
     let (mut decision, epoch) = {
         let st = state.lock().await;
-        let d = st.perm.decide_boxed(name, kind, args, cwd, st.sandbox.mode.is_on());
-        // a command the OS sandbox holds in needs no asking (a rule that denies still wins)
-        let boxed = tool.sandbox_holds(args, &st.sandbox);
-        let d = if d == Decision::Ask && (boxed || name == "ultracode_execute") { Decision::Allow } else { d };
+        let d = st.perm.decide(name, kind, args, cwd);
+        let d = if d == Decision::Ask && name == "ultracode_execute" { Decision::Allow } else { d };
         (d, st.epoch)
     };
     let mut by_hook = false;
@@ -426,8 +421,8 @@ pub(super) async fn permit_why(
         Decision::Deny(r) => (Verdict::Denied(r), Why::denied("rule")),
         Decision::Ask => {
             // PermissionRequest hooks answer before the person is asked: allow, deny, or leave it to them
-            // what the call does beyond its command (outside the sandbox, detached) is said in the request
-            let words = permission::flag_words(kind, args, state.lock().await.sandbox.mode.is_on());
+            // what the call does beyond its command (detached) is said in the request
+            let words = permission::flag_words(kind, args);
             let summary = permission::with_flags(tool.summary(args), name, &words);
             let mut fields = crate::hooks::tool_fields(name, args);
             if let Some(a) = agent {
@@ -675,7 +670,6 @@ mod internal_task_tests {
         ctx.session_id = "s".into();
         let snapshot = TaskPolicySnapshot {
             policy: Policy { mode: PermissionMode::Auto, ..Default::default() },
-            sandbox: Default::default(),
             cwd: ctx.cwd.clone(),
             session: ctx.session_id.clone(),
             epoch: 3,
@@ -690,9 +684,6 @@ mod internal_task_tests {
         assert!(!snapshot.valid_for(&changed, &ctx));
         changed = snapshot.clone();
         changed.epoch += 1;
-        assert!(!snapshot.valid_for(&changed, &ctx));
-        changed = snapshot.clone();
-        changed.sandbox.mode = nexo_core::sandbox::SandboxMode::ReadOnly;
         assert!(!snapshot.valid_for(&changed, &ctx));
         ctx.session_id = "another".into();
         assert!(!snapshot.valid_for(&snapshot, &ctx));

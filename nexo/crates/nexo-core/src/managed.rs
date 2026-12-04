@@ -12,8 +12,6 @@ use std::path::PathBuf;
 use crate::config::{Config, HookConfig, McpServerConfig};
 #[cfg(test)]
 use crate::permission::PermissionMode;
-#[cfg(test)]
-use crate::sandbox::SandboxMode;
 
 mod apply;
 mod glob;

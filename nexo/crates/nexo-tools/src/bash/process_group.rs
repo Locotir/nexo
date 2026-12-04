@@ -13,32 +13,15 @@ impl Drop for GroupGuard {
     }
 }
 
-/// The shell command for `command`, inside the sandbox when it is on (`detach`: one that is not
-/// tied to this process's life).
-pub(super) fn build_command(
-    command: &str,
-    cwd: &std::path::Path,
-    sandbox: &nexo_core::sandbox::SandboxSettings,
-    detach: bool,
-) -> Result<tokio::process::Command, String> {
+/// The shell command for `command`.
+pub(super) fn build_command(command: &str) -> tokio::process::Command {
     let shell = nexo_core::shell::shell();
     let args = shell.args_for(command);
-    let wrapped = if detach {
-        crate::sandbox::wrap_detached(sandbox, cwd, &shell.program, &args)
-    } else {
-        crate::sandbox::wrap(sandbox, cwd, &shell.program, &args)
-    };
-    let mut cmd = match wrapped? {
-        Some(c) => c,
-        None => {
-            let mut c = tokio::process::Command::new(&shell.program);
-            c.args(&args);
-            c
-        }
-    };
+    let mut cmd = tokio::process::Command::new(&shell.program);
+    cmd.args(&args);
     // `nexo bin` is part of nexo: with no `nexo` on the PATH, the folder of the running one is added at its end
     add_nexo_path(&mut cmd, std::env::var_os("PATH").as_deref(), std::env::current_exe().ok().as_deref());
-    Ok(cmd)
+    cmd
 }
 
 pub(super) fn add_nexo_path(

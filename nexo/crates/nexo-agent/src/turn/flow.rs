@@ -217,7 +217,6 @@ async fn context(state: &Shared, cwd: &Path, call_id: &str) -> ToolContext {
         filter_test_output: st.config.tools.filter_test_output,
         outline_over_lines: st.config.tools.outline_over_lines,
         seen: st.seen.clone(),
-        sandbox: st.sandbox.clone(),
         vision,
         post_check,
         check_secs: st.config.tools.post_write_check_secs,

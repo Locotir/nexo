@@ -40,9 +40,6 @@ pub struct Args {
     /// Enable the audit log for this run.
     #[arg(long)]
     pub audit: bool,
-    /// OS sandbox for the bash tool: off | workspace-write | read-only
-    #[arg(long, value_name = "MODE", env = "NEXO_SANDBOX", value_parser = sandbox_mode_arg)]
-    pub sandbox: Option<String>,
     /// Context policy: auto | plain | race | curator | compact (auto is RACE, built in; curator is its old name)
     #[arg(long, value_name = "POLICY", value_parser = context_policy_arg)]
     pub context: Option<String>,
@@ -76,14 +73,6 @@ pub struct Args {
     pub first: Option<String>,
     #[command(subcommand)]
     pub cmd: Option<Cmd>,
-}
-
-/// `--sandbox`: refused at once, with the values that work.
-fn sandbox_mode_arg(s: &str) -> Result<String, String> {
-    match nexo_core::sandbox::SandboxMode::parse(s) {
-        Some(_) => Ok(s.to_string()),
-        None => Err(format!("unknown sandbox mode {s:?}; use one of: off, workspace-write, read-only")),
-    }
 }
 
 /// `--name`: a title with a letter in it, trimmed; an empty one is refused before anything starts.
