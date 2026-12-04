@@ -559,6 +559,17 @@ pub(super) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEn
             if cut {
                 notice(&events, Level::Warn, "the reply was cut at max_tokens (agent.max_tokens)");
             }
+            if c.finish == Some(FinishReason::ContentFilter) {
+                notice(
+                    &events,
+                    Level::Warn,
+                    if msg.text().trim().is_empty() {
+                        "the provider stopped the reply with nothing said: it flagged the content (a safety or usage-policy block)"
+                    } else {
+                        "the provider cut the reply short: it flagged the content (a safety or usage-policy block)"
+                    },
+                );
+            }
             if let Some(why) = ck.stopping.take() {
                 checkpoint_stopped(&state, &why, &msg.text()).await;
             }
