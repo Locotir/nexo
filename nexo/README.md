@@ -4,7 +4,7 @@ A terminal coding harness for any model provider: a full-screen interface
 (mouse, folding transcript, search, palette) and a headless mode, with tools
 (read, edit, write, shell, search), permissions, sessions, MCP servers, and
 RACE (Relation Algorithm Context Engine) as its built-in default context policy.
-Written in Rust (ratatui), for Linux, macOS and Windows (built and tested on every push by CI on Linux and Windows; the macOS CI job is new and not yet gating).
+Written in Rust (ratatui), for Linux, macOS and Windows (built and tested on every push by CI on Linux, macOS and Windows).
 
 ![nexo fixing a failing test in the terminal](../docs/img/demo.svg)
 
@@ -37,7 +37,8 @@ source. `NEXO_INSTALL_DIR` picks another folder.
 From a clone (Rust 1.89 or newer):
 
 ```sh
-cd nexo
+git clone https://github.com/Locotir/nexo
+cd nexo/nexo
 cargo build --release          # target/release/nexo (target\release\nexo.exe on Windows)
 install -m 755 target/release/nexo ~/.local/bin/
 ```
@@ -61,7 +62,6 @@ nexo -p "run the tests and fix what fails" --permission-mode yolo --json
 nexo --continue                 # resume the latest session of this directory
 nexo --name "api cleanup"        # name the session from the start (-n; with --continue or --resume it renames that one)
 nexo --yolo                     # never ask for permission (also /yolo inside)
-nexo --sandbox workspace-write   # bash runs in an OS sandbox: reads everywhere, writes the project only (also /sandbox)
 nexo prompt                     # print the system prompt as it would be sent from here
 printf %s "$KEY" | nexo bench --upstream URL --model M --key - --out bench-out   # measure the context policies
 ```
@@ -183,6 +183,7 @@ Other `[agent]` keys:
 | `parallel_tasks` | `true` | `false` runs sub-agents that can change files one after another |
 | `subagents` | `true` | `false` removes the `task` tool |
 | `subagent_brief`, `subagent_brief_engine` | `3000`, `auto` | the briefing a sub-agent gets (see below) |
+| `coordination_graph` | `true` | inject a bounded dual-graph coordination digest (entity/coverage graph + execution frontier & ruled-out dead ends) into the request-only ephemeral tail during multi-step work; zero prompt-cache impact |
 | `system_prompt_file`, `system_prompt_extra` | none | another system prompt file; text appended to it |
 
 **Coming from another coding agent.** What a team already keeps for Claude Code or Codex CLI works on day one:
@@ -293,8 +294,8 @@ one. When a job ends, the model is told once, and if it was idle it wakes up to 
 jobs still running when the model finishes are stopped. `bash` with `background: true, detach: true` is for a
 service that must keep running after the task and after nexo exits: it starts in its own session (no console
 on Windows), its output goes to a log file under the temp directory, and the result gives the log path and the
-pid to stop it with. It is not a job (`jobs` does not list it, exit does not stop it), asks for the same approval
-as any `bash` command and runs inside the OS sandbox when that is on.
+pid to stop it with. It is not a job (`jobs` does not list it, exit does not stop it) and asks for the same approval
+as any `bash` command.
 
 **Monitoring shell jobs.** The model can use the session-local `monitor` tool to subscribe to an existing background `bash` job, including retained output and, when available, a finished job. It delivers bounded batches when idle, at most once per 10 seconds; output may be omitted. Job output is untrusted data, not instructions. `list` and `show` inspect monitors; `cancel` stops listening, not the job. After a failed delivery the monitor pauses rather than retrying a turn that may already have acted; `resume` discards that uncertain delivery and retains later buffered output. Monitors end on session close or switch. Starting a command and subsequent tool calls remain subject to their usual permissions.
 
@@ -362,18 +363,7 @@ sees both the path as written and where its links lead, and an allow rule must m
 without asking only inside the project, never in `.git`, `.nexo`, `.claude`, `.codex`, `.vscode`, `.idea`, `.husky`, shell start-up files, `.mcp.json`, `.envrc` or `.gitconfig`.
 An allow rule for `bash` covers a command only when it is plainly that command: a redirection to a
 file, `$'..'`, `${..@..}`, a substitution or an option that runs code (`git -c`, `find -exec`,
-`xargs`) is asked about. Deny rules for `bash` are a guard against mistakes, not a sandbox; the OS sandbox below is.
-
-**OS sandbox for `bash`** (`sandbox = "off" | "workspace-write" | "read-only"` under `[permissions]`, `--sandbox`, `/sandbox`).
-With `workspace-write` a command reads the whole disk but writes only the project, the directories in
-`sandbox_write_dirs`, the temp directory and the cache directories of the language tools; the network is
-off unless `sandbox_network = true`. Landlock on Linux (bubblewrap when the kernel has none),
-`sandbox-exec` on macOS; Windows has none yet and asks before every command. If the sandbox is on and
-cannot be set up, the command is refused, never run unsandboxed. In the default mode, a command inside the
-sandbox runs without asking; a failure the sandbox may have caused carries a short note, and the model can
-rerun it with `unsandboxed: true`. That call always asks and says it runs outside the sandbox: no allow
-rule and no remembered answer covers it, and the same holds for `detach: true`. Only yolo, or a hook of
-yours that answers allow, skips the question. A command can still change `.git/hooks`, `.nexo` or `.mcp.json` in the project, and nexo says so when it does. `/status` shows the mode and the backend. Details and limits: [docs/SANDBOX.md](docs/SANDBOX.md).
+`xargs`) is asked about. Deny rules for `bash` are a guard against mistakes, not a security boundary; if you want process or filesystem isolation, run nexo itself inside your own container, VM or OS sandbox. A `bash` call with `detach: true` always asks: no allow rule and no remembered answer covers it (only `yolo` or a hook answering allow skips the question).
 
 `read` returns at most 64,000 characters per call (`offset` and `limit` page through a file). Reading and searching are not asked about, except for files that hold keys or credentials: `.env` and
 `.env.*`, anything under `.ssh`, `.gnupg`, `.aws`, `.kube` or `.docker`, private keys and certificates
@@ -569,7 +559,7 @@ These are read at start. Where a variable matches a flag, the flag wins.
 | `NEXO_ASCII` | `1` forces the plain-ASCII symbols, `0` forbids them; by default they are on for the Linux console, a locale that is not UTF-8 and the legacy Windows console |
 | `NEXO_COLORS` | `truecolor` (or `24bit`), `256`, `16` (or `ansi`): the colour depth, instead of what `COLORTERM` and `TERM` say |
 | `NEXO_PROVIDER`, `NEXO_MODEL` | the same as `--provider` and `--model`: another provider drops the model set for the previous one, unless `NEXO_MODEL` names one |
-| `NEXO_PERMISSION_MODE`, `NEXO_SANDBOX` | the same as `--permission-mode` and `--sandbox` |
+| `NEXO_PERMISSION_MODE` | the same as `--permission-mode` |
 | `NEXO_CONTEXT`, `NEXO_CURATOR_SPEC` | the same as `--context` and `--curator-spec` |
 | `NEXO_BROWSER` | the browser executable the `browser` tool uses, ahead of the search for an installed one |
 | `NEXO_SHARED_MEMORY` | the file of the shared memory notes; default `~/.nexo/shared-memory.md` |

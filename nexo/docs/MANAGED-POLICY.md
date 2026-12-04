@@ -19,7 +19,6 @@ The user file, the project file (when trusted) and the environment merge as usua
 applied last and wins over all of them:
 
 - Deny rules are added to the user's rules; a deny always beats an allow.
-- The sandbox can be made stricter by the user, never looser. `sandbox_forced = true` fixes the mode exactly.
 - Provider, model, MCP and extension lists remove what they forbid from the merged config.
 - Forced hooks are appended with source `managed`; hooks from the user or project levels are dropped when
   their level is switched off.
@@ -36,9 +35,6 @@ allow_project_hooks = false
 
 [permissions]
 deny = ["bash(rm -rf *)", "write(.env)"]
-sandbox = "workspace-write"      # minimum; add sandbox_forced = true to fix it
-sandbox_network = false
-# sandbox_write_dirs = ["/srv/work"]
 
 [providers]
 allow = ["anthropic", "deepseek"]
@@ -71,8 +67,7 @@ command = "/usr/local/bin/audit-command"
 
 ## Keys
 
-- `permissions.deny`, `permissions.allow`, `permissions.sandbox`, `permissions.sandbox_forced`,
-  `permissions.sandbox_network`, `permissions.sandbox_write_dirs`
+- `permissions.deny`, `permissions.allow`
 - `providers.allow|deny`, `models.allow|deny`: globs (`*`, `?`, case-insensitive). Models match `model` and
   `provider/model`. Checked at `/model`, `--model`, and for sub-agents. A named provider without a model
   runs that provider's own default, not the model set for the previous one.

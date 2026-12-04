@@ -68,39 +68,27 @@ Conclusions first, no step-by-step log on the card. To be designed before any co
 Tracked work beyond the current release, grouped by area.
 
 ### Work mode TUI
-- Wire `/work` commands (`/work <objective>`, `/work resume|pause|stop`), the multi-part suggestion chip, and an interactive node-graph view onto the existing `work` tool and project store (`AgentCommand::WorkStart`/`WorkControl`, `AgentEvent::Work`/`WorkResumable`).
+- Done (2026-12): `/work <objective>`, `/work resume|pause|stop [slug]`, status-line progress chip, and interactive graph view wired onto the `work` tool and project store.
+
+### Dual-graph coordination
+- Done (2026-12): ARTEX-adapted dual-graph engine (`crates/nexo-agent/src/dual_graph.rs`) enabled by default (`[agent] coordination_graph = true`), linking an entity/coverage graph with a hot/cold execution frontier graph in the request-only ephemeral tail and sub-agent briefings.
 
 ### RACE tight-window edge cases
-- Fix the three open narrow-window invariant cases in `crates/nexo-race/tests/it/invariants.rs`:
-  - `S1a`: sticky recent tool results under 2,000 characters overflowing a tight window.
-  - `S1b`: images (nominal 1,500 tokens) never being paged or evicted under tight budgets.
-  - `S1c`: `page()` stopping after 8 passes, leaving long results unpaged when many arrive together.
-- Validate final-payload admission and compaction with mixed text and media across live providers on small context windows.
-
-### Sandbox and platform parity
-- Add a native OS sandbox backend on Windows (currently falls back to asking per command).
-- Run native macOS `sandbox-exec` tests in CI.
-- Tighten read, environment, and Unix-socket isolation so sandboxed commands cannot read credentials (such as `~/.ssh` or env API keys) or reach host sockets such as Docker.
+- Done (2026-12): `S1a`, `S1b` and `S1c` narrow-window invariants fixed in `crates/nexo-race/tests/it/invariants.rs`.
+- Left: validate final-payload admission and compaction with mixed text and media across live providers on small context windows.
 
 ### Editor integration (ACP)
-- Add image and audio prompt parts, slash commands, and session listing to `nexo acp` (`docs/ACP.md`).
+- Done (2026-12): image prompt parts, slash commands (`available_commands_update`), and `session/list`.
+- Left: audio prompt parts and `uri`-only image blocks (`docs/ACP.md`).
 
 ### Providers and token savings
-- Act on Codex `ultra` delegation (currently listed only), expand dynamic reasoning-effort discovery where APIs expose it, and verify account entitlements where supported.
-- Implement the open/partial items from the efficiency table above:
-  - Source-level `bash` filtering for common test/build runners (#1) and deduplication of identical `bash`/`grep`/`glob` outputs (#8).
-  - Dedicated `[agent] explore_model` for read-only sub-agents (#5) and step-aware reasoning effort (#13).
-  - Outline-first `read` for large files requested without a line range (#3).
-  - Cited `path:line` report contract for sub-agents (#12) and ledger-based compaction without an LLM summary call (#10, #14).
+- Done (2026-12): source-level `bash` filtering (#1), duplicate `bash`/`grep`/`glob` output dedup (#8), `[agent] explore_model` (#5), step-aware reasoning effort (#13), outline-first `read` for large files (#3), cited `path:line` sub-agent reports (#12), and Codex `ultra` effort handling.
+- Left: ledger-based compaction without an LLM summary call (#10, #14) and live account entitlement verification where provider APIs expose it.
 
 ### TUI UX
-- Card-style `/panel` dashboard (see above). Done (2026-12): the panel opens on cards when two or more sessions or lanes run.
-- RACE relation search inside `Ctrl+F` and live `/explore`. Done (2026-12): `Ctrl+F` marks RACE hits `evicted` or `in view`; `/explore race` browses them.
-- Explicit waiting state in `/goal` distinct from stall pauses. Done (2026-12): a goal waits when the model calls `goal` with action `wait`; its text is saved with the goal and shown as `waiting: <reason>` in the status bar, `/goal` and the goal window (a reply that ends in a question, or a message typed during the round, also waits, with a short reason of its own). Left: the supervisor still reads a `GOAL WAIT` line in the logs of other programs.
-- Full per-block cost attribution and multi-currency support.
-- Loading indicator and faster resume path for very large sessions.
+- Done (2026-12): card-style `/panel` dashboard, RACE relation search inside `Ctrl+F` and `/explore race`, and explicit `goal` waiting state distinct from stall pauses.
+- Left: full per-block cost attribution, multi-currency support, and faster resume/loading indicator for very large sessions.
 
 ### Releases, code signing, and package managers
-- Refresh README/RACE charts and live benchmark comparisons against the upgraded RACE engine, and move from rolling `0.2.0` builds to versioned releases. Versioned releases done (2026-12): a `vX.Y.Z` tag builds one.
-- Code-sign Windows executables (SmartScreen) and notarize macOS binaries (replacing ad-hoc signing). Done (2026-12) in `release.yml`; it runs once the signing secrets exist (see `docs/CI.md`).
-- Publish packages for Homebrew, WinGet, Scoop, and `cargo-binstall`. Done (2026-12): `Formula/`, `bucket/`, `packaging/winget/` and binstall metadata; the first WinGet submission is a manual PR.
+- Done (2026-12): versioned `vX.Y.Z` releases, Windows SignPath signing, macOS notarization hooks, and Homebrew/Scoop/WinGet/`cargo-binstall` templates in `release.yml`.
+- Left: tag and publish the first versioned release (`v0.3.0`) and complete the manual first WinGet PR.

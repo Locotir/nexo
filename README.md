@@ -69,7 +69,7 @@ irm https://raw.githubusercontent.com/Locotir/nexo/main/install.ps1 | iex
 On macOS the file is signed ad hoc and fetched with `curl`, so Gatekeeper stays quiet. If you download it in a browser instead, clear the quarantine mark first:
 `xattr -d com.apple.quarantine ./nexo-macos-aarch64 && chmod +x ./nexo-macos-aarch64` (use `nexo-macos-x86_64` on an Intel Mac).
 From source on any system: `cargo install --locked --git https://github.com/Locotir/nexo nexo-cli`.
-From a versioned release (`vX.Y.Z`): `brew tap Locotir/nexo https://github.com/Locotir/nexo && brew install nexo`,
+Package managers (once a versioned `vX.Y.Z` tag is published; see [releases](https://github.com/Locotir/nexo/releases)): `brew tap Locotir/nexo https://github.com/Locotir/nexo && brew install nexo`,
 `scoop bucket add nexo https://github.com/Locotir/nexo && scoop install nexo`, or `cargo binstall --git https://github.com/Locotir/nexo nexo-cli`.
 CI runs both installers on Linux, Windows and macOS, each on x64 and ARM, and all of them pass.
 
@@ -109,9 +109,9 @@ Pick a policy in `~/.nexo/config.toml`: `[context] policy = "race"` (`auto | pla
 
 ## Proof
 
-<p align="center"><a href="#proof"><img src="docs/img/hero.svg" width="900" alt="Proof summary: RACE engine replay (2026-12-02, fce21406) achieves 3.20x Claude 5m quota, 4.72x Gemini quota, 11 steps against 26 to 28 on a 20k window, and 43k peak context against 249k plain. Live runs on the same model (2026-11-10, bf57ed4): 40% fewer tokens and 100% completion against Claude Code; 41% fewer input tokens and 0 compactions against Codex CLI."></a></p>
+<p align="center"><a href="#proof"><img src="docs/img/hero.svg" width="900" alt="Proof summary: RACE engine replay (2026-12-02, fce21406) achieves 3.20x Claude 5m quota, 4.72x Gemini quota, 11 steps against 26 to 28 on a 20k window, and 43k peak context against 249k plain. Live runs on the same model: 40% fewer tokens and 100% completion against Claude Code (2026-11-10, bf57ed4); 44.6% fewer input tokens on long sessions and 15 of 15 solved on same5 against Codex CLI (2026-12-04, 5afb02dc, gpt-6.1-terra medium)."></a></p>
 
-Engine benchmarks on current main (2026-12-02) and live head-to-head runs on the same model (2026-11-09 to 2026-11-10). Every chart carries its date and commit, and the setup and limits sit one click under it.
+Engine benchmarks on current main (2026-12-02) and live head-to-head runs on the same model (Codex CLI updated 2026-12-04; Claude Code and four-harness race 2026-11-09 to 2026-11-10). Every chart carries its date and commit, and the setup and limits sit one click under it.
 
 ### The engine, head to head
 
@@ -153,17 +153,17 @@ On a tight 20k window, with tasks that need a detail buried in hidden history:
 
 ### vs Codex CLI
 
-**One long session, one run each: nexo solved it with 41% fewer input tokens and no compaction. Codex CLI did not solve it.**
+**21 paired runs on `gpt-6.1-terra` (`medium`): 44.6% fewer input tokens on long sessions, 38.3% fewer overall, and 15 of 15 solved on `same5` (against 14 of 15).**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-codex-dark.svg">
-  <img alt="Long session, nexo against Codex CLI: nexo solved it, Codex CLI did not. Calls 27 against 42, input tokens 3.86M against 6.53M, list price 0.204 dollars against 0.272 dollars" src="docs/img/bench-codex.svg" width="860">
+  <img alt="21 paired runs on gpt-6.1-terra medium, nexo against Codex CLI: 18.69M against 33.73M input tokens on 6 long-session pairs ($4.78 against $4.87 list price), 24.38M against 39.52M input tokens overall ($5.79 against $5.71), and 15 of 15 solved on same5 against 14 of 15." src="docs/img/bench-codex.svg" width="860">
 </picture>
 
 <details>
 <summary>Setup and limits</summary>
 
-2026-11-10, `gpt-5.6-luna`, nexo `bf57ed4` (prior engine, before the 2026-11-30 prefix-stable RACE upgrade), one session of 10 turns. Codex CLI compacted twice and lost five values the user had given early on. nexo took 27 model calls against 42. One run per tool is a demonstration, not a statistic, and on short tasks the two tie. [Results](docs/bench/CODEX.md).
+2026-12-04, `gpt-6.1-terra` (`medium` reasoning effort), nexo `5afb02dc` against Codex CLI `0.174.0`, alternating arm order per pair: 3 pairs each of `marathon-pasted` and `marathon-noisy` (10 turns each) plus 3 pairs each of `same5` (`V1`, `V2`, `V3`, `L1`, `L2`). Across all 6 long pairs, nexo sent 44.6 % fewer input tokens (18.69 M against 33.73 M) and cost slightly less at list price ($4.78 against $4.87; 21.3 % cheaper on `marathon-noisy`), though both harnesses failed the strict hidden Rust checks on the same `gpt-6.1-terra` (`medium`) code errors. On `same5`, nexo solved 15 of 15 against 14 of 15 with fewer tokens, while Codex CLI had lower list price ($0.84 against $1.01), making `same5` a tie by the `claude-bench` rule. [Results](docs/bench/CODEX.md).
 
 </details>
 
@@ -222,9 +222,9 @@ Every feature with the test that checks it: [`nexo/FEATURES.md`](nexo/FEATURES.m
 | Language servers: after an edit the `diagnostics` tool asks the file's server (rust-analyzer, pyright, gopls, clangd and others). | automatic when the server is installed | [nexo/README](nexo/README.md) |
 | Worktrees: a session or sub-agent gets its own checkout and branch `nexo/<name>`; kept if it changed. | `nexo -w fix-login`, `nexo worktree list` | [WORKTREES](nexo/docs/WORKTREES.md) |
 | Lanes: named sessions that run in the background on a clock, each with its folder, model, mode and daily spend cap. | `nexo team add DOCS --dir . --routine "Check the open issues." --every 1h`, then `nexo team start` | [TEAM](nexo/docs/TEAM.md) |
+| Dual-graph coordination: on by default in multi-step work. Links an entity/coverage graph (edited files, verification checks, facts) with an execution frontier graph (hot causal chain, folded settled steps, ruled-out dead ends) in the ephemeral tail so the agent keeps the thread without breaking prompt caches. | automatic (`[agent] coordination_graph = true`) | [nexo/README](nexo/README.md) |
 | Sub-agents: `explore`, `research`, `general` and `lead`. `lead` splits a big job into parts, runs up to 4 workers at once, checks each report with its own command and never edits itself. The `work` tool plans multi-part runs as a graph kept on disk. | ask for a big job in several parts | [work](nexo/docs/work.md) |
-| Sandbox for `bash`: the OS stops writes outside the project and network use (Landlock or bwrap on Linux, `sandbox-exec` on macOS; none on Windows yet). It still reads the whole disk, including keys, and can write inside the project, `.git/hooks` too. | `nexo --sandbox workspace-write` | [SANDBOX](nexo/docs/SANDBOX.md) |
-| Managed policy: an administrator's `managed.toml` pins deny rules, a minimum sandbox, and allowed providers, models, MCP servers and extensions. Users and projects cannot loosen it. | `/etc/nexo/managed.toml` on Linux | [MANAGED-POLICY](nexo/docs/MANAGED-POLICY.md) |
+| Managed policy: an administrator's `managed.toml` pins deny rules and allowed providers, models, MCP servers and extensions. Users and projects cannot loosen it. Run nexo inside your own container, VM or OS sandbox if you want process isolation. | `/etc/nexo/managed.toml` on Linux | [MANAGED-POLICY](nexo/docs/MANAGED-POLICY.md) |
 | Your browser: the `browser` tool drives the Chrome, Edge or Brave you are signed in to, through an extension. `nexo api call --via-browser` sends a request from that session. | `/chrome` in nexo, then `s` | [nexo/README](nexo/README.md#your-own-browser), [api](nexo/docs/api.md) |
 | nexo api: turn a HAR capture into a map of a site's API, then describe, call, watch and check it. | `nexo api analyze cap.har --save map.json` | [api](docs/api.md) |
 | Editors over the Agent Client Protocol: Zed, JetBrains, Neovim. | `"command": "nexo", "args": ["acp"]` in Zed's `agent_servers` | [ACP](nexo/docs/ACP.md) |

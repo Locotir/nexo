@@ -82,7 +82,7 @@ nexo antigravity prompt --model gemini-4-neon 'Explain this project'
 The prompt runs the external Antigravity ACP agent via `agy acp --sandbox`, not
 RACE or a nexo session; Antigravity tools and settings still apply. Permission
 requests are declined, but this does **not** guarantee read-only operation.
-Nexo rejects its own permission and sandbox flags for this command. Managed
+Nexo rejects its own permission flags for this command. Managed
 Nexo installations cannot use it. If `agy` fails to connect, check it directly
 in your terminal; Nexo does not forward proxy settings or show `agy` logs.
 Model availability depends on the account. This integration is separate from the

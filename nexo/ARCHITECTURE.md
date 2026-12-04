@@ -119,6 +119,7 @@ pub mod prompt { pub fn system_prompt(cwd: &Path, cfg: &AgentConfig, tools: &Too
 pub mod limits { pub struct Limits { pricing, context_window, max_output, source }; pub fn resolve(provider, cfg, model, vendor: Option<&[ModelInfo]>) -> Limits }
 pub mod config_edit { pub fn set(file, path, key, value); pub fn push(file, path, key, s); pub fn set_pricing(file, provider, model, p); pub fn set_limit(file, provider, model, which, n) }   // edits that keep comments and order (toml_edit)
 pub mod gate { pub struct ChannelGate; }   // turns a PermissionRequest into AgentEvent::PermissionAsk and waits for AgentCommand::Permission
+pub mod dual_graph { pub struct DualGraph; }   // linked entity/coverage graph + hot/cold execution frontier graph (ephemeral tail + worker slice)
 ```
 
 The loop, per `Submit`: append the user message (with `@file` attachments

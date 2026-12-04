@@ -8,6 +8,7 @@ dates; newest first.
 ## Unreleased
 
 ### Added
+- Dual-graph coordination (`crates/nexo-agent/src/dual_graph.rs`, on by default via `[agent] coordination_graph = true`): links an entity/coverage graph (edited files, verification checks, stale checks, facts) with a hot/cold execution frontier graph (causal lineage, union-find cold folding, ruled-out dead ends) in the request-only ephemeral tail and sub-agent briefings without breaking prompt caches.
 - Status bar and `/context` show prompt-cache breaks with a short animation and a log of recent breaks (cause, age, and kept vs rebuilt tokens).
 - Built-in `lead` sub-agent profile: coordinates up to 4 parallel workers, verifies each report with its own commands, and returns a short verified/failed/unverified summary.
 - `/work` in the TUI: `/work <objective>` starts a Work run, `/work resume|pause|stop [slug]` controls it, a chip shows its progress and `/work` alone opens the run's graph (nodes, status, attempts, cost).
@@ -20,6 +21,8 @@ dates; newest first.
 - Versioned releases from `vX.Y.Z` tags, with a Homebrew formula, a Scoop manifest, WinGet manifests and `cargo binstall --git` metadata; Windows signing and macOS notarization run when their secrets exist.
 
 ### Changed
+- Removed the built-in OS sandbox capability (`--sandbox`, `/sandbox`, `[permissions] sandbox*`, `landlock` dependency, `nexo/docs/SANDBOX.md`); operators who want OS isolation wrap `nexo` in their own container, VM or sandbox.
+- `nexo-bin` computes its decompiler cache-invalidation digest in `build.rs` instead of embedding 9 `.rs` source files in the compiled binary; `nexo-cli` now inherits all TLS/WebSocket dependencies from `[workspace.dependencies]`; `nexo-core::jobs::registry` recovers cleanly from poisoned mutexes instead of panicking.
 - The built-in context engine is now called RACE; `race` is the policy name and `curator` remains an alias.
 - RACE masking upgrade (`3ba0bd75`): prefix-aware suffix cuts excluding unsent tail messages from rewrite cost, marginal per-candidate filtering with tool-kind reuse priors, Wilson EOQ with a Lindy horizon, free cold-cache sweeps past the provider cache TTL, undigested reading-burst protection, and expiry bounds on historical tail evidence.
 - Multi-subagent and TUI performance (`d3565ab7`): incremental `TurnEnd` invalidation, 12 Hz beat pacing instead of 60 FPS polling on active tool cards, input-prioritized event loop, cached `/panel` tree, offloaded RACE curation and `ProjectStore` I/O on `spawn_blocking`, bounded parallel `grep` threads, and reduced lock contention on sub-agent delta streaming and tool dispatch.
@@ -28,6 +31,8 @@ dates; newest first.
 - Codex `ultra` effort is used when asked, and an effort the model does not take is reported instead of silently lowered.
 
 ### Fixed
+- Prompt-cache stability on automatic prefix-cache providers (`openai-responses`, `openai-chat`, `copilot`): RACE pins tail blocks (including the coordination graph) per epoch instead of mutating trailing blocks every round, mid-turn `step_effort` downgrades are skipped where changing effort invalidates the cache, learned `tok_ratio` is persisted across `--continue` resumes, `Race::take_host_settings` preserves restored epochs and `pin_tails` across small calibration shifts, and LongTier cliff defense skips forced cuts when unmasked prose already keeps the prompt above the cliff.
+- Warn when a provider cuts or stops a reply due to `FinishReason::ContentFilter`.
 - RACE on small windows: recent tool results under 2,000 characters, images and bursts of long results could overflow a tight budget; they are now paged and evicted within it.
 - A session that holds only loops is no longer deleted when released.
 

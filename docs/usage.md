@@ -5,7 +5,8 @@
 Rust 1.89 or newer, on Linux, macOS or Windows.
 
 ```sh
-cd nexo
+git clone https://github.com/Locotir/nexo
+cd nexo/nexo
 cargo build --release                        # target/release/nexo
 export DEEPSEEK_API_KEY=...                  # or another provider's key
 cd your/project
@@ -29,9 +30,9 @@ policy = "race"                           # auto | plain | compact | race
 `auto`, the default, is RACE; `curator` remains an alias for the `race` policy. `plain` sends the whole history; `compact` summarises once a request
 reaches `compact_at` input tokens (**100000** by default, counted as the provider counts them), as often
 as needed, keeping the task statement and the files touched. The status bar shows what the policy is doing:
-`curator -12k tok` means it freed 12k tokens; `curator +3.0k tok` means it brought 3.0k back into view.
+`race -12k tok` means it freed 12k tokens; `race +3.0k tok` means it brought 3.0k back into view.
 The animation follows the sign. New conversation tokens do not count toward either figure. `/context` explains
-what changed. In full detail you can also see `curator idle`, `curator off`, or `plain`. The view never
+what changed. In full detail you can also see `race idle`, `race off`, or `plain`. The view never
 passes the model's window, so a long session does not end in an error from the provider.
 
 ## The benchmark: `nexo bench`
@@ -87,7 +88,7 @@ nexo/
   FEATURES.md, IDEAS.md     what exists, with its tests, and what may come
   crates/
     the 17 workspace crates, see nexo/docs/CRATES.md
-.github/workflows/         ci.yml (build, test and clippy on Linux, macOS and Windows, macOS not yet blocking; format check on Linux only; an MSRV job), install.yml, release.yml
+.github/workflows/         ci.yml (build, test and clippy on Linux, macOS and Windows, all three gating releases; format check on Linux only; an MSRV job; cargo-deny), install.yml, release.yml
 ```
 
 ## Replaying RACE on a recorded run
