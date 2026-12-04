@@ -383,24 +383,12 @@ impl Sigs for ImgSigs<'_> {
 // ---------------------------------------------------------------------------------------------
 // Cache and op
 
-/// Names file plus the decompiler sources: a new build never reads an old answer.
+/// Names file plus the build-time digest of the decompiler sources: a new build never reads an old answer.
 fn names_digest(img: &Image, data_dir: &Path) -> String {
     let p = crate::names::file_path(data_dir, &img.store_key());
     let mut h = Sha256::new();
     h.update(std::fs::read(&p).unwrap_or_default());
-    for src in [
-        include_str!("ir.rs"),
-        include_str!("lift.rs"),
-        include_str!("lift/a64.rs"),
-        include_str!("flow.rs"),
-        include_str!("divrec.rs"),
-        include_str!("structure.rs"),
-        include_str!("render.rs"),
-        include_str!("api.rs"),
-        include_str!("../dwarf.rs"),
-    ] {
-        h.update(src.as_bytes());
-    }
+    h.update(env!("NEXO_DECOMP_SRC_DIGEST").as_bytes());
     h.finalize().iter().take(8).map(|x| format!("{x:02x}")).collect()
 }
 

@@ -45,10 +45,10 @@ time = { workspace = true }
 reqwest = { workspace = true }
 url = { workspace = true }
 futures = { workspace = true }
-rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
-tokio-rustls = { version = "0.26.6", default-features = false }
-rustls-native-certs = "0.8.5"
-async-tungstenite = { version = "0.32.1", features = ["tokio-runtime", "tokio-rustls-native-certs"] }
+rustls = { workspace = true }
+tokio-rustls = { workspace = true }
+rustls-native-certs = { workspace = true }
+async-tungstenite = { workspace = true, features = ["tokio-rustls-native-certs"] }
 tempfile = { workspace = true }
 base64 = { workspace = true }
 

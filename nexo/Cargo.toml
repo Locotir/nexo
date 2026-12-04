@@ -144,6 +144,9 @@ png = "0.18"
 gif = { version = "0.14", default-features = false, features = ["std", "color_quant"] }
 font8x8 = { version = "0.3", default-features = false }
 async-tungstenite = { version = "0.32", features = ["tokio-runtime"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { version = "0.26.6", default-features = false }
+rustls-native-certs = "0.8.5"
 syn = { version = "2", features = ["full", "visit"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 

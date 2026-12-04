@@ -342,7 +342,7 @@ jobs:
             if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
               gh release upload "$tag" nexo-* SHA256SUMS LICENSE THIRD-PARTY-NOTICES.txt --clobber --repo "$GITHUB_REPOSITORY"
             else
-              gh release create "$tag" nexo-* SHA256SUMS LICENSE THIRD-PARTY-NOTICES.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "$tag" --latest=false --notes "Versioned release $tag. Code signing policy: https://github.com/$GITHUB_REPOSITORY#code-signing-policy"
+              gh release create "$tag" nexo-* SHA256SUMS LICENSE THIRD-PARTY-NOTICES.txt --repo "$GITHUB_REPOSITORY" --verify-tag --title "$tag" --latest=false --notes "Versioned release $tag. Release and signing details: https://github.com/$GITHUB_REPOSITORY/blob/main/docs/CI.md#versioned-releases-and-package-managers"
             fi
             exit 0
           fi

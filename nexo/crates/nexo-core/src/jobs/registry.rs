@@ -58,13 +58,13 @@ struct Entry {
 
 impl Entry {
     pub(super) fn info(&self) -> JobInfo {
-        let end = self.ended.lock().unwrap().unwrap_or_else(Instant::now);
-        let out = self.out.lock().unwrap();
+        let end = self.ended.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_else(Instant::now);
+        let out = self.out.lock().unwrap_or_else(|e| e.into_inner());
         JobInfo {
             id: self.id,
             kind: self.kind,
             label: self.label.clone(),
-            status: self.status.lock().unwrap().clone(),
+            status: self.status.lock().unwrap_or_else(|e| e.into_inner()).clone(),
             elapsed_ms: end.duration_since(self.started).as_millis() as u64,
             lines: out.dropped + out.lines.len(),
             held: self.held,
@@ -128,7 +128,7 @@ impl JobHandle {
         } else {
             line.to_string()
         };
-        let mut o = self.entry.out.lock().unwrap();
+        let mut o = self.entry.out.lock().unwrap_or_else(|e| e.into_inner());
         o.chars += line.chars().count() + 1;
         let sequence = o.dropped + o.lines.len();
         if self.lines.receiver_count() > 0 {
@@ -139,7 +139,7 @@ impl JobHandle {
             o.lines.push_back(line);
         }
         while o.chars > KEEP_CHARS && o.lines.len() > 1 {
-            let l = o.lines.pop_front().unwrap();
+            let Some(l) = o.lines.pop_front() else { break };
             o.chars -= l.chars().count() + 1;
             o.dropped += 1;
         }
@@ -154,14 +154,14 @@ impl JobHandle {
 
     /// What a sub-agent reported: the ended note carries it, so the model needs no `jobs output` call.
     pub fn set_report(&self, text: &str) {
-        *self.entry.report.lock().unwrap() = Some(text.to_string());
+        *self.entry.report.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.to_string());
     }
 
     /// The job ended by itself. A job killed or stopped stays so.
     pub fn finish(self, ok: bool, how: impl Into<String>) {
         // the check and the write share one lock, so a kill cannot land between them
         {
-            let mut status = self.entry.status.lock().unwrap();
+            let mut status = self.entry.status.lock().unwrap_or_else(|e| e.into_inner());
             if status.running() {
                 *status = JobStatus::Done { ok, how: how.into() };
             }
@@ -170,7 +170,7 @@ impl JobHandle {
     }
 
     pub(super) fn end(&self) {
-        let mut e = self.entry.ended.lock().unwrap();
+        let mut e = self.entry.ended.lock().unwrap_or_else(|e| e.into_inner());
         if e.is_none() {
             *e = Some(Instant::now());
             drop(e);
@@ -184,7 +184,7 @@ impl Drop for JobHandle {
     /// A runner that stops without saying how (a panic, a dropped task) ends the job as killed.
     fn drop(&mut self) {
         {
-            let mut status = self.entry.status.lock().unwrap();
+            let mut status = self.entry.status.lock().unwrap_or_else(|e| e.into_inner());
             if status.running() {
                 *status = JobStatus::Killed;
             }
@@ -226,7 +226,7 @@ impl Jobs {
     /// The first element counts lines already evicted from the bounded job buffer.
     pub fn output_snapshot(&self, id: u32) -> Option<(usize, usize, Vec<String>)> {
         let e = self.entry(id)?;
-        let o = e.out.lock().unwrap();
+        let o = e.out.lock().unwrap_or_else(|e| e.into_inner());
         Some((o.dropped, o.dropped + o.lines.len(), o.lines.iter().cloned().collect()))
     }
 
@@ -244,7 +244,7 @@ impl Jobs {
     /// Whether a monitor currently owns the job's terminal notification.
     pub fn monitored(&self, id: u32) -> bool {
         self.entry(id).is_some_and(|e| {
-            let _guard = e.completion.lock().unwrap();
+            let _guard = e.completion.lock().unwrap_or_else(|e| e.into_inner());
             e.monitor_active.load(Ordering::Relaxed)
         })
     }
@@ -272,13 +272,13 @@ impl Jobs {
             cancel: self.0.root.child_token(),
             done: Notify::new(),
         });
-        self.0.jobs.lock().unwrap().insert(id, entry.clone());
+        self.0.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(id, entry.clone());
         let _ = self.0.changes.send(JobChange(entry.info()));
         JobHandle { entry, changes: self.0.changes.clone(), lines: self.0.lines.clone() }
     }
 
     pub fn list(&self) -> Vec<JobInfo> {
-        self.0.jobs.lock().unwrap().values().map(|e| e.info()).collect()
+        self.0.jobs.lock().unwrap_or_else(|e| e.into_inner()).values().map(|e| e.info()).collect()
     }
 
     pub fn get(&self, id: u32) -> Option<JobInfo> {
@@ -287,20 +287,32 @@ impl Jobs {
 
     /// True only after the runner has finished writing its final output.
     pub fn runner_finished(&self, id: u32) -> bool {
-        self.entry(id).is_some_and(|e| e.ended.lock().unwrap().is_some())
+        self.entry(id).is_some_and(|e| e.ended.lock().unwrap_or_else(|e| e.into_inner()).is_some())
     }
 
     pub fn running(&self) -> usize {
-        self.0.jobs.lock().unwrap().values().filter(|e| e.status.lock().unwrap().running()).count()
+        self.0
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|e| e.status.lock().unwrap_or_else(|e| e.into_inner()).running())
+            .count()
     }
 
     /// The running jobs whose end is awaited: all but those a foreground command left running (`start_held`).
     pub fn awaited(&self) -> usize {
-        self.0.jobs.lock().unwrap().values().filter(|e| !e.held && e.status.lock().unwrap().running()).count()
+        self.0
+            .jobs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|e| !e.held && e.status.lock().unwrap_or_else(|e| e.into_inner()).running())
+            .count()
     }
 
     fn entry(&self, id: u32) -> Option<Arc<Entry>> {
-        self.0.jobs.lock().unwrap().get(&id).cloned()
+        self.0.jobs.lock().unwrap_or_else(|e| e.into_inner()).get(&id).cloned()
     }
 
     /// The output of job `id` the model has not read yet, after waiting up to
@@ -313,7 +325,7 @@ impl Jobs {
             let done = e.done.notified();
             tokio::pin!(done);
             done.as_mut().enable();
-            if e.ended.lock().unwrap().is_none() {
+            if e.ended.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
                 tokio::select! {
                     _ = done => {}
                     _ = tokio::time::sleep(wait) => {}
@@ -323,7 +335,7 @@ impl Jobs {
         }
         let info = e.info();
         let (new, unread) = {
-            let mut o = e.out.lock().unwrap();
+            let mut o = e.out.lock().unwrap_or_else(|e| e.into_inner());
             let from = o.read.max(o.dropped);
             let skipped = from - o.read;
             let start = from - o.dropped;
@@ -371,7 +383,7 @@ impl Jobs {
         };
         // told only when the model has all of the output: a long job read in part stays to be noted
         if !info.status.running() && !unread {
-            let mut completion = e.completion.lock().unwrap();
+            let mut completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
             if *completion == Completion::Available {
                 *completion = Completion::Delivered;
             }
@@ -382,17 +394,18 @@ impl Jobs {
     /// The newest non-empty line of job `id`'s output, without marking anything read.
     pub fn last_line(&self, id: u32) -> Option<String> {
         let e = self.entry(id)?;
-        let o = e.out.lock().unwrap();
+        let o = e.out.lock().unwrap_or_else(|e| e.into_inner());
         o.lines.iter().rev().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string())
     }
 
     /// The end of the output of every job, without marking anything read.
     pub fn tails(&self) -> Vec<JobTail> {
-        let jobs = self.0.jobs.lock().unwrap();
+        let jobs = self.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
         jobs.values()
             .map(|e| {
-                let ended_ago_ms = e.ended.lock().unwrap().map(|t| t.elapsed().as_millis() as u64);
-                let o = e.out.lock().unwrap();
+                let ended_ago_ms =
+                    e.ended.lock().unwrap_or_else(|e| e.into_inner()).map(|t| t.elapsed().as_millis() as u64);
+                let o = e.out.lock().unwrap_or_else(|e| e.into_inner());
                 let from = o.lines.len().saturating_sub(TAIL_LINES);
                 let text = o.lines.iter().skip(from).map(String::as_str).collect::<Vec<_>>().join("\n");
                 JobTail { id: e.id, ended_ago_ms, text }
@@ -403,14 +416,14 @@ impl Jobs {
     /// Stops job `id`. False when there is no such job or it had ended.
     pub fn kill(&self, id: u32) -> bool {
         let Some(e) = self.entry(id) else { return false };
-        let mut s = e.status.lock().unwrap();
+        let mut s = e.status.lock().unwrap_or_else(|e| e.into_inner());
         if !s.running() {
             return false;
         }
         *s = JobStatus::Killed;
         drop(s);
         // the model asked for it: no notice
-        let mut completion = e.completion.lock().unwrap();
+        let mut completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
         if *completion == Completion::Available {
             *completion = Completion::Delivered;
         }
@@ -422,7 +435,7 @@ impl Jobs {
     /// the model asked for). False when there is no such job or it had ended.
     pub fn stop(&self, id: u32, why: &str) -> bool {
         let Some(e) = self.entry(id) else { return false };
-        let mut s = e.status.lock().unwrap();
+        let mut s = e.status.lock().unwrap_or_else(|e| e.into_inner());
         if !s.running() {
             return false;
         }
@@ -436,7 +449,7 @@ impl Jobs {
     /// if the monitor is subsequently released before the review returns.
     pub fn review_generation(&self, id: u32) -> Option<u64> {
         let e = self.entry(id)?;
-        let _completion = e.completion.lock().unwrap();
+        let _completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
         if e.held || e.monitor_active.load(Ordering::Relaxed) {
             return None;
         }
@@ -446,14 +459,14 @@ impl Jobs {
     /// Atomically reject a stale review or one whose job is currently monitored.
     pub fn stop_for_review(&self, id: u32, generation: u64, why: &str) -> bool {
         let Some(e) = self.entry(id) else { return false };
-        let _completion = e.completion.lock().unwrap();
+        let _completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
         if e.held
             || e.monitor_active.load(Ordering::Relaxed)
             || e.monitor_generation.load(Ordering::Relaxed) != generation
         {
             return false;
         }
-        let mut status = e.status.lock().unwrap();
+        let mut status = e.status.lock().unwrap_or_else(|e| e.into_inner());
         if !status.running() {
             return false;
         }
@@ -471,20 +484,23 @@ impl Jobs {
 
     /// Jobs that ended and the model has not been told of (they stay untold).
     pub fn untold(&self) -> Vec<JobInfo> {
-        let jobs = self.0.jobs.lock().unwrap();
+        let jobs = self.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
         jobs.values()
-            .filter(|e| e.ended.lock().unwrap().is_some() && *e.completion.lock().unwrap() == Completion::Available)
+            .filter(|e| {
+                e.ended.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+                    && *e.completion.lock().unwrap_or_else(|e| e.into_inner()) == Completion::Available
+            })
             .map(|e| e.info())
             .collect()
     }
 
     /// Jobs that ended since the model was last told, now marked told.
     pub fn take_ended(&self) -> Vec<JobInfo> {
-        let jobs = self.0.jobs.lock().unwrap();
+        let jobs = self.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
         jobs.values()
-            .filter(|e| e.ended.lock().unwrap().is_some())
+            .filter(|e| e.ended.lock().unwrap_or_else(|e| e.into_inner()).is_some())
             .filter(|e| {
-                let mut completion = e.completion.lock().unwrap();
+                let mut completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
                 if *completion == Completion::Available {
                     *completion = Completion::Delivered;
                     true
@@ -501,7 +517,7 @@ impl Jobs {
     /// Register before taking an output snapshot; a failed registration must not replay output.
     pub fn register_monitor(&self, id: u32) -> Option<MonitorClaim> {
         let e = self.entry(id)?;
-        let mut completion = e.completion.lock().unwrap();
+        let mut completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
         if *completion != Completion::Available {
             return None;
         }
@@ -515,7 +531,7 @@ impl Jobs {
     /// End listening independently of terminal notification ownership.
     pub fn end_monitor(&self, id: u32) {
         if let Some(e) = self.entry(id) {
-            let _guard = e.completion.lock().unwrap();
+            let _guard = e.completion.lock().unwrap_or_else(|e| e.into_inner());
             e.monitor_active.store(false, Ordering::Relaxed);
         }
     }
@@ -523,7 +539,7 @@ impl Jobs {
     /// Release a monitor that has not taken the terminal event. Ordinary delivery can resume.
     pub fn release_monitor(&self, claim: MonitorClaim) -> bool {
         let Some(e) = self.entry(claim.id) else { return false };
-        let mut completion = e.completion.lock().unwrap();
+        let mut completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
         if *completion != Completion::Monitor(claim.token) {
             return false;
         }
@@ -532,7 +548,7 @@ impl Jobs {
         drop(completion);
         // The original end event may already have been observed while reserved.
         // If completion races this check, the runner itself emits the wakeup.
-        let ended = e.ended.lock().unwrap().is_some();
+        let ended = e.ended.lock().unwrap_or_else(|e| e.into_inner()).is_some();
         if ended {
             let _ = self.0.changes.send(JobChange(e.info()));
         }
@@ -543,7 +559,7 @@ impl Jobs {
     /// the runner has not yet finished. Only the claim owner may consume it.
     pub fn consume_monitor(&self, claim: MonitorClaim) -> bool {
         let Some(e) = self.entry(claim.id) else { return false };
-        let mut completion = e.completion.lock().unwrap();
+        let mut completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
         if *completion != Completion::Monitor(claim.token) {
             return false;
         }
@@ -556,11 +572,11 @@ impl Jobs {
     /// returned event on delivery failure: this operation does not automatically replay it.
     pub fn take_monitor_ended(&self, claim: &MonitorClaim) -> Option<JobInfo> {
         let e = self.entry(claim.id)?;
-        if e.ended.lock().unwrap().is_none() {
+        if e.ended.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
             return None;
         }
         {
-            let mut completion = e.completion.lock().unwrap();
+            let mut completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
             if *completion != Completion::Monitor(claim.token) {
                 return None;
             }
@@ -572,7 +588,7 @@ impl Jobs {
     /// The model got the outcome of job `id` some other way (a tool result): no ended note for it.
     pub fn tell(&self, id: u32) {
         if let Some(e) = self.entry(id) {
-            let mut completion = e.completion.lock().unwrap();
+            let mut completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
             if *completion == Completion::Available {
                 *completion = Completion::Delivered;
             }
@@ -581,7 +597,7 @@ impl Jobs {
 
     /// What the sub-agent of job `id` reported, if it did.
     pub fn report_of(&self, id: u32) -> Option<String> {
-        self.entry(id).and_then(|e| e.report.lock().unwrap().clone())
+        self.entry(id).and_then(|e| e.report.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 
     /// The note for jobs that ended (see [`ended_note`]), with the report of each sub-agent inline.
