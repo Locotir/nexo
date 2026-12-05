@@ -49,6 +49,32 @@ impl Keys {
         self.rx.recv().await
     }
 
+    /// Probe raw-key pastes without holding the UI until the input goes quiet. Startup
+    /// work can queue ordinary typing into a burst; a held key must not hide agent events.
+    pub(crate) async fn paste_batch(
+        &mut self,
+        first: crossterm::event::Event,
+        after_paste: bool,
+    ) -> Vec<crossterm::event::Event> {
+        let mut batch = vec![first];
+        let until = tokio::time::Instant::now() + Duration::from_millis(8);
+        let first_wait = if cfg!(windows) { Duration::from_millis(8) } else { Duration::from_millis(2) };
+        let mut wait = if after_paste { crate::event::PASTE_GAP } else { first_wait };
+        while let Ok(Some(Ok(next))) =
+            tokio::time::timeout_at(until.min(tokio::time::Instant::now() + wait), self.next()).await
+        {
+            let stop = matches!(&next, crossterm::event::Event::Key(_)) && !crate::event::may_start_paste(&next);
+            batch.push(next);
+            if stop || tokio::time::Instant::now() >= until {
+                break;
+            }
+            if crate::event::presses(&batch) >= crate::event::PASTE_KEYS {
+                wait = crate::event::PASTE_GAP;
+            }
+        }
+        batch
+    }
+
     pub(crate) fn pause(&self, on: bool) {
         self.paused.store(on, std::sync::atomic::Ordering::Release);
     }
@@ -168,6 +194,51 @@ pub(crate) fn edit_file(path: &std::path::Path) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode) -> Event {
+        Event::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    fn keys() -> (tokio::sync::mpsc::UnboundedSender<std::io::Result<Event>>, super::Keys) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        (tx, super::Keys { rx, paused })
+    }
+
+    #[tokio::test]
+    async fn paste_probe_stops_at_an_edit_key_and_keeps_the_rest_queued() {
+        let (tx, mut keys) = keys();
+        for code in [KeyCode::Char('b'), KeyCode::Backspace, KeyCode::Char('c')] {
+            tx.send(Ok(key(code))).unwrap();
+        }
+        let batch = keys.paste_batch(key(KeyCode::Char('a')), false).await;
+        assert_eq!(batch, vec![key(KeyCode::Char('a')), key(KeyCode::Char('b')), key(KeyCode::Backspace)]);
+        assert_eq!(keys.next().await.unwrap().unwrap(), key(KeyCode::Char('c')));
+        assert!(crate::event::paste_burst(&batch, false).is_none());
+    }
+
+    #[tokio::test]
+    async fn continuous_paste_keys_yield_before_the_stream_ends() {
+        let (tx, mut keys) = keys();
+        let producer = tokio::spawn(async move {
+            loop {
+                for _ in 0..64 {
+                    if tx.send(Ok(key(KeyCode::Char('a')))).is_err() {
+                        return;
+                    }
+                }
+                tokio::task::yield_now().await;
+            }
+        });
+        let batch =
+            tokio::time::timeout(std::time::Duration::from_secs(1), keys.paste_batch(key(KeyCode::Char('a')), true))
+                .await
+                .expect("continuous typing must not hold the UI until the input goes quiet");
+        producer.abort();
+        assert!(crate::event::paste_burst(&batch, true).is_some());
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_hangup_or_a_terminate_signal_ends_the_wait() {

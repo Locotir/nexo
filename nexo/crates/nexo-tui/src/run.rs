@@ -127,15 +127,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
                     // a big one comes with, so their Enters are new lines, not sends.
                     // On Unix (where bracketed paste is enabled), a short 2 ms probe still
                     // catches raw pasted bursts without stalling normal typing by 8 ms per key.
-                    let mut batch = vec![e];
-                    let first_wait = if cfg!(windows) { Duration::from_millis(8) } else { Duration::from_millis(2) };
-                    let mut wait = if pasting.is_some() { event::PASTE_GAP } else { first_wait };
-                    while let Ok(Some(Ok(next))) = tokio::time::timeout(wait, events.next()).await {
-                        batch.push(next);
-                        if event::presses(&batch) >= event::PASTE_KEYS {
-                            wait = event::PASTE_GAP;
-                        }
-                    }
+                    let batch = events.paste_batch(e, pasting.is_some()).await;
                     match event::paste_burst(&batch, pasting.is_some()).filter(|_| app.takes_paste()) {
                         Some(text) => {
                             let (all, last) = pasting.get_or_insert_with(|| (String::new(), Instant::now()));
