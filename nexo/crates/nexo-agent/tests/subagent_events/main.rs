@@ -518,13 +518,14 @@ fn wire(reqs: &[ModelRequest], cwd: &Path) -> Value {
         }
     }
     let s = t;
-    // the only clock in a request: how long a job took ("after 16 ms")
+    // the only clock in a request: how long a job took ("after 16 ms", "after 5 s", "after 1 min 12 s"), number and
+    // unit both, since a slow runner crosses from one unit to the next
     let mut out = String::new();
     let mut rest = s.as_str();
     while let Some(i) = rest.find("after ") {
         let (head, tail) = rest.split_at(i + 6);
         out.push_str(head);
-        let n = tail.chars().take_while(char::is_ascii_digit).count();
+        let n = clock_len(tail);
         if n > 0 {
             out.push_str("<T>");
         }
@@ -532,6 +533,24 @@ fn wire(reqs: &[ModelRequest], cwd: &Path) -> Value {
     }
     out.push_str(rest);
     serde_json::from_str(&out).unwrap()
+}
+
+/// Length of the duration `s` starts with: one or more `<number> <unit>` pairs (`16 ms`, `1 min 12 s`), else 0.
+fn clock_len(s: &str) -> usize {
+    let mut len = 0;
+    loop {
+        let rest = &s[len..];
+        let rest = if len > 0 { rest.strip_prefix(' ').unwrap_or("") } else { rest };
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        let Some(after) = rest[digits..].strip_prefix(' ').filter(|_| digits > 0) else { return len };
+        let Some(unit) = ["ms", "min", "s", "h", "d"]
+            .into_iter()
+            .find(|u| after.strip_prefix(u).is_some_and(|t| !t.starts_with(|c: char| c.is_ascii_alphanumeric())))
+        else {
+            return len;
+        };
+        len = s.len() - after.len() + unit.len();
+    }
 }
 
 fn golden_path(name: &str) -> PathBuf {
