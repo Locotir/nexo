@@ -259,6 +259,10 @@ fn work_blocks_hover_on_all_content_rows_and_clear_on_reply() {
             effort: None,
             title: "investigate".into(),
             running: false,
+            state: nexo_core::subs::SubState::Ok,
+            started_ms: 0,
+            ended_ms: Some(0),
+            last_call: None,
         }),
     ];
     for block in work {

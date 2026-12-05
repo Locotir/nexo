@@ -78,6 +78,10 @@ pub struct AgentRun {
     pub effort: Option<String>,
     pub title: String,
     pub running: bool,
+    pub state: nexo_core::subs::SubState,
+    pub started_ms: u64,
+    pub ended_ms: Option<u64>,
+    pub last_call: Option<String>,
 }
 
 #[derive(Debug, Clone)]

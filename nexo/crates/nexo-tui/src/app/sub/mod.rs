@@ -39,7 +39,7 @@ pub(crate) fn target_label(info: &SubInfo) -> Option<String> {
 }
 
 /// The run's line in the main transcript, once its target is known.
-pub(crate) fn agent_run(info: &SubInfo) -> Option<crate::render::blocks::AgentRun> {
+pub(crate) fn agent_run(info: &SubInfo, last_call: Option<String>) -> Option<crate::render::blocks::AgentRun> {
     use crate::render::wrap::one_line;
     Some(crate::render::blocks::AgentRun {
         id: info.id.clone(),
@@ -48,6 +48,10 @@ pub(crate) fn agent_run(info: &SubInfo) -> Option<crate::render::blocks::AgentRu
         effort: info.reasoning_effort.as_deref().filter(|e| !e.is_empty()).map(one_line),
         title: one_line(&info.title),
         running: info.state.running(),
+        state: info.state,
+        started_ms: info.started_ms,
+        ended_ms: info.ended_ms,
+        last_call,
     })
 }
 
@@ -59,6 +63,7 @@ const MAX_RUNS: usize = KEEP_RUNS * 2;
 pub struct RunRec {
     pub info: SubInfo,
     /// Item events handled since the run began.
+    last_call: Option<String>,
     seen: u64,
     /// No event of this run can have been lost.
     exact: bool,

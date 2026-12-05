@@ -86,6 +86,10 @@ fn long_chat_interaction_latency() {
             effort: None,
             title: format!("task {i}"),
             running: true,
+            state: nexo_core::subs::SubState::Background,
+            started_ms: nexo_core::mailbox::now_ms().max(0) as u64,
+            ended_ms: None,
+            last_call: None,
         }));
     }
     a.push(Block::User { text: "plain words ".repeat(60), at: None });

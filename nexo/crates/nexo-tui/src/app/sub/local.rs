@@ -14,8 +14,20 @@ impl App {
             AgentEvent::SubState { info } => self.sub_state(info),
             AgentEvent::Sub { id, item } => {
                 let Some(r) = self.sub_runs.iter_mut().find(|r| r.info.id == id) else { return };
+                let line = if let SubItem::Call { name, summary, .. } = &item {
+                    let name = crate::render::wrap::one_line(name);
+                    let summary = crate::render::wrap::one_line(summary);
+                    r.last_call = Some(crate::render::wrap::truncate(&format!("{name} {summary}"), 120));
+                    agent_run(&r.info, r.last_call.clone())
+                } else {
+                    None
+                };
                 r.seen += 1;
                 let (count, exact) = (r.seen, r.exact);
+                if let Some(line) = line {
+                    self.on_main(|a| a.put_agent_line(line));
+                    self.dirty = true;
+                }
                 let Some(v) = self.sub_view.as_mut().filter(|v| !v.is_remote() && v.id == id && !v.main_in) else {
                     return;
                 };
@@ -89,7 +101,7 @@ impl App {
 
     pub(super) fn sub_state(&mut self, info: SubInfo) {
         let id = info.id.clone();
-        let line = agent_run(&info);
+
         // the state of a run the app knows, unchanged: the agent sends that after a lag
         let mut resync = false;
         match self.sub_runs.iter_mut().find(|r| r.info.id == id) {
@@ -105,7 +117,7 @@ impl App {
             }
             None => {
                 let exact = info.state.running() && info.tokens_in == 0 && info.tokens_out == 0;
-                self.sub_runs.push(RunRec { info, seen: 0, exact });
+                self.sub_runs.push(RunRec { info, last_call: None, seen: 0, exact });
             }
         }
         if self.sub_runs.len() > MAX_RUNS {
@@ -123,6 +135,7 @@ impl App {
         // A launch may come from task, a workflow, or ultracode. Announce it in the main
         // transcript as soon as its effective target is known, even when its view is open.
         // Its line then follows the run: a level resolved late, and dim once it ends.
+        let line = self.sub_runs.iter().find(|r| r.info.id == id).and_then(|r| agent_run(&r.info, r.last_call.clone()));
         if let Some(run) = line {
             self.on_main(|a| a.put_agent_line(run));
             self.dirty = true;

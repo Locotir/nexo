@@ -480,27 +480,21 @@ impl App {
                     l
                 }
             };
-            if let Block::Tool { id, name, elapsed_ms, folded, .. } = &self.blocks[i] {
+            if let Block::Tool { id, name, folded, .. } = &self.blocks[i] {
                 if name == "task" {
                     if let Some(Block::Agent(run)) =
                         self.tasks.by_call.get(id).and_then(|v| v.first()).and_then(|&j| self.blocks.get(j))
                     {
                         // Replace only the launch header: output, failures and progress remain on the card.
-                        let elapsed = elapsed_ms
-                            .map(|ms| format!(" · {}", crate::render::blocks::fmt_ms(ms)))
-                            .unwrap_or_default();
-                        let suffix = format!("{elapsed} {}", if *folded { "▸" } else { "▾" });
+                        let suffix = if *folded { " ▸" } else { " ▾" };
                         let mut header = Block::Agent(run.clone()).render(
-                            (width - indent).saturating_sub(crate::render::wrap::width(&suffix) + 2).max(1),
+                            (width - indent).saturating_sub(crate::render::wrap::width(suffix)).max(1),
                             &self.theme,
                             self.render_opts(),
                         );
-                        if let (Some(old), Some(new)) = (lines.first(), header.first_mut()) {
-                            if let Some(status) = old.spans.first() {
-                                new.spans.insert(0, status.clone());
-                            }
+                        if let Some(new) = header.first_mut() {
                             if crate::render::wrap::width(&crate::render::markdown::text_of(new))
-                                + crate::render::wrap::width(&suffix)
+                                + crate::render::wrap::width(suffix)
                                 <= width - indent
                             {
                                 new.spans.push(Span::styled(suffix, self.theme.dim()));

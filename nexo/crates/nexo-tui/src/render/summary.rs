@@ -267,7 +267,7 @@ pub fn end_mark(
         S::Running | S::Pending => ("…", plain(theme.accent)),
         S::Done => match kind_of(tool) {
             None => ("✓", plain(theme.success)),
-            Some(k) if k.id == "bash" && ok_tests => ("✓", plain(theme.success)),
+            Some(k) if k.id == "task" || (k.id == "bash" && ok_tests) => ("✓", plain(theme.success)),
             Some(k) => (
                 k.mark,
                 match k.role {
@@ -486,7 +486,7 @@ mod tests {
         let cases = [
             ("ask_user", json!({"question":"Tabs?"}), "Asked you: Tabs?", "↳"),
             ("todo", json!({"items":[{"text":"a","status":"done"},{"text":"b"}]}), "Plan 1/2", "☰"),
-            ("task", json!({"description":"map it"}), "Sub-agent: map it", "⇉"),
+            ("task", json!({"description":"map it"}), "Sub-agent: map it", "✓"),
             ("jobs", json!({"action":"output","id":3}), "Job 3 · output", "●"),
             ("skill", json!({"name":"pdf"}), "Skill: pdf", "✦"),
             ("web_search", json!({"query":"rust"}), "rust", "⌕"),

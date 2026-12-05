@@ -153,7 +153,15 @@ pub(super) fn agent_line(run: &AgentRun, spinner: Option<usize>, theme: &Theme, 
     let badge_fg = if theme.mono { theme.bg } else { badge_foreground(badge_bg, theme.bg) };
     let badge = Style::default().fg(badge_fg).bg(badge_bg).add_modifier(Modifier::BOLD);
     let face = super::live_marks::robot(run.running, spinner.unwrap_or(0));
+    let glyph = match run.state {
+        nexo_core::subs::SubState::Attached | nexo_core::subs::SubState::Background => "●",
+        nexo_core::subs::SubState::Ok => "✓",
+        nexo_core::subs::SubState::Failed | nexo_core::subs::SubState::Killed => "✗",
+    };
+    let now = nexo_core::mailbox::now_ms().max(0) as u64;
+    let elapsed = super::fmt_secs(run.ended_ms.unwrap_or(now).saturating_sub(run.started_ms) / 1000);
     let mut spans = vec![
+        Span::styled(format!("{glyph} {elapsed} "), if run.running { theme.style(theme.accent) } else { dim }),
         Span::styled(format!("{face} "), if run.running { theme.style(theme.accent2) } else { dim }),
         Span::styled(format!(" {} ", run.profile), badge),
         Span::raw(" "),
@@ -168,22 +176,40 @@ pub(super) fn agent_line(run: &AgentRun, spinner: Option<usize>, theme: &Theme, 
         spans.push(Span::styled(e.clone(), if run.running { effort_style(e, theme) } else { dim }));
     }
     let used: usize = spans.iter().map(|s| width(&s.content)).sum();
-    if used + 4 > w {
-        let effort = run.effort.as_deref().map(|e| format!(" · {e}")).unwrap_or_default();
-        let plain = format!("{face} {} · {}{effort} · {}", run.profile, run.model, run.title);
-        let mut rows = wrap_plain(&plain, w, dim, &[Span::raw("  ")]);
-        // Preserve the face and highlighted profile even when metadata wraps.
-        if w >= width(&run.profile) + 9 {
-            rows = vec![Line::from(vec![
-                Span::styled(format!("{face} "), theme.style(theme.accent2)),
-                Span::styled(format!(" {} ", run.profile), badge),
-            ])];
-            rows.extend(wrap_plain(&format!("{}{effort} · {}", run.model, run.title), w, dim, &[Span::raw("  ")]));
+    if used < w {
+        let last_reserve = run
+            .last_call
+            .as_ref()
+            .filter(|_| run.running)
+            .map_or(0, |v| (width(v) + 8).min(w.saturating_sub(used + 8) / 2));
+        let room = w - used - last_reserve;
+        if room > 3 {
+            spans.push(Span::styled(" · ", dim));
+            spans.push(Span::styled(truncate(&run.title, room - 3), dim));
         }
-        return rows;
     }
-    spans.push(Span::styled(" · ", dim));
-    spans.push(Span::styled(truncate(&run.title, w - used - 3), dim));
+    if run.running {
+        if let Some(last) = &run.last_call {
+            let used: usize = spans.iter().map(|s| width(&s.content)).sum();
+            if w > used + 8 {
+                spans.push(Span::styled(" · last ", dim));
+                spans.push(Span::styled(truncate(last, w - used - 8), dim));
+            }
+        }
+    }
+    // Clip rather than wrap on narrow terminals.
+    let mut left = w;
+    spans.retain_mut(|span| {
+        if left == 0 {
+            return false;
+        }
+        let n = width(&span.content);
+        if n > left {
+            span.content = truncate(&span.content, left).into();
+        }
+        left = left.saturating_sub(n);
+        true
+    });
     vec![Line::from(spans)]
 }
 
@@ -261,6 +287,14 @@ mod badge_contrast_tests {
                         effort: None,
                         title: "task".into(),
                         running,
+                        state: if running {
+                            nexo_core::subs::SubState::Background
+                        } else {
+                            nexo_core::subs::SubState::Ok
+                        },
+                        started_ms: nexo_core::mailbox::now_ms().max(0) as u64,
+                        ended_ms: None,
+                        last_call: None,
                     };
                     let rows = agent_line(&run, Some(0), &theme, width);
                     let badge = rows.iter().flat_map(|row| &row.spans).find(|s| s.content == " general ").unwrap();

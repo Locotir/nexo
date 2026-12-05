@@ -1418,3 +1418,14 @@ fn refresh_duplicate_tool_ids_do_not_transfer_fold_state() {
         })
         .all(|folded| folded));
 }
+
+#[test]
+fn last_call_is_retained_when_view_is_closed() {
+    let (mut a, _rx) = with_run();
+    let mut resolved = info(RUN, "survey", SubState::Background);
+    resolved.provider = Some("provider".into());
+    resolved.model = Some("model".into());
+    a.handle_agent(AgentEvent::SubState { info: resolved });
+    item(&mut a, RUN, SubItem::Call { id: "1".into(), name: "read".into(), summary: "file".into(), args: "{}".into() });
+    assert!(a.blocks.iter().any(|b| matches!(b, Block::Agent(r) if r.last_call.as_deref() == Some("read file"))));
+}

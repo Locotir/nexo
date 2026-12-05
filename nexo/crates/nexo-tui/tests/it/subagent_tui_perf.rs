@@ -120,6 +120,10 @@ fn bench_tui_25_subagents_storm() {
             effort: Some("high".into()),
             title: format!("audit module {s}"),
             running: true,
+            state: nexo_core::subs::SubState::Background,
+            started_ms: nexo_core::mailbox::now_ms().max(0) as u64,
+            ended_ms: None,
+            last_call: None,
         }));
         a.handle_agent(AgentEvent::SubState {
             info: SubInfo {

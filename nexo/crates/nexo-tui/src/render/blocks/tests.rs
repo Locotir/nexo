@@ -188,7 +188,7 @@ fn a_sub_agent_card_shows_a_robot_that_blinks_while_it_works() {
         texts(&b.render(60, &Theme::dark(), RenderOpts { spinner: beat, ..opts() }))[0].clone()
     };
     let done = card(ToolStatus::Done, 0);
-    assert!(done.starts_with("⇉ [o_o] agent [explore]: map the parser"), "{done}");
+    assert!(done.starts_with("✓ [o_o] agent [explore]: map the parser"), "{done}");
     assert!(card(ToolStatus::Running, 22).contains("[-_-] agent"), "it blinks while it works");
     assert!(card(ToolStatus::Done, 22).contains("[o_o] agent"), "and rests with open eyes");
 }
@@ -829,6 +829,10 @@ fn resolved_agent_header_combines_blink_badge_and_target() {
         effort: Some("high".into()),
         title: "survey".into(),
         running: true,
+        state: nexo_core::subs::SubState::Background,
+        started_ms: nexo_core::mailbox::now_ms().max(0) as u64,
+        ended_ms: None,
+        last_call: None,
     };
     for (beat, face) in [(0, "[o_o]"), (22, "[-_-]")] {
         for width in [24, 40, 120] {
@@ -859,6 +863,10 @@ fn active_general_and_explore_badges_have_distinct_stable_theme_colours() {
                     effort: Some("high".into()),
                     title: "survey".into(),
                     running: true,
+                    state: nexo_core::subs::SubState::Background,
+                    started_ms: nexo_core::mailbox::now_ms().max(0) as u64,
+                    ended_ms: None,
+                    last_call: None,
                 };
                 let rows = Block::Agent(run).render(width, &theme, RenderOpts { fx: true, spinner: 0, ..opts() });
                 rows.iter()
@@ -949,4 +957,35 @@ fn the_start_screen_has_the_mascot_from_80_columns_only() {
     assert_eq!(cells(&at(70, Some((0, true)))), cells(&at(70, None)), "none at 70 columns");
     let mono = at(100, Some((0, false)));
     assert!(mono.iter().all(|l| l.width() <= 100));
+}
+
+#[test]
+fn agent_rows_show_state_elapsed_and_last_call_without_wrapping() {
+    let now = nexo_core::mailbox::now_ms().max(0) as u64;
+    let mut run = AgentRun {
+        id: "1".into(),
+        profile: "explore".into(),
+        model: "provider/model".into(),
+        effort: Some("high".into()),
+        title: "survey".into(),
+        running: true,
+        state: nexo_core::subs::SubState::Background,
+        started_ms: now.saturating_sub(12_000),
+        ended_ms: None,
+        last_call: Some("read file".into()),
+    };
+    let render = |r: &AgentRun, w| Block::Agent(r.clone()).render(w, &Theme::dark(), opts());
+    let running = texts(&render(&run, 120)).join("");
+    assert!(running.contains("● 12s") && running.contains("last read file"), "{running}");
+    let narrow = render(&run, 20);
+    assert_eq!(narrow.len(), 1);
+    assert!(narrow[0].width() <= 20);
+    run.running = false;
+    run.state = nexo_core::subs::SubState::Ok;
+    run.ended_ms = Some(run.started_ms + 5000);
+    let done = texts(&render(&run, 120)).join("");
+    assert!(done.contains("✓ 5s") && !done.contains("last read"), "{done}");
+    assert_eq!(done, texts(&render(&run, 120)).join(""));
+    run.state = nexo_core::subs::SubState::Failed;
+    assert!(texts(&render(&run, 120)).join("").contains("✗ 5s"));
 }
