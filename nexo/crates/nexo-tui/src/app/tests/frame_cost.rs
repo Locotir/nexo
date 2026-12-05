@@ -505,3 +505,24 @@ fn project_views_io_latency() {
         report(if work { "work view open, one mounted project" } else { "mission open, all projects" }, ui, applied);
     }
 }
+
+#[test]
+#[ignore = "manual latency measurement"]
+fn input_palette_latency_measurement() {
+    let (mut a, _rx) = bare();
+    a.opts.animations = true;
+    a.input.set_text(&(0..20).map(|_| "hello 世界 👩‍💻 e\u{301}").collect::<Vec<_>>().join("\n"));
+    a.palette = Some(crate::palette::Palette::commands("", 0));
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    for _ in 0..20 {
+        frame(&mut t, &mut a);
+    }
+    let mut samples = Vec::new();
+    for _ in 0..1000 {
+        let start = Clock::now();
+        frame(&mut t, &mut a);
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    eprintln!("BENCH input palette: median={:.3}ms p99={:.3}ms", samples[500], samples[990]);
+}

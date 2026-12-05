@@ -36,7 +36,7 @@ pub(super) fn draw_palette(f: &mut Frame, app: &mut App, transcript: Rect) {
     let key = {
         use std::hash::{Hash, Hasher};
         let mut k = std::collections::hash_map::DefaultHasher::new();
-        (format!("{:?}", p.kind), &p.query, preview_w > 0).hash(&mut k);
+        (&p.kind, &p.query, preview_w > 0).hash(&mut k);
         k.finish()
     };
     let (_, full_h) = app.dialog_size.palette.keep(key, f.area(), transcript, || (tw, want_h));

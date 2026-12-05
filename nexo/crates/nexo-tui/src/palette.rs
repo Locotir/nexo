@@ -18,7 +18,7 @@ pub use values::{
 };
 pub use view::TITLES_ABOVE;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PaletteKind {
     Commands,
     Files,

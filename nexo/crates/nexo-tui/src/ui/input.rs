@@ -292,6 +292,11 @@ fn scroll_top(was: usize, crow: usize, h: usize, rows: usize) -> usize {
     top.min(rows.saturating_sub(h))
 }
 
+fn prefix_width(row: &str, chars: usize) -> usize {
+    let end = row.char_indices().nth(chars).map_or(row.len(), |(i, _)| i);
+    width(&row[..end])
+}
+
 fn draw_draft(f: &mut Frame, app: &mut App, editor: Rect) {
     app.editor_area = editor;
     app.input.wrap_width = editor.width as usize;
@@ -323,9 +328,8 @@ fn draw_draft(f: &mut Frame, app: &mut App, editor: Rect) {
                 }
             };
             if from < to {
-                let cw = |s: &str| crate::render::wrap::width(s);
-                let x0: usize = cw(&row.chars().take(from).collect::<String>());
-                let x1: usize = cw(&row.chars().take(to).collect::<String>());
+                let x0 = prefix_width(row, from);
+                let x1 = prefix_width(row, to);
                 for x in x0..x1.min(editor.width as usize) {
                     if let Some(c) = f.buffer_mut().cell_mut((editor.x + x as u16, editor.y + i as u16)) {
                         c.set_style(Style::default().add_modifier(Modifier::REVERSED));
@@ -398,7 +402,7 @@ fn chip_spans(
             for (r, (&(l, start), row)) in origins.iter().zip(rows).enumerate() {
                 let (from, to) = (s.max(start), (s + n).min(start + row.chars().count()));
                 if l == li && from < to {
-                    let cells = |k: usize| width(&row.chars().take(k - start).collect::<String>());
+                    let cells = |k: usize| prefix_width(row, k - start);
                     out.push((r, cells(from), cells(to)));
                 }
             }
@@ -410,6 +414,15 @@ fn chip_spans(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefix_width_matches_allocated_unicode_prefixes() {
+        for row in ["ASCII", "世界", "👩‍💻🇪🇸", "e\u{301}", "a\r\nb"] {
+            for n in 0..=row.chars().count() + 1 {
+                assert_eq!(prefix_width(row, n), width(&row.chars().take(n).collect::<String>()));
+            }
+        }
+    }
 
     #[test]
     fn a_window_that_holds_the_cursor_row_does_not_scroll() {
