@@ -15,6 +15,7 @@ pub(super) struct JobRow<'a> {
     id: &'a str,
     what: &'a str,
     ok: bool,
+    stopped: bool,
     facts: String,
 }
 
@@ -24,8 +25,9 @@ pub(super) fn parse_job_row(line: &str) -> Option<JobRow<'_>> {
     let (rest, lines) = rest.rsplit_once(", ")?;
     let n = lines.strip_suffix(" lines of output").or_else(|| lines.strip_suffix(" line of output"))?;
     let (rest, dur) = rest.rsplit_once(" after ")?;
+    let stopped = rest.ends_with(" killed");
     let (what, how, ok) = if let Some(w) = rest.strip_suffix(" killed") {
-        (w, "killed".to_string(), false)
+        (w, "stopped".to_string(), false)
     } else if let Some(w) = rest.strip_suffix(" failed") {
         (w, "failed".to_string(), false)
     } else {
@@ -41,12 +43,12 @@ pub(super) fn parse_job_row(line: &str) -> Option<JobRow<'_>> {
     };
     let what = what.strip_prefix('`').and_then(|w| w.strip_suffix('`')).unwrap_or(what);
     let unit = if n == "1" { "line" } else { "lines" };
-    let how = if ok || how == "killed" || how == "failed" || how.starts_with("exit ") {
+    let how = if ok || how == "stopped" || how == "failed" || how.starts_with("exit ") {
         how
     } else {
         format!("failed: {how}")
     };
-    Some(JobRow { id, what, ok, facts: format!("{how} · {dur} · {n} {unit}") })
+    Some(JobRow { id, what, ok, stopped, facts: format!("{how} · {dur} · {n} {unit}") })
 }
 
 /// A quiet card for rows followed by full Markdown reports. The model keeps the original text.
@@ -60,12 +62,18 @@ pub(super) fn job_card(text: &str, w: usize, theme: &Theme) -> Vec<Line<'static>
     for raw in body.split_inclusive('\n') {
         let row = raw.trim_end_matches('\n');
         if let Some(r) = parse_job_row(row) {
-            let mark = if r.ok { "✓" } else { "✗" };
+            let mark = if r.ok {
+                "✓"
+            } else if r.stopped {
+                "■"
+            } else {
+                "✗"
+            };
             let mstyle = if r.ok { theme.style(theme.success) } else { theme.style(theme.error) };
             let runs = vec![
                 (format!("⚙ job {}  ", r.id), dim),
                 (format!("{}  ", r.what), Style::default()),
-                (format!("{mark} {}", r.facts), if r.ok { dim } else { mstyle }),
+                (format!("{mark} {}", r.facts), if r.ok || r.stopped { dim } else { mstyle }),
             ];
             lines.extend(wrap_runs(&runs, w, &[], &[]));
         } else if !row.trim().is_empty() {
@@ -89,4 +97,19 @@ pub(super) fn job_card(text: &str, w: usize, theme: &Theme) -> Vec<Line<'static>
         lines.extend(markdown::render(&format!("Some job output is not included. {instruction}"), w, theme));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stopped_job_is_dim_not_failed() {
+        let theme = Theme::dark();
+        let note = "[background jobs ended]\n- job 1 `sleep` killed after 1 s, 0 lines of output";
+        let lines = job_card(note, 80, &theme);
+        let span = lines.iter().flat_map(|line| &line.spans).find(|span| span.content.contains("stopped")).unwrap();
+        assert!(lines.iter().flat_map(|line| &line.spans).any(|s| s.content.contains('■') && s.style == theme.dim()));
+        assert_eq!(span.style, theme.dim());
+    }
 }

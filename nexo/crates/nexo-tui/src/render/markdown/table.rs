@@ -5,7 +5,7 @@ use pulldown_cmark::Alignment;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::super::wrap::width;
+use super::super::wrap::{truncate, width};
 use super::{Cell, Renderer, TableCtx};
 use crate::regions::{Kind, Region};
 use crate::theme::Theme;
@@ -90,16 +90,6 @@ fn truncate_hard(s: &str, w: usize) -> String {
         }
         out = next;
     }
-    out
-}
-
-/// `s` cut to at most `w` columns, with the cut marked by an ellipsis when it is longer.
-fn cut_label(s: &str, w: usize) -> String {
-    if width(s) <= w {
-        return s.to_string();
-    }
-    let mut out = truncate_hard(s, w.saturating_sub(1).max(1));
-    out.push('…');
     out
 }
 
@@ -200,7 +190,7 @@ impl<'t> Renderer<'t> {
             })
             .collect();
         let label_w = labels.iter().map(|l| width(l)).max().unwrap_or(1).min(avail / 2).max(2);
-        let labels: Vec<String> = labels.iter().map(|l| cut_label(l, label_w)).collect();
+        let labels: Vec<String> = labels.iter().map(|l| truncate(l, label_w)).collect();
         let value_w = avail.saturating_sub(label_w + 1).max(1);
         let head_style = self.theme.heading(2);
         let first_row = self.out.len();

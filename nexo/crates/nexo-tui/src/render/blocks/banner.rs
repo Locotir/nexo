@@ -243,15 +243,7 @@ fn beside_mascot(keys: &mut Vec<Line<'static>>, w: usize, card_w: usize, ms: u64
     }
 }
 
-/// `42s`, `7m`, `2h`, `3d`: one unit, rounded down.
-pub fn age(secs: u64) -> String {
-    match secs {
-        0..=59 => format!("{secs}s"),
-        60..=3599 => format!("{}m", secs / 60),
-        3600..=86399 => format!("{}h", secs / 3600),
-        _ => format!("{}d", secs / 86400),
-    }
-}
+pub use crate::render::wrap::format_age as age;
 
 /// Under the banner card: the keys that start things, and the last session. From 80 columns a small table;
 /// narrower, one line of the three that matter.

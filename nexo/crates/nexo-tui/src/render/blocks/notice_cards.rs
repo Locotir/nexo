@@ -156,7 +156,8 @@ pub(super) fn agent_line(run: &AgentRun, spinner: Option<usize>, theme: &Theme, 
     let glyph = match run.state {
         nexo_core::subs::SubState::Attached | nexo_core::subs::SubState::Background => "●",
         nexo_core::subs::SubState::Ok => "✓",
-        nexo_core::subs::SubState::Failed | nexo_core::subs::SubState::Killed => "✗",
+        nexo_core::subs::SubState::Failed => "✗",
+        nexo_core::subs::SubState::Killed => "■",
     };
     let now = nexo_core::mailbox::now_ms().max(0) as u64;
     let elapsed = super::fmt_secs(run.ended_ms.unwrap_or(now).saturating_sub(run.started_ms) / 1000);
@@ -264,6 +265,29 @@ pub(super) fn user_notice(text: &str) -> std::borrow::Cow<'_, str> {
 #[cfg(test)]
 mod badge_contrast_tests {
     use super::*;
+
+    #[test]
+    fn stopped_agent_is_distinct_from_failed_and_dim() {
+        let theme = Theme::dark();
+        for (state, mark) in [(nexo_core::subs::SubState::Killed, "■"), (nexo_core::subs::SubState::Failed, "✗")] {
+            let run = AgentRun {
+                id: "1".into(),
+                profile: "general".into(),
+                model: "model".into(),
+                effort: None,
+                title: "task".into(),
+                running: false,
+                state,
+                started_ms: 0,
+                ended_ms: Some(0),
+                last_call: None,
+            };
+            let rows = agent_line(&run, None, &theme, 80);
+            let span = &rows[0].spans[0];
+            assert!(span.content.starts_with(mark));
+            assert_eq!(span.style, theme.style(theme.dim));
+        }
+    }
 
     #[test]
     fn badge_render_uses_readable_foreground_for_light_and_dark_backgrounds() {

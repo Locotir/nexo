@@ -15,6 +15,16 @@ pub fn width(s: &str) -> usize {
     UnicodeWidthStr::width(s)
 }
 
+/// A compact age, rounded down to one unit.
+pub fn format_age(secs: u64) -> String {
+    match secs {
+        0..=59 => format!("{secs}s"),
+        60..=3599 => format!("{}m", secs / 60),
+        3600..=86399 => format!("{}h", secs / 3600),
+        _ => format!("{}d", secs / 86400),
+    }
+}
+
 /// Cuts `s` to at most `w` columns, with an ellipsis when cut.
 pub fn truncate(s: &str, w: usize) -> String {
     if s.bytes().all(|b| (0x20..0x7f).contains(&b)) {
@@ -386,6 +396,25 @@ pub fn wrap_plain_ex(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_age_boundaries() {
+        for (secs, expected) in
+            [(0, "0s"), (59, "59s"), (60, "1m"), (3599, "59m"), (3600, "1h"), (86400, "1d"), (172800, "2d")]
+        {
+            assert_eq!(format_age(secs), expected);
+        }
+    }
+
+    #[test]
+    fn truncation_respects_small_widths_and_graphemes() {
+        for (text, width, expected) in
+            [("abc", 0, ""), ("abc", 1, "…"), ("界x", 1, "…"), ("界xy", 2, "…"), ("界xy", 3, "界…"), ("👩‍💻xy", 3, "👩‍💻…")]
+        {
+            assert_eq!(truncate(text, width), expected);
+            assert!(super::width(&truncate(text, width)) <= width);
+        }
+    }
 
     #[test]
     fn strip_escapes_keeps_tabs_and_marks_and_drops_csi_and_osc() {

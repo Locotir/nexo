@@ -34,12 +34,4 @@ fn chip_hue(theme: &Theme, state: State) -> ratatui::style::Color {
     }
 }
 
-/// `42s`, `7m`, `2h`, `3d`: one unit, rounded down, never more than four columns.
-pub(super) fn age(secs: u64) -> String {
-    match secs {
-        0..=59 => format!("{secs}s"),
-        60..=3599 => format!("{}m", secs / 60),
-        3600..=86399 => format!("{}h", secs / 3600),
-        _ => format!("{}d", secs / 86400),
-    }
-}
+pub(super) use crate::render::wrap::format_age as age;
