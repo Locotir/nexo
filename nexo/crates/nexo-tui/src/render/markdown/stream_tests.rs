@@ -55,6 +55,10 @@ pub(crate) fn samples() -> Vec<String> {
         "Intro\n\n- [ ] todo\n- [x] done\n\n9. nine\n10. ten\n\n```json\n{\"a\": 1}\n```\n\nBye\n".to_string(),
         "Setext\n---\n\nBefore a rule\n\n***\n\nAfter\n\n10. ten\n11. eleven\n\n\nlast\n".to_string(),
         "tab\there\n\nsecond\tparagraph\n\n```\ncode\twith tab\n```\n\nend\n".to_string(),
+        "> [!WARNING]\n> Dropping this index locks writes.\n\nSee $O(n \\log n)$ and `src/db.rs`.\n\n$$\nE = \\frac{a + b}{2}\n$$\n\nDone.\n"
+            .to_string(),
+        "```mermaid\nflowchart LR\n  A[Client] -->|req| B{API}\n  B --> C[(DB)]\n```\n\n| check | status |\n|---|---|\n| `unit` | PASS |\n| `lint` | FAIL |\n"
+            .to_string(),
     ]
 }
 
@@ -107,6 +111,11 @@ const PIECES: &[&str] = &[
     "a | b\n--|--\n1 | 2",
     "<span>inline html</span> start",
     "line with trailing words:\n\n- a\n- b",
+    "> [!NOTE]\n> Callout body with **bold** and `code`.",
+    "> [!TIP]\n> Try `#5eead4` for seafoam.",
+    "Complexity is $O(n \\log n)$ for $n > 1$, price is $4.99 and $10.",
+    "```mermaid\nflowchart TD\n  A[Start] --> B[End]\n```",
+    "```diff\n@@ -1,1 +1,1 @@\n-let x = 1;\n+let x = 2;\n```",
 ];
 
 /// A document of random pieces joined by one to three line breaks.

@@ -42,20 +42,51 @@ pub fn unified_rows(old: &str, new: &str, start_line: usize, theme: &Theme) -> (
         srcs.push(String::new());
         // one gutter: the line's number in the new text, or in the old one for a removed line
         for op in group {
-            for change in diff.iter_changes(op) {
-                let text = detab(change.value().trim_end_matches('\n'));
-                let raw = change.value().trim_end_matches('\n');
-                let (sign, style) = match change.tag() {
-                    ChangeTag::Delete => ("-", theme.diff_del_line()),
-                    ChangeTag::Insert => ("+", theme.diff_add_line()),
-                    ChangeTag::Equal => (" ", theme.dim()),
+            for change in diff.iter_inline_changes(op) {
+                let (sign, base, emph) = match change.tag() {
+                    ChangeTag::Delete => (
+                        "-",
+                        theme.diff_del_line(),
+                        super::markdown::visuals::emph_diff_style(
+                            theme,
+                            theme.diff_del_line(),
+                            theme.diff_del_bg,
+                            theme.diff_del,
+                        ),
+                    ),
+                    ChangeTag::Insert => (
+                        "+",
+                        theme.diff_add_line(),
+                        super::markdown::visuals::emph_diff_style(
+                            theme,
+                            theme.diff_add_line(),
+                            theme.diff_add_bg,
+                            theme.diff_add,
+                        ),
+                    ),
+                    ChangeTag::Equal => (" ", theme.dim(), theme.dim()),
                 };
-                srcs.push(format!("{sign} {raw}"));
+                let mut raw = String::new();
                 let n = change.new_index().or(change.old_index()).map_or(0, |i| i + 1 + skip);
-                out.push(Line::from(vec![
-                    Span::styled(format!("{n:>digits$} "), theme.dim()),
-                    Span::styled(format!("{sign} {text}"), style),
-                ]));
+                let mut spans =
+                    vec![Span::styled(format!("{n:>digits$} "), theme.dim()), Span::styled(format!("{sign} "), base)];
+                for (emphasized, piece) in change.iter_strings_lossy() {
+                    let piece = piece.trim_end_matches('\n');
+                    raw.push_str(piece);
+                    let shown = detab(piece);
+                    if shown.is_empty() {
+                        continue;
+                    }
+                    let st = if emphasized && !matches!(change.tag(), ChangeTag::Equal) { emph } else { base };
+                    let can_merge = spans.len() > 1 && spans.last().is_some_and(|l| l.style == st);
+                    if can_merge {
+                        spans.last_mut().unwrap().content.to_mut().push_str(&shown);
+                    } else {
+                        spans.push(Span::styled(shown, st));
+                    }
+                }
+                srcs.push(format!("{sign} {raw}"));
+                out.push(Line::from(spans));
             }
         }
     }

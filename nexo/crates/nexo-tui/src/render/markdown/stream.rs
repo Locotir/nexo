@@ -131,6 +131,7 @@ fn closed_part(text: &str) -> Option<usize> {
         return None;
     }
     let mut fence: Option<(char, usize)> = None;
+    let mut in_math = false;
     let mut cut = 0;
     let mut stopped = false;
     let mut blank_before = false;
@@ -145,6 +146,17 @@ fn closed_part(text: &str) -> Option<usize> {
             if indent <= 3 && closes(trimmed, ch, n) {
                 fence = None;
             }
+            continue;
+        }
+        if in_math {
+            if trimmed.trim_end() == "$$" {
+                in_math = false;
+            }
+            continue;
+        }
+        if trimmed.trim_end() == "$$" {
+            in_math = true;
+            blank_before = false;
             continue;
         }
         if body.trim().is_empty() {

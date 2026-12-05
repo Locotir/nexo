@@ -1,36 +1,76 @@
-//! Tables: cells wrapped inside their column, aligned and boxed.
+//! Tables: styled cells wrapped inside their column, aligned, semantically tinted, and cleanly
+//! copied as TSV.
 
 use pulldown_cmark::Alignment;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::super::wrap::width;
-use super::{Renderer, TableCtx};
+use super::{Cell, Renderer, TableCtx};
 use crate::regions::{Kind, Region};
+use crate::theme::Theme;
 
-/// `text` broken into lines of at most `w` columns, at spaces when it can.
-fn wrap_cell(text: &str, w: usize) -> Vec<String> {
+type StyledLine = Vec<(String, Style)>;
+
+/// Wraps styled runs of a single cell into lines of at most `w` columns, breaking at spaces when
+/// possible and preserving each word's inline style (`bold`, `code`, `link`, `emphasis`, swatches).
+fn wrap_cell_runs(runs: &[(String, Style)], w: usize, fallback: Style) -> Vec<StyledLine> {
     let w = w.max(1);
-    let mut lines = Vec::new();
-    let mut cur = String::new();
-    for word in text.split_whitespace() {
-        let mut word = word.to_string();
-        // a word wider than the column is cut where the column ends
+    let mut words: Vec<(String, Style)> = Vec::new();
+    for (text, style) in runs {
+        let mut cur = String::new();
+        for ch in text.chars() {
+            if ch.is_whitespace() {
+                if !cur.is_empty() {
+                    words.push((std::mem::take(&mut cur), *style));
+                }
+            } else {
+                cur.push(ch);
+            }
+        }
+        if !cur.is_empty() {
+            words.push((cur, *style));
+        }
+    }
+    if words.is_empty() {
+        return vec![Vec::new()];
+    }
+
+    let mut lines: Vec<StyledLine> = Vec::new();
+    let mut cur: StyledLine = Vec::new();
+    let mut cur_w = 0usize;
+    let push_seg = |target: &mut StyledLine, text: String, st: Style| {
+        if text.is_empty() {
+            return;
+        }
+        match target.last_mut() {
+            Some(last) if last.1 == st => last.0.push_str(&text),
+            _ => target.push((text, st)),
+        }
+    };
+
+    for (mut word, st) in words {
         while width(&word) > w {
             if !cur.is_empty() {
                 lines.push(std::mem::take(&mut cur));
+                cur_w = 0;
             }
             let head = truncate_hard(&word, w);
             word = word[head.len()..].to_string();
-            lines.push(head);
+            lines.push(vec![(head, st)]);
         }
+        let ww = width(&word);
         if cur.is_empty() {
-            cur = word;
-        } else if width(&cur) + 1 + width(&word) <= w {
-            cur.push(' ');
-            cur.push_str(&word);
+            push_seg(&mut cur, word, st);
+            cur_w = ww;
+        } else if cur_w + 1 + ww <= w {
+            push_seg(&mut cur, " ".to_string(), fallback);
+            push_seg(&mut cur, word, st);
+            cur_w += 1 + ww;
         } else {
-            lines.push(std::mem::replace(&mut cur, word));
+            lines.push(std::mem::take(&mut cur));
+            push_seg(&mut cur, word, st);
+            cur_w = ww;
         }
     }
     if !cur.is_empty() || lines.is_empty() {
@@ -63,24 +103,95 @@ fn cut_label(s: &str, w: usize) -> String {
     out
 }
 
+/// Subtle semantic colour for plain unstyled body cells (status tokens, empty placeholders).
+fn semantic_cell_style(plain: &str, theme: &Theme) -> Style {
+    if theme.mono {
+        return Style::default();
+    }
+    let t = plain.trim();
+    if t.is_empty() {
+        return Style::default();
+    }
+    if t.starts_with('✓') || t.starts_with('✔') {
+        return theme.style(theme.success);
+    }
+    if t.starts_with('✗') || t.starts_with('✘') {
+        return theme.style(theme.error);
+    }
+    if t.starts_with('⚠') || t.starts_with('▲') {
+        return theme.style(theme.warn);
+    }
+    match t.to_ascii_lowercase().as_str() {
+        "pass" | "passed" | "ok" | "yes" | "done" | "live" | "ready" | "true" | "active" => theme.style(theme.success),
+        "fail" | "failed" | "error" | "broken" | "critical" | "no" | "false" | "blocked" => theme.style(theme.error),
+        "warn" | "warning" | "partial" | "pending" | "wip" | "beta" | "slow" | "tie" => theme.style(theme.warn),
+        "—" | "–" | "-" | "n/a" | "none" | "null" => theme.dim(),
+        _ => Style::default(),
+    }
+}
+
+/// Applies `base` (header or semantic body colour) to unstyled runs of a cell while preserving
+/// explicit inline code, links, bold, emphasis, and hex colour swatches.
+fn resolved_runs(cell: &Cell, base: Style) -> Vec<(String, Style)> {
+    if cell.runs.is_empty() {
+        return Vec::new();
+    }
+    cell.runs
+        .iter()
+        .map(|(text, st)| {
+            let merged = if st.fg.is_none() && st.bg.is_none() { base.patch(*st) } else { *st };
+            (text.clone(), merged)
+        })
+        .collect()
+}
+
+fn styled_line_width(line: &StyledLine) -> usize {
+    line.iter().map(|(s, _)| width(s)).sum()
+}
+
+fn push_padded_cell(
+    spans: &mut Vec<Span<'static>>,
+    line: &StyledLine,
+    col_w: usize,
+    align: Option<Alignment>,
+    pad_style: Style,
+) {
+    let used = styled_line_width(line);
+    let pad = col_w.saturating_sub(used);
+    let (left, right) = match align {
+        Some(Alignment::Right) => (pad, 0),
+        Some(Alignment::Center) => (pad / 2, pad - pad / 2),
+        _ => (0, pad),
+    };
+    if left > 0 {
+        spans.push(Span::styled(" ".repeat(left), pad_style));
+    }
+    for (text, st) in line {
+        spans.push(Span::styled(text.clone(), *st));
+    }
+    if right > 0 {
+        spans.push(Span::styled(" ".repeat(right), pad_style));
+    }
+}
+
 impl<'t> Renderer<'t> {
     /// A table too wide for `avail` columns, drawn as one record per body row: a `head: value` line for each
     /// column, a dim rule between records. `rows` holds the head row first when `has_head`. A table with a head
     /// and no body is drawn as one record of its head cells, labelled `col N`.
     fn stacked(
         &mut self,
-        rows: &[Vec<String>],
+        rows: &[Vec<Cell>],
         has_head: bool,
         cols: usize,
         avail: usize,
         prefix_w: usize,
         rest: &[Span<'static>],
     ) {
-        let cell = |r: &Vec<String>, ci: usize| r.get(ci).map_or("", |s| s.trim()).to_string();
-        let head: Vec<String> = if has_head { (0..cols).map(|ci| cell(&rows[0], ci)).collect() } else { Vec::new() };
-        let body: Vec<&Vec<String>> = rows.iter().skip(usize::from(has_head)).collect();
+        let plain = |r: &Vec<Cell>, ci: usize| r.get(ci).map_or("", |c| c.plain.trim()).to_string();
+        let head: Vec<String> = if has_head { (0..cols).map(|ci| plain(&rows[0], ci)).collect() } else { Vec::new() };
+        let body: Vec<&Vec<Cell>> = rows.iter().skip(usize::from(has_head)).collect();
         // a head with no body keeps its cells as the one record, so nothing the table held is lost
-        let (records, labelled): (Vec<&Vec<String>>, bool) =
+        let (records, labelled): (Vec<&Vec<Cell>>, bool) =
             if body.is_empty() { (rows.iter().collect(), false) } else { (body, has_head) };
         let labels: Vec<String> = (0..cols)
             .map(|ci| match head.get(ci) {
@@ -91,7 +202,7 @@ impl<'t> Renderer<'t> {
         let label_w = labels.iter().map(|l| width(l)).max().unwrap_or(1).min(avail / 2).max(2);
         let labels: Vec<String> = labels.iter().map(|l| cut_label(l, label_w)).collect();
         let value_w = avail.saturating_sub(label_w + 1).max(1);
-        let bold = Style::default().add_modifier(Modifier::BOLD);
+        let head_style = self.theme.heading(2);
         let first_row = self.out.len();
         let mut tsrc: Vec<String> = Vec::new();
         let mut tskip: Vec<u32> = Vec::new();
@@ -104,17 +215,24 @@ impl<'t> Renderer<'t> {
                 tsrc.push(String::new());
             }
             for (ci, label) in labels.iter().enumerate() {
-                let value = wrap_cell(&cell(row, ci), value_w);
-                for (li, text) in value.iter().enumerate() {
+                let empty_cell = Cell::default();
+                let cell = row.get(ci).unwrap_or(&empty_cell);
+                let base = semantic_cell_style(&cell.plain, self.theme);
+                let runs = resolved_runs(cell, base);
+                let value = wrap_cell_runs(&runs, value_w, base);
+                for (li, segs) in value.iter().enumerate() {
                     let mut spans = rest.to_vec();
                     if li == 0 {
                         let pad = label_w.saturating_sub(width(label));
-                        spans.push(Span::styled(label.clone(), bold));
-                        if !text.is_empty() {
-                            spans.push(Span::raw(format!("{} {text}", " ".repeat(pad))));
+                        spans.push(Span::styled(label.clone(), head_style));
+                        if !segs.is_empty() {
+                            spans.push(Span::raw(format!("{} ", " ".repeat(pad))));
+                            for (text, st) in segs {
+                                spans.push(Span::styled(text.clone(), *st));
+                            }
                         }
                         if ci == 0 {
-                            let tsv = (0..cols).map(|c| cell(row, c)).collect::<Vec<_>>().join("\t");
+                            let tsv = (0..cols).map(|c| plain(row, c)).collect::<Vec<_>>().join("\t");
                             // the first record's copy starts with the head row
                             if ri == 0 && labelled {
                                 tsrc.push(format!("{}\n{tsv}", head.join("\t")));
@@ -126,7 +244,10 @@ impl<'t> Renderer<'t> {
                             tsrc.push(String::new());
                         }
                     } else {
-                        spans.push(Span::raw(format!("{}{text}", " ".repeat(label_w + 1))));
+                        spans.push(Span::raw(" ".repeat(label_w + 1)));
+                        for (text, st) in segs {
+                            spans.push(Span::styled(text.clone(), *st));
+                        }
                         tskip.push(self.out.len() as u32);
                         tsrc.push(String::new());
                     }
@@ -149,7 +270,7 @@ impl<'t> Renderer<'t> {
         let (_, rest) = self.prefixes();
         let prefix_w: usize = rest.iter().map(|s| width(&s.content)).sum();
         let avail = self.width.saturating_sub(prefix_w).max(8);
-        let mut rows: Vec<Vec<String>> = Vec::new();
+        let mut rows: Vec<Vec<Cell>> = Vec::new();
         if !t.head.is_empty() {
             rows.push(t.head.clone());
         }
@@ -161,7 +282,7 @@ impl<'t> Renderer<'t> {
         let mut widths = vec![1usize; cols];
         for r in &rows {
             for (i, c) in r.iter().enumerate() {
-                widths[i] = widths[i].max(width(c.trim()));
+                widths[i] = widths[i].max(width(c.plain.trim()));
             }
         }
         // shrink the widest columns until the table fits
@@ -180,14 +301,24 @@ impl<'t> Renderer<'t> {
             return;
         }
         let first_row = self.out.len();
+        let head_style = self.theme.heading(2);
+        let grid_style = if self.theme.mono { self.theme.dim() } else { self.theme.style(self.theme.border) };
+        let empty_cell = Cell::default();
         // a long cell wraps inside its column; the row grows to its tallest cell
-        let wrapped: Vec<Vec<Vec<String>>> = rows
+        let wrapped: Vec<Vec<Vec<StyledLine>>> = rows
             .iter()
-            .map(|r| {
+            .enumerate()
+            .map(|(ri, r)| {
+                let is_head = has_head && ri == 0;
                 widths
                     .iter()
                     .enumerate()
-                    .map(|(ci, w)| wrap_cell(r.get(ci).map(|s| s.trim()).unwrap_or(""), *w))
+                    .map(|(ci, w)| {
+                        let cell = r.get(ci).unwrap_or(&empty_cell);
+                        let base = if is_head { head_style } else { semantic_cell_style(&cell.plain, self.theme) };
+                        let runs = resolved_runs(cell, base);
+                        wrap_cell_runs(&runs, *w, base)
+                    })
                     .collect()
             })
             .collect();
@@ -195,6 +326,7 @@ impl<'t> Renderer<'t> {
         let ruled = wrapped.iter().skip(usize::from(has_head)).any(|c| c.iter().any(|l| l.len() > 1));
         let mut tsrc: Vec<String> = Vec::new();
         let mut tskip: Vec<u32> = Vec::new();
+        let empty_line: StyledLine = Vec::new();
         for (ri, cells) in wrapped.iter().enumerate() {
             if ruled && ri > usize::from(has_head) {
                 let mut spans = rest.clone();
@@ -205,28 +337,21 @@ impl<'t> Renderer<'t> {
                 tsrc.push(String::new());
             }
             let height = cells.iter().map(Vec::len).max().unwrap_or(1);
-            let style =
-                if has_head && ri == 0 { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
+            let pad_style = if has_head && ri == 0 { head_style } else { Style::default() };
             for li in 0..height {
                 let mut spans = rest.clone();
                 if li == 0 {
-                    let full: Vec<&str> = (0..cols).map(|ci| rows[ri].get(ci).map_or("", |s| s.trim())).collect();
+                    let full: Vec<&str> = (0..cols).map(|ci| rows[ri].get(ci).map_or("", |c| c.plain.trim())).collect();
                     tsrc.push(full.join("\t"));
                 } else {
                     tskip.push(self.out.len() as u32);
                     tsrc.push(String::new());
                 }
                 for (ci, w) in widths.iter().enumerate() {
-                    let text = cells[ci].get(li).map(String::as_str).unwrap_or("");
-                    let pad = w.saturating_sub(width(text));
-                    let (left, right) = match t.aligns.get(ci) {
-                        Some(Alignment::Right) => (pad, 0),
-                        Some(Alignment::Center) => (pad / 2, pad - pad / 2),
-                        _ => (0, pad),
-                    };
-                    spans.push(Span::styled(format!("{}{text}{}", " ".repeat(left), " ".repeat(right)), style));
+                    let segs = cells[ci].get(li).unwrap_or(&empty_line);
+                    push_padded_cell(&mut spans, segs, *w, t.aligns.get(ci).copied(), pad_style);
                     if ci + 1 < cols {
-                        spans.push(Span::styled(" │ ", self.theme.dim()));
+                        spans.push(Span::styled(" │ ", grid_style));
                     }
                 }
                 self.out.push(Line::from(spans));
@@ -234,7 +359,7 @@ impl<'t> Renderer<'t> {
             if has_head && ri == 0 {
                 let mut spans = rest.clone();
                 let line: Vec<String> = widths.iter().map(|w| "─".repeat(*w)).collect();
-                spans.push(Span::styled(line.join("─┼─"), self.theme.dim()));
+                spans.push(Span::styled(line.join("─┼─"), grid_style));
                 self.out.push(Line::from(spans));
                 tskip.push((self.out.len() - 1) as u32);
                 tsrc.push(String::new());

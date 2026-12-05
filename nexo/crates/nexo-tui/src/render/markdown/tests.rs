@@ -281,3 +281,76 @@ fn headings_bold_code_and_links_follow_the_new_hierarchy() {
     assert!(first(&m, "## Two", "Two").add_modifier.contains(Modifier::BOLD));
     assert_eq!(first(&m, "a `cmd`", "cmd").fg, None);
 }
+
+#[test]
+fn gfm_callouts_render_colour_coded_banners_with_tinted_surface() {
+    let t = Theme::nexo();
+    for (tag, glyph, label, colour) in [
+        ("NOTE", "◇", "Note", t.info),
+        ("TIP", "✦", "Tip", t.success),
+        ("IMPORTANT", "◆", "Important", t.accent2),
+        ("WARNING", "▲", "Warning", t.warn),
+        ("CAUTION", "✗", "Caution", t.error),
+    ] {
+        let md = format!("> [!{tag}]\n> Body with `code` inside.");
+        let lines = render(&md, 48, &t);
+        let rows: Vec<String> = lines.iter().map(text_of).collect();
+        assert!(rows[0].contains(&format!("{glyph} {label}")), "{tag}: {rows:?}");
+        assert!(rows[1].contains("Body with code inside."), "{tag}: {rows:?}");
+        assert!(lines[0].spans.iter().any(|s| s.style.fg == Some(colour)), "{tag}");
+        assert!(lines[0].spans.iter().any(|s| s.style.bg.is_some()), "{tag} banner has tinted surface");
+    }
+}
+
+#[test]
+fn tables_preserve_inline_styles_and_semantic_status_colours() {
+    let t = Theme::nexo();
+    let md = "| check | detail | result |\n|---|---|---|\n| `cargo test` | **all** green | PASS |\n| `clippy` | 1 warn | FAIL |\n";
+    let lines = render(md, 60, &t);
+    let spans: Vec<&Span> = lines.iter().flat_map(|l| &l.spans).collect();
+    assert!(spans.iter().any(|s| s.content.contains("check") && s.style.fg == Some(t.h2)));
+    assert!(spans.iter().any(|s| s.content.contains("cargo") && s.style.fg == Some(t.inline)));
+    assert!(spans.iter().any(|s| s.content.contains("all") && s.style.add_modifier.contains(Modifier::BOLD)));
+    assert!(spans.iter().any(|s| s.content.contains("PASS") && s.style.fg == Some(t.success)));
+    assert!(spans.iter().any(|s| s.content.contains("FAIL") && s.style.fg == Some(t.error)));
+}
+
+#[test]
+fn hex_colour_inline_code_renders_a_live_swatch_without_changing_text() {
+    let t = Theme::nexo();
+    let lines = render("accent `#5eead4` and plain `cmd`", 60, &t);
+    assert_eq!(text_of(&lines[0]), "accent #5eead4 and plain cmd");
+    let swatch = lines[0].spans.iter().find(|s| s.content == "#5eead4").unwrap().style;
+    assert_eq!(swatch.bg, Some(ratatui::style::Color::Rgb(0x5e, 0xea, 0xd4)));
+    let plain = lines[0].spans.iter().find(|s| s.content == "cmd").unwrap().style;
+    assert_eq!(plain.bg, None);
+}
+
+#[test]
+fn math_renders_unicode_while_currency_stays_literal() {
+    let t = Theme::nexo();
+    let lines = render(r"Time is $O(n \log n)$ and $\alpha \leq \beta$.", 60, &t);
+    assert_eq!(text_of(&lines[0]), "Time is O(n log n) and α ≤ β.");
+    let money = render("Input is $1.00 and output is $5.00.", 60, &t);
+    assert_eq!(text_of(&money[0]), "Input is $1.00 and output is $5.00.");
+    let display = render("$$\nE = \\frac{a + b}{2}\n$$", 40, &t);
+    let rows: Vec<String> = display.iter().map(text_of).collect();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(rows[1].contains("───"), "{rows:?}");
+}
+
+#[test]
+fn mermaid_fences_and_titled_code_fences_render_cleanly_without_italics() {
+    let t = Theme::nexo();
+    let md = "```rust title=\"src/main.rs\"\nfn main() {}\n```\n\n```mermaid\nflowchart LR\n  A[Client] -->|req| B[(DB)]\n```";
+    let lines = render(md, 60, &t);
+    let rows: Vec<String> = lines.iter().map(text_of).collect();
+    assert!(rows[0].starts_with("rust · src/main.rs ──"), "{rows:?}");
+    assert!(
+        lines[0].spans.iter().all(|s| !s.style.add_modifier.contains(Modifier::ITALIC)),
+        "code fence labels never use italics"
+    );
+    let all = rows.join("\n");
+    assert!(all.contains("mermaid · diagram"), "{all}");
+    assert!(all.contains("Client") && all.contains("DB") && all.contains('▶'), "{all}");
+}

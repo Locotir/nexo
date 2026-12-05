@@ -264,7 +264,7 @@ pub fn strip_rail(line: &str) -> String {
     }
 }
 
-/// A row drawn as a rule, `js ──────`: the line over a code block with its language, or a
+/// A row drawn as a rule, `js ──────`, `rust · src/main.rs ─── 12 lines ──`, or a plain
 /// horizontal rule; it has no text of its own to copy. The older `────── js` shape counts too.
 fn is_rule(row: &str) -> bool {
     let row = row.trim();
@@ -272,9 +272,13 @@ fn is_rule(row: &str) -> bool {
     let lead = row.len() - label.len() >= 3 * '─'.len_utf8()
         && (label.is_empty() || (label.starts_with(' ') && !label[1..].contains(' ')));
     let body = row.trim_end_matches('─');
-    let trail = row.len() - body.len() >= 3 * '─'.len_utf8()
-        && (body.is_empty() || (body.ends_with(' ') && !body.trim_end().contains(' ')));
-    lead || trail
+    let trail_dashes = (row.len() - body.len()) / '─'.len_utf8();
+    let simple_trail =
+        trail_dashes >= 3 && (body.is_empty() || (body.ends_with(' ') && !body.trim_end().contains(' ')));
+    // Code block header with title or right-side line count (`rust · file.rs ────`, `rust ─── 12 lines ──`).
+    let dash_count = row.chars().filter(|&c| c == '─').count();
+    let labelled_fence = dash_count >= 3 && row.ends_with('─') && (row.contains(" ───") || row.contains(" · "));
+    lead || simple_trail || labelled_fence
 }
 
 /// `lines` without their `  12│ ` gutters when every non-empty line has one.

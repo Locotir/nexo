@@ -65,8 +65,8 @@ pub(super) fn render_output(
             let (drows, dsrc) = diff::unified_rows(old, new, *start_line, theme);
             let nrows = drows.len();
             for (k, l) in drows.into_iter().enumerate() {
-                // a row with a gutter and a sign is content; a hunk header or a rule is not
-                if l.spans.len() == 2 {
+                // a row with a gutter and content spans is content; a hunk header or a rule is not
+                if l.spans.len() >= 2 {
                     if region.deco == 2 {
                         region.deco += width(&l.spans[0].content) as u16;
                     }
@@ -74,11 +74,11 @@ pub(super) fn render_output(
                     region.skip.push(k as u32);
                 }
                 let mut spans = pad.to_vec();
-                if let [gutter, text] = &l.spans[..] {
+                if let Some((gutter, body)) = l.spans.split_first().filter(|(_, b)| !b.is_empty()) {
                     // a long row is shortened with an ellipsis, as a file's are
                     spans.push(gutter.clone());
                     spans.extend(crate::render::wrap::clip_spans(
-                        vec![text.clone()],
+                        body.to_vec(),
                         w.saturating_sub(width(&gutter.content)),
                     ));
                 } else {

@@ -13,9 +13,12 @@ use nexo_core::tool::{TodoItem, TodoStatus, ToolDisplay, ToolKind, ToolOutput};
 use nexo_tui::TuiOptions;
 
 const REPLY: &str = "I looked at the failing test and the cause is in `parse_weight`: it treats **tonnes** as kilograms.\n\n\
-## What I will do\n\n1. read the test\n2. fix the conversion\n3. run the suite\n\n\
-```rust\nfn parse_weight(s: &str) -> f64 {\n    let (n, unit) = split(s);\n    match unit {\n        \"t\" => n * 1000.0,\n        _ => n,\n    }\n}\n```\n\n\
-| unit | factor |\n|---|---|\n| kg | 1 |\n| t | 1000 |\n\n> The test file also checks the error message, so I keep its wording.";
+> [!TIP]\n> Multiply by $10^3$ when the unit is `t` so $m_{\\text{kg}} = 1000 \\cdot m_t$.\n\n\
+## What I will do\n\n- [x] read the test\n- [x] fix the conversion\n- [ ] run the full suite\n\n\
+```rust title=\"src/weight.rs\"\nfn parse_weight(s: &str) -> f64 {\n    let (n, unit) = split(s);\n    match unit {\n        \"t\" => n * 1000.0,\n        _ => n,\n    }\n}\n```\n\n\
+```mermaid\nflowchart LR\n  A[Input 2t] -->|split| B{unit == t?}\n  B -->|yes| C[2000 kg]\n```\n\n\
+| unit | factor | status |\n|---|---:|---|\n| `kg` | 1 | PASS |\n| `t` | 1000 | PASS |\n\n\
+> The test file also checks the error message, so I keep its wording (accent `#5eead4`).";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

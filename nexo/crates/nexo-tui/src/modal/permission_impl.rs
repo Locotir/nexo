@@ -59,14 +59,13 @@ impl Modal {
                 // Wrapped under the gutter, not cut at the edge: the part of a long line that changed is the part
                 // being approved. `reveal` shows hidden characters as markers first, so file content cannot hide in the row.
                 for row in diff::unified(old, new, *start_line, theme) {
-                    if let [gutter, text] = row.spans.as_slice() {
+                    if let Some((gutter, body)) = row.spans.split_first().filter(|(_, b)| !b.is_empty()) {
                         let indent = Span::raw(" ".repeat(crate::render::wrap::width(&gutter.content) + 2));
-                        lines.extend(crate::render::wrap::wrap_runs(
-                            &[(reveal(&text.content).trim_end_matches('\r').to_string(), text.style)],
-                            w,
-                            std::slice::from_ref(gutter),
-                            &[indent],
-                        ));
+                        let runs: Vec<(String, Style)> = body
+                            .iter()
+                            .map(|s| (reveal(&s.content).trim_end_matches('\r').to_string(), s.style))
+                            .collect();
+                        lines.extend(crate::render::wrap::wrap_runs(&runs, w, std::slice::from_ref(gutter), &[indent]));
                     } else {
                         lines.push(row);
                     }

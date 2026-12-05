@@ -5,7 +5,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::super::wrap::width;
-use super::{ListCtx, Renderer, TableCtx};
+use super::{callout_look, inline_code_style, math, Cell, ListCtx, Renderer, TableCtx};
 
 impl<'t> Renderer<'t> {
     pub(super) fn event(&mut self, ev: Event<'_>) {
@@ -20,9 +20,31 @@ impl<'t> Renderer<'t> {
                     // a heading reads by its weight and colour; the # marks are never shown
                     self.heading = Some(level);
                 }
-                Tag::BlockQuote(_) => {
+                Tag::BlockQuote(kind) => {
                     self.block_start();
-                    self.quote += 1;
+                    self.quotes.push(kind);
+                    if let Some(k) = kind {
+                        let (_, rest) = self.prefixes();
+                        let (icon, label, color) = callout_look(k, self.theme);
+                        let mut spans = rest;
+                        let title_st = if self.theme.mono {
+                            Style::default().add_modifier(Modifier::BOLD)
+                        } else {
+                            self.theme.bold(color)
+                        };
+                        spans.push(Span::styled(format!("{icon} {label}"), title_st));
+                        let line = match self.theme.surface_tint(color, 0.14) {
+                            Some(bg) => self.paint_callout_line(Line::from(spans), bg),
+                            None => Line::from(spans),
+                        };
+                        self.out.push(line);
+                        self.callout_just_opened = true;
+                    }
+                }
+                Tag::FootnoteDefinition(label) => {
+                    self.flush();
+                    self.block_start();
+                    self.footnote = Some((label.to_string(), true));
                 }
                 Tag::CodeBlock(kind) => {
                     let lang = match kind {
@@ -53,7 +75,11 @@ impl<'t> Renderer<'t> {
                 Tag::Strikethrough => self.strike += 1,
                 Tag::Link { dest_url, .. } => self.link = Some(dest_url.to_string()),
                 Tag::Image { dest_url, .. } => {
-                    self.push_text("[image: ");
+                    if let Some(c) = &mut self.cell {
+                        c.push("[image: ", self.theme.dim());
+                    } else {
+                        self.runs.push(("[image: ".to_string(), self.theme.dim()));
+                    }
                     self.link = Some(dest_url.to_string());
                 }
                 Tag::Table(aligns) => {
@@ -77,7 +103,7 @@ impl<'t> Renderer<'t> {
                         t.current.clear();
                     }
                 }
-                Tag::TableCell => self.cell = Some(String::new()),
+                Tag::TableCell => self.cell = Some(Cell::default()),
                 _ => {}
             },
             Event::End(tag) => match tag {
@@ -91,7 +117,12 @@ impl<'t> Renderer<'t> {
                 }
                 TagEnd::BlockQuote(_) => {
                     self.flush();
-                    self.quote = self.quote.saturating_sub(1);
+                    self.quotes.pop();
+                    self.callout_just_opened = false;
+                }
+                TagEnd::FootnoteDefinition => {
+                    self.flush();
+                    self.footnote = None;
                 }
                 TagEnd::CodeBlock => {
                     if let Some((lang, text)) = self.code.take() {
@@ -120,8 +151,8 @@ impl<'t> Renderer<'t> {
                     if let Some(url) = self.link.take() {
                         if let Some(c) = &mut self.cell {
                             // a cell's text is not in the runs: the address goes after it, inside the cell
-                            if !c.contains(&url) {
-                                c.push_str(&format!(" ({url})"));
+                            if !c.plain.contains(&url) {
+                                c.push(&format!(" ({url})"), self.theme.dim());
                             }
                             return;
                         }
@@ -143,7 +174,11 @@ impl<'t> Renderer<'t> {
                 }
                 TagEnd::Image => {
                     self.link = None;
-                    self.push_text("]");
+                    if let Some(c) = &mut self.cell {
+                        c.push("]", self.theme.dim());
+                    } else {
+                        self.runs.push(("]".to_string(), self.theme.dim()));
+                    }
                 }
                 TagEnd::Table => {
                     if let Some(t) = self.table.take() {
@@ -172,16 +207,81 @@ impl<'t> Renderer<'t> {
             },
             Event::Text(t) => self.push_text(&t),
             Event::Code(c) => {
-                if self.cell.is_some() || self.code.is_some() {
+                if self.code.is_some() {
                     self.push_text(&c);
+                } else if self.cell.is_some() {
+                    let s = inline_code_style(&c, self.cell_inline_style(), self.theme);
+                    if let Some(cell) = &mut self.cell {
+                        cell.push(&c, s);
+                    }
                 } else {
-                    let s = self.base_style().patch(self.theme.code_inline());
+                    let s = inline_code_style(&c, self.base_style(), self.theme);
                     self.runs.push((c.to_string(), s));
                 }
             }
             Event::Html(h) | Event::InlineHtml(h) => self.push_text(&h),
-            Event::InlineMath(m) | Event::DisplayMath(m) => self.push_text(&m),
-            Event::FootnoteReference(r) => self.push_text(&format!("[^{r}]")),
+            Event::InlineMath(m) => {
+                if math::looks_like_math(&m) {
+                    let rendered = math::inline_tex(&m);
+                    let st = if self.theme.mono {
+                        Style::default().add_modifier(Modifier::BOLD)
+                    } else {
+                        self.base_style().fg(self.theme.accent2)
+                    };
+                    if let Some(c) = &mut self.cell {
+                        c.push(&rendered, st);
+                    } else {
+                        self.runs.push((rendered, st));
+                    }
+                } else {
+                    // Reconstruct literal `$...$` when pulldown-cmark caught prose between prices.
+                    self.push_text(&format!("${m}$"));
+                }
+            }
+            Event::DisplayMath(m) => {
+                if self.cell.is_some() {
+                    let rendered = math::inline_tex(&m);
+                    let st = if self.theme.mono {
+                        Style::default().add_modifier(Modifier::BOLD)
+                    } else {
+                        self.theme.style(self.theme.accent2)
+                    };
+                    if let Some(c) = &mut self.cell {
+                        c.push(&rendered, st);
+                    }
+                } else {
+                    self.flush();
+                    self.block_start();
+                    let (_, rest) = self.prefixes();
+                    let pw: usize = rest.iter().map(|s| width(&s.content)).sum();
+                    let room = self.width.saturating_sub(pw + 2).max(8);
+                    let rail = if self.theme.mono { self.theme.dim() } else { self.theme.style(self.theme.accent2) };
+                    let bg = self.theme.surface_tint(self.theme.accent2, 0.07);
+                    for ml in math::render_display(&m, room, self.theme) {
+                        let mut spans = rest.clone();
+                        spans.push(Span::styled("▎ ", rail));
+                        spans.extend(ml.spans);
+                        let line = match bg {
+                            Some(b) => self.paint_callout_line(Line::from(spans), b),
+                            None => Line::from(spans),
+                        };
+                        self.out.push(line);
+                    }
+                }
+            }
+            Event::FootnoteReference(r) => {
+                let tag = format!("[^{r}]");
+                let st = if self.theme.mono {
+                    Style::default().add_modifier(Modifier::BOLD)
+                } else {
+                    self.theme.style(self.theme.accent2)
+                };
+                if let Some(c) = &mut self.cell {
+                    c.push(&tag, st);
+                } else {
+                    self.runs.push((tag, st));
+                }
+            }
             Event::SoftBreak => self.push_text(" "),
             Event::HardBreak => self.push_text("\n"),
             Event::Rule => {
@@ -190,7 +290,8 @@ impl<'t> Renderer<'t> {
                 let (_, rest) = self.prefixes();
                 let pw: usize = rest.iter().map(|s| width(&s.content)).sum();
                 let mut spans = rest;
-                spans.push(Span::styled("─".repeat(self.width.saturating_sub(pw).max(3)), self.theme.dim()));
+                let rule_st = if self.theme.mono { self.theme.dim() } else { self.theme.style(self.theme.border) };
+                spans.push(Span::styled("─".repeat(self.width.saturating_sub(pw).max(3)), rule_st));
                 self.out.push(Line::from(spans));
             }
             Event::TaskListMarker(done) => {
