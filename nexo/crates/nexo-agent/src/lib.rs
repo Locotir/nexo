@@ -19,6 +19,7 @@ pub mod compact;
 pub mod config_edit;
 pub mod context;
 mod context_map;
+mod cpu;
 mod dbg_hint;
 mod dedup;
 pub mod dual_graph;

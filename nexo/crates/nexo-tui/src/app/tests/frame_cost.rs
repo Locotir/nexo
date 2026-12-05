@@ -249,3 +249,58 @@ fn resume_latency_measurement() {
         stats(name, samples);
     }
 }
+
+#[test]
+#[ignore = "manual latency measurement"]
+fn sub_state_latency_measurement() {
+    use nexo_core::jobs::{JobInfo, JobKind, JobStatus};
+    use nexo_core::subs::{SubInfo, SubState};
+    let mut a = long_history(3000);
+    a.opts.animations = false;
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    frame(&mut t, &mut a);
+    let mut events = Vec::new();
+    let mut frames = Vec::new();
+    for i in 0..100 {
+        let start = Clock::now();
+        a.handle_agent(AgentEvent::SubState {
+            info: SubInfo {
+                id: "latency-run".into(),
+                profile: "general".into(),
+                provider: Some("mock".into()),
+                model: Some("m1".into()),
+                reasoning_effort: None,
+                title: "inspect files".into(),
+                state: SubState::Background,
+                started_ms: 0,
+                ended_ms: None,
+                tokens_in: i,
+                tokens_out: i,
+                cost_usd: 0.0,
+            },
+        });
+        events.push(start.elapsed().as_secs_f64() * 1000.0);
+        frame(&mut t, &mut a);
+        frames.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    let mut jobs = Vec::new();
+    for i in 0..100 {
+        let start = Clock::now();
+        a.handle_agent(AgentEvent::Jobs {
+            jobs: vec![JobInfo {
+                id: 1,
+                kind: JobKind::Shell,
+                label: "check".into(),
+                status: JobStatus::Running,
+                elapsed_ms: i,
+                lines: 0,
+                held: false,
+            }],
+        });
+        jobs.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    for (name, samples) in [("sub_state", &mut events), ("sub_state_frame", &mut frames), ("jobs", &mut jobs)] {
+        samples.sort_by(f64::total_cmp);
+        eprintln!("BENCH {name} 3000 blocks: median={:.3}ms max={:.3}ms", samples[50], samples[99]);
+    }
+}

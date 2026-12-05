@@ -1135,58 +1135,63 @@ pub(super) async fn prepare_priced(
     super::window_fit::fit(st, &mut req, notes.as_deref(), extra).await?;
     // Strip only the known request-only note for history attribution. Keep the actual
     // request for prefix comparison: cache marks must reflect what is sent.
-    let mut mapped = req.messages.clone();
-    if let Some(note) = &notes {
-        if let Some(last) = mapped.last_mut() {
-            if matches!(last.content.last(), Some(Part::Text { text }) if text == note) {
-                last.content.pop();
-                if last.content.is_empty() {
-                    mapped.pop();
+    crate::cpu::run(|| {
+        let mut mapped = req.messages.clone();
+        if let Some(note) = &notes {
+            if let Some(last) = mapped.last_mut() {
+                if matches!(last.content.last(), Some(Part::Text { text }) if text == note) {
+                    last.content.pop();
+                    if last.content.is_empty() {
+                        mapped.pop();
+                    }
                 }
             }
         }
-    }
-    let unchanged = mapped == policy_messages;
-    let (cells, zones) = if unchanged {
-        memory
-            .as_ref()
-            .and_then(|m| crate::context_map::from_memory(&st.history, m))
-            .unwrap_or_else(|| (crate::context_map::map(&st.history, &mapped), Vec::new()))
-    } else {
-        (crate::context_map::map(&st.history, &mapped), Vec::new())
-    };
-    let same = previous.iter().zip(&req.messages).take_while(|(a, b)| a == b).count();
-    let calls = crate::context_map::calls(&st.history, &cells, &req.messages, same);
-    let call_tokens = crate::context_map::call_tokens(&st.history, &cells);
-    emit(&st.events, AgentEvent::ContextMap { cells, zones, calls, call_tokens });
-    emit(&st.events, crate::context_map::composition(&req));
-    // The policy inventory is valid only if the final request kept its view intact.
-    let meter = if unchanged { memory.as_ref().and_then(|m| m.meter.clone()) } else { None };
-    let (items, relation_quotes) =
-        if unchanged { memory.map(|m| (m.curated, m.relation_quotes)).unwrap_or_default() } else { (Vec::new(), None) };
-    emit(&st.events, AgentEvent::Curated { items, relation_quotes, quote_heat: None });
-    if let Some(meter) = meter {
-        emit(&st.events, AgentEvent::Meter { meter });
-    }
-    st.last_sent.follow(&req.messages);
-    req.temperature = st.config.agent.temperature;
-    req.reasoning = reasoning_of(&effort);
-    req.session_id = Some(st.session.id().to_string());
-    // the hour write is for a conversation that has shown it pauses: the prices and the pauses seen decide, the
-    // provider decides whether it has one
-    st.pauses.start(Instant::now());
-    let prices = st.limits.pricing.or_else(|| cfg.pricing_for(&req.model));
-    req.cache_long = super::cache_ttl::wants_long(
-        st.pauses.seen(),
-        request_tokens(st, &req.tools),
-        st.config.agent.long_cache_over,
-        prices.as_ref(),
-    );
-    if let (true, Some((key, value))) = (st.fast, fast::option(&cfg)) {
-        req.extra.insert(key.into(), Value::from(value));
-    }
-    st.last_request = Some(req.clone());
-    Ok((req, cfg, st.client.clone(), st.config.agent.retries, prices))
+        let unchanged = mapped == policy_messages;
+        let (cells, zones) = if unchanged {
+            memory
+                .as_ref()
+                .and_then(|m| crate::context_map::from_memory(&st.history, m))
+                .unwrap_or_else(|| (crate::context_map::map(&st.history, &mapped), Vec::new()))
+        } else {
+            (crate::context_map::map(&st.history, &mapped), Vec::new())
+        };
+        let same = previous.iter().zip(&req.messages).take_while(|(a, b)| a == b).count();
+        let calls = crate::context_map::calls(&st.history, &cells, &req.messages, same);
+        let call_tokens = crate::context_map::call_tokens(&st.history, &cells);
+        emit(&st.events, AgentEvent::ContextMap { cells, zones, calls, call_tokens });
+        emit(&st.events, crate::context_map::composition(&req));
+        // The policy inventory is valid only if the final request kept its view intact.
+        let meter = if unchanged { memory.as_ref().and_then(|m| m.meter.clone()) } else { None };
+        let (items, relation_quotes) = if unchanged {
+            memory.map(|m| (m.curated, m.relation_quotes)).unwrap_or_default()
+        } else {
+            (Vec::new(), None)
+        };
+        emit(&st.events, AgentEvent::Curated { items, relation_quotes, quote_heat: None });
+        if let Some(meter) = meter {
+            emit(&st.events, AgentEvent::Meter { meter });
+        }
+        st.last_sent.follow(&req.messages);
+        req.temperature = st.config.agent.temperature;
+        req.reasoning = reasoning_of(&effort);
+        req.session_id = Some(st.session.id().to_string());
+        // the hour write is for a conversation that has shown it pauses: the prices and the pauses seen decide, the
+        // provider decides whether it has one
+        st.pauses.start(Instant::now());
+        let prices = st.limits.pricing.or_else(|| cfg.pricing_for(&req.model));
+        req.cache_long = super::cache_ttl::wants_long(
+            st.pauses.seen(),
+            request_tokens(st, &req.tools),
+            st.config.agent.long_cache_over,
+            prices.as_ref(),
+        );
+        if let (true, Some((key, value))) = (st.fast, fast::option(&cfg)) {
+            req.extra.insert(key.into(), Value::from(value));
+        }
+        st.last_request = Some(req.clone());
+        Ok((req, cfg, st.client.clone(), st.config.agent.retries, prices))
+    })
 }
 
 /// The window the view is kept under, in estimated tokens (4 characters a token): `room` provider
@@ -1419,78 +1424,82 @@ async fn view_with_map(st: &mut State, extra_tokens: u64, announce_map: bool) ->
             }
         }
     };
-    if let Some(n) = &view.note {
-        notice(&st.events, Level::Warn, n.clone());
-    }
-    // a request with a call and no result, or a result and no call, fails on every provider: the view
-    // is mended (what it holds stays, as text when it must) and each mend is said once
-    let mends = mend_view(&mut view);
-    for m in mends {
-        if st.mended.insert(m.clone()) {
-            notice(&st.events, Level::Warn, format!("history mended before sending: {m}"));
+    crate::cpu::run(|| {
+        if let Some(n) = &view.note {
+            notice(&st.events, Level::Warn, n.clone());
         }
-    }
-    st.reads.note_view(&view.messages);
-    st.outputs.note_view(&view.messages);
-    // what repeats the last request is neither copied nor measured again
-    let (same, view_bytes) = st.last_sent.compare(&view.messages);
-    let history_tokens = st.history.tokens();
-    let last = std::mem::replace(&mut st.last_view, (history_tokens, view.tokens));
-    st.fit_tokens = None;
-    st.est_sent = system_tokens + view.tokens;
-    if nexo_providers::wire::on() {
-        nexo_providers::wire::note(
-            "view",
-            serde_json::json!({
-                "policy": st.policy.name(),
-                "history_tokens": history_tokens,
-                "view_tokens": view.tokens,
-                "system_tokens": system_tokens,
-                "ceiling": view_ceiling(st),
-                "ratio": st.tok_ratio,
-                "messages_in_view": view.messages.len(),
-                "messages_total": st.history.len(),
-                "failed": failed,
-                "note": view.note,
-            }),
-        );
-    }
-    let (label, detail) = crate::context::describe_since(st.policy.as_ref(), history_tokens, view.tokens, Some(last));
-    emit(
-        &st.events,
-        AgentEvent::Context {
-            view_tokens: view.tokens,
-            history_tokens,
-            history_bytes: st.history.bytes(),
-            view_bytes,
-            messages_in_view: view.messages.len(),
-            messages_total: st.history.len(),
-            policy: st.policy.name().to_string(),
-            note: view.note.clone(),
-            label,
-            detail: Some(detail),
-        },
-    );
-    if announce_map {
-        let (cells, zones) = match view.memory.as_ref().and_then(|m| crate::context_map::from_memory(&st.history, m)) {
-            Some(map) => map,
-            None => (crate::context_map::map(&st.history, &view.messages), Vec::new()),
-        };
-        let calls = crate::context_map::calls(&st.history, &cells, &view.messages, same);
-        let call_tokens = crate::context_map::call_tokens(&st.history, &cells);
-        emit(&st.events, AgentEvent::ContextMap { cells, zones, calls, call_tokens });
-        if let Some(m) = &view.memory {
-            let quote_heat = None;
-            emit(
-                &st.events,
-                AgentEvent::Curated { items: m.curated.clone(), relation_quotes: m.relation_quotes, quote_heat },
-            );
-            if let Some(meter) = m.meter.clone() {
-                emit(&st.events, AgentEvent::Meter { meter });
+        // a request with a call and no result, or a result and no call, fails on every provider: the view
+        // is mended (what it holds stays, as text when it must) and each mend is said once
+        let mends = mend_view(&mut view);
+        for m in mends {
+            if st.mended.insert(m.clone()) {
+                notice(&st.events, Level::Warn, format!("history mended before sending: {m}"));
             }
         }
-    }
-    view
+        st.reads.note_view(&view.messages);
+        st.outputs.note_view(&view.messages);
+        // what repeats the last request is neither copied nor measured again
+        let (same, view_bytes) = st.last_sent.compare(&view.messages);
+        let history_tokens = st.history.tokens();
+        let last = std::mem::replace(&mut st.last_view, (history_tokens, view.tokens));
+        st.fit_tokens = None;
+        st.est_sent = system_tokens + view.tokens;
+        if nexo_providers::wire::on() {
+            nexo_providers::wire::note(
+                "view",
+                serde_json::json!({
+                    "policy": st.policy.name(),
+                    "history_tokens": history_tokens,
+                    "view_tokens": view.tokens,
+                    "system_tokens": system_tokens,
+                    "ceiling": view_ceiling(st),
+                    "ratio": st.tok_ratio,
+                    "messages_in_view": view.messages.len(),
+                    "messages_total": st.history.len(),
+                    "failed": failed,
+                    "note": view.note,
+                }),
+            );
+        }
+        let (label, detail) =
+            crate::context::describe_since(st.policy.as_ref(), history_tokens, view.tokens, Some(last));
+        emit(
+            &st.events,
+            AgentEvent::Context {
+                view_tokens: view.tokens,
+                history_tokens,
+                history_bytes: st.history.bytes(),
+                view_bytes,
+                messages_in_view: view.messages.len(),
+                messages_total: st.history.len(),
+                policy: st.policy.name().to_string(),
+                note: view.note.clone(),
+                label,
+                detail: Some(detail),
+            },
+        );
+        if announce_map {
+            let (cells, zones) =
+                match view.memory.as_ref().and_then(|m| crate::context_map::from_memory(&st.history, m)) {
+                    Some(map) => map,
+                    None => (crate::context_map::map(&st.history, &view.messages), Vec::new()),
+                };
+            let calls = crate::context_map::calls(&st.history, &cells, &view.messages, same);
+            let call_tokens = crate::context_map::call_tokens(&st.history, &cells);
+            emit(&st.events, AgentEvent::ContextMap { cells, zones, calls, call_tokens });
+            if let Some(m) = &view.memory {
+                let quote_heat = None;
+                emit(
+                    &st.events,
+                    AgentEvent::Curated { items: m.curated.clone(), relation_quotes: m.relation_quotes, quote_heat },
+                );
+                if let Some(meter) = m.meter.clone() {
+                    emit(&st.events, AgentEvent::Meter { meter });
+                }
+            }
+        }
+        view
+    })
 }
 
 fn contains_media(parts: &[Part]) -> bool {

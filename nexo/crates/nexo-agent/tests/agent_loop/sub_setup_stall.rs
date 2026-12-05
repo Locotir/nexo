@@ -1,12 +1,10 @@
 //! Three sub-agents starting from one message, against a long conversation.
 //!
-//! A probe on the same runtime ticks every 5 ms. The longest gap between ticks
-//! is how long the runtime workers were busy with the setup (the stall the TUI
-//! sees, since it draws on those workers). Printed, not asserted: the number is
-//! what a change to that setup is judged by.
+//! An event consumer on a worker also ticks every 5 ms. The longest gap
+//! includes host request preparation and the workers' first requests. This probes
+//! event-woken scheduling, not real-terminal frame latency. Printed rather
+//! than asserted because scheduling jitter varies between machines.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use nexo_core::agent::AgentCommand;
@@ -16,7 +14,7 @@ use nexo_core::stream::{FinishReason, StreamEvent};
 use super::*;
 
 const TICK_MS: u64 = 5;
-const MESSAGES: usize = 300;
+const MESSAGES: usize = 1000;
 const TOOL_BYTES: usize = 4000;
 
 fn long_history(n: usize) -> Vec<Message> {
@@ -40,33 +38,28 @@ fn long_history(n: usize) -> Vec<Message> {
     out
 }
 
-/// The longest a 5 ms probe on this runtime went unanswered, in ms.
-/// `mark` bumps when a phase starts: the tick that crosses the bump is dropped, so a
-/// stall before the phase is not counted in it.
-fn watch_gaps(stop: Arc<AtomicBool>, worst: Arc<AtomicU64>, mark: Arc<AtomicU64>) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut last = Instant::now();
-        let mut seen = mark.load(Ordering::Relaxed);
-        let step = Duration::from_millis(TICK_MS);
-        while !stop.load(Ordering::Relaxed) {
-            tokio::time::sleep(step).await;
-            let now = mark.load(Ordering::Relaxed);
-            if now != seen {
-                seen = now;
-                last = Instant::now();
-                continue;
-            }
-            let gap = last.elapsed().as_millis() as u64;
-            worst.fetch_max(gap, Ordering::Relaxed);
-            last = Instant::now();
-        }
-    })
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn three_sub_agent_setups_leave_the_runtime_a_gap() {
+    tokio::spawn(setup_stall(1)).await.unwrap();
+}
+
+#[test]
+#[ignore = "manual latency measurement"]
+fn setup_latency_measurement() {
+    for workers in [1, 2, 4] {
+        let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(workers).enable_all().build().unwrap();
+        let mut gaps = Vec::new();
+        for _ in 0..3 {
+            gaps.push(runtime.block_on(async move { tokio::spawn(setup_stall(workers)).await.unwrap() }));
+        }
+        gaps.sort_unstable();
+        eprintln!("BENCH setup workers={workers}: worst_gap_median={}ms max={}ms", gaps[1], gaps[2]);
+    }
+}
+
+async fn setup_stall(workers: usize) -> u64 {
     let d = test_tmpdir().unwrap();
-    // the history is a real session: the stall is the resume, which reads it all back in
+    // A real persisted conversation, replayed before measuring spawn.
     let seed = Scripted::new(vec![Reply::Events(text("ok"))]);
     let mut seeding = start(seed, config(PermissionMode::Auto), None, d.path()).await;
     let AgentEvent::Ready { session_id: id, .. } = seeding.next().await else { panic!("no Ready") };
@@ -99,30 +92,39 @@ async fn three_sub_agent_setups_leave_the_runtime_a_gap() {
     cfg.context.policy = "curator".into();
     cfg.agent.subagent_brief = 3000;
     cfg.agent.parallel_tasks = true;
-    let stop = Arc::new(AtomicBool::new(false));
-    let worst = Arc::new(AtomicU64::new(0));
-    let mark = Arc::new(AtomicU64::new(0));
-    let probe = watch_gaps(stop.clone(), worst.clone(), mark.clone());
 
     let mut r = start(client, cfg, Some(id), d.path()).await;
-    // Ready comes before the history replay. Waiting it out on this runtime is itself the stall the
-    // resume costs, and the three setups run after it. The replay of this history takes longer than
-    // the usual event wait, so this one waits longer.
+    // Finish replay before starting the timer: resume is not part of spawn latency.
     let _ = r.until_within(|e| matches!(e, AgentEvent::Usage { .. }), Duration::from_secs(120)).await;
-    let after_resume = worst.load(Ordering::Relaxed);
 
     r.next().await;
     // The gap that matters is the three setups, not the resume that preceded them.
-    worst.store(0, Ordering::Relaxed);
-    mark.fetch_add(1, Ordering::Relaxed);
+    let mut tick = tokio::time::interval(Duration::from_millis(TICK_MS));
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let started = Instant::now();
     r.send(AgentCommand::Submit { text: "go".into(), attachments: vec![] });
-    // the three setups run, then each sub-agent's first model call; the turn ends after
-    let _ = r.turn().await;
-
-    stop.store(true, Ordering::Relaxed);
-    probe.await.unwrap();
-    let setup = worst.load(Ordering::Relaxed);
+    // Like the TUI, one task waits on both agent events and a frame timer. A timer
+    // alone may be stolen by an idle worker while an event-woken task stays local.
+    let mut last = Instant::now();
+    let mut setup = 0;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        let ended = tokio::select! {
+            ev = r.handle.events.recv() => matches!(ev.expect("agent alive"), AgentEvent::TurnEnd { .. }),
+            _ = tick.tick() => false,
+            _ = tokio::time::sleep_until(deadline) => panic!("turn timed out"),
+        };
+        setup = setup.max(last.elapsed().as_millis() as u64);
+        last = Instant::now();
+        if ended {
+            break;
+        }
+    }
+    let elapsed = started.elapsed().as_millis();
     eprintln!(
-        "sub-setup stall: max probe gap {setup} ms (resume {after_resume} ms, tick {TICK_MS} ms, {MESSAGES} messages)"
+        "BENCH setup sample workers={workers}: worst_gap={setup}ms total={elapsed}ms messages={}",
+        MESSAGES * 3 + 1
     );
+    r.stop().await;
+    setup
 }
