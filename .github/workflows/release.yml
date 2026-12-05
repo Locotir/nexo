@@ -239,8 +239,8 @@ jobs:
             $asset = if ($arch -eq 'x64') { 'nexo-windows-x86_64.exe' } else { 'nexo-windows-aarch64.exe' }
             Copy-Item "binaries/$arch/$asset" "$stage/nexo.exe"
             Copy-Item LICENSE $stage
-            Copy-Item packaging/msix/Assets "$stage/Assets" -Recurse
-            [xml]$manifest = Get-Content packaging/msix/AppxManifest.xml -Raw
+            Copy-Item .github/packaging/msix/Assets "$stage/Assets" -Recurse
+            [xml]$manifest = Get-Content .github/packaging/msix/AppxManifest.xml -Raw
             $manifest.Package.Identity.Name = $env:IDENTITY_NAME
             $manifest.Package.Identity.Publisher = $env:PUBLISHER
             $manifest.Package.Identity.Version = $version
@@ -382,7 +382,7 @@ jobs:
           set -eu
           version="${GITHUB_REF_NAME#v}"
           rm -rf pkg && mkdir pkg
-          python3 packaging/render.py "$version" out/SHA256SUMS pkg
+          python3 .github/packaging/render.py "$version" out/SHA256SUMS pkg
           (cd pkg/packaging/winget && zip -q ../../winget-manifests.zip ./*.yaml)
           gh release upload "$GITHUB_REF_NAME" pkg/Formula/nexo.rb pkg/bucket/nexo.json pkg/winget-manifests.zip --clobber --repo "$GITHUB_REPOSITORY"
           branch="packaging/$GITHUB_REF_NAME"
@@ -390,11 +390,11 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git fetch origin main
           git checkout -B "$branch" origin/main
-          mkdir -p Formula bucket packaging/winget
+          mkdir -p Formula bucket .github/packaging/winget
           cp pkg/Formula/nexo.rb Formula/nexo.rb
           cp pkg/bucket/nexo.json bucket/nexo.json
-          cp pkg/packaging/winget/*.yaml packaging/winget/
-          git add Formula bucket packaging/winget
+          cp pkg/packaging/winget/*.yaml .github/packaging/winget/
+          git add Formula bucket .github/packaging/winget
           if git diff --cached --quiet; then echo "packaging files already current"; exit 0; fi
           git commit -m "packaging: update to $GITHUB_REF_NAME"
           git push --force origin "$branch"

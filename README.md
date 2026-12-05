@@ -229,7 +229,7 @@ Every feature with the test that checks it: [`nexo/FEATURES.md`](nexo/FEATURES.m
 | Your browser: the `browser` tool drives the Chrome, Edge or Brave you are signed in to, through an extension. `nexo api call --via-browser` sends a request from that session. | `/chrome` in nexo, then `s` | [nexo/README](nexo/README.md#your-own-browser), [api](nexo/docs/api.md) |
 | nexo api: turn a HAR capture into a map of a site's API, then describe, call, watch and check it. | `nexo api analyze cap.har --save map.json` | [api](docs/api.md) |
 | Editors over the Agent Client Protocol: Zed, JetBrains, Neovim. | `"command": "nexo", "args": ["acp"]` in Zed's `agent_servers` | [ACP](nexo/docs/ACP.md) |
-| GitHub Action: `review` a pull request, answer `@nexo` comments, or run a `prompt`. A GitLab template is included. | `uses: Locotir/nexo@main` with `mode: review` | [CI](docs/CI.md), [`examples/github`](examples/github) |
+| GitHub Action: `review` a pull request, answer `@nexo` comments, or run a `prompt`. A GitLab template is included. | `uses: Locotir/nexo@main` with `mode: review` | [CI](docs/CI.md), [`examples/github`](docs/examples/github) |
 | Compiled programs: see nexo RE below. | `nexo re overview ./app` | [re](docs/re.md) |
 
 ## nexo RE
