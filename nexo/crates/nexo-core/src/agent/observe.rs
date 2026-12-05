@@ -406,6 +406,7 @@ mod tests {
                     question: "secret-question".into(),
                     options: vec![],
                     multi: false,
+                    auto_at_ms: None,
                     plan: Some("secret-plan".into()),
                 },
             })
@@ -502,6 +503,7 @@ mod tests {
                         question: String::new(),
                         options: vec![],
                         multi: false,
+                        auto_at_ms: None,
                         plan: None,
                     },
                 })

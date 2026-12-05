@@ -57,6 +57,7 @@ pub(super) async fn on_command(rt: &mut Runtime, cmd: AgentCommand) -> ControlFl
                 tracing::debug!("no question waits for {id}");
             }
         }
+        AgentCommand::QuestionInteracted { id } => rt.asker.interact(&id),
         AgentCommand::SetPermissionMode(mode) => set_mode(&mut *rt.state.lock().await, mode),
         AgentCommand::AddDir(dir) => add_dir(&mut *rt.state.lock().await, &dir),
         AgentCommand::Compact => {

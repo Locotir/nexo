@@ -61,6 +61,7 @@ fn asking(multi: bool) -> App {
         question: "Which way?".into(),
         options,
         multi,
+        auto_at_ms: None,
         plan: None,
     }))));
     a

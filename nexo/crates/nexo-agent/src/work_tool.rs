@@ -295,6 +295,7 @@ impl WorkTool {
                     QuestionOption { label: CANCEL.into(), description: "Do not start".into() },
                 ],
                 multi: false,
+                auto_at_ms: None,
                 plan: Some(plan_view(&objective, &nodes, &constraints)),
             };
             let answer = tokio::select! {

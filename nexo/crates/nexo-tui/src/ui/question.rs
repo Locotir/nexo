@@ -146,6 +146,13 @@ pub(super) fn draw_question(f: &mut Frame, app: &mut App, area: Rect) {
         .border_style(pop_style(&theme, frame_c, pop))
         .title(Span::styled(title, badge(&theme, frame_c)))
         .style(Style::default().bg(theme.modal_bg));
+    let block = if let Some(deadline) = a.q.auto_at_ms {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
+        let secs = u128::from(deadline).saturating_sub(now).div_ceil(1000);
+        block.title(Span::styled(format!(" auto in {}:{:02} ", secs / 60, secs % 60), theme.dim()))
+    } else {
+        block
+    };
     let inner = block.inner(r);
     f.render_widget(block, r);
     // the options always show; the question and the plan get what is left

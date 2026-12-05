@@ -20,24 +20,71 @@ pub const KEEP_PLANNING: &str = "No, keep planning";
 
 pub struct ChannelAsker {
     events: EventTx,
-    pending: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
+    pending: Mutex<HashMap<String, Pending>>,
+    timeout_secs: u64,
+}
+
+struct Pending {
+    answer: oneshot::Sender<Option<String>>,
+    interaction: Option<oneshot::Sender<()>>,
 }
 
 impl ChannelAsker {
     pub fn new(events: EventTx) -> Arc<ChannelAsker> {
-        Arc::new(ChannelAsker { events, pending: Mutex::new(HashMap::new()) })
+        Self::with_timeout(events, 300)
     }
 
-    /// Puts the question and waits; None when it was closed or dropped.
+    pub fn with_timeout(events: EventTx, timeout_secs: u64) -> Arc<ChannelAsker> {
+        Arc::new(ChannelAsker { events, pending: Mutex::new(HashMap::new()), timeout_secs })
+    }
+
+    /// Puts a question and waits; approval questions never time out.
     pub async fn ask(&self, q: Question) -> Option<String> {
+        self.ask_inner(q, false).await.0
+    }
+
+    async fn ask_inner(&self, mut q: Question, timed: bool) -> (Option<String>, bool) {
         let id = q.id.clone();
-        let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), tx);
+        let (tx, mut rx) = oneshot::channel();
+        let (interact_tx, interact_rx) = oneshot::channel();
+        let duration = std::time::Duration::from_secs(self.timeout_secs);
+        let timed = timed && self.timeout_secs > 0;
+        if timed {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            q.auto_at_ms = Some(now.saturating_add(duration).as_millis().min(u64::MAX as u128) as u64);
+        }
+        self.pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.clone(), Pending { answer: tx, interaction: timed.then_some(interact_tx) });
         if self.events.send(AgentEvent::Question { question: q }).is_err() {
             self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-            return None;
+            return (None, false);
         }
-        rx.await.unwrap_or(None)
+        if timed {
+            tokio::select! {
+                biased;
+                answer = &mut rx => return (answer.unwrap_or(None), false),
+                _ = interact_rx => {},
+                _ = tokio::time::sleep(duration) => {
+                    let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                    if pending.get(&id).is_some_and(|p| p.interaction.is_some()) {
+                        pending.remove(&id);
+                        let _ = self.events.send(AgentEvent::QuestionResolved { id, answer: None });
+                        return (None, true);
+                    }
+                }
+            }
+        }
+        (rx.await.unwrap_or(None), false)
+    }
+
+    /// Interaction permanently cancels the deadline, without answering.
+    pub fn interact(&self, id: &str) {
+        let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tx) = pending.get_mut(id).and_then(|p| p.interaction.take()) {
+            let _ = tx.send(());
+        }
     }
 
     /// Answers the question with this id; false when none waits for it.
@@ -45,7 +92,7 @@ impl ChannelAsker {
         let tx = self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         let Some(tx) = tx else { return false };
         let _ = self.events.send(AgentEvent::QuestionResolved { id: id.to_string(), answer: answer.clone() });
-        tx.send(answer).is_ok()
+        tx.answer.send(answer).is_ok()
     }
 
     /// Drops every question still waiting (on interrupt and shutdown).
@@ -53,7 +100,7 @@ impl ChannelAsker {
         let all: Vec<_> = self.pending.lock().unwrap_or_else(|e| e.into_inner()).drain().collect();
         for (id, tx) in all {
             let _ = self.events.send(AgentEvent::QuestionResolved { id, answer: None });
-            let _ = tx.send(None);
+            let _ = tx.answer.send(None);
         }
     }
 
@@ -173,9 +220,19 @@ impl Tool for AskUser {
             question: question.to_string(),
             options,
             multi: args.get("multi").and_then(Value::as_bool).unwrap_or(false),
+            auto_at_ms: None,
             plan: None,
         };
-        match self.asker.ask(q).await {
+        let first = q.options.first().map(|o| o.label.clone());
+        let (answer, timed_out) = self.asker.ask_inner(q, true).await;
+        if timed_out {
+            let seconds = self.asker.timeout_secs;
+            return match first {
+                Some(label) => ToolOutput::ok(format!("No answer after {seconds} seconds; went with the first option: {label:?}. The person can still change course later.")),
+                None => ToolOutput::ok(format!("No answer after {seconds} seconds. Decide yourself and go on; the person can still change course later.")),
+            };
+        }
+        match answer {
             Some(a) => ToolOutput::ok(format!("The person answered: {a}")),
             None => ToolOutput::ok(
                 "The person closed the question without answering. Do not ask it again; go on with your best \
@@ -293,6 +350,7 @@ impl Tool for ExitPlan {
                 QuestionOption { label: KEEP_PLANNING.into(), description: "stay in plan mode".into() },
             ],
             multi: false,
+            auto_at_ms: None,
             plan: Some(plan.to_string()),
         };
         match asker.ask(q).await.as_deref() {
@@ -388,6 +446,89 @@ mod tests {
         let closed = answer.await.unwrap();
         assert!(matches!(closed, Some(AgentEvent::QuestionResolved { id, answer: Some(_) }) if id == "q1"));
         assert_eq!(asker.waiting(), 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn untouched_question_times_out_with_first_or_no_option() {
+        for (options, expected) in
+            [(json!(["first", "second"]), "first option: \"first\""), (json!([]), "Decide yourself")]
+        {
+            let (mut handle, ends) = channels();
+            let asker = ChannelAsker::with_timeout(ends.events, 300);
+            let task = tokio::spawn(async move {
+                AskUser::new(asker).run(json!({"question": "Choose?", "options": options}), &ctx("q")).await
+            });
+            let Some(AgentEvent::Question { question }) = handle.events.recv().await else { panic!("no question") };
+            assert!(question.auto_at_ms.is_some());
+            tokio::time::advance(std::time::Duration::from_secs(300)).await;
+            let out = task.await.unwrap();
+            assert!(out.content.contains(expected), "{}", out.content);
+            assert!(matches!(handle.events.recv().await, Some(AgentEvent::QuestionResolved { .. })));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn interaction_or_zero_timeout_waits_for_answer() {
+        for timeout in [0, 5] {
+            let (mut handle, ends) = channels();
+            let asker = ChannelAsker::with_timeout(ends.events, timeout);
+            let a = asker.clone();
+            let task = tokio::spawn(async move {
+                AskUser::new(a).run(json!({"question": "Choose?", "options": ["first"]}), &ctx("q")).await
+            });
+            let Some(AgentEvent::Question { question }) = handle.events.recv().await else { panic!("no question") };
+            assert_eq!(question.auto_at_ms.is_some(), timeout != 0);
+            asker.interact("q");
+            tokio::time::advance(std::time::Duration::from_secs(600)).await;
+            tokio::task::yield_now().await;
+            assert!(!task.is_finished());
+            assert!(asker.resolve("q", Some("own".into())));
+            assert_eq!(task.await.unwrap().content, "The person answered: own");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn approval_questions_do_not_time_out() {
+        let (mut handle, ends) = channels();
+        let asker = ChannelAsker::with_timeout(ends.events, 1);
+        let cell: PlanCell = Arc::default();
+        cell.lock().unwrap().set(PermissionMode::Plan);
+        let a = asker.clone();
+        let task =
+            tokio::spawn(async move { ExitPlan::new(Some(a), cell).run(json!({"plan": "1. work"}), &ctx("p")).await });
+        let Some(AgentEvent::Question { question }) = handle.events.recv().await else { panic!("no question") };
+        assert_eq!(question.auto_at_ms, None);
+        tokio::time::advance(std::time::Duration::from_secs(600)).await;
+        tokio::task::yield_now().await;
+        assert!(!task.is_finished());
+        assert!(asker.resolve("p", Some(KEEP_PLANNING.into())));
+        assert!(task.await.unwrap().content.contains("keep planning"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn permission_prompts_never_time_out() {
+        use nexo_core::permission::{PermissionDecision, PermissionGate, PermissionRequest};
+        let (mut handle, ends) = channels();
+        let gate = crate::gate::ChannelGate::new(ends.events);
+        let g = gate.clone();
+        let task = tokio::spawn(async move {
+            g.ask(PermissionRequest {
+                id: "p".into(),
+                tool: "write".into(),
+                kind: ToolKind::Write,
+                summary: "write".into(),
+                detail: nexo_core::tool::ToolDisplay::Plain,
+                suggested_rules: vec![],
+                agent: None,
+            })
+            .await
+        });
+        assert!(matches!(handle.events.recv().await, Some(AgentEvent::PermissionAsk { .. })));
+        tokio::time::advance(std::time::Duration::from_secs(600)).await;
+        tokio::task::yield_now().await;
+        assert!(!task.is_finished());
+        assert!(gate.resolve("p", PermissionDecision::Allow));
+        assert_eq!(task.await.unwrap(), PermissionDecision::Allow);
     }
 
     #[tokio::test]

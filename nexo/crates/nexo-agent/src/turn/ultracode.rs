@@ -174,6 +174,7 @@ impl nexo_core::Tool for ExecutePlan {
                     QuestionOption { label: "Reject".into(), description: "Do not execute".into() },
                 ],
                 multi: false,
+                auto_at_ms: None,
                 plan: Some(plan.approval_view(&self.config, &ctx.jobs.subs().list())),
             };
             let answer = tokio::select! {

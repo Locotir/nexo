@@ -125,6 +125,7 @@ fn no_dialog_runs_over_the_draft_line_at_any_size() {
                         .map(|i| QuestionOption { label: format!("option {i}"), description: "a description".into() })
                         .collect(),
                     multi: false,
+                    auto_at_ms: None,
                     plan: None,
                 }))),
             });
@@ -219,6 +220,7 @@ fn a_question_keeps_the_chosen_option_in_view_at_40x12() {
             .map(|i| QuestionOption { label: format!("option {i}"), description: "a longer description of it".into() })
             .collect(),
         multi: false,
+        auto_at_ms: None,
         plan: None,
     });
     for _ in 0..6 {
@@ -276,6 +278,7 @@ fn a_plan_question_and_a_big_diff_keep_their_answers_reachable_when_small() {
                 .map(|l| QuestionOption { label: (*l).into(), description: String::new() })
                 .collect(),
             multi: false,
+            auto_at_ms: None,
             plan: Some(plan),
         }))));
         let rows = draw(&mut a, w, h);
@@ -394,6 +397,7 @@ fn a_long_answer_being_written_wraps_and_its_end_stays_in_view() {
         question: "Which way?".into(),
         options: vec![QuestionOption { label: "one".into(), description: String::new() }],
         multi: false,
+        auto_at_ms: None,
         plan: None,
     });
     ask.selected = 1;

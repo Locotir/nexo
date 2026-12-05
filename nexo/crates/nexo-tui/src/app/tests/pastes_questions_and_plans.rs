@@ -283,3 +283,16 @@ fn a_middle_click_in_the_editor_pastes_the_primary_selection_and_one_over_a_wind
     crate::event::mouse(&mut a, middle);
     assert_eq!(a.input.text(), "XYab");
 }
+
+#[test]
+fn question_interaction_stops_the_countdown_and_still_answers() {
+    let (mut a, mut rx) = app();
+    let mut q = question("timed", false, None);
+    q.auto_at_ms = Some(u64::MAX);
+    a.handle_agent(AgentEvent::Question { question: q });
+    press(&mut a, KeyCode::Down);
+    assert!(matches!(rx.try_recv(), Ok(AgentCommand::QuestionInteracted { id }) if id == "timed"));
+    assert!(matches!(&a.modal, Some(Modal::Question(q)) if q.q.auto_at_ms.is_none()));
+    press(&mut a, KeyCode::Enter);
+    assert_eq!(answer_of(&mut rx), Some(("timed".into(), Some("green".into()))));
+}

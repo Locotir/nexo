@@ -318,6 +318,9 @@ impl App {
     }
 
     pub fn tick_frame(&mut self, beat: bool) {
+        if beat && matches!(&self.modal, Some(crate::modal::Modal::Question(a)) if a.q.auto_at_ms.is_some()) {
+            self.dirty = true;
+        }
         self.poll_work_runs();
         self.explore_tick();
         self.sub_tick();

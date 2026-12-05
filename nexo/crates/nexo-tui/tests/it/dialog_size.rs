@@ -99,6 +99,7 @@ fn question(plan: bool) -> Modal {
         question: "Which way should the change go?".into(),
         options,
         multi: false,
+        auto_at_ms: None,
         plan: plan.then(|| "# Plan\n\n1. first\n2. second\n3. third\n".repeat(6)),
     })))
 }

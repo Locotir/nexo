@@ -114,6 +114,9 @@ pub struct Question {
     /// Several options may be picked.
     #[serde(default)]
     pub multi: bool,
+    /// Unix time in milliseconds at which an untouched question resolves, if any.
+    #[serde(default)]
+    pub auto_at_ms: Option<u64>,
     /// The plan to approve, as markdown (the `exit_plan` question).
     #[serde(default)]
     pub plan: Option<String>,

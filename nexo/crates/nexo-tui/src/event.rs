@@ -138,7 +138,11 @@ pub fn handle(app: &mut App, ev: Event) {
                 }
                 // the answer of one's own in a question
                 Some(crate::modal::Modal::Question(a)) => {
+                    let id = a.q.auto_at_ms.take().map(|_| a.q.id.clone());
                     a.paste(&s);
+                    if let Some(id) = id {
+                        app.send(nexo_core::agent::AgentCommand::QuestionInteracted { id });
+                    }
                     app.dirty = true;
                 }
                 Some(_) => {}
@@ -221,7 +225,12 @@ pub fn key(app: &mut App, k: KeyEvent) {
         }
         // an Esc that closes a window is the start of the way back: the next quick presses stop there
         let depth = app.back.len();
+        let id =
+            if let crate::modal::Modal::Question(a) = m { a.q.auto_at_ms.take().map(|_| a.q.id.clone()) } else { None };
         let out = m.key(k);
+        if let Some(id) = id {
+            app.send(nexo_core::agent::AgentCommand::QuestionInteracted { id });
+        }
         app.modal_out(out);
         if k.code == KeyCode::Esc && (app.modal.is_none() || app.back.len() < depth) {
             app.stepped_back_at = Some(app.now());
@@ -523,7 +532,19 @@ pub fn mouse(app: &mut App, m: MouseEvent) {
             }
             if let Some(md) = &mut app.modal {
                 let rows = app.picker_rows.clone();
+                let id = if let crate::modal::Modal::Question(a) = md {
+                    if rows.iter().any(|(r, _)| contains(*r, m.column, m.row)) {
+                        a.q.auto_at_ms.take().map(|_| a.q.id.clone())
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 let out = md.click(m.column, m.row, &rows);
+                if let Some(id) = id {
+                    app.send(nexo_core::agent::AgentCommand::QuestionInteracted { id });
+                }
                 app.modal_out(out);
                 return;
             }

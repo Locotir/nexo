@@ -123,6 +123,10 @@ pub enum AgentCommand {
         id: String,
         answer: Option<String>,
     },
+    /// Stop automatic resolution of an ask_user question after interaction.
+    QuestionInteracted {
+        id: String,
+    },
     SetModel {
         provider: Option<String>,
         model: String,

@@ -128,6 +128,7 @@ fn question(id: &str, multi: bool, plan: Option<&str>) -> nexo_core::permission:
         question: "Which one?".into(),
         options: vec![opt("red"), opt("green"), opt("blue")],
         multi,
+        auto_at_ms: None,
         plan: plan.map(str::to_string),
     }
 }

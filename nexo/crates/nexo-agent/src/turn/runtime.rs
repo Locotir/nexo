@@ -71,7 +71,7 @@ impl Runtime {
         sweep_scratch_once();
         let headless = gate.is_some();
         let chan_gate = ChannelGate::new(events.clone());
-        let asker = crate::ask::ChannelAsker::new(events.clone());
+        let asker = crate::ask::ChannelAsker::with_timeout(events.clone(), config.agent.ask_timeout_secs);
         let gate: Arc<dyn PermissionGate> = gate.unwrap_or_else(|| chan_gate.clone());
         let launch_model = (provider.clone(), model.clone());
         let (mut session, history, replay) = open_session(resume.as_deref(), &cwd, &provider, &model, &events)?;

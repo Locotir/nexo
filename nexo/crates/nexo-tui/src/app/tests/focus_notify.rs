@@ -32,6 +32,7 @@ fn question() -> nexo_core::permission::Question {
         question: "Which?".into(),
         options: vec![],
         multi: false,
+        auto_at_ms: None,
         plan: None,
     }
 }

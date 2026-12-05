@@ -16,6 +16,8 @@ pub struct AgentConfig {
     /// (`max_cost`, `max_cost_day` or `/budget`), so a default install cannot run forever, and no cap when one
     /// is. 0: never checkpoint (as `on_limit = "ask"`).
     pub max_checkpoints: Option<u32>,
+    /// Seconds before an untouched ask_user chooses its first option (0: wait forever).
+    pub ask_timeout_secs: u64,
     pub max_tokens: u32,
     /// Reasoning tokens a reply may stream before any text or call; past it the reply is cut and asked again (0: off, and skipped when a reasoning level is set).
     pub reasoning_budget: u32,
@@ -161,6 +163,7 @@ impl Default for AgentConfig {
             max_turns: 200,
             on_limit: OnLimit::Checkpoint,
             max_checkpoints: None,
+            ask_timeout_secs: 300,
             max_tokens: DEFAULT_MAX_TOKENS,
             reasoning_budget: DEFAULT_REASONING_BUDGET,
             temperature: None,

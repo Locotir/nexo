@@ -426,7 +426,7 @@ goes ahead with its edits allowed.
 When a choice is the person's, the model asks with `ask_user`: a list of
 options, picked with the arrows and `Enter`, a digit, or a click; with
 several allowed, `Space` ticks them; the last row takes an answer of one's
-own; `Esc` dismisses. In a run nobody watches the tool is not offered.
+own; `Esc` dismisses. An untouched question picks the first option after five minutes (`[agent] ask_timeout_secs`, 0 waits forever); interacting stops the countdown. In a run nobody watches the tool is not offered.
 
 ### Code and themes
 
