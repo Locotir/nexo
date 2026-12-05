@@ -457,14 +457,14 @@ async fn play(events: &nexo_core::agent::EventTx, commands: &mut nexo_core::agen
         view_bytes: 29_680,
         messages_in_view: 5,
         messages_total: 8,
-        policy: "curator".into(),
+        policy: "race".into(),
         note: Some("2 messages left the view".into()),
-        label: "curator +2 in -1 out".into(),
-        detail: Some("curator: this call sends 7.4k tokens of the 14.9k tokens kept (50% less)".into()),
+        label: "race +2 in -1 out".into(),
+        detail: Some("race: this call sends 7.4k tokens of the 14.9k tokens kept (50% less)".into()),
     });
     let _ = events.send(AgentEvent::Notice {
         level: Level::Info,
-        text: "the curator kept the view at 7.4k tokens (history 14.9k)".into(),
+        text: "RACE kept the view at 7.4k tokens (history 14.9k)".into(),
         problem: None,
     });
     let _ = events.send(AgentEvent::Queued { pending: 0 });

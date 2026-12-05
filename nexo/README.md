@@ -6,7 +6,7 @@ A terminal coding harness for any model provider: a full-screen interface
 RACE (Relation Algorithm Context Engine) as its built-in default context policy.
 Written in Rust (ratatui), for Linux, macOS and Windows (built and tested on every push by CI on Linux, macOS and Windows).
 
-![nexo fixing a failing test in the terminal](../docs/img/demo.svg)
+![nexo 0.3.0 fixing a failing Rust test in the terminal with word-level diffs, a permission prompt, Tip callout, native Mermaid diagram, and styled table](../docs/img/demo.svg)
 
 Everything it does, and the test that checks each thing: [FEATURES.md](FEATURES.md).
 

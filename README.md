@@ -8,9 +8,9 @@
 
 **Fewer steps. A fraction of the tokens. Nothing summarized away.**
 
-<img src="docs/img/hero-tui.png" width="880" alt="A real nexo session, unedited, in a terminal window: deepseek/deepseek-flash runs the failing tests of a small invoice module, fixes two bugs in src/invoice.js (the diff is on screen) and replies with a table of each function, its bug and the fix. The status bar shows the context tokens and the session cost, 0.0020 dollars; the turn line shows 3 steps and a 93% cache hit">
+<img src="docs/img/hero-tui.png" width="880" alt="nexo 0.3.0 in a terminal window (Monokai theme): deepseek/deepseek-chat runs the tests of a small invoice module, fixes two bugs in src/invoice.js with word-level diff highlights, and replies with a Tip callout, inline math, a native Mermaid flowchart, and a styled summary table. The status bar shows the RACE context gauge, billed tokens, and session cost ($0.0015).">
 
-<sub>A real session, unedited: deepseek-flash runs the tests of a small invoice module, fixes the two bugs and answers with a table. 3 steps, 93% cache hit, $0.0020 for the whole session (<code>[ui] detail = "full"</code>).</sub>
+<sub>Rendered directly from nexo's TUI (Monokai theme, <code>[ui] detail = "full"</code>) on a scripted sample session: word-level diff highlights, a <code>[!TIP]</code> callout with inline math, native Mermaid diagram, styled table, and the RACE status bar.</sub>
 
 [**Meet RACE**](#meet-race) · [**Install**](#install) · [**Proof**](#proof) · [**How it works**](#how-it-works) · [**Providers**](#providers) · [**Full guide**](nexo/README.md)
 
@@ -98,9 +98,9 @@ nexo doctor                      # checks files, provider, model and key with on
 nexo --provider ollama --model qwen3:8b       # no key: a local model. --provider alone runs that provider's own default, not the model set for the previous one
 ```
 
-<p align="center"><img src="docs/img/demo.svg" width="880" alt="nexo fixing a failing test in the terminal"></p>
+<p align="center"><img src="docs/img/demo.svg" width="880" alt="nexo 0.3.0 fixing a failing Rust test in the terminal: welcome banner, word-level diff, permission prompt, Tip callout, checklist, native Mermaid diagram, styled table, and RACE status bar"></p>
 
-<sub>Recorded from the real TUI playing a scripted session: the replies, tool results and figures on screen are sample data.</sub>
+<sub>Rendered from the real TUI playing a scripted session (<a href="docs/demo.gif">GIF version</a>): the replies, tool results and figures on screen are sample data.</sub>
 
 The status bar shows context use and cost, and you can click it. The screen stays quiet by default;
 `[ui] detail = "full"` brings back every figure and key hint. Each session reopens on its own provider and model.
@@ -203,10 +203,11 @@ Engine and every setting: [`docs/how-it-works.md`](docs/how-it-works.md). What t
 
 ## What else it does
 
-![nexo in the terminal: the diff of the two edits, the reply with a table of the two bugs, and the steps, tokens, cache hit and cost line](docs/img/tui-session.png)
+![nexo 0.3.0 in the terminal (Monokai theme): unfolded thinking, word-level Rust diff, Important callout with live hex swatch, stacked Unicode display math, native bar chart, titled syntax-highlighted Rust block, checklist, and RACE status bar](docs/img/tui-session.png)
 
 
 - Tools: read, write, edit, bash, glob, grep, ls, web search and fetch, to-do list, language-server diagnostics. `read` returns at most 64,000 characters per call.
+- Rich terminal rendering: GFM callouts, native Mermaid diagrams (`flowchart`, `sequenceDiagram`, `stateDiagram`, `pie`), LaTeX-to-Unicode math with stacked fractions, bar charts, live `#RRGGBB` color swatches, titled code fences, checklists, and word-level intra-line diff highlights.
 - Diffs before every write, permission rules, plan mode, undo and rewind, sub-agents, background jobs, hooks, [MCP servers](nexo/docs/MCP.md), [plugins](nexo/docs/PLUGINS.md), [worktrees](nexo/docs/WORKTREES.md), images, `/goal`, a side panel (`Ctrl+B`).
 - Saves your rules: tell it how you work and its `note` tool writes them to your global or project instructions file.
 
