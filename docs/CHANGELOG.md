@@ -8,6 +8,7 @@ dates; newest first.
 ## Unreleased
 
 ### Added
+- Rich terminal Markdown and structured-output renderer in `nexo-tui`: GitHub-style callout cards (`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`), styled inline runs and semantic status colouring inside tables, live inline `#RRGGBB` colour swatches, LaTeX-to-Unicode math (`$...$`, `$$...$$`, `math`/`latex` fences with stacked fractions), native terminal Mermaid diagrams (`flowchart`, `sequenceDiagram`, `stateDiagram`, `pie`), directory trees (`tree` and auto-detected trees), `http`/`log`/`chart`/`bar` fences, titled code fences (`lang title="path"`), footnotes, and word-level intra-line diff emphasis in edit cards, permission dialogs and `diff` fences.
 - Dual-graph coordination (`crates/nexo-agent/src/dual_graph.rs`, on by default via `[agent] coordination_graph = true`): links an entity/coverage graph (edited files, verification checks, stale checks, facts) with a hot/cold execution frontier graph (causal lineage, union-find cold folding, ruled-out dead ends) in the request-only ephemeral tail and sub-agent briefings without breaking prompt caches.
 - Status bar and `/context` show prompt-cache breaks with a short animation and a log of recent breaks (cause, age, and kept vs rebuilt tokens).
 - Built-in `lead` sub-agent profile: coordinates up to 4 parallel workers, verifies each report with its own commands, and returns a short verified/failed/unverified summary.
@@ -21,6 +22,7 @@ dates; newest first.
 - Versioned releases from `vX.Y.Z` tags, with a Homebrew formula, a Scoop manifest, WinGet manifests and `cargo binstall --git` metadata; Windows signing and macOS notarization run when their secrets exist.
 
 ### Changed
+- Redesigned the default `nexo` TUI theme around a dedicated obsidian-mineral palette (WCAG AA >= 4.5:1 across dark terminal grounds and elevated cards, distinct role hues, transparent terminal ground kept intact) paired with a bespoke `"Nexo"` syntect syntax theme and authentic `two-face` syntax themes for Catppuccin Mocha, Gruvbox, Nord and Dracula; updated built-in system prompts (`prompt.md`, `prompt_compact.md`) so models know which terminal visuals nexo renders natively.
 - Removed the built-in OS sandbox capability (`--sandbox`, `/sandbox`, `[permissions] sandbox*`, `landlock` dependency, `nexo/docs/SANDBOX.md`); operators who want OS isolation wrap `nexo` in their own container, VM or sandbox.
 - `nexo-bin` computes its decompiler cache-invalidation digest in `build.rs` instead of embedding 9 `.rs` source files in the compiled binary; `nexo-cli` now inherits all TLS/WebSocket dependencies from `[workspace.dependencies]`; `nexo-core::jobs::registry` recovers cleanly from poisoned mutexes instead of panicking.
 - The built-in context engine is now called RACE; `race` is the policy name and `curator` remains an alias.

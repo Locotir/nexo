@@ -9,7 +9,7 @@ runs all of them; the last column names the test function.
 
 | Feature | Status | Checked by |
 |---|---|---|
-| Streaming replies with markdown, code highlighting, tables | ✅ | `headings_lists_and_paragraphs`, `tables_align_columns`, `highlights_known_languages_and_leaves_others_plain`, `an_unclosed_fence_while_streaming_still_renders` |
+| Streaming replies with markdown, code highlighting, tables, GFM callouts, LaTeX math, Mermaid diagrams, hex swatches, and specialized `tree`/`http`/`log`/`chart`/`diff` fences | ✅ | `headings_lists_and_paragraphs`, `tables_align_columns`, `tables_preserve_inline_styles_and_semantic_status_colours`, `gfm_callouts_render_colour_coded_banners_with_tinted_surface`, `math_renders_unicode_while_currency_stays_literal`, `mermaid_fences_and_titled_code_fences_render_cleanly_without_italics`, `hex_colour_inline_code_renders_a_live_swatch_without_changing_text`, `an_unclosed_fence_while_streaming_still_renders` |
 | Syntax colour for every language `bat` knows, by name, alias, extension or first line | ✅ | `knows_the_languages_people_write_by_any_of_their_names`, `highlights_known_languages_and_leaves_others_plain` |
 | Interpreted view (`Ctrl+P`): markdown, JSON, CSV/TSV rendered instead of source | ✅ | `interprets_markdown_json_and_tables_and_nothing_else` |
 | Reasoning shown, folded, hidden (`Ctrl+T`) | ✅ | `reasoning_hides_when_asked_and_folds_to_one_line` |

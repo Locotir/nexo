@@ -432,12 +432,18 @@ so nexo looks the same whatever the terminal's palette; on a terminal
 without 24-bit colour (`COLORTERM` not `truecolor`/`24bit` and `TERM`
 without `256color`, or `NEXO_COLORS=256`/`16`) each value is mapped to the
 nearest of the 256-colour cube, or to the standard colour of the same hue on
-16 colours, and `/theme` says so. `nexo` (default), `dark` (vivid pastels, every text
-colour at WCAG AA 4.5:1 on every ground), `light`,
-`catppuccin-mocha`, `gruvbox`, `nord`, `dracula`, `solarized-dark`,
-`tokyo-night`; `mono` is the one theme that leaves the terminal's colours
-alone (also under `NO_COLOR`). Code highlighting through syntect sets
-foregrounds only, on the theme's code background.
+16 colours, and `/theme` says so. `nexo` (default: bespoke obsidian-mineral palette over
+the terminal's own ground with a matching `"Nexo"` syntect syntax theme, WCAG AA 4.5:1 on
+dark grounds and distinct role hues), `dark` (Monokai hues on deep blue-slate, WCAG AA
+4.5:1 on every ground), `light`, `catppuccin-mocha`, `gruvbox`, `nord`, `dracula`,
+`solarized-dark`, `tokyo-night`; `mono` is the one theme that leaves the terminal's
+colours alone (also under `NO_COLOR`). Code highlighting through syntect adapts colours to
+the terminal's palette depth and sets foregrounds only, on the theme's code background.
+Markdown rendering (`render/markdown/`) adds GFM callout cards, styled inline runs and
+semantic status tokens in tables, live `#RRGGBB` inline swatches, LaTeX-to-Unicode math,
+native terminal Mermaid diagrams (`flowchart`, `sequenceDiagram`, `stateDiagram`, `pie`),
+footnotes, titled fences, and specialized `diff`/`tree`/`http`/`log`/`chart` blocks, plus
+word-level intra-line diff emphasis in `render/diff.rs`.
 
 A `demo` example (`cargo run -p nexo-tui --example demo`) drives the TUI
 with a scripted agent (text, reasoning, tool calls with a diff and a long
