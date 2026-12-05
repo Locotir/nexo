@@ -184,77 +184,156 @@ impl Session {
         let mut skipped = 0;
         // outputs whose line left the text to the tool-result message: filled in from it once the messages are read
         let mut bare = std::collections::BTreeSet::new();
-        for l in lines {
-            match serde_json::from_str::<Line>(&l) {
-                Ok(Line::Message { message, ts, .. }) => {
-                    // the request that carried the stop line took it
-                    if stop.as_deref().is_some_and(|l| message.text().starts_with(l)) {
-                        stop = None;
-                    }
-                    stamps.push(ts);
-                    messages.push(message)
-                }
-                Ok(Line::Stop { line, .. }) => stop = Some(line),
-                Ok(Line::ToolOutput { call_id, mut output, result_chars, display_deflate }) => {
-                    if let Some(data) = display_deflate {
-                        output.display = recording::inflate_display(&data)?;
-                    }
-                    if result_chars.is_some() {
-                        bare.insert(call_id.clone());
-                    } else {
-                        bare.remove(&call_id);
-                    }
-                    outputs.insert(call_id, output);
-                }
-                Ok(Line::Usage { usage: u, cost_usd, kind, model, tok_ratio, .. }) => {
+        // `race` lines are measurement events dropped below (`Line::Race`); a long session holds
+        // tens of thousands of them. Skipping them by prefix before serde avoids deserializing a
+        // `MaskEvent` (and the whole `Line` enum with preserve_order) only to throw it away.
+        const RACE: &[u8] = br#"{"type":"race""#;
+        // `usage` lines only feed the running cost/usage totals (see the `Line::Usage` arm below);
+        // a long session holds tens of thousands. Deserializing a small struct instead of the whole
+        // `Line` enum (with its `preserve_order` map and every other variant) is much cheaper.
+        const USAGE: &[u8] = br#"{"type":"usage""#;
+        #[derive(serde::Deserialize)]
+        struct UsageLine {
+            #[serde(default)]
+            tok_ratio: Option<f64>,
+            usage: Usage,
+            cost_usd: f64,
+            #[serde(default)]
+            kind: Option<UsageKind>,
+            #[serde(default)]
+            model: Option<String>,
+        }
+        // The slow part of resuming a long session is deserializing tens of thousands of lines.
+        // Parsing a line is independent of the others, so parse them across the CPU in order, then
+        // fold the parsed lines into the running state on this thread (the fold must stay in order:
+        // resets, usage totals and the stop line all depend on sequence). `race` and `usage` lines
+        // keep their cheap parse (above) inside the parse step; everything else becomes a `Line`.
+        enum Parsed {
+            Skip,
+            Usage(Box<UsageLine>),
+            Line(Box<Line>),
+            Bad,
+        }
+        fn parse_one(l: &str) -> Parsed {
+            let b = l.as_bytes();
+            if b.starts_with(RACE) {
+                return Parsed::Skip;
+            }
+            if b.starts_with(USAGE) {
+                return match serde_json::from_str::<UsageLine>(l) {
+                    Ok(u) => Parsed::Usage(Box::new(u)),
+                    Err(_) => Parsed::Bad,
+                };
+            }
+            match serde_json::from_str::<Line>(l) {
+                Ok(line) => Parsed::Line(Box::new(line)),
+                Err(_) => Parsed::Bad,
+            }
+        }
+        let rest: Vec<String> = lines.map(|l| l.into_owned()).collect();
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
+        let parsed: Vec<Parsed> = if threads <= 1 || rest.len() < 4096 {
+            rest.iter().map(|l| parse_one(l)).collect()
+        } else {
+            let chunk = rest.len().div_ceil(threads);
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = rest
+                    .chunks(chunk)
+                    .map(|c| scope.spawn(|| c.iter().map(|l| parse_one(l)).collect::<Vec<_>>()))
+                    .collect();
+                handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+            })
+        };
+        for p in parsed {
+            match p {
+                Parsed::Skip => {}
+                Parsed::Bad => skipped += 1,
+                Parsed::Usage(u) => {
+                    let UsageLine { tok_ratio, usage: u, cost_usd, kind, model } = *u;
                     if matches!(kind, None | Some(UsageKind::Main))
                         && model.as_ref().is_none_or(|m| *m == meta.model)
                         && u.total_input() > 0
                     {
                         last_main_usage = u;
-                        if let Some(r) = tok_ratio.filter(|r| r.is_finite() && *r >= 0.5 && *r <= 3.0) {
+                        if let Some(r) = tok_ratio.filter(|r| r.is_finite() && *r >= 0.5 && *r <= 3.0)
+                        {
                             learned_tok_ratio = Some(r);
                         }
                     }
                     usage += u;
                     cost += cost_usd;
                 }
-                Ok(Line::Title { title }) => meta.title = title,
-                Ok(Line::Model { provider, model }) => {
-                    meta.provider = provider;
-                    meta.model = model;
-                    last_main_usage = Usage::default();
-                    learned_tok_ratio = None;
-                }
-                Ok(Line::Goal { text, state, original, progress, wait }) => {
-                    goal = text;
-                    goal_state = state;
-                    goal_original = original;
-                    goal_progress = progress.unwrap_or_default();
-                    goal_wait = wait;
-                }
-                Ok(Line::Prefix(p)) => prefix = Some(p),
-                Ok(Line::Context(c)) => context = Some(c),
-                Ok(Line::Projects { slugs }) => mounted_projects = slugs,
-                Ok(Line::Loops { loops: l }) => loops = l,
-                // the map belongs to the prefix before it (one written after a rewrite already has the last)
-                Ok(Line::PrefixShown { shown }) => {
-                    if let Some(p) = &mut prefix {
-                        p.shown = shown;
+                Parsed::Line(line) => match *line {
+                    Line::Message { message, ts, .. } => {
+                        // the request that carried the stop line took it
+                        if stop.as_deref().is_some_and(|l| message.text().starts_with(l)) {
+                            stop = None;
+                        }
+                        stamps.push(ts);
+                        messages.push(message)
                     }
-                }
-                Ok(Line::Reset) => {
-                    // the results this reset drops are the only place the text of those outputs was
-                    fill_bare(&mut outputs, std::mem::take(&mut bare), &messages);
-                    messages.clear();
-                    stamps.clear();
-                    stop = None;
-                }
-                Ok(Line::Headless) => meta.headless = true,
-                // measurement events: not part of the history
-                Ok(Line::Race(_)) => {}
-                Ok(Line::Meta(_)) => {}
-                Err(_) => skipped += 1, // a cut line: whatever was being written when the process died
+                    Line::Stop { line, .. } => stop = Some(line),
+                    Line::ToolOutput { call_id, mut output, result_chars, display_deflate } => {
+                        if let Some(data) = display_deflate {
+                            output.display = recording::inflate_display(&data)?;
+                        }
+                        if result_chars.is_some() {
+                            bare.insert(call_id.clone());
+                        } else {
+                            bare.remove(&call_id);
+                        }
+                        outputs.insert(call_id, output);
+                    }
+                    Line::Usage { usage: u, cost_usd, kind, model, tok_ratio, .. } => {
+                        if matches!(kind, None | Some(UsageKind::Main))
+                            && model.as_ref().is_none_or(|m| *m == meta.model)
+                            && u.total_input() > 0
+                        {
+                            last_main_usage = u;
+                            if let Some(r) = tok_ratio.filter(|r| r.is_finite() && *r >= 0.5 && *r <= 3.0) {
+                                learned_tok_ratio = Some(r);
+                            }
+                        }
+                        usage += u;
+                        cost += cost_usd;
+                    }
+                    Line::Title { title } => meta.title = title,
+                    Line::Model { provider, model } => {
+                        meta.provider = provider;
+                        meta.model = model;
+                        last_main_usage = Usage::default();
+                        learned_tok_ratio = None;
+                    }
+                    Line::Goal { text, state, original, progress, wait } => {
+                        goal = text;
+                        goal_state = state;
+                        goal_original = original;
+                        goal_progress = progress.unwrap_or_default();
+                        goal_wait = wait;
+                    }
+                    Line::Prefix(p) => prefix = Some(p),
+                    Line::Context(c) => context = Some(c),
+                    Line::Projects { slugs } => mounted_projects = slugs,
+                    Line::Loops { loops: l } => loops = l,
+                    // the map belongs to the prefix before it (one written after a rewrite already has the last)
+                    Line::PrefixShown { shown } => {
+                        if let Some(p) = &mut prefix {
+                            p.shown = shown;
+                        }
+                    }
+                    Line::Reset => {
+                        // the results this reset drops are the only place the text of those outputs was
+                        fill_bare(&mut outputs, std::mem::take(&mut bare), &messages);
+                        messages.clear();
+                        stamps.clear();
+                        stop = None;
+                    }
+                    Line::Headless => meta.headless = true,
+                    // measurement events: not part of the history
+                    Line::Race(_) => {}
+                    Line::Meta(_) => {}
+                    // usage/race are handled before the parse; they never reach here as a `Line`
+                },
             }
         }
         fill_bare(&mut outputs, bare, &messages);
