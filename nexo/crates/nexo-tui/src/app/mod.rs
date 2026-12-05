@@ -534,9 +534,11 @@ pub struct App {
     /// The sub-agent runs of the session as the agent last told them, and the one whose conversation is open.
     pub sub_runs: Vec<sub::RunRec>,
     pub sub_view: Option<sub::SubView>,
-    /// A resumed history still arriving or still being laid out: the screen shows the loading cover.
+    /// A resumed history still arriving; it ends with the replay's usage summary.
     pub(crate) resume_load: Option<resume_load::ResumeLoad>,
-    /// A clear just happened: the history that follows is a replay and may raise the cover.
+    /// The transcript came from a resume: a block never shown keeps an estimated height until the view reaches it.
+    pub(crate) lazy_history: bool,
+    /// A clear just happened: the history that follows is a replay.
     resume_arm: resume_load::ResumeArm,
 }
 
@@ -769,6 +771,7 @@ impl App {
             sub_runs: Vec::new(),
             sub_view: None,
             resume_load: None,
+            lazy_history: false,
             resume_arm: resume_load::ResumeArm::default(),
             opts,
         };

@@ -266,6 +266,12 @@ impl App {
                 self.estimated = true;
                 (*h * *w).div_ceil(width).max(usize::from(*h > 0))
             }
+            None if self.lazy_history => {
+                // A conservative placeholder needs no rendering or text scan. The visible
+                // range is measured exactly before offsets are used for drawing.
+                self.estimated = true;
+                1
+            }
             _ => self.height(i, width),
         }
     }
@@ -283,6 +289,16 @@ impl App {
             h => h as usize,
         };
         let reach = 3 * h;
+        if anchor.is_none() && self.follow && self.lazy_history {
+            let mut rows = 0;
+            let mut lo = self.blocks.len();
+            while lo > self.inline_flushed && rows < h + reach {
+                lo -= 1;
+                let n = if self.hidden(lo) { 0 } else { self.height(lo, width) };
+                rows += n + self.gap_after(lo, n);
+            }
+            return (lo, self.blocks.len());
+        }
         let mut starts = Vec::with_capacity(self.blocks.len() + 1);
         let mut off = 0;
         for i in 0..self.blocks.len() {
@@ -619,7 +635,9 @@ impl App {
         // frames: it only asks for a new pass (and a new anchor) when the width, the view or the history moved
         let key = (width, self.scroll, self.blocks.len());
         let moved = self.near.map(|(k, _)| k) != Some(key);
-        let stale = width != self.last_width || (self.estimated && moved);
+        let stale = width != self.last_width
+            || (self.estimated && moved)
+            || (self.lazy_history && self.cache.iter().any(Option::is_none) && self.near.is_none());
         let anchor = (stale && !self.follow && !self.offsets.is_empty()).then(|| {
             let bi = match self.offsets.binary_search(&self.scroll) {
                 Ok(i) => i,
@@ -1173,6 +1191,14 @@ impl App {
     pub fn rematch(&mut self) {
         let width = self.last_width;
         let Some(q) = self.search.as_ref().map(|s| s.query.to_lowercase()) else { return };
+        // Search uses rendered rows (including folded content). Resolve heights before
+        // computing absolute hit positions, otherwise earlier estimates shift old hits.
+        if !q.is_empty() && self.lazy_history {
+            for i in 0..self.blocks.len() {
+                self.height(i, width);
+            }
+            self.layout(width);
+        }
         let mut matches = Vec::new();
         let mut groups = Vec::new();
         if !q.is_empty() {

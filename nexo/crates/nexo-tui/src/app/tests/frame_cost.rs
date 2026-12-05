@@ -165,3 +165,87 @@ fn far_blocks_estimated_at_a_new_width_settle_once_the_view_reaches_them() {
     assert_eq!(a.total_lines, exact, "offsets are exact once the view has been everywhere");
     assert!(!a.estimated, "nothing is left estimated");
 }
+
+/// Same synthetic replay and operations before and after the lazy-layout change.
+#[test]
+#[ignore = "manual latency measurement"]
+fn resume_latency_measurement() {
+    use nexo_core::agent::AgentEvent;
+    use nexo_core::message::Message;
+    use nexo_core::stream::Usage;
+    fn stats(name: &str, samples: &mut [f64]) {
+        samples.sort_by(f64::total_cmp);
+        eprintln!(
+            "BENCH {name}: median={:.3}ms p95={:.3}ms max={:.3}ms",
+            samples[samples.len() / 2],
+            samples[(samples.len() * 95 / 100).min(samples.len() - 1)],
+            samples[samples.len() - 1]
+        );
+    }
+    let mut waits = Vec::new();
+    let mut draws = Vec::new();
+    let mut keys = Vec::new();
+    let mut scrolls = Vec::new();
+    let mut searches = Vec::new();
+    for _ in 0..5 {
+        let (mut a, _rx) = bare();
+        a.opts.animations = false;
+        a.handle_agent(AgentEvent::HistoryCleared);
+        for i in 0..3200 {
+            let text = format!("message {i}: {TEXT}");
+            a.handle_agent(AgentEvent::History {
+                index: i,
+                message: if i % 2 == 0 { Message::user(text) } else { Message::assistant(text) },
+            });
+        }
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        let start = Clock::now();
+        a.handle_agent(AgentEvent::Usage {
+            turn: Usage::default(),
+            call: Usage::default(),
+            session: Usage::default(),
+            cost_usd: 0.0,
+        });
+        while a.resume_load.is_some() {
+            a.tick_frame(false);
+            frame(&mut t, &mut a);
+            if a.resume_load.is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+        }
+        frame(&mut t, &mut a);
+        waits.push(start.elapsed().as_secs_f64() * 1000.0);
+        for _ in 0..20 {
+            let start = Clock::now();
+            frame(&mut t, &mut a);
+            draws.push(start.elapsed().as_secs_f64() * 1000.0);
+            let start = Clock::now();
+            a.input.key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('x'),
+                crossterm::event::KeyModifiers::NONE,
+            ));
+            frame(&mut t, &mut a);
+            keys.push(start.elapsed().as_secs_f64() * 1000.0);
+            let start = Clock::now();
+            a.scroll_by(-25);
+            frame(&mut t, &mut a);
+            scrolls.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        let start = Clock::now();
+        a.open_search();
+        a.search.as_mut().unwrap().query = "message 17:".into();
+        a.rematch();
+        a.search_first();
+        frame(&mut t, &mut a);
+        searches.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    for (name, samples) in [
+        ("resume", &mut waits),
+        ("draw", &mut draws),
+        ("keypress", &mut keys),
+        ("scroll", &mut scrolls),
+        ("search", &mut searches),
+    ] {
+        stats(name, samples);
+    }
+}

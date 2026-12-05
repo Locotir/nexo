@@ -122,7 +122,7 @@ impl App {
         self.context_wait = false;
         self.replay_history_tokens = None;
         self.words.defer(false);
-        // the replay is over: what is still unwrapped finishes under the cover, then the transcript shows
+        // Replay bookkeeping ends here; unseen transcript blocks remain demand-driven.
         self.finish_resume_load();
         self.relation_quotes = None;
         self.quote_heat = None;

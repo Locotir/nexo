@@ -30,8 +30,7 @@ impl App {
         self.context_wait = self.context.is_none();
         // a conversation being loaded: its words are indexed on the frames that follow, not in this burst
         self.words.defer(self.context_wait);
-        // the first message after a clear opens the loading cover; each one after grows it
-        self.resume_message_boundary();
+        // Replay blocks use estimated heights until they enter the viewport.
         let t = crate::trace::span("history");
         let before = self.blocks.len();
         let tool = message.content.iter().find_map(|p| match p {

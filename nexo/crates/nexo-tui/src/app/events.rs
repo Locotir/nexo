@@ -347,11 +347,6 @@ impl App {
             self.read_branch();
         }
         self.sync_theme_preview();
-        // a resumed history lays out a slice per tick, off the draw path. It goes before the walk of the
-        // blocks: that walk is over every block, and a long resume must not pay it before its own slice.
-        if self.resume_load.is_some() {
-            self.pump_resume_load();
-        }
         let mut any = false;
         let now = self.now();
         let on = self.opts.animations;
@@ -508,7 +503,7 @@ impl App {
                 self.dirty = true;
             }
         }
-        // the cover is still up: the frame keeps moving until the layout finishes
+        // a replay still arriving: the frame keeps moving until it ends
         if self.resume_load.is_some() {
             any = true;
         }
@@ -585,7 +580,7 @@ impl App {
         // words waiting for the index come a slice per tick: a slow tick would leave the completions half built
         // the banner's intro moves from the first frame, before any tick has set `moving`
         if self.words.pending() > 0 || self.resume_load.is_some() {
-            // a resume still laying out asks for a tick every frame, animations or not: the cover must not crawl
+            // a replay still arriving asks for a tick every frame, animations or not
             Load::Work
         } else if self.moving || self.intro_running() {
             Load::Motion
