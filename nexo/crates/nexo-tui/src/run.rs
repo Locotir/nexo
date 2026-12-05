@@ -114,7 +114,9 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
         let mut usage_notified = false;
         let wake = {
             let now = Instant::now();
-            let deadline = pasting.as_ref().map(|(_, last)| *last + event::PASTE_GAP * 2);
+            let paste_deadline = pasting.as_ref().map(|(_, last)| *last + event::PASTE_GAP * 2);
+            let project_deadline = app.project_view_interval().map(|interval| now + interval);
+            let deadline = paste_deadline.into_iter().chain(project_deadline).min();
             pacer.sleep(now, app.load(), app.dirty, deadline).map(|d| tokio::time::Instant::now() + d)
         };
         // Prioritize keyboard/mouse input over incoming subagent event floods so typing and scrolling stay instant.
@@ -225,6 +227,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
         if by_event && resting && ((app.dirty && !dirty_before) || app.load() != frame::Load::Idle) {
             pacer.kick();
         }
+        app.poll_project_views();
         let t = pacer.tick(now, app.load());
         if t.run {
             app.tick_frame(t.beat);

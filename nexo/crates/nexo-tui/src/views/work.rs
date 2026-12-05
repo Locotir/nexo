@@ -45,6 +45,7 @@ pub struct WorkRun {
 /// The graph, or a short list when several runs are live.
 #[derive(Debug, Clone)]
 pub struct WorkView {
+    store: Option<ProjectStore>,
     session: String,
     mounted: Vec<String>,
     runs: Vec<WorkRun>,
@@ -58,13 +59,18 @@ pub struct WorkView {
     last_seq_check: Option<Instant>,
     /// False in tests: drawing must not replace the fake run from the real store.
     live: bool,
+    read: crate::project_read::ProjectRead<(u64, Vec<WorkRun>)>,
 }
 
 impl WorkView {
     /// Load this session's run, else a mounted project's, active before paused.
     pub fn open(session: &str, mounted: &[String]) -> WorkView {
-        let store = ProjectStore::open_default();
+        Self::open_from(ProjectStore::open_default(), session, mounted)
+    }
+
+    pub(crate) fn open_from(store: ProjectStore, session: &str, mounted: &[String]) -> WorkView {
         let mut view = WorkView {
+            store: Some(store.clone()),
             session: session.to_string(),
             mounted: mounted.to_vec(),
             runs: Vec::new(),
@@ -76,14 +82,16 @@ impl WorkView {
             last_seq: 0,
             last_seq_check: Some(Instant::now()),
             live: true,
+            read: Default::default(),
         };
-        view.reload(&store);
+        view.request(store);
         view
     }
 
     /// A view that never reads the store. Tests build the run here.
     pub fn from_runs(runs: Vec<WorkRun>) -> WorkView {
         WorkView {
+            store: None,
             session: String::new(),
             mounted: Vec::new(),
             runs,
@@ -95,32 +103,53 @@ impl WorkView {
             last_seq: 0,
             last_seq_check: None,
             live: false,
+            read: Default::default(),
         }
     }
 
-    /// Same throttle as `/panel`: one seq read per quarter-second, reload only when it moved.
+    /// Poll every draw; all seq checks and board reads happen in the worker.
     pub fn sync_if_changed(&mut self) {
         if !self.live {
             return;
         }
+        self.poll_read();
         let now = Instant::now();
-        if self.last_seq_check.is_some_and(|t| now.saturating_duration_since(t) < REFRESH) {
+        if self.read.pending || self.last_seq_check.is_some_and(|t| now.saturating_duration_since(t) < REFRESH) {
             return;
         }
-        self.last_seq_check = Some(now);
-        let store = ProjectStore::open_default();
-        let seq = store.latest_seq();
-        if seq != self.last_seq {
-            self.reload(&store);
+        if let Some(store) = self.store.clone() {
+            self.request(store);
         }
     }
 
-    fn reload(&mut self, store: &ProjectStore) {
-        self.last_seq = store.latest_seq();
+    pub(crate) fn project_read_pending(&self) -> bool {
+        self.read.pending
+    }
+
+    pub(crate) fn poll_project_read(&mut self) -> bool {
+        let before = (self.last_seq, self.read.loaded);
+        self.sync_if_changed();
+        before != (self.last_seq, self.read.loaded)
+    }
+
+    fn request(&mut self, store: ProjectStore) {
+        self.last_seq_check = Some(Instant::now());
+        let previous = self.read.loaded.then_some(self.last_seq);
+        let session = self.session.clone();
+        let mounted = self.mounted.clone();
+        self.read.request(move || {
+            let seq = store.latest_seq();
+            (Some(seq) != previous).then(|| (seq, load_runs(&store, &session, &mounted)))
+        });
+    }
+
+    fn poll_read(&mut self) {
+        let Some((seq, runs)) = self.read.poll() else { return };
+        self.last_seq = seq;
         let keep_slug = self.current_slug();
         let keep_node = self.current_node().map(|n| n.id.clone());
         let was_graph = self.graph_index().is_some();
-        self.runs = load_runs(store, &self.session, &self.mounted);
+        self.runs = runs;
         self.open = None;
         if was_graph {
             if let Some(slug) = keep_slug {
@@ -313,7 +342,8 @@ impl WorkView {
 
     fn body(&self, width: usize, theme: &Theme) -> (String, Vec<Line<'static>>, Vec<usize>, usize) {
         if self.runs.is_empty() {
-            return (" work ".to_string(), vec![Line::from(Span::styled(EMPTY, theme.dim()))], Vec::new(), 0);
+            let text = if self.live && !self.read.loaded { "loading work…" } else { EMPTY };
+            return (" work ".to_string(), vec![Line::from(Span::styled(text, theme.dim()))], Vec::new(), 0);
         }
         if self.showing_list() {
             return self.list_body(width, theme);
@@ -406,8 +436,15 @@ impl WorkView {
 }
 
 fn load_runs(store: &ProjectStore, session: &str, mounted: &[String]) -> Vec<WorkRun> {
+    // Without a session, mounted slugs are the complete search scope.
+    let mut projects = if session.is_empty() {
+        mounted.iter().filter_map(|slug| store.load(slug).ok()).filter(|p| !p.archived).collect()
+    } else {
+        store.list_projects(false)
+    };
+    projects.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.slug.cmp(&b.slug)));
     let mut runs: Vec<WorkRun> =
-        store.list_projects(false).into_iter().filter(|p| ours(p, session, mounted)).filter_map(run_of).collect();
+        projects.into_iter().filter(|p| ours(p, session, mounted)).filter_map(run_of).collect();
     // active (planning, running) before resumable (paused); store order stays inside each group
     runs.sort_by_key(|r| match r.state {
         WorkState::Planning | WorkState::Running => 0,
@@ -609,6 +646,62 @@ mod tests {
             summary: format!("error {id}"),
             ..Default::default()
         }
+    }
+
+    fn wait_for_read(view: &mut WorkView) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while view.read.pending {
+            view.poll_read();
+            assert!(Instant::now() < deadline, "work read timed out");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn background_work_open_refresh_and_stale_results_preserve_the_graph() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProjectStore::open(dir.path());
+        let mut project = store.create_project("board", "Live board", "Goal").unwrap();
+        project.work = Some(nexo_core::projects::WorkMeta { state: WorkState::Running, ..Default::default() });
+        project.nodes = vec![board("node", "First node", NodeStatus::Todo, &[])];
+        std::fs::write(dir.path().join("board.json"), serde_json::to_vec(&project).unwrap()).unwrap();
+        let mut view = WorkView::open_from(store.clone(), "", &["board".into()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let source = store.clone();
+        view.read.request(move || {
+            rx.recv().unwrap();
+            Some((source.latest_seq(), load_runs(&source, "", &["board".into()])))
+        });
+        assert!(plain(&view.modal_body(76, &Theme::dark()).1).contains("loading work…"));
+        tx.send(()).unwrap();
+        wait_for_read(&mut view);
+        assert_eq!(view.runs.len(), 1);
+        assert_eq!(view.current_node().unwrap().title, "First node");
+        view.detail = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        view.read.request(move || {
+            rx.recv().unwrap();
+            Some((0, vec![]))
+        });
+        store
+            .upsert_node(
+                "board",
+                nexo_core::projects::store::NodeUpsert {
+                    id: Some("node".into()),
+                    title: Some("Updated node".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        view.request(store);
+        assert_eq!(view.current_node().unwrap().title, "First node", "keep last board while loading");
+        wait_for_read(&mut view);
+        assert_eq!(view.current_node().unwrap().title, "Updated node");
+        assert!(view.detail, "keep the inspector open across refreshes");
+        tx.send(()).unwrap();
+        // A later poll must not replace the board with the obsolete empty result.
+        view.poll_read();
+        assert_eq!(view.runs.len(), 1);
     }
 
     fn all_statuses() -> WorkView {

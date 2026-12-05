@@ -39,6 +39,7 @@ pub mod notify;
 pub mod overlay;
 pub mod palette;
 pub mod palette_key;
+mod project_read;
 pub mod quota_refresh;
 pub mod regions;
 pub mod render;

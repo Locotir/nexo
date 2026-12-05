@@ -3,6 +3,25 @@
 use super::*;
 
 impl App {
+    /// Wake promptly for a hand-off, and check open boards at four Hz when idle.
+    pub(crate) fn project_view_interval(&self) -> Option<std::time::Duration> {
+        let pending = match self.modal.as_ref()? {
+            Modal::Agents(v) => v.project_read_pending()?,
+            Modal::Work(v) => v.project_read_pending(),
+            _ => return None,
+        };
+        Some(std::time::Duration::from_millis(if pending { 16 } else { 250 }))
+    }
+
+    pub(crate) fn poll_project_views(&mut self) {
+        let changed = match self.modal.as_mut() {
+            Some(Modal::Agents(v)) => v.poll_project_read(),
+            Some(Modal::Work(v)) => v.poll_project_read(),
+            _ => false,
+        };
+        self.dirty |= changed;
+    }
+
     /// The graph of the live work run for this session, or a mounted project.
     /// Several runs open as a short list; none shows how to start one.
     pub(crate) fn open_work_view(&mut self) {

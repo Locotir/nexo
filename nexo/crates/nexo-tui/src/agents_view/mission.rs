@@ -77,6 +77,8 @@ pub(super) struct MissionState {
     pub goal: Option<String>,
     pub todo: Vec<nexo_core::tool::TodoItem>,
     pub last_seq: u64,
+    read: crate::project_read::ProjectRead<MissionData>,
+    session: Option<String>,
     last_seq_check: Option<std::time::Instant>,
     pub graph_sel: usize,
     pub graph_scroll: usize,
@@ -102,6 +104,13 @@ pub(super) enum Hot {
     Row(usize),
 }
 
+#[derive(Debug, Clone)]
+struct MissionData {
+    seq: u64,
+    projects: Vec<Project>,
+    inbox: Vec<InboxEntry>,
+}
+
 impl MissionState {
     pub fn new(store: ProjectStore, mounted: Vec<String>) -> Self {
         let mut st = Self {
@@ -114,6 +123,8 @@ impl MissionState {
             goal: None,
             todo: Vec::new(),
             last_seq: u64::MAX,
+            read: Default::default(),
+            session: None,
             last_seq_check: None,
             graph_sel: 0,
             graph_scroll: 0,
@@ -130,34 +141,45 @@ impl MissionState {
             hover: None,
         };
         st.reload(true);
-        if !st.inbox.is_empty() {
-            st.tab = MissionTab::Inbox;
-        }
         st
     }
 
-    /// Cheap throttled seq check (at most 4 Hz during draws); reloads from disk only when `ProjectStore::latest_seq()` changed.
+    /// Poll every frame; schedule disk work at most four times a second.
     pub fn sync_if_changed(&mut self) {
+        self.poll_read();
         let now = std::time::Instant::now();
-        if self.last_seq_check.is_some_and(|t| now.saturating_duration_since(t) < std::time::Duration::from_millis(250))
+        if self.read.pending
+            || self
+                .last_seq_check
+                .is_some_and(|t| now.saturating_duration_since(t) < std::time::Duration::from_millis(250))
         {
             return;
         }
-        self.last_seq_check = Some(now);
-        let seq = self.store.latest_seq();
-        if seq != self.last_seq {
-            self.reload(false);
-        }
+        self.reload(false);
     }
 
     pub fn reload(&mut self, initial: bool) {
+        self.last_seq_check = Some(std::time::Instant::now());
+        let store = self.store.clone();
+        let previous = if initial { u64::MAX } else { self.last_seq };
+        self.read.request(move || {
+            let seq = store.latest_seq();
+            (seq != previous).then(|| MissionData {
+                seq,
+                projects: store.list_projects(false),
+                inbox: store.inbox_items(),
+            })
+        });
+    }
+
+    fn poll_read(&mut self) {
+        let initial = !self.read.loaded;
+        let Some(data) = self.read.poll() else { return };
         let prev_node = self.selected_node().map(|n| n.id.clone());
         let prev_entry = self.selected_knowledge().map(|k| k.id.clone());
-
-        self.last_seq = self.store.latest_seq();
-        self.projects = self.store.list_projects(false);
-        self.inbox = self.store.inbox_items();
-
+        self.last_seq = data.seq;
+        self.projects = data.projects;
+        self.inbox = data.inbox;
         let valid_active = self.active_slug.as_deref().is_some_and(|s| self.projects.iter().any(|p| p.slug == s));
         if !valid_active || initial {
             self.active_slug = self
@@ -166,6 +188,13 @@ impl MissionState {
                 .find(|s| self.projects.iter().any(|p| &p.slug == *s))
                 .cloned()
                 .or_else(|| self.projects.first().map(|p| p.slug.clone()));
+        }
+
+        if initial {
+            if !self.inbox.is_empty() {
+                self.tab = MissionTab::Inbox;
+            }
+            self.select_session_project();
         }
 
         // Preserve cursor by ID across live background refreshes.
@@ -183,6 +212,19 @@ impl MissionState {
             }
         }
         self.clamp_selections();
+    }
+
+    fn select_session_project(&mut self) {
+        let Some(session) = self.session.as_deref() else { return };
+        if let Some(p) = self.projects.iter().find(|p| {
+            p.work.as_ref().is_some_and(|w| {
+                w.state.is_live() && ((!session.is_empty() && w.session == session) || self.mounted.contains(&p.slug))
+            })
+        }) {
+            self.active_slug = Some(p.slug.clone());
+        } else if self.mounted.is_empty() && (self.goal.is_some() || !self.todo.is_empty()) {
+            self.active_slug = None;
+        }
     }
 
     pub fn clamp_selections(&mut self) {
@@ -309,15 +351,8 @@ impl AgentsView {
         if let Some(m) = self.mission.as_mut() {
             m.goal = goal;
             m.todo = todo;
-            if let Some(p) = m.projects.iter().find(|p| {
-                p.work.as_ref().is_some_and(|w| {
-                    w.state.is_live() && ((!session.is_empty() && w.session == session) || m.mounted.contains(&p.slug))
-                })
-            }) {
-                m.active_slug = Some(p.slug.clone());
-            } else if m.mounted.is_empty() && (m.goal.is_some() || !m.todo.is_empty()) {
-                m.active_slug = None;
-            }
+            m.session = Some(session.to_string());
+            m.select_session_project();
         }
         self
     }
@@ -326,6 +361,17 @@ impl AgentsView {
     pub fn with_mission_store(mut self, store: ProjectStore, mounted_projects: Vec<String>) -> AgentsView {
         self.mission = Some(MissionState::new(store, mounted_projects));
         self
+    }
+
+    pub(crate) fn project_read_pending(&self) -> Option<bool> {
+        self.mission.as_ref().map(|m| m.read.pending)
+    }
+
+    pub(crate) fn poll_project_read(&mut self) -> bool {
+        let Some(m) = self.mission.as_mut() else { return false };
+        let before = (m.last_seq, m.read.loaded);
+        m.sync_if_changed();
+        before != (m.last_seq, m.read.loaded)
     }
 
     /// Current Mission Control tab (`None` when Mission Control is disabled).
@@ -651,6 +697,8 @@ impl AgentsView {
                         InboxEntry::Node { project_slug, node, .. } => {
                             match m.store.approve_node(&project_slug, &node.id, None, false) {
                                 Ok(n) => {
+                                    m.inbox.remove(m.inbox_sel);
+                                    m.clamp_selections();
                                     m.reload(false);
                                     m.flash = Some(format!("approved {project_slug}/[{}]", n.id));
                                 }
@@ -660,6 +708,8 @@ impl AgentsView {
                         InboxEntry::Knowledge { project_slug, entry, .. } => {
                             match m.store.approve_knowledge(&project_slug, &entry.id) {
                                 Ok(k) => {
+                                    m.inbox.remove(m.inbox_sel);
+                                    m.clamp_selections();
                                     m.reload(false);
                                     m.flash = Some(format!("activated {project_slug}/[{} {}]", k.kind.as_str(), k.id));
                                 }
@@ -984,6 +1034,14 @@ impl AgentsView {
         let tab_line = self.mission_tab_line(theme, pad.width as usize);
         f.render_widget(Paragraph::new(tab_line), Rect { height: 1, ..pad });
         self.set_tab_hits(Rect { height: 1, ..pad });
+
+        if self.mission.as_ref().is_some_and(|m| !m.read.loaded) {
+            f.render_widget(
+                Paragraph::new(Span::styled("loading projects…", theme.dim())),
+                Rect::new(pad.x, body_y, pad.width, 1),
+            );
+            return;
+        }
 
         // Clean horizontal & vertical dividers (zero nested boxes).
         self.rule(f, area, top_rule, split, '┬', theme);
@@ -1679,8 +1737,13 @@ mod tests {
         let mut samples = Vec::new();
         for _ in 0..11 {
             let start = std::time::Instant::now();
-            std::hint::black_box(super::MissionState::new(store.clone(), vec![]));
+            let mut state = super::MissionState::new(store.clone(), vec![]);
             samples.push(start.elapsed().as_secs_f64() * 1000.0);
+            while state.read.pending {
+                state.poll_read();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert_eq!(state.projects.len(), 61);
         }
         samples.sort_by(f64::total_cmp);
         eprintln!("BENCH mission open: median={:.3}ms max={:.3}ms", samples[5], samples[10]);
@@ -1694,6 +1757,16 @@ mod tests {
         KeyEvent::new(code, KeyModifiers::NONE)
     }
 
+    fn wait_for_read(view: &mut AgentsView) {
+        let m = view.mission.as_mut().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while m.read.pending {
+            m.poll_read();
+            assert!(std::time::Instant::now() < deadline, "mission read timed out");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     fn render_text(view: &mut AgentsView, w: u16, h: u16) -> String {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let theme = Theme::by_name("dark").unwrap();
@@ -1704,10 +1777,78 @@ mod tests {
     }
 
     #[test]
+    fn mission_first_open_loads_and_refresh_keeps_the_last_board() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProjectStore::open(dir.path());
+        store.create_project("board", "First title", "Goal").unwrap();
+        let mut view = AgentsView::new(None, true).with_mission_store(store.clone(), vec![]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let source = store.clone();
+        let m = view.mission.as_mut().unwrap();
+        m.read.request(move || {
+            rx.recv().unwrap();
+            Some(MissionData {
+                seq: source.latest_seq(),
+                projects: source.list_projects(false),
+                inbox: source.inbox_items(),
+            })
+        });
+        assert!(render_text(&mut view, 100, 24).contains("loading projects…"));
+        tx.send(()).unwrap();
+        wait_for_read(&mut view);
+        assert_eq!(view.mission.as_ref().unwrap().projects[0].title, "First title");
+        let m = view.mission.as_mut().unwrap();
+        m.read.request(|| Some(MissionData { seq: 0, projects: vec![], inbox: vec![] }));
+        m.reload(true);
+        assert_eq!(m.projects[0].title, "First title", "refresh retains the last board");
+        wait_for_read(&mut view);
+        assert_eq!(view.mission.as_ref().unwrap().projects[0].title, "First title");
+    }
+
+    #[test]
+    fn background_open_selects_the_session_run_and_refresh_preserves_the_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProjectStore::open(dir.path());
+        store.create_project("other", "Other", "Goal").unwrap();
+        let mut project = store.create_project("run", "Session run", "Goal").unwrap();
+        project.work = Some(nexo_core::projects::WorkMeta {
+            state: nexo_core::projects::WorkState::Running,
+            session: "session".into(),
+            ..Default::default()
+        });
+        std::fs::write(dir.path().join("run.json"), serde_json::to_vec(&project).unwrap()).unwrap();
+        let first = store.upsert_node("run", NodeUpsert { title: Some("First".into()), ..Default::default() }).unwrap();
+        let second =
+            store.upsert_node("run", NodeUpsert { title: Some("Second".into()), ..Default::default() }).unwrap();
+        let mut view = AgentsView::new(None, true).with_mission_store(store.clone(), vec![]).with_session_graph(
+            Some("Session goal".into()),
+            vec![],
+            "session",
+        );
+        wait_for_read(&mut view);
+        let m = view.mission.as_mut().unwrap();
+        assert_eq!(m.active_slug.as_deref(), Some("run"));
+        m.graph_sel = m
+            .active_project()
+            .unwrap()
+            .tree_rows()
+            .iter()
+            .position(|row| m.active_project().unwrap().nodes[row.index].id == second.id)
+            .unwrap();
+        store
+            .upsert_node("run", NodeUpsert { id: Some(first.id), status: Some(NodeStatus::Done), ..Default::default() })
+            .unwrap();
+        m.reload(false);
+        wait_for_read(&mut view);
+        assert_eq!(view.mission.as_ref().unwrap().selected_node().unwrap().id, second.id);
+    }
+
+    #[test]
     fn three_tab_cycle_and_empty_inbox_start() {
         let dir = tempfile::tempdir().unwrap();
         let store = ProjectStore::open(dir.path());
         let mut view = AgentsView::new(None, true).with_mission_store(store, vec![]);
+        wait_for_read(&mut view);
         assert_eq!(view.mission_tab(), Some(MissionTab::Graph));
         for tab in [MissionTab::Inbox, MissionTab::Knowledge, MissionTab::Graph] {
             view.key(key(KeyCode::Tab));
@@ -1732,6 +1873,7 @@ mod tests {
             todo,
             "",
         );
+        wait_for_read(&mut view);
         let screen = render_text(&mut view, 100, 24);
         for text in ["Ship it", "First", "done", "Second", "in progress", "Third", "pending"] {
             assert!(screen.contains(text), "missing {text}:\n{screen}");
@@ -1770,6 +1912,7 @@ mod tests {
             .unwrap();
 
         let mut view = AgentsView::new(None, true).with_mission_store(store.clone(), vec!["stores".into()]);
+        wait_for_read(&mut view);
         assert_eq!(view.mission_tab(), Some(MissionTab::Inbox));
         view.key(key(KeyCode::Char('1')));
 
@@ -1791,6 +1934,7 @@ mod tests {
         // 3. Tab -> Knowledge shows the newly activated rule; `x` deprecates it.
         view.key(key(KeyCode::Tab));
         assert_eq!(view.mission_tab(), Some(MissionTab::Knowledge));
+        wait_for_read(&mut view);
         let kb_screen = render_text(&mut view, 120, 28);
         assert!(kb_screen.contains("Owner approval required"), "activated rule must appear:\n{kb_screen}");
         view.key(key(KeyCode::Char('x')));
@@ -1823,6 +1967,7 @@ mod tests {
                 .unwrap();
         }
         let mut view = AgentsView::new(None, true).with_mission_store(store, vec!["stores".into()]);
+        wait_for_read(&mut view);
         view.key(key(KeyCode::Char('1')));
         view
     }

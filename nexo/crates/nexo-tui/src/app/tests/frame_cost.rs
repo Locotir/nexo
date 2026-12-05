@@ -368,3 +368,140 @@ fn work_results_apply_and_discard_stale_sequences() {
     }
     panic!("background result was not applied");
 }
+
+#[test]
+fn project_views_wake_and_apply_without_an_animation_tick() {
+    let (mut app, _) = bare();
+    let dir = tempfile::tempdir().unwrap();
+    let store = nexo_core::projects::ProjectStore::open(dir.path());
+    store.create_project("board", "Board", "Goal").unwrap();
+    for work in [false, true] {
+        app.modal = Some(if work {
+            Modal::Work(Box::new(crate::views::work::WorkView::open_from(store.clone(), "", &[])))
+        } else {
+            Modal::Agents(Box::new(
+                crate::agents_view::AgentsView::new(None, true).with_mission_store(store.clone(), vec![]),
+            ))
+        });
+        assert_eq!(app.project_view_interval(), Some(std::time::Duration::from_millis(16)));
+        app.dirty = false;
+        let deadline = Clock::now() + std::time::Duration::from_secs(5);
+        while !app.dirty {
+            app.poll_project_views();
+            assert!(Clock::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(app.project_view_interval(), Some(std::time::Duration::from_millis(250)));
+    }
+    app.modal = None;
+    assert_eq!(app.project_view_interval(), None);
+}
+
+#[test]
+#[ignore = "manual project view latency measurement"]
+fn project_views_io_latency() {
+    use nexo_core::projects::{BoardNode, ProjectStore, WorkMeta, WorkState};
+    let dir = tempfile::tempdir().unwrap();
+    let store = ProjectStore::open(dir.path());
+    let template = store.create_project("template", "Project", "Goal").unwrap();
+    for i in 0..60 {
+        let mut project = template.clone();
+        project.slug = format!("project-{i}");
+        project.work = Some(WorkMeta { state: WorkState::Running, ..Default::default() });
+        project.nodes = (0..200)
+            .map(|n| BoardNode { id: format!("node-{n}"), title: format!("Node {n}"), ..Default::default() })
+            .collect();
+        std::fs::write(dir.path().join(format!("{}.json", project.slug)), serde_json::to_vec(&project).unwrap())
+            .unwrap();
+    }
+    let report = |name: &str, mut ui: Vec<f64>, mut applied: Vec<f64>| {
+        ui.sort_by(f64::total_cmp);
+        applied.sort_by(f64::total_cmp);
+        eprintln!(
+            "BENCH {name}: UI median={:.3}ms max={:.3}ms; applied median={:.3}ms max={:.3}ms",
+            ui[5], ui[10], applied[5], applied[10]
+        );
+    };
+    for work in [false, true] {
+        let mut ui = Vec::new();
+        let mut applied = Vec::new();
+        let mut refresh_ui = Vec::new();
+        let mut refresh_applied = Vec::new();
+        for _ in 0..11 {
+            let start = Clock::now();
+            let mut view = if work {
+                Modal::Work(Box::new(crate::views::work::WorkView::open_from(store.clone(), "", &["project-0".into()])))
+            } else {
+                Modal::Agents(Box::new(
+                    crate::agents_view::AgentsView::new(None, true).with_mission_store(store.clone(), vec![]),
+                ))
+            };
+            let mut on_ui = start.elapsed();
+            let deadline = start + std::time::Duration::from_secs(5);
+            loop {
+                let tick = Clock::now();
+                let pending = match &mut view {
+                    Modal::Agents(v) => {
+                        v.poll_project_read();
+                        v.project_read_pending().unwrap()
+                    }
+                    Modal::Work(v) => {
+                        v.poll_project_read();
+                        v.project_read_pending()
+                    }
+                    _ => unreachable!(),
+                };
+                on_ui += tick.elapsed();
+                if !pending {
+                    break;
+                }
+                assert!(Clock::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            ui.push(on_ui.as_secs_f64() * 1000.0);
+            applied.push(start.elapsed().as_secs_f64() * 1000.0);
+            store
+                .upsert_node(
+                    "project-0",
+                    nexo_core::projects::store::NodeUpsert {
+                        id: Some("node-0".into()),
+                        title: Some("Updated node".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            // Let the quarter-second throttle expire outside the measured interval.
+            std::thread::sleep(std::time::Duration::from_millis(251));
+            let start = Clock::now();
+            let mut on_ui = std::time::Duration::ZERO;
+            loop {
+                let tick = Clock::now();
+                let pending = match &mut view {
+                    Modal::Agents(v) => {
+                        v.poll_project_read();
+                        v.project_read_pending().unwrap()
+                    }
+                    Modal::Work(v) => {
+                        v.poll_project_read();
+                        v.project_read_pending()
+                    }
+                    _ => unreachable!(),
+                };
+                on_ui += tick.elapsed();
+                if !pending {
+                    break;
+                }
+                assert!(start.elapsed() < std::time::Duration::from_secs(5));
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            refresh_ui.push(on_ui.as_secs_f64() * 1000.0);
+            refresh_applied.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        report(
+            if work { "work view refresh, one mounted project" } else { "mission refresh, all projects" },
+            refresh_ui,
+            refresh_applied,
+        );
+        report(if work { "work view open, one mounted project" } else { "mission open, all projects" }, ui, applied);
+    }
+}
