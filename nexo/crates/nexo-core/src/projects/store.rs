@@ -303,13 +303,26 @@ impl ProjectStore {
 
     /// Create or update a node in a project's progress DAG.
     pub fn upsert_node(&self, raw_slug: &str, patch: NodeUpsert) -> Result<BoardNode, String> {
+        self.upsert_node_inner(raw_slug, patch, false)
+    }
+
+    /// Reserve a fresh goal id and create its node under the same cross-process lock.
+    pub fn create_goal_node(&self, raw_slug: &str, patch: NodeUpsert) -> Result<BoardNode, String> {
+        self.upsert_node_inner(raw_slug, patch, true)
+    }
+
+    fn upsert_node_inner(&self, raw_slug: &str, patch: NodeUpsert, fresh_goal: bool) -> Result<BoardNode, String> {
         let slug = normalize_slug(raw_slug)?;
         self.with_lock(|| {
             let mut p = self.load_unlocked(&slug)?;
             let now = now_unix_secs();
-            let id = match patch.id {
-                Some(ref raw) => normalize_id(raw)?,
-                None => next_id("n", p.nodes.iter().map(|n| n.id.as_str())),
+            let id = if fresh_goal {
+                next_id("goal-", p.nodes.iter().map(|n| n.id.as_str()))
+            } else {
+                match patch.id {
+                    Some(ref raw) => normalize_id(raw)?,
+                    None => next_id("n", p.nodes.iter().map(|n| n.id.as_str())),
+                }
             };
             if let Some(ref parent) = patch.parent_id {
                 if parent == &id {

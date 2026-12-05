@@ -67,6 +67,8 @@ impl Session {
             context: None,
             stop: None,
             mounted_projects: Vec::new(),
+            auto_mount_disabled: false,
+            project_goal: None,
             loops: Vec::new(),
             locked: true,
             touched: std::time::Instant::now(),
@@ -119,6 +121,8 @@ impl Session {
             context: None,
             stop: None,
             mounted_projects: Vec::new(),
+            auto_mount_disabled: false,
+            project_goal: None,
             loops: Vec::new(),
             locked: false,
             touched: std::time::Instant::now(),
@@ -180,6 +184,8 @@ impl Session {
         let mut context = None;
         let mut stop = None;
         let mut mounted_projects = Vec::new();
+        let mut auto_mount_disabled = false;
+        let mut project_goal = None;
         let mut loops = Vec::new();
         let mut skipped = 0;
         // outputs whose line left the text to the tool-result message: filled in from it once the messages are read
@@ -312,7 +318,11 @@ impl Session {
                     }
                     Line::Prefix(p) => prefix = Some(p),
                     Line::Context(c) => context = Some(c),
-                    Line::Projects { slugs } => mounted_projects = slugs,
+                    Line::Projects { slugs, auto_mount_disabled: disabled } => {
+                        mounted_projects = slugs;
+                        auto_mount_disabled = disabled;
+                    }
+                    Line::ProjectGoal { binding } => project_goal = Some(binding),
                     Line::Loops { loops: l } => loops = l,
                     // the map belongs to the prefix before it (one written after a rewrite already has the last)
                     Line::PrefixShown { shown } => {
@@ -363,6 +373,8 @@ impl Session {
             context,
             stop,
             mounted_projects,
+            auto_mount_disabled,
+            project_goal,
             loops,
             locked: false,
             touched: std::time::Instant::now(),

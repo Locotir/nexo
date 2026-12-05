@@ -140,7 +140,13 @@ pub(super) async fn handle(rt: &mut Runtime, req: Request) {
                 {
                     ToolOutput::error("wait text must be 1–16000 bytes")
                 } else if action == "done" {
-                    goal_to(&mut st, GoalState::Done, "goal met · /goal resume reopens it, /goal off clears it".into());
+                    let summary = req.args.get("text").and_then(Value::as_str).unwrap_or("");
+                    goal_to_summary(
+                        &mut st,
+                        GoalState::Done,
+                        "goal met · /goal resume reopens it, /goal off clears it".into(),
+                        summary,
+                    );
                     let mut text = String::from("goal met");
                     if st.config.agent.time_report {
                         let resumed = st.goal_log.started_ms <= 0;

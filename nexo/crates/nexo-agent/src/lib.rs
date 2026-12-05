@@ -37,6 +37,7 @@ pub mod observe_remote;
 #[cfg(test)]
 mod per_call_tests;
 pub mod permission;
+mod project_sync;
 pub mod project_tool;
 pub mod prompt;
 mod reader;

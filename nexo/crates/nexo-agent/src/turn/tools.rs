@@ -753,6 +753,9 @@ pub(super) async fn run_call(
                 if let Some((done, total)) = todo_counts(args) {
                     emit(events, AgentEvent::TodoChanged { done, total });
                     let mut st = state.lock().await;
+                    if let Some(items) = tool.todo_items() {
+                        project_sync::send(&st, crate::project_sync::Event::Todo(items));
+                    }
                     if st.config.agent.goal_todo_note {
                         let running =
                             st.goal.is_some() && matches!(st.goal_state, GoalState::Active | GoalState::Waiting);

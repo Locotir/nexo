@@ -240,6 +240,7 @@ impl Runtime {
             inbox: VecDeque::new(),
             shared: Vec::new(),
             mounted_projects,
+            project_sync: None,
             mounted_mirror,
             reads: Reads::default(),
             outputs: Default::default(),
@@ -285,6 +286,7 @@ impl Runtime {
             reply_boost: 1,
             audit,
         }));
+        project_sync::start(&state).await;
         let state_host = {
             let st = state.lock().await;
             Arc::new(StateHost {

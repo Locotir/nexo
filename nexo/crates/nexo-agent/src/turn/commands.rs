@@ -724,6 +724,11 @@ pub(super) async fn mount_projects(state: &Shared, slugs: Vec<String>) {
     if !missing.is_empty() {
         notice(&st.events, Level::Warn, format!("unknown project(s): {}", missing.join(", ")));
     }
+    if valid.is_empty() || st.mounted_projects.iter().any(|slug| !valid.contains(slug)) {
+        if let Err(e) = st.session.disable_auto_mount() {
+            notice(&st.events, Level::Warn, format!("could not save project preference: {e}"));
+        }
+    }
     st.mounted_projects = valid.clone();
     *st.mounted_mirror.lock().unwrap_or_else(|e| e.into_inner()) = valid.clone();
     if let Err(e) = st.session.record_projects(valid.clone()) {
@@ -773,6 +778,7 @@ pub(super) async fn project_archive(state: &Shared, slug: String, archived: bool
     };
     let mut st = state.lock().await;
     if archived {
+        let _ = st.session.disable_auto_mount();
         st.mounted_projects.retain(|s| s != &updated.slug);
         let mounted = st.mounted_projects.clone();
         *st.mounted_mirror.lock().unwrap_or_else(|e| e.into_inner()) = mounted.clone();
@@ -800,6 +806,7 @@ pub(super) async fn project_delete(state: &Shared, slug: String) {
         return;
     }
     let mut st = state.lock().await;
+    let _ = st.session.disable_auto_mount();
     st.mounted_projects.retain(|s| s != &norm);
     let mounted = st.mounted_projects.clone();
     *st.mounted_mirror.lock().unwrap_or_else(|e| e.into_inner()) = mounted.clone();

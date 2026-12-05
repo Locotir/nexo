@@ -25,7 +25,7 @@ pub(super) fn full_system(st: &State) -> String {
         };
         base = format!("{base}\n\n{directive}");
     }
-    if let Some(work) = super::work::coordinator_prompt(&st.mounted_projects) {
+    if let Some(work) = super::work::coordinator_prompt(&prompt_projects(st)) {
         base = format!("{base}\n\n{work}");
     }
     // the task list is not here: a change in it would change the system text and with it the cached
@@ -57,17 +57,24 @@ pub(super) fn todo_note(st: &State) -> Option<String> {
 /// RACE-aware bounded digest of mounted detached projects, riding on this request only (zero
 /// prefix cache invalidation). Uses the person's latest message as the relevance query.
 pub(super) fn project_note(st: &State) -> Option<String> {
-    if st.mounted_projects.is_empty() {
+    let projects = prompt_projects(st);
+    if projects.is_empty() {
         return None;
     }
     let query = nexo_core::message::latest_person(&st.history).map(|i| st.history[i].text()).unwrap_or_default();
     let store = nexo_core::projects::ProjectStore::open_default();
     nexo_core::projects::coordinator_digest(
         &store,
-        &st.mounted_projects,
+        &projects,
         &query,
         nexo_core::projects::digest::COORDINATOR_DIGEST_TOKENS,
     )
+}
+
+/// Automatic board bookkeeping is presentation-only, never additional model context.
+fn prompt_projects(st: &State) -> Vec<String> {
+    let automatic = st.session.project_goal().filter(|binding| binding.automatic).map(|binding| &binding.project);
+    st.mounted_projects.iter().filter(|slug| Some(*slug) != automatic).cloned().collect()
 }
 
 /// Dual-graph coordination digest (Graph 1 entity/coverage + Graph 2 execution frontier & ruled-out
@@ -147,6 +154,9 @@ pub(super) fn goal_wait(text: &str) -> bool {
 pub(super) async fn set_goal(state: &Shared, text: Option<String>) -> Option<String> {
     let mut st = state.lock().await;
     let text = text.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+    if st.goal.is_some() && st.goal_state != GoalState::Done {
+        project_sync::send(&st, crate::project_sync::Event::Cleared);
+    }
     st.goal = text.clone();
     // `/goal <text>` is the person's own command: it starts work, so it lifts a stop; a bare `/goal` only clears
     if text.is_some() {
@@ -154,10 +164,9 @@ pub(super) async fn set_goal(state: &Shared, text: Option<String>) -> Option<Str
     }
     st.goal_round = 0;
     st.goal_state = GoalState::Active;
+    let started_ms = nexo_core::mailbox::now_ms().max(st.goal_log.started_ms.saturating_add(1));
     st.goal_log = match &text {
-        Some(t) => {
-            GoalLog { original: Some(t.clone()), started_ms: nexo_core::mailbox::now_ms(), ..GoalLog::default() }
-        }
+        Some(t) => GoalLog { original: Some(t.clone()), started_ms, ..GoalLog::default() },
         None => GoalLog::default(),
     };
     st.goal_cost0 = st.cost;
@@ -167,7 +176,8 @@ pub(super) async fn set_goal(state: &Shared, text: Option<String>) -> Option<Str
     // a new goal owes nothing to an earlier one; one set during a turn asks for its own request (see `on_set_goal`)
     st.goal_unread = false;
     st.goal_pending = None;
-    if let Err(e) = st.session.record_goal(text.as_deref()) {
+    let progress = st.goal_log.progress();
+    if let Err(e) = st.session.record_goal_all(text.clone(), GoalState::Active, text.clone(), progress) {
         notice(&st.events, Level::Warn, format!("cannot save the goal: {e}"));
     }
     match &text {
@@ -175,6 +185,7 @@ pub(super) async fn set_goal(state: &Shared, text: Option<String>) -> Option<Str
         Some(_) => {}
         None => notice(&st.events, Level::Info, "goal cleared"),
     }
+    project_sync::send(&st, crate::project_sync::Event::Working);
     emit_goal(&st);
     text
 }
@@ -451,6 +462,10 @@ pub(super) fn emit_goal(st: &State) {
 /// Moves the goal to `to`, saves it with the session (a resumed session finds it as it was) and
 /// says why. The rounds start over: a goal that runs again gets all of them.
 pub(super) fn goal_to(st: &mut State, to: GoalState, say: String) {
+    goal_to_summary(st, to, say, "");
+}
+
+pub(super) fn goal_to_summary(st: &mut State, to: GoalState, say: String, summary: &str) {
     // a reason (see `goal_waits`) belongs to a waiting goal only
     if to != GoalState::Waiting {
         st.goal_wait = None;
@@ -477,6 +492,7 @@ pub(super) fn goal_to(st: &mut State, to: GoalState, say: String) {
     if !say.is_empty() {
         notice(&st.events, Level::Info, say);
     }
+    project_sync::send_state(st, summary);
     emit_goal(st);
 }
 
@@ -547,7 +563,13 @@ pub(super) async fn goal_settle(state: &Shared, reason: TurnEnd, run_queue: bool
                 .map(Message::text)
                 .unwrap_or_default();
             if goal_done(&last) {
-                (GoalState::Done, "goal met · /goal resume reopens it, /goal off clears it".to_string())
+                goal_to_summary(
+                    &mut st,
+                    GoalState::Done,
+                    "goal met · /goal resume reopens it, /goal off clears it".to_string(),
+                    &last,
+                );
+                return;
             } else if goal_wait(&last) {
                 // the reply ends in a question: a continuation would talk over the person, so it waits for them
                 // (the model should call `goal` with `wait`; this is the net under it)

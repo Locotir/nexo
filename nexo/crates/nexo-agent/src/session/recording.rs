@@ -314,7 +314,7 @@ impl Session {
     }
 
     /// Everything about the goal at once, as it is kept: a fork copies it from the session it comes from.
-    pub(super) fn record_goal_all(
+    pub(crate) fn record_goal_all(
         &mut self,
         text: Option<String>,
         state: GoalState,
@@ -404,6 +404,24 @@ impl Session {
         &self.mounted_projects
     }
 
+    pub(crate) fn auto_mount_disabled(&self) -> bool {
+        self.auto_mount_disabled
+    }
+
+    pub(crate) fn disable_auto_mount(&mut self) -> anyhow::Result<()> {
+        self.auto_mount_disabled = true;
+        self.write(&Line::Projects { slugs: self.mounted_projects.clone(), auto_mount_disabled: true })
+    }
+
+    pub(crate) fn project_goal(&self) -> Option<&crate::project_sync::Binding> {
+        self.project_goal.as_ref()
+    }
+
+    pub(crate) fn record_project_goal(&mut self, binding: crate::project_sync::Binding) -> anyhow::Result<()> {
+        self.project_goal = Some(binding.clone());
+        self.write(&Line::ProjectGoal { binding })
+    }
+
     /// The `/loop` tasks last recorded.
     pub fn loops(&self) -> &[LoopRecord] {
         &self.loops
@@ -424,7 +442,7 @@ impl Session {
             return Ok(());
         }
         self.mounted_projects = slugs.clone();
-        self.write(&Line::Projects { slugs })
+        self.write(&Line::Projects { slugs, auto_mount_disabled: self.auto_mount_disabled })
     }
 
     /// The same goal, standing elsewhere (paused, waiting, met, active again), with what it has run by then.

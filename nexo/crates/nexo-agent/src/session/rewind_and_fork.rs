@@ -143,8 +143,18 @@ impl Session {
             if !self.loops.is_empty() {
                 writeln!(f, "{}", serde_json::to_string(&Line::Loops { loops: self.loops.clone() })?)?;
             }
-            if !self.mounted_projects.is_empty() {
-                writeln!(f, "{}", serde_json::to_string(&Line::Projects { slugs: self.mounted_projects.clone() })?)?;
+            if !self.mounted_projects.is_empty() || self.auto_mount_disabled {
+                writeln!(
+                    f,
+                    "{}",
+                    serde_json::to_string(&Line::Projects {
+                        slugs: self.mounted_projects.clone(),
+                        auto_mount_disabled: self.auto_mount_disabled,
+                    })?
+                )?;
+            }
+            if let Some(binding) = &self.project_goal {
+                writeln!(f, "{}", serde_json::to_string(&Line::ProjectGoal { binding: binding.clone() })?)?;
             }
             f.sync_all()?;
             Ok(f.metadata()?.len())

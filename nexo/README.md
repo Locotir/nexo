@@ -977,3 +977,8 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 cargo run -p nexo-tui --example demo      # the interface with a scripted agent, no key needed
 ```
+
+### Project board
+
+`/projects` shows the session's project board: goals and task-list progress are mirrored locally, without model tokens.
+The first mounted project receives the goal; otherwise setting `/goal` creates and mounts the current repository's project (or the current folder's), unless you explicitly unmounted projects in this session.

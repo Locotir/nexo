@@ -70,6 +70,7 @@ mod named;
 mod notices;
 mod orient;
 mod prefix;
+mod project_sync;
 mod queue;
 mod room;
 mod round;

@@ -228,6 +228,11 @@ enum Line {
     /// Detached projects mounted on this session (`/project`): the last such line wins.
     Projects {
         slugs: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auto_mount_disabled: bool,
+    },
+    ProjectGoal {
+        binding: crate::project_sync::Binding,
     },
     /// RACE masked an output or the model took one back (`nexo_race::events`). A record for measuring only: it is
     /// never sent to the model and never changes the history. Old readers count it among the lines they skip.
@@ -283,6 +288,8 @@ pub struct Session {
     stop: Option<String>,
     /// Detached project slugs mounted on this session (`/project`).
     mounted_projects: Vec<String>,
+    auto_mount_disabled: bool,
+    project_goal: Option<crate::project_sync::Binding>,
     /// The `/loop` tasks last recorded.
     loops: Vec<LoopRecord>,
     /// Whether this session holds the lock next to its file (taken at the first write).

@@ -105,6 +105,7 @@ pub(super) struct State {
     pub(super) shared: Vec<(String, String, String)>,
     /// Detached project slugs mounted on this session (`/project`).
     pub(super) mounted_projects: Vec<String>,
+    pub(crate) project_sync: Option<tokio::sync::mpsc::UnboundedSender<crate::project_sync::Request>>,
     /// Shared mirror of `mounted_projects` read by `project_board`, `project_knowledge`, and `task`.
     pub(super) mounted_mirror: crate::project_tool::MountedProjects,
     /// Files the model has seen, so an unchanged one is not sent again.
