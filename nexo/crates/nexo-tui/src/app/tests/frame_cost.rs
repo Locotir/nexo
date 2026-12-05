@@ -304,3 +304,67 @@ fn sub_state_latency_measurement() {
         eprintln!("BENCH {name} 3000 blocks: median={:.3}ms max={:.3}ms", samples[50], samples[99]);
     }
 }
+
+#[test]
+#[ignore = "manual project store latency measurement"]
+fn work_io_latency() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = nexo_core::projects::ProjectStore::open(dir.path());
+    let template = store.create_project("template", "Project", "Goal").unwrap();
+    for i in 0..60 {
+        let mut project = template.clone();
+        project.slug = format!("project-{i}");
+        project.nodes = (0..200)
+            .map(|n| nexo_core::projects::BoardNode {
+                id: format!("node-{n}"),
+                title: format!("Node {n}"),
+                ..Default::default()
+            })
+            .collect();
+        std::fs::write(dir.path().join(format!("{}.json", project.slug)), serde_json::to_vec(&project).unwrap())
+            .unwrap();
+    }
+    let (mut app, _) = bare();
+    let mut samples = Vec::new();
+    for _ in 0..11 {
+        app.work_runs = vec![crate::app::work_state::WorkRun {
+            slug: "project-0".into(),
+            title: String::new(),
+            done: 0,
+            total: 0,
+            seq: 0,
+        }];
+        let start = Clock::now();
+        app.refresh_work_run_from(store.clone(), "project-0", 1);
+        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    samples.sort_by(f64::total_cmp);
+    eprintln!("BENCH work refresh: median={:.3}ms max={:.3}ms", samples[5], samples[10]);
+}
+
+#[test]
+fn work_results_apply_and_discard_stale_sequences() {
+    let (mut app, _) = bare();
+    let dir = tempfile::tempdir().unwrap();
+    let store = nexo_core::projects::ProjectStore::open(dir.path());
+    app.work_runs.push(crate::app::work_state::WorkRun {
+        slug: "missing".into(),
+        title: "old".into(),
+        done: 0,
+        total: 0,
+        seq: 1,
+    });
+    app.work_inbox.lock().unwrap().push(("missing".into(), 1, None));
+    app.work_runs[0].seq = 2;
+    app.poll_work_runs();
+    assert_eq!(app.work_runs.len(), 1);
+    app.refresh_work_run_from(store, "missing", 3);
+    for _ in 0..100 {
+        app.poll_work_runs();
+        if app.work_runs.is_empty() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("background result was not applied");
+}

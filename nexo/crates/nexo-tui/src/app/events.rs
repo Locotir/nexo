@@ -318,6 +318,7 @@ impl App {
     }
 
     pub fn tick_frame(&mut self, beat: bool) {
+        self.poll_work_runs();
         self.explore_tick();
         self.sub_tick();
         let t = crate::trace::span("index");

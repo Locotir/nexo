@@ -351,6 +351,7 @@ pub struct App {
     pub mounted_projects: Vec<String>,
     /// Work runs the agent reported as live or resumable (the status-line chip).
     pub work_runs: Vec<work_state::WorkRun>,
+    work_inbox: work_state::WorkInbox,
     /// The person's messages so far, `(index in the history, text)`, for the rewind picker.
     pub user_messages: Vec<(usize, String)>,
     pub selection: Option<Selection>,
@@ -673,6 +674,7 @@ impl App {
             shared: Vec::new(),
             mounted_projects: Vec::new(),
             work_runs: Vec::new(),
+            work_inbox: Default::default(),
             user_messages: Vec::new(),
             selection: None,
             press: None,

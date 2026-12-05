@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(super) type WorkInbox = std::sync::Arc<std::sync::Mutex<Vec<(String, u64, Option<nexo_core::projects::Project>)>>>;
+
 /// One work run, as the agent last told it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkRun {
@@ -42,29 +44,54 @@ impl App {
     /// A run the agent offers to resume, or whose numbers changed.
     pub(super) fn note_work_run(&mut self, run: WorkRun) {
         match self.work_runs.iter_mut().find(|r| r.slug == run.slug) {
-            Some(r) => *r = run,
+            Some(r) if run.seq >= r.seq => *r = run,
+            Some(_) => return,
             None => self.work_runs.push(run),
         }
         self.dirty = true;
     }
 
-    /// The board of `slug` changed: read its counts again; a run that is no longer live leaves the chip.
+    /// Schedule the changed board's read without blocking the interface.
     pub(super) fn refresh_work_run(&mut self, slug: &str, seq: u64) {
-        let Some(i) = self.work_runs.iter().position(|r| r.slug == slug) else { return };
-        let store = nexo_core::projects::ProjectStore::open_default();
-        match store.list_projects(false).into_iter().find(|p| p.slug == slug) {
-            Some(p) if p.work.as_ref().is_some_and(|w| w.state.is_live()) => {
-                let r = &mut self.work_runs[i];
-                r.total = p.nodes.len().min(u16::MAX as usize) as u16;
-                r.done = p.nodes.iter().filter(|n| n.status.is_resolved()).count().min(u16::MAX as usize) as u16;
-                r.title = p.title.clone();
-                r.seq = seq;
-            }
-            Some(_) | None => {
-                self.work_runs.remove(i);
-            }
+        self.refresh_work_run_from(nexo_core::projects::ProjectStore::open_default(), slug, seq);
+    }
+
+    pub(super) fn refresh_work_run_from(&mut self, store: nexo_core::projects::ProjectStore, slug: &str, seq: u64) {
+        let Some(run) = self.work_runs.iter_mut().find(|r| r.slug == slug) else { return };
+        if seq < run.seq {
+            return;
         }
-        self.dirty = true;
+        run.seq = seq;
+        let slug = slug.to_string();
+        let inbox = self.work_inbox.clone();
+        let read = move || {
+            let project = store.load(&slug).ok().filter(|p| !p.archived);
+            inbox.lock().unwrap_or_else(|e| e.into_inner()).push((slug, seq, project));
+        };
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn_blocking(read);
+        } else {
+            std::thread::spawn(read);
+        }
+    }
+
+    pub(super) fn poll_work_runs(&mut self) {
+        let done = std::mem::take(&mut *self.work_inbox.lock().unwrap_or_else(|e| e.into_inner()));
+        for (slug, seq, project) in done {
+            let Some(i) = self.work_runs.iter().position(|r| r.slug == slug && r.seq == seq) else { continue };
+            match project {
+                Some(p) if p.work.as_ref().is_some_and(|w| w.state.is_live()) => {
+                    let r = &mut self.work_runs[i];
+                    r.total = p.nodes.len().min(u16::MAX as usize) as u16;
+                    r.done = p.nodes.iter().filter(|n| n.status.is_resolved()).count().min(u16::MAX as usize) as u16;
+                    r.title = p.title;
+                }
+                _ => {
+                    self.work_runs.remove(i);
+                }
+            }
+            self.dirty = true;
+        }
     }
 
     /// The text of the status-line chip of a run: `work <title> done/total`.

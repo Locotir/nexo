@@ -1657,6 +1657,35 @@ fn fit_hints(base: &[(&str, u8)], ctx: &[(&str, u8)], room: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore = "manual project store latency measurement"]
+    fn mission_io_latency() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = super::ProjectStore::open(dir.path());
+        let template = store.create_project("template", "Project", "Goal").unwrap();
+        for i in 0..60 {
+            let mut project = template.clone();
+            project.slug = format!("project-{i}");
+            project.nodes = (0..200)
+                .map(|n| nexo_core::projects::BoardNode {
+                    id: format!("node-{n}"),
+                    title: format!("Node {n}"),
+                    ..Default::default()
+                })
+                .collect();
+            std::fs::write(dir.path().join(format!("{}.json", project.slug)), serde_json::to_vec(&project).unwrap())
+                .unwrap();
+        }
+        let mut samples = Vec::new();
+        for _ in 0..11 {
+            let start = std::time::Instant::now();
+            std::hint::black_box(super::MissionState::new(store.clone(), vec![]));
+            samples.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        samples.sort_by(f64::total_cmp);
+        eprintln!("BENCH mission open: median={:.3}ms max={:.3}ms", samples[5], samples[10]);
+    }
+
     use super::*;
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
