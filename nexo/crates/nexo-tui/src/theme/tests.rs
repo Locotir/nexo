@@ -145,6 +145,45 @@ fn the_default_text_colours_pass_aa_on_every_ground() {
     }
     assert!(ratio(t.highlight_fg, t.highlight_bg) >= 4.5);
     assert!(ratio(t.fg, t.selection_bg) >= 4.5);
+
+    // nexo's own obsidian-mineral palette clears WCAG AA on dark terminal grounds and its own surfaces,
+    // and keeps every major semantic role on its own hue.
+    let n = Theme::nexo();
+    let nexo_text = [
+        n.fg,
+        n.strong,
+        n.dim,
+        n.dim2,
+        n.accent,
+        n.accent2,
+        n.h1,
+        n.h2,
+        n.inline,
+        n.code_fg,
+        n.user,
+        n.assistant,
+        n.success,
+        n.money,
+        n.error,
+        n.warn,
+        n.warn2,
+        n.info,
+        n.diff_add,
+        n.diff_del,
+        n.hunk,
+        n.bar_fg,
+    ];
+    for ground in [Color::Rgb(0, 0, 0), Color::Rgb(16, 19, 26), n.bg_alt, n.code_bg, n.modal_bg] {
+        for c in nexo_text {
+            assert!(ratio(c, ground) >= 4.5, "nexo {c:?} on {ground:?}: {:.2}", ratio(c, ground));
+        }
+    }
+    assert!(ratio(n.highlight_fg, n.highlight_bg) >= 4.5);
+    assert!(ratio(n.fg, n.selection_bg) >= 4.5);
+    assert!(ratio(n.diff_add, n.diff_add_bg) >= 4.5);
+    assert!(ratio(n.diff_del, n.diff_del_bg) >= 4.5);
+    assert_ne!(n.assistant, n.error, "assistant diamond and error must not share a hue");
+    assert_ne!(n.accent, n.user, "accent and user must be distinct hues");
 }
 
 #[test]

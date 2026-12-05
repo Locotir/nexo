@@ -338,9 +338,32 @@ impl Theme {
         }
         let tint = match (self.bg, self.user) {
             (Color::Rgb(..), Color::Rgb(..)) => mix(self.bg, self.user, 0.16),
+            (Color::Reset, Color::Rgb(..)) if matches!(self.bg_alt, Color::Rgb(..)) => {
+                mix(self.bg_alt, self.user, 0.10)
+            }
             _ => self.bg_alt,
         };
         Style::default().bg(tint)
+    }
+
+    /// A whisper-subtle surface tint blending the card ground toward `hue` (used for callouts and
+    /// inline diff emphasis). Returns `None` on mono or non-RGB degraded palettes so low-colour
+    /// terminals stay crisp.
+    pub fn surface_tint(&self, hue: Color, amount: f32) -> Option<Color> {
+        if self.mono {
+            return None;
+        }
+        let base = match self.bg_alt {
+            Color::Rgb(..) => self.bg_alt,
+            _ => match self.bg {
+                Color::Rgb(..) => self.bg,
+                _ => return None,
+            },
+        };
+        match hue {
+            Color::Rgb(..) => Some(self.adapt(mix(base, hue, amount))),
+            _ => None,
+        }
     }
 
     /// The row the cursor is on in a list of choices: a band across the row, so it is seen at a glance.

@@ -3,33 +3,61 @@
 use super::*;
 
 impl Theme {
-    /// nexo's own colours (Monokai's) over the terminal's own ground: the window and the status bar
-    /// paint no background, so a transparent or tinted terminal shows through.
+    /// nexo's own obsidian-mineral palette over the terminal's own ground: the window and the
+    /// status bar paint no background, so a transparent or tinted terminal shows through.
+    /// Every role has its own hue (seafoam accent, sky user, orchid assistant, coral error,
+    /// champagne headings, warm apricot inline code) and clears WCAG AA (4.5:1) on dark grounds.
     pub fn nexo() -> Theme {
         Theme {
             name: "nexo",
             description:
-                "the default colours over the terminal's own background (transparent terminals stay transparent)",
+                "nexo's signature obsidian-mineral palette over the terminal's own background (transparent terminals stay transparent)",
+            mono: false,
             bg: Color::Reset,
-            bg_alt: rgb(0x2f302a),
-            code_bg: rgb(0x2f302a),
-            highlight_fg: rgb(0x272822),
-            diff_add_bg: rgb(0x2f3b1c),
-            diff_del_bg: rgb(0x40202b),
+            bg_alt: rgb(0x171b24),
+            fg: rgb(0xdde4f0),
+            dim: rgb(0x94a1b8),
+            dim2: rgb(0x818fa8),
+            accent: rgb(0x5eead4),
+            accent2: rgb(0xb49cff),
+            h1: rgb(0xf2cf78),
+            h2: rgb(0xd6ba82),
+            strong: rgb(0xf5f8fd),
+            inline: rgb(0xf0a675),
+            code_fg: rgb(0xf0a675),
+            user: rgb(0x7cc8f8),
+            assistant: rgb(0xeb98d8),
+            success: rgb(0x7ce09b),
+            money: rgb(0x8ae8a8),
+            error: rgb(0xf9758b),
+            warn: rgb(0xf0ce73),
+            warn2: rgb(0xf69d50),
+            info: rgb(0x82b4fa),
+            border: rgb(0x3c4659),
+            code_bg: rgb(0x171b24),
+            selection_bg: rgb(0x28374c),
+            highlight_bg: rgb(0xf2cf78),
+            highlight_fg: rgb(0x10141c),
+            diff_add: rgb(0x86e5a3),
+            diff_del: rgb(0xfb869a),
+            diff_add_bg: rgb(0x14281f),
+            diff_del_bg: rgb(0x2f1620),
+            hunk: rgb(0xb49cff),
             bar_bg: Color::Reset,
-            modal_bg: rgb(0x2b2c26),
-            ..Theme::dark()
+            bar_fg: rgb(0xd3dbe8),
+            modal_bg: rgb(0x1c212c),
+            syntax: Some("Nexo"),
+            degraded: false,
         }
     }
 
-    /// Monokai colours on a deep blue-slate ground (visibly not a black terminal). White carries the text, purple bold the
-    /// headings and strong words, cyan the person, magenta the assistant, green code; orange only warns.
+    /// Monokai colours on a deep blue-slate ground (visibly not a black terminal). White carries the text, gold the
+    /// headings, cyan the person, magenta the assistant, apricot inline code; orange only warns.
     /// Every colour that carries text reads at 4.5:1 or more on every ground (WCAG AA).
     pub fn dark() -> Theme {
         Theme {
             name: "dark",
-            description:
-                "Monokai hues on a deep blue-slate ground (#121a2b), AA contrast; nexo is the same hues over the terminal's own ground",
+            description: "Monokai hues on a deep blue-slate ground (#121a2b), AA contrast",
             mono: false,
             bg: rgb(0x121a2b),
             bg_alt: rgb(0x151d2e),
@@ -195,7 +223,7 @@ impl Theme {
             bar_bg: rgb(0x11111b),
             bar_fg: rgb(0xcdd6f4),
             modal_bg: rgb(0x181825),
-            syntax: Some("base16-mocha.dark"),
+            syntax: Some("Catppuccin Mocha"),
             degraded: false,
         }
     }
@@ -238,7 +266,7 @@ impl Theme {
             bar_bg: rgb(0x1d2021),
             bar_fg: rgb(0xebdbb2),
             modal_bg: rgb(0x1d2021),
-            syntax: Some("base16-eighties.dark"),
+            syntax: Some("gruvbox-dark"),
             degraded: false,
         }
     }
@@ -281,7 +309,7 @@ impl Theme {
             bar_bg: rgb(0x272c36),
             bar_fg: rgb(0xd8dee9),
             modal_bg: rgb(0x3b4252),
-            syntax: Some("base16-ocean.dark"),
+            syntax: Some("Nord"),
             degraded: false,
         }
     }
@@ -324,7 +352,7 @@ impl Theme {
             bar_bg: rgb(0x191a21),
             bar_fg: rgb(0xf8f8f2),
             modal_bg: rgb(0x21222c),
-            syntax: Some("base16-mocha.dark"),
+            syntax: Some("Dracula"),
             degraded: false,
         }
     }

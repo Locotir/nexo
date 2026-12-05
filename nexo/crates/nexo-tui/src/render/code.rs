@@ -1,11 +1,14 @@
 //! Syntax highlighting through syntect with bat's set of some two hundred languages, loaded once, theme-aware.
 
+use std::str::FromStr;
 use std::sync::OnceLock;
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use syntect::easy::HighlightLines;
-use syntect::highlighting::{FontStyle, ThemeSet};
+use syntect::highlighting::{
+    Color as SynColor, FontStyle, ScopeSelectors, StyleModifier, Theme as SynTheme, ThemeItem, ThemeSet, ThemeSettings,
+};
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 
 use crate::theme::Theme;
@@ -17,13 +20,96 @@ fn syntaxes() -> &'static SyntaxSet {
 
 fn themes() -> &'static ThemeSet {
     static T: OnceLock<ThemeSet> = OnceLock::new();
-    // syntect's own themes and bat's (Monokai Extended and others)
+    // syntect's own themes, bat's (two-face), plus nexo's bespoke obsidian-mineral syntax theme.
     T.get_or_init(|| {
         let mut set = ThemeSet::load_defaults();
         let extra: ThemeSet = two_face::theme::extra().into();
         set.themes.extend(extra.themes);
+        set.themes.insert("Nexo".to_string(), nexo_syntax_theme());
         set
     })
+}
+
+/// Builds nexo's signature syntax theme so code blocks share the exact obsidian-mineral hue
+/// system as the rest of the interface (porcelain ink, iris keywords, seafoam functions,
+/// champagne types, sage strings, apricot literals, cerulean fields, coral operators; no italics).
+fn nexo_syntax_theme() -> SynTheme {
+    let sc = |hex: u32| SynColor {
+        r: ((hex >> 16) & 0xff) as u8,
+        g: ((hex >> 8) & 0xff) as u8,
+        b: (hex & 0xff) as u8,
+        a: 0xff,
+    };
+    let rule = |selector: &str, hex: u32, bold: bool| -> Option<ThemeItem> {
+        Some(ThemeItem {
+            scope: ScopeSelectors::from_str(selector).ok()?,
+            style: StyleModifier {
+                foreground: Some(sc(hex)),
+                background: None,
+                font_style: bold.then_some(FontStyle::BOLD),
+            },
+        })
+    };
+    let specs: &[(&str, u32, bool)] = &[
+        // Comments & docstrings: calm slate
+        ("comment, punctuation.definition.comment", 0x7a88a3, false),
+        ("comment.block.documentation, comment.line.documentation", 0x8b99b5, false),
+        // Punctuation & delimiters: slightly softer than identifiers so structure breathes
+        ("punctuation, meta.brace, meta.bracket, punctuation.separator, punctuation.terminator", 0x9aa7bf, false),
+        // Keywords, storage, control flow: soft iris-violet
+        ("keyword, storage, storage.type, storage.modifier, keyword.control", 0xb49cff, false),
+        ("keyword.operator, keyword.operator.logical, keyword.operator.assignment", 0x7cc8f8, false),
+        // Functions, methods, macros: signature seafoam teal
+        (
+            "entity.name.function, support.function, meta.function-call, variable.function, support.macro, entity.name.macro",
+            0x5eead4,
+            false,
+        ),
+        // Types, structs, traits, enums, namespaces, classes: champagne gold
+        (
+            "entity.name.type, entity.name.class, entity.name.struct, entity.name.enum, entity.name.trait, entity.name.interface, entity.other.inherited-class, support.type, support.class, storage.type.primitive",
+            0xf2cf78,
+            false,
+        ),
+        // Strings & template literals: fresh sage-jade
+        ("string, string.quoted, string.template, punctuation.definition.string", 0x84e1a3, false),
+        ("string.regexp, constant.character.escape", 0xf69d50, false),
+        // Numbers, booleans, constants, lifetimes: warm apricot
+        (
+            "constant.numeric, constant.language, constant.character, constant.other, entity.name.constant, storage.modifier.lifetime, entity.name.lifetime",
+            0xf0a675,
+            false,
+        ),
+        // Parameters, properties, fields, JSON/YAML/TOML keys, attributes: cerulean sky
+        (
+            "variable.parameter, variable.other.member, variable.other.property, meta.attribute, entity.other.attribute-name, support.type.property-name, meta.mapping.key string, entity.name.tag.yaml, entity.name.tag.toml",
+            0x82b4fa,
+            false,
+        ),
+        // HTML/XML tags & self/this: soft orchid-rose
+        ("entity.name.tag, variable.language, variable.language.self, variable.language.this", 0xeb98d8, false),
+        // Diff & diagnostics
+        ("markup.inserted, meta.diff.header.to-file", 0x86e5a3, false),
+        ("markup.deleted, meta.diff.header.from-file", 0xfb869a, false),
+        ("markup.changed, meta.diff.range", 0xb49cff, false),
+        ("invalid, invalid.illegal", 0xf9758b, true),
+        // Embedded markdown
+        ("markup.heading, entity.name.section", 0xf2cf78, true),
+        ("markup.bold", 0xf5f8fd, true),
+        ("markup.italic", 0x82b4fa, false),
+        ("markup.raw, markup.inline.raw", 0xf0a675, false),
+        ("markup.underline.link", 0x5eead4, false),
+    ];
+    SynTheme {
+        name: Some("Nexo".to_string()),
+        author: Some("nexo".to_string()),
+        settings: ThemeSettings {
+            foreground: Some(sc(0xdde4f0)),
+            background: Some(sc(0x171b24)),
+            ..ThemeSettings::default()
+        },
+        scopes: specs.iter().filter_map(|&(sel, hex, bold)| rule(sel, hex, bold)).collect(),
+    }
 }
 
 /// Expands tabs to four spaces.
@@ -55,8 +141,8 @@ pub fn highlight(code: &str, lang: &str, theme: &Theme) -> Vec<Line<'static>> {
                     if text.is_empty() {
                         continue;
                     }
-                    let mut s =
-                        Style::default().fg(Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b));
+                    let fg = theme.adapt(Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b));
+                    let mut s = Style::default().fg(fg);
                     if style.font_style.contains(FontStyle::BOLD) {
                         s = s.add_modifier(Modifier::BOLD);
                     }
@@ -142,7 +228,7 @@ fn table(code: &str, sep: char, width: usize, theme: &Theme) -> Vec<Line<'static
             let f = if cols(f) > *cw { truncate(f, *cw) } else { f.to_string() };
             let pad = cw.saturating_sub(cols(&f));
             let numeric = f.trim().parse::<f64>().is_ok();
-            let style = if r == 0 { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
+            let style = if r == 0 { theme.heading(2) } else { Style::default() };
             let cell =
                 if numeric && r > 0 { format!("{}{f}", " ".repeat(pad)) } else { format!("{f}{}", " ".repeat(pad)) };
             spans.push(Span::styled(cell, style));
