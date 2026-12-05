@@ -18,7 +18,7 @@ const REPLY: &str = "I looked at the failing test and the cause is in `parse_wei
 ```rust title=\"src/weight.rs\"\nfn parse_weight(s: &str) -> f64 {\n    let (n, unit) = split(s);\n    match unit {\n        \"t\" => n * 1000.0,\n        _ => n,\n    }\n}\n```\n\n\
 ```mermaid\nflowchart LR\n  A[Input 2t] -->|split| B{unit == t?}\n  B -->|yes| C[2000 kg]\n```\n\n\
 | unit | factor | status |\n|---|---:|---|\n| `kg` | 1 | PASS |\n| `t` | 1000 | PASS |\n\n\
-> The test file also checks the error message, so I keep its wording (accent `#5eead4`).";
+> The test file also checks the error message, so I keep its wording (accent `#a6e22e`).";
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

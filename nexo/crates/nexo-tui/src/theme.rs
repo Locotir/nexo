@@ -338,9 +338,6 @@ impl Theme {
         }
         let tint = match (self.bg, self.user) {
             (Color::Rgb(..), Color::Rgb(..)) => mix(self.bg, self.user, 0.16),
-            (Color::Reset, Color::Rgb(..)) if matches!(self.bg_alt, Color::Rgb(..)) => {
-                mix(self.bg_alt, self.user, 0.10)
-            }
             _ => self.bg_alt,
         };
         Style::default().bg(tint)

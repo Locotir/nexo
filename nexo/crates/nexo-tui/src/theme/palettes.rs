@@ -3,51 +3,33 @@
 use super::*;
 
 impl Theme {
-    /// nexo's own obsidian-mineral palette over the terminal's own ground: the window and the
-    /// status bar paint no background, so a transparent or tinted terminal shows through.
-    /// Every role has its own hue (seafoam accent, sky user, orchid assistant, coral error,
-    /// champagne headings, warm apricot inline code) and clears WCAG AA (4.5:1) on dark grounds.
+    /// nexo's own Monokai colours over the terminal's own ground: the window and the status bar
+    /// paint no background, so a transparent or Monokai terminal (e.g. `#272822`) shows through.
+    /// Markdown hierarchy stays 100% inside classic Monokai: warm bone prose, bright `#f8f8f2`
+    /// bold and `###`, yellow `#e6db74` `#`, purple `#ae81ff` `##` and table heads, orange
+    /// `#fd971f` inline code, cyan `#66d9ef` links/emphasis, green `#a6e22e` success/done.
     pub fn nexo() -> Theme {
         Theme {
             name: "nexo",
-            description:
-                "nexo's signature obsidian-mineral palette over the terminal's own background (transparent terminals stay transparent)",
-            mono: false,
+            description: "Monokai colours over the terminal's own background (transparent terminals stay transparent)",
             bg: Color::Reset,
-            bg_alt: rgb(0x171b24),
-            fg: rgb(0xdde4f0),
-            dim: rgb(0x94a1b8),
-            dim2: rgb(0x818fa8),
-            accent: rgb(0x5eead4),
-            accent2: rgb(0xb49cff),
-            h1: rgb(0xf2cf78),
-            h2: rgb(0xd6ba82),
-            strong: rgb(0xf5f8fd),
-            inline: rgb(0xf0a675),
-            code_fg: rgb(0xf0a675),
-            user: rgb(0x7cc8f8),
-            assistant: rgb(0xeb98d8),
-            success: rgb(0x7ce09b),
-            money: rgb(0x8ae8a8),
-            error: rgb(0xf9758b),
-            warn: rgb(0xf0ce73),
-            warn2: rgb(0xf69d50),
-            info: rgb(0x82b4fa),
-            border: rgb(0x3c4659),
-            code_bg: rgb(0x171b24),
-            selection_bg: rgb(0x28374c),
-            highlight_bg: rgb(0xf2cf78),
-            highlight_fg: rgb(0x10141c),
-            diff_add: rgb(0x86e5a3),
-            diff_del: rgb(0xfb869a),
-            diff_add_bg: rgb(0x14281f),
-            diff_del_bg: rgb(0x2f1620),
-            hunk: rgb(0xb49cff),
+            bg_alt: rgb(0x2f302a),
+            fg: rgb(0xd8d8d0),
+            dim: rgb(0x9e9e93),
+            dim2: rgb(0x929287),
+            h1: rgb(0xe6db74),
+            h2: rgb(0xae81ff),
+            strong: rgb(0xf8f8f2),
+            inline: rgb(0xfd971f),
+            border: rgb(0x49483e),
+            code_bg: rgb(0x2f302a),
+            highlight_fg: rgb(0x272822),
+            diff_add_bg: rgb(0x2f3b1c),
+            diff_del_bg: rgb(0x40202b),
             bar_bg: Color::Reset,
-            bar_fg: rgb(0xd3dbe8),
-            modal_bg: rgb(0x1c212c),
-            syntax: Some("Nexo"),
-            degraded: false,
+            bar_fg: rgb(0xd8d8d0),
+            modal_bg: rgb(0x2b2c26),
+            ..Theme::dark()
         }
     }
 
@@ -57,7 +39,8 @@ impl Theme {
     pub fn dark() -> Theme {
         Theme {
             name: "dark",
-            description: "Monokai hues on a deep blue-slate ground (#121a2b), AA contrast",
+            description:
+                "Monokai hues on a deep blue-slate ground (#121a2b), AA contrast; nexo is Monokai over the terminal's own ground",
             mono: false,
             bg: rgb(0x121a2b),
             bg_alt: rgb(0x151d2e),

@@ -250,11 +250,11 @@ impl<'t> Renderer<'t> {
             let (marker, marker_style) = match (l.task.filter(|_| last), l.next) {
                 (Some(true), _) => ("☑ ".to_string(), self.theme.style(self.theme.success)),
                 (Some(false), _) => ("☐ ".to_string(), self.theme.style(self.theme.accent)),
-                (None, Some(n)) => (format!("{n:>w$}. ", w = l.digits), self.theme.style(self.theme.h2)),
+                (None, Some(n)) => (format!("{n:>w$}. ", w = l.digits), self.theme.style(self.theme.h1)),
                 (None, None) => {
                     let (glyph, color) = match i % 3 {
                         0 => ("• ", self.theme.accent),
-                        1 => ("◦ ", self.theme.info),
+                        1 => ("◦ ", self.theme.accent2),
                         _ => ("– ", self.theme.dim),
                     };
                     (glyph.to_string(), self.theme.style(color))
