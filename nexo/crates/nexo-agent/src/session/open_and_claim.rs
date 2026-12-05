@@ -255,8 +255,7 @@ impl Session {
                         && u.total_input() > 0
                     {
                         last_main_usage = u;
-                        if let Some(r) = tok_ratio.filter(|r| r.is_finite() && *r >= 0.5 && *r <= 3.0)
-                        {
+                        if let Some(r) = tok_ratio.filter(|r| r.is_finite() && *r >= 0.5 && *r <= 3.0) {
                             learned_tok_ratio = Some(r);
                         }
                     }
@@ -331,8 +330,7 @@ impl Session {
                     Line::Headless => meta.headless = true,
                     // measurement events: not part of the history
                     Line::Race(_) => {}
-                    Line::Meta(_) => {}
-                    // usage/race are handled before the parse; they never reach here as a `Line`
+                    Line::Meta(_) => {} // usage/race are handled before the parse; they never reach here as a `Line`
                 },
             }
         }

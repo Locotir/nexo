@@ -86,6 +86,13 @@ fn call(command: &str, background: bool) -> Vec<StreamEvent> {
     reply("Running it.", Some(("bash", json!({"command": command, "background": background}))))
 }
 
+/// A `sleep` command line only this test binary starts: the seconds carry its pid as a fixed-width fraction, so a
+/// process of another run of these tests (one at the same time, or one killed before it cleaned up) is not counted.
+#[cfg(unix)]
+fn own_sleep(secs: u32) -> String {
+    format!("sleep {secs}.{:010}", std::process::id())
+}
+
 /// Processes whose command line holds `marker`, once the killed ones are gone (given up to 5 s to be reaped).
 #[cfg(unix)]
 fn running(marker: &str) -> usize {
@@ -136,7 +143,7 @@ async fn a_reply_that_never_ends_ends_as_timeout() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_that_hangs_ends_as_timeout_and_leaves_no_process() {
-    let marker = "sleep 4217";
+    let marker = own_sleep(4217);
     let hang = Step::Reply(call(&format!("{marker}; echo never"), false));
     let limit = roomy_limit().await;
     let (r, spent, took) = run_script(vec![hang], Some(limit)).await;
@@ -144,17 +151,17 @@ async fn a_command_that_hangs_ends_as_timeout_and_leaves_no_process() {
     assert!(took >= limit && took < limit + Duration::from_secs(20), "{took:?} of {limit:?}");
     assert_eq!((r.steps, r.tool_calls), (1, 1), "{r:?}");
     assert!(r.cost > 0.0 && spent == r.cost, "{r:?}");
-    assert_eq!(running(marker), 0, "the command outlived the run");
+    assert_eq!(running(&marker), 0, "the command outlived the run");
 }
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_background_job_does_not_outlive_a_run_that_timed_out() {
-    let marker = "sleep 4218";
-    let start = Step::Reply(call(marker, true));
+    let marker = own_sleep(4218);
+    let start = Step::Reply(call(&marker, true));
     let (r, _, _) = run_script(vec![start, Step::Stall], Some(LIMIT)).await;
     assert_eq!(r.stop, Some(Stop::Timeout), "{r:?}");
-    assert_eq!(running(marker), 0, "the background job outlived the run");
+    assert_eq!(running(&marker), 0, "the background job outlived the run");
 }
 
 #[tokio::test(flavor = "multi_thread")]
