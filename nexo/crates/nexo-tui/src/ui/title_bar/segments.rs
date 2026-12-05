@@ -63,20 +63,28 @@ fn title_core(app: &App, avail: usize, policy: Option<&str>) -> Vec<Vec<Seg>> {
         _ => Seg { text: mode_name, style: base.fg(lit(2, mode_color)) },
     };
     // the goal and, when it does not run, why: waiting for an answer, paused, met
-    let goal = app.goal.as_ref().map(|g| match &g.state {
-        GoalState::Active => {
-            // a round that just advanced notches the mark: a filled ◉ in the accent, then one colour pass
-            let ms = app.fx_on().then(|| app.fx.goal.notch_ms(app.now())).flatten();
-            let (mark, pass) = crate::fx_goal::notch(ms);
-            let mut style = base.fg(crate::motion::fade(theme, theme.accent2, theme.fg, pass));
-            if mark == '◉' {
-                style = base.fg(theme.accent).add_modifier(Modifier::BOLD);
+    let goal = app.goal.as_ref().map(|g| {
+        let progress = if app.todo.is_empty() {
+            format!("{}/{}", g.round, g.max)
+        } else {
+            let (done, total) = todo_counts(&app.todo);
+            format!("{}/{} · {done}/{total}", g.round, g.max)
+        };
+        match &g.state {
+            GoalState::Active => {
+                // a round that just advanced notches the mark: a filled ◉ in the accent, then one colour pass
+                let ms = app.fx_on().then(|| app.fx.goal.notch_ms(app.now())).flatten();
+                let (mark, pass) = crate::fx_goal::notch(ms);
+                let mut style = base.fg(crate::motion::fade(theme, theme.accent2, theme.fg, pass));
+                if mark == '◉' {
+                    style = base.fg(theme.accent).add_modifier(Modifier::BOLD);
+                }
+                Seg { text: format!("{mark} goal {progress}"), style }
             }
-            Seg { text: format!("{mark} goal"), style }
+            GoalState::Waiting => Seg { text: format!("◎ goal {progress}: your turn"), style: base.fg(theme.warn) },
+            GoalState::Paused(_) => Seg { text: format!("◎ goal {progress} paused"), style: base.fg(theme.dim) },
+            GoalState::Done => Seg { text: format!("✓ goal {progress}"), style: base.fg(theme.success) },
         }
-        GoalState::Waiting => Seg { text: "◎ goal: your turn".to_string(), style: base.fg(theme.warn) },
-        GoalState::Paused(_) => Seg { text: "◎ goal paused".to_string(), style: base.fg(theme.dim) },
-        GoalState::Done => Seg { text: "✓ goal".to_string(), style: base.fg(theme.success) },
     });
     // the to-do list as a count (the strip above the draft is opt-in): all done turns it green until the turn ends
     let todo_chip = app.todo_chip_on().then(|| {

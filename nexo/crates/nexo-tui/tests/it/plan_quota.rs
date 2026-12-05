@@ -70,8 +70,11 @@ fn the_status_bar_shows_both_windows_with_their_reset() {
     a.plan_usage = Some(plan(37.0, 12.0));
     let s = screen(&mut a, 140);
     assert!(s.contains("5h 63% ↻2h · wk 88% ↻4d"), "{s}");
-    // a narrower bar keeps the figures and drops the resets; a very narrow one drops the item
+    // an 80-column bar still has room for the resets; a narrower one keeps the figures and drops the
+    // resets; a very narrow one drops the item
     let s = screen(&mut a, 80);
+    assert!(s.contains("5h 63% ↻2h · wk 88% ↻4d"), "{s}");
+    let s = screen(&mut a, 70);
     assert!(s.contains("5h 63% · wk 88%") && !s.contains('↻'), "{s}");
     let s = screen(&mut a, 50);
     assert!(!s.contains("5h 63%"), "{s}");

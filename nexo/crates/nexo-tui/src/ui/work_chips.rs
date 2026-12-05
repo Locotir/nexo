@@ -2,7 +2,7 @@
 //! `◐ effort fix 3m  ◓ RE A/B 13m  $ cargo build 2m`. A sub-agent wears a quarter-turn glyph that steps with the
 //! seconds of its own clock (phase-shifted per chip, so several look alive; no timer of its own: the line is
 //! already redrawn once a second while a job runs), a shell job a `$`. A job that just ended shows `✓` or `✗` for a
-//! moment and leaves. What does not fit collapses to `+N`; the chips only use the room the left side leaves.
+//! moment and leaves. What does not fit collapses to `+N more`; the chips only use the room the left side leaves.
 
 use super::*;
 use nexo_core::jobs::{JobInfo, JobKind};
@@ -106,7 +106,7 @@ fn glyph(m: Mark) -> &'static str {
         Mark::Sub(f) => TURN[f % TURN.len()],
         Mark::Shell => "$",
         Mark::Work => "▤",
-        Mark::Done => "●",
+        Mark::Done => "✓",
         Mark::Failed => "✗",
     }
 }
@@ -148,16 +148,7 @@ pub(crate) fn fit(theme: &Theme, chips: &[Chip], room: usize) -> Vec<Span<'stati
     let more_w = |k: usize| -> usize {
         if k < n {
             let rem = n - k;
-            // " +" (2) + decimal digits of `rem`
-            2 + if rem < 10 {
-                1
-            } else if rem < 100 {
-                2
-            } else if rem < 1000 {
-                3
-            } else {
-                rem.to_string().len()
-            }
+            format!(" +{rem} more").len()
         } else {
             0
         }
@@ -171,7 +162,7 @@ pub(crate) fn fit(theme: &Theme, chips: &[Chip], room: usize) -> Vec<Span<'stati
             v.extend(spans_of(theme, c, cap));
         }
         if k < n {
-            v.push(Span::styled(format!(" +{}", n - k), theme.dim()));
+            v.push(Span::styled(format!(" +{} more", n - k), theme.dim()));
         }
         v
     };
@@ -211,7 +202,7 @@ pub(crate) fn fit(theme: &Theme, chips: &[Chip], room: usize) -> Vec<Span<'stati
 
 /// `line` with the chips over the end of its trailing rule: `── ◐ effort fix 3m  $ build 2m ─`, left of the draft
 /// counter when there is one, and with `idle · ` before them when the main agent is not working. The left side of
-/// the line is never touched: what does not fit collapses to `+N`. Returns the line and the columns the chips took
+/// the line is never touched: what does not fit collapses to `+N more`. Returns the line and the columns the chips took
 /// (from the right edge of the line, and their width), for the click.
 pub(crate) fn overlay(app: &App, line: Line<'static>, w: usize, idle: bool) -> (Line<'static>, Option<(usize, usize)>) {
     let list = chips(app);

@@ -444,3 +444,70 @@ mod model_fade {
         assert_eq!(a0.1, a1.1);
     }
 }
+
+#[test]
+fn status_polish_renders() {
+    use crate::ui::work_chips::{fit, Chip, Mark};
+    use ratatui::{text::Line, widgets::Paragraph};
+    let (mut a, t) = app(Theme::dark());
+    a.opts.animations = false;
+    a.opts.status_line =
+        vec!["model".into(), "mode".into(), "goal".into(), "plan".into(), "tokens".into(), "cost".into()];
+    a.handle_agent(AgentEvent::Goal {
+        text: Some("ship release".into()),
+        round: 2,
+        max: 5,
+        state: nexo_core::agent::GoalState::Active,
+    });
+    a.cost = 0.1234;
+    a.session_usage.output = 12345;
+    let now = nexo_core::auth::now() as i64;
+    a.plan_usage = Some(nexo_providers::usage::PlanUsage {
+        kind: "codex".into(),
+        meters: vec![nexo_providers::usage::Meter {
+            slot: "primary".into(),
+            label: "5h".into(),
+            used_pct: 37.0,
+            counts: None,
+            window_minutes: Some(300),
+            resets_at: Some(now + 7200),
+            observed_at: None,
+        }],
+        ..Default::default()
+    });
+    let chips: Vec<_> = (0..5)
+        .map(|i| Chip {
+            mark: if i == 0 { Mark::Done } else { Mark::Sub(0) },
+            name: format!("review task {i}"),
+            secs: Some(42),
+            fresh: true,
+        })
+        .collect();
+    let head = crate::render::summary::headline(
+        "goal",
+        &serde_json::json!({"action":"set", "text":"prepare the release and make every workspace test pass reliably"}),
+    )
+    .unwrap();
+    assert!(head.ends_with("reliably"));
+    for w in [60, 80, 120] {
+        let title = text(&bar(&mut a, w, t, 0));
+        // a narrow bar keeps the goal and its round; the reset and billed tokens yield first
+        assert!(title.contains("goal 2/5"), "{title}");
+        if w >= 80 {
+            assert!(title.contains("12.3k") && title.contains("↻"), "{title}");
+        }
+        println!("{w} title: {title}");
+        let mut term = Terminal::new(TestBackend::new(w, 2)).unwrap();
+        term.draw(|f| {
+            f.render_widget(
+                Paragraph::new(Line::from(fit(&a.theme, &chips, w as usize))),
+                ratatui::layout::Rect::new(0, 0, w, 1),
+            );
+            f.render_widget(Paragraph::new(head.clone()), ratatui::layout::Rect::new(0, 1, w, 1));
+        })
+        .unwrap();
+        let b = term.backend().buffer();
+        println!("{w} jobs: {}", b.content[..w as usize].iter().map(|c| c.symbol()).collect::<String>());
+        println!("{w} head: {}", b.content[w as usize..].iter().map(|c| c.symbol()).collect::<String>());
+    }
+}

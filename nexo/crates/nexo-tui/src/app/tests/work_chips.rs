@@ -104,7 +104,7 @@ fn an_ended_job_flashes_then_goes() {
     a.fx.job_flash.push(("cargo build".into(), true, a.now()));
     a.fx.job_flash.push(("cargo test".into(), false, a.now()));
     let all = screen(&mut a, 120).join("\n");
-    assert!(all.contains("● cargo build") && all.contains("✗ cargo test"), "{all}");
+    assert!(all.contains("✓ cargo build") && all.contains("✗ cargo test"), "{all}");
     assert!(crate::ui::jobs_chips_live(&a));
     a.fx.job_flash = vec![("cargo build".into(), true, a.now() - Duration::from_millis(3000))];
     let all = screen(&mut a, 120).join("\n");

@@ -168,12 +168,16 @@ fn the_goal_mark_notches_on_a_new_round_without_moving_the_bar() {
     fx_at(&mut a, t0, 160);
     let lit = bar(&mut a);
     assert!(lit.contains("◉ goal"), "{lit}");
-    assert_eq!(lit.replace('◉', "◎"), rest, "only the mark changes; the width and the rest stay");
+    assert_eq!(
+        lit.replace('◉', "◎").replace("2/5", "1/5"),
+        rest,
+        "only the mark and the round change; the width and the rest stay"
+    );
     a.tick();
     assert_eq!(a.load(), Load::Motion);
     fx_at(&mut a, t0, 900);
     a.tick_fx();
-    assert_eq!(bar(&mut a), rest);
+    assert_eq!(bar(&mut a), rest.replace("1/5", "2/5"));
     a.opts.animations = false;
     a.goal = Some(Goal { text: "ship it".into(), round: 3, max: 5, state: GoalState::Active });
     a.tick_fx();

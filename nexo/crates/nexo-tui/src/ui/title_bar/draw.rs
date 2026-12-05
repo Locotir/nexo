@@ -135,7 +135,7 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
                 Some((used, total)) => format!("{}/{total}", total.saturating_sub(used)),
                 None => format!("{:.0}%", meter.left_pct()),
             };
-            let reset = if area.width >= 100 {
+            let reset = if area.width >= 80 {
                 meter.resets_in(now).map(|s| format!(" ↻{}", nexo_providers::usage::short_span(s))).unwrap_or_default()
             } else {
                 String::new()
@@ -147,8 +147,8 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
     let plan_end = right.len();
     if pieces.contains(&"tokens")
         && !lean
-        && (!app.opts.status_line.is_empty() || (app.session_usage.total_input() + app.session_usage.output) > 0)
         && (area.width >= 80 || app.cost <= 0.0 || !pieces.contains(&"cost"))
+        && (!app.opts.status_line.is_empty() || (app.session_usage.total_input() + app.session_usage.output) > 0)
     {
         // a separator only between two pieces, never one left alone
         if !right.is_empty() {
@@ -159,7 +159,10 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
         } else {
             base
         };
-        right.push(Seg { text: format!(" Σ {tok} billed"), style: tstyle });
+        right.push(Seg {
+            text: if area.width < 80 { format!(" Σ {tok}") } else { format!(" Σ {tok} billed") },
+            style: tstyle,
+        });
     }
     // the cost, against the session's limit when there is one, coloured as it nears it
     let limit = app.budget.and_then(|(_, _, l, _)| l);

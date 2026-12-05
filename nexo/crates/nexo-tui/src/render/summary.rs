@@ -218,18 +218,11 @@ pub const KINDS: &[Kind] = &[
         head: |t, a| {
             if t == "goal" {
                 // the tool is named once by the card, so the head is the action and a short part of its text
-                let text = arg(a, "text").map(|x| {
-                    let n = x.chars().count();
-                    if n > 40 {
-                        format!("{}…", x.chars().take(39).collect::<String>().trim_end())
-                    } else {
-                        x.to_string()
-                    }
-                });
+                let text = arg(a, "text");
                 return match (arg(a, "action"), text) {
                     (Some(act), Some(x)) => Some(format!("{act} · {x}")),
                     (Some(x), None) => Some(x.to_string()),
-                    (None, Some(x)) => Some(x),
+                    (None, Some(x)) => Some(x.to_string()),
                     (None, None) => None,
                 };
             }
@@ -510,7 +503,7 @@ mod tests {
             (
                 "goal",
                 json!({"action":"set","text":"Seguir con esto sin parar ni preguntar (vuelvo en una horita)"}),
-                "set · Seguir con esto sin parar ni preguntar…",
+                "set · Seguir con esto sin parar ni preguntar (vuelvo en una horita)",
                 "⚑",
             ),
             ("goal", json!({"action":"wait","text":"choose"}), "wait · choose", "⚑"),

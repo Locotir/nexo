@@ -192,7 +192,10 @@ fn a_goal_card_header_names_the_tool_once() {
     let long = "Seguir con esto sin parar ni preguntar (vuelvo en una horita)";
     for (i, (args, shown)) in [
         (serde_json::json!({"action":"done"}), "goal done"),
-        (serde_json::json!({"action":"set","text":long}), "goal set · Seguir con esto sin parar ni preguntar…"),
+        (
+            serde_json::json!({"action":"set","text":long}),
+            "goal set · Seguir con esto sin parar ni preguntar (vuelvo en una horita)",
+        ),
         (serde_json::json!({"action":"wait","text":"choose"}), "goal wait · choose"),
     ]
     .into_iter()
@@ -205,8 +208,12 @@ fn a_goal_card_header_names_the_tool_once() {
         let _ = shown;
     }
     let s = screen(&mut a, 100, 40);
-    for want in ["⚑ goal done", "⚑ goal set · Seguir con esto sin parar ni preguntar…", "⚑ goal wait · choose"]
-    {
+    // a wide screen shows the whole goal; the head is cut only where the width runs out
+    for want in [
+        "⚑ goal done",
+        "⚑ goal set · Seguir con esto sin parar ni preguntar (vuelvo en una horita)",
+        "⚑ goal wait · choose",
+    ] {
         assert!(s.contains(want), "missing {want:?}:\n{s}");
     }
     assert!(!s.to_lowercase().contains("goal goal"), "tool name repeated:\n{s}");
