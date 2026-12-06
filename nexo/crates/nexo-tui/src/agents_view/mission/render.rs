@@ -25,6 +25,10 @@ impl AgentsView {
             };
             spans.push(Span::styled(label, style));
         }
+        // what changed by itself since the last key: one quiet mark, gone at the next key
+        if m.fresh > 0 {
+            spans.push(Span::styled(format!("  ↻ {} updated", m.fresh), theme.dim()));
+        }
 
         let right = if !m.mounted.is_empty() {
             format!("◈ {}", m.mounted.join(", "))

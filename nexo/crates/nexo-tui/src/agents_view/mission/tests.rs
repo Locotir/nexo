@@ -70,18 +70,14 @@ fn mission_first_open_loads_and_refresh_keeps_the_last_board() {
     let m = view.mission.as_mut().unwrap();
     m.read.request(move || {
         rx.recv().unwrap();
-        Some(MissionData {
-            seq: source.latest_seq(),
-            projects: source.list_projects(false),
-            inbox: source.inbox_items(),
-        })
+        Some(MissionData { stamp: 1, projects: source.list_projects(false), inbox: source.inbox_items() })
     });
     assert!(render_text(&mut view, 100, 24).contains("loading projects…"));
     tx.send(()).unwrap();
     wait_for_read(&mut view);
     assert_eq!(view.mission.as_ref().unwrap().projects[0].title, "First title");
     let m = view.mission.as_mut().unwrap();
-    m.read.request(|| Some(MissionData { seq: 0, projects: vec![], inbox: vec![] }));
+    m.read.request(|| Some(MissionData { stamp: 2, projects: vec![], inbox: vec![] }));
     m.reload(true);
     assert_eq!(m.projects[0].title, "First title", "refresh retains the last board");
     wait_for_read(&mut view);
@@ -370,4 +366,129 @@ fn show_the_panel() {
         let mut v = seeded(dir.path());
         println!("--- {w} cols, Graph tab ---\n{}", render_text(&mut v, w, 16));
     }
+}
+
+/// Let the background check run now instead of after its interval, then wait for it to settle.
+fn live_check(view: &mut AgentsView) -> bool {
+    let m = view.mission.as_mut().unwrap();
+    m.last_seq_check = None;
+    let changed = view.poll_project_read();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut changed = changed;
+    while view.project_read_pending() == Some(true) {
+        changed |= view.poll_project_read();
+        assert!(std::time::Instant::now() < deadline, "live check timed out");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    changed
+}
+
+#[test]
+fn an_open_board_follows_the_store_keeps_the_cursor_and_stays_still_when_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ProjectStore::open(dir.path());
+    store.create_project("board", "Board", "Goal").unwrap();
+    let ids: Vec<String> = (0..30)
+        .map(|i| store.upsert_node("board", NodeUpsert { title: Some(format!("Node {i}")), ..Default::default() }))
+        .map(|n| n.unwrap().id)
+        .collect();
+    let mut view = AgentsView::new(None, true).with_mission_store(store.clone(), vec![]);
+    wait_for_read(&mut view);
+    let row_of = |v: &AgentsView, id: &str| {
+        let p = v.mission.as_ref().unwrap().active_project().unwrap();
+        p.tree_rows().iter().position(|r| p.nodes[r.index].id == id).unwrap()
+    };
+    let m = view.mission.as_mut().unwrap();
+    m.graph_sel = 20;
+    m.graph_scroll = 15;
+    let picked = m.selected_node().unwrap().id.clone();
+
+    // nothing changed: the check finds the same stamp, applies nothing and asks for no redraw
+    for _ in 0..3 {
+        assert!(!live_check(&mut view), "an idle check must not redraw");
+    }
+    assert_eq!(view.mission.as_ref().unwrap().fresh, 0);
+
+    // another program writes the board: a node above the cursor goes, a waiting ask comes, a card lands
+    store.remove_node("board", &ids[0]).unwrap();
+    store
+        .upsert_node(
+            "board",
+            NodeUpsert {
+                id: Some(ids[25].clone()),
+                status: Some(NodeStatus::Waiting),
+                waiting_ask: Some("Which port?".into()),
+                progress: Some(40),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    store.add_human_knowledge("board", KnowledgeKind::Decision, "Use port 8080", "body", vec![], None).unwrap();
+    store.create_project("fresh", "Fresh project", "Goal").unwrap();
+    assert!(live_check(&mut view), "a change on disk redraws within one check");
+    let m = view.mission.as_ref().unwrap();
+    assert_eq!(m.selected_node().unwrap().id, picked, "the cursor stays on the same node");
+    assert_eq!(m.graph_sel, row_of(&view, &picked));
+    assert_eq!(m.graph_sel - m.graph_scroll, 5, "the selected row stays at the same place on screen");
+    assert!(m.projects.iter().any(|p| p.slug == "fresh"));
+    assert!(m.inbox.iter().any(|e| matches!(e, InboxEntry::Node { node, .. } if node.id == ids[25])));
+    assert!(m.active_project().unwrap().knowledge.iter().any(|k| k.title == "Use port 8080"));
+    assert!(m.fresh >= 4, "removed node, waiting node, card and project count as updates: {}", m.fresh);
+    assert!(render_text(&mut view, 120, 24).contains("updated"));
+    view.key(key(KeyCode::Down));
+    assert_eq!(view.mission.as_ref().unwrap().fresh, 0, "a key clears the hint");
+
+    // a project file rewritten by hand, without touching the sequence, is seen too
+    let mut p = store.load("fresh").unwrap();
+    p.title = "Renamed by hand".into();
+    std::fs::write(dir.path().join("fresh.json"), serde_json::to_vec_pretty(&p).unwrap()).unwrap();
+    assert!(live_check(&mut view));
+    assert!(view.mission.as_ref().unwrap().projects.iter().any(|p| p.title == "Renamed by hand"));
+}
+
+/// UI-thread cost of one live check: scheduling it and applying its result.
+#[test]
+#[ignore = "manual measurement"]
+fn live_check_ui_thread_cost() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ProjectStore::open(dir.path());
+    for i in 0..20 {
+        store.create_project(&format!("p{i}"), "Project", "Goal").unwrap();
+        for n in 0..50 {
+            store
+                .upsert_node(&format!("p{i}"), NodeUpsert { title: Some(format!("N{n}")), ..Default::default() })
+                .unwrap();
+        }
+    }
+    let mut view = AgentsView::new(None, true).with_mission_store(store.clone(), vec![]);
+    wait_for_read(&mut view);
+    let (mut idle, mut apply) = (Vec::new(), Vec::new());
+    for round in 0..21 {
+        if round % 2 == 1 {
+            store.upsert_node("p3", NodeUpsert { title: Some(format!("R{round}")), ..Default::default() }).unwrap();
+        }
+        let m = view.mission.as_mut().unwrap();
+        m.last_seq_check = None;
+        let t = std::time::Instant::now();
+        view.poll_project_read();
+        let schedule = t.elapsed();
+        let mut spent = schedule;
+        while view.project_read_pending() == Some(true) {
+            std::thread::sleep(std::time::Duration::from_micros(200));
+            let t = std::time::Instant::now();
+            view.poll_project_read();
+            spent += t.elapsed();
+        }
+        if round % 2 == 1 { &mut apply } else { &mut idle }.push(spent.as_secs_f64() * 1e6);
+    }
+    for v in [&mut idle, &mut apply] {
+        v.sort_by(f64::total_cmp);
+    }
+    eprintln!(
+        "BENCH live check UI thread: idle median={:.0}us max={:.0}us; change median={:.0}us max={:.0}us",
+        idle[idle.len() / 2],
+        idle[idle.len() - 1],
+        apply[apply.len() / 2],
+        apply[apply.len() - 1]
+    );
 }

@@ -8,6 +8,7 @@ impl AgentsView {
         };
         m.sync_if_changed();
         m.flash = None;
+        m.fresh = 0;
 
         // Inline 1-line prompt handling.
         if m.prompt.is_some() {
