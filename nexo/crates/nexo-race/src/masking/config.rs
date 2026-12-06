@@ -28,7 +28,7 @@ pub struct Config {
     pub horizon_steps: u32,
     /// 5. Fraction of model window triggering a forced Observation Masking epoch (`0.85`).
     pub ceiling_frac: f64,
-    /// 6. Number of most-recent turns protected from non-superseded masking (`2`).
+    /// 6. Number of most-recent turns protected from non-superseded masking (`5`).
     pub protect_turns: usize,
     /// 7. Hard token cap on the single unified ephemeral tail block (`1200`).
     pub evidence_tokens: i64,
@@ -50,7 +50,7 @@ impl Default for Config {
             rewrite_margin: 1.15,
             horizon_steps: 12,
             ceiling_frac: 0.85,
-            protect_turns: 2,
+            protect_turns: 5,
             evidence_tokens: 1200,
             reread_prior: 0.04,
             recall: true,

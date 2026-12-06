@@ -450,3 +450,10 @@ mod edit_state_tests {
         assert!(!v2[4].to_string().contains("<coordination-graph>"), "unchanged graph must not repeat: {:?}", v2[4]);
     }
 }
+
+#[test]
+fn default_protect_turns_is_the_replay_knee() {
+    // Offline replay on 5 recorded sessions: protect_turns=2 forgot 435 words at 25.42 USD,
+    // 5 forgot 377 at 27.15 USD, the most words kept per extra dollar among 4..8.
+    assert_eq!(Config::default().protect_turns, 5);
+}

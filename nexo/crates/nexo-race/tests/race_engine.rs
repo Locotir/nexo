@@ -517,7 +517,8 @@ fn cold_cache_pause_triggers_free_sweep_only_past_ttl() {
 
 #[test]
 fn suffix_cut_skips_early_prefix_penalty_for_profitable_tail() {
-    let mut cur = Race::new("").unwrap();
+    // Three follow-ups below must age the late batches past protect_turns, so pin it.
+    let mut cur = Race::new("protect_turns=2").unwrap();
     cur.window(200_000);
     cur.cache_pricing(0.28, 0.028, 0.28, None);
 
