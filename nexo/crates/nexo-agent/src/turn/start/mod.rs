@@ -17,7 +17,8 @@ pub(super) use request::{offered, prepare_priced, window_of};
 mod view;
 use view::{bare_goal_if_inventory_safe, check_words_of, view_with_map};
 pub(super) use view::{
-    compact_threshold, refused_cap, request_only_tokens, request_tokens, view_ceiling, view_now, window_ceiling,
+    collect_media, compact_threshold, refused_cap, request_only_tokens, request_tokens, view_ceiling, view_now,
+    window_ceiling,
 };
 #[cfg(test)]
 mod tests;

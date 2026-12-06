@@ -4,7 +4,7 @@
 //! were taken out when the capture was read, and opaque strings are never shown as examples.
 
 use crate::auth::{self, Auth};
-use crate::channel::Channel;
+use crate::channel::{slug, Channel};
 use crate::exchange::{opaque, secret_name, Exchange};
 use crate::graphql::{self, Op};
 use crate::noise;
@@ -254,19 +254,6 @@ fn blank(method: &str, origin: &str, path: &str) -> Endpoint {
         auth: Vec::new(),
         example: String::new(),
     }
-}
-
-/// Letters and digits stay, every run of anything else becomes one `_`.
-fn slug(s: &str) -> String {
-    let mut out = String::new();
-    for c in s.chars() {
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.ends_with('_') {
-            out.push('_');
-        }
-    }
-    out.trim_matches('_').to_string()
 }
 
 /// `get_users_user_id` for `GET /users/{user_id}`, `gql_GetUser` for a GraphQL operation.

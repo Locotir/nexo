@@ -1,6 +1,8 @@
 //! Mach-O for `damage`: what the headers of a thin 64-bit file or a universal file promise, so a cut
 //! file says where it was cut instead of reading as empty.
 
+use crate::macho::{be64, u64_at};
+
 const THIN: [u8; 4] = [0xcf, 0xfa, 0xed, 0xfe];
 const FAT: [u8; 4] = [0xca, 0xfe, 0xba, 0xbe];
 const FAT64: [u8; 4] = [0xca, 0xfe, 0xba, 0xbf];
@@ -9,19 +11,10 @@ fn le32(b: &[u8], o: u64) -> Option<u64> {
     let o = usize::try_from(o).ok()?;
     Some(u32::from_le_bytes(b.get(o..o.checked_add(4)?)?.try_into().ok()?).into())
 }
-fn le64(b: &[u8], o: u64) -> Option<u64> {
-    let o = usize::try_from(o).ok()?;
-    Some(u64::from_le_bytes(b.get(o..o.checked_add(8)?)?.try_into().ok()?))
-}
 fn be32(b: &[u8], o: u64) -> Option<u64> {
     let o = usize::try_from(o).ok()?;
     Some(u32::from_be_bytes(b.get(o..o.checked_add(4)?)?.try_into().ok()?).into())
 }
-fn be64(b: &[u8], o: u64) -> Option<u64> {
-    let o = usize::try_from(o).ok()?;
-    Some(u64::from_be_bytes(b.get(o..o.checked_add(8)?)?.try_into().ok()?))
-}
-
 /// A 16-byte segment or section name.
 fn name16(b: &[u8], o: u64) -> String {
     let s = usize::try_from(o).ok().and_then(|o| b.get(o..o.checked_add(16)?)).unwrap_or(&[]);
@@ -124,8 +117,8 @@ fn thin(d: &[u8], base: u64, w: &mut Worst) {
                 let name = name16(d, off + 8);
                 range(
                     w,
-                    le64(d, off + 40).unwrap_or(0),
-                    le64(d, off + 48).unwrap_or(0),
+                    u64_at(d, off + 40).unwrap_or(0),
+                    u64_at(d, off + 48).unwrap_or(0),
                     off,
                     &format!("segment {name}"),
                 );
@@ -135,7 +128,7 @@ fn thin(d: &[u8], base: u64, w: &mut Worst) {
                     let ty = le32(d, s + 64).unwrap_or(0) & 0xff;
                     if !matches!(ty, 0x1 | 0xc | 0x12) {
                         let what = format!("section {}", name16(d, s));
-                        range(w, le32(d, s + 48).unwrap_or(0), le64(d, s + 40).unwrap_or(0), s, &what);
+                        range(w, le32(d, s + 48).unwrap_or(0), u64_at(d, s + 40).unwrap_or(0), s, &what);
                     }
                 }
             }

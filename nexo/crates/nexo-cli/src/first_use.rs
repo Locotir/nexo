@@ -20,25 +20,10 @@ fn source_of(cwd: &Path, table: Option<&str>, key: &str) -> PathBuf {
     nexo_core::paths::user_config_file()
 }
 
-pub(crate) fn distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut prev = row[0];
-        row[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let cur = row[j + 1];
-            row[j + 1] = (prev + usize::from(ca != *cb)).min(row[j] + 1).min(row[j + 1] + 1);
-            prev = cur;
-        }
-    }
-    row[b.len()]
-}
-
 /// A sentence naming the closest of `known` to `value` (within two edits), else all of them.
 fn did_you_mean(value: &str, known: &[String]) -> String {
-    match known.iter().min_by_key(|k| distance(&value.to_lowercase(), k)) {
-        Some(k) if distance(&value.to_lowercase(), k) <= 2 => format!("did you mean {k:?}?"),
+    match known.iter().min_by_key(|k| nexo_core::edit_distance(&value.to_lowercase(), k)) {
+        Some(k) if nexo_core::edit_distance(&value.to_lowercase(), k) <= 2 => format!("did you mean {k:?}?"),
         _ => format!("known providers: {}", known.join(", ")),
     }
 }
@@ -50,10 +35,10 @@ pub fn mistyped_command(word: &str, commands: &[String]) -> Option<String> {
     if w.chars().count() < 4 || w.contains(char::is_whitespace) {
         return None;
     }
-    let best = commands.iter().filter(|c| c.as_str() != "help").min_by_key(|c| distance(&w, c))?;
+    let best = commands.iter().filter(|c| c.as_str() != "help").min_by_key(|c| nexo_core::edit_distance(&w, c))?;
     // Zero edits is a capitalised command (`Doctor`), which clap does not match. One edit is a slip of the finger. Two edits only count in a longer word that starts the same: `test` is two
     // edits from `team` and `lint` from `bin`, and those are requests, not typos.
-    let d = distance(&w, best);
+    let d = nexo_core::edit_distance(&w, best);
     let close = d <= 1 || (d == 2 && w.chars().count() >= 6 && w.chars().next() == best.chars().next());
     close.then(|| {
         format!("{word:?} is not a command; did you mean `nexo {best}`? (to send it as a request: `nexo -p {word}`)")

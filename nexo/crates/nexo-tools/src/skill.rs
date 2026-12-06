@@ -162,29 +162,16 @@ fn closest(names: &[&str], want: &str) -> Vec<String> {
         } else if l.contains(&want) || want.contains(&l) {
             1
         } else {
-            let d = edit_distance(&l, &want);
+            let d = nexo_core::edit_distance(&l, &want);
             if d > want.chars().count().max(l.chars().count()) / 2 {
                 continue;
             }
             2
         };
-        scored.push((tier, edit_distance(&l, &want), n.to_string()));
+        scored.push((tier, nexo_core::edit_distance(&l, &want), n.to_string()));
     }
     scored.sort();
     scored.into_iter().take(3).map(|(_, _, n)| n).collect()
-}
-
-fn edit_distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut cur = vec![i + 1];
-        for (j, cb) in b.iter().enumerate() {
-            cur.push((prev[j] + usize::from(ca != *cb)).min(prev[j + 1] + 1).min(cur[j] + 1));
-        }
-        prev = cur;
-    }
-    prev[b.len()]
 }
 
 #[cfg(test)]

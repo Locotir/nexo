@@ -140,16 +140,6 @@ pub(super) fn newest_turns_view(
     Some((out, at - best))
 }
 
-pub(super) fn collect_images<'a>(parts: &'a [Part], out: &mut Vec<&'a Part>) {
-    for p in parts {
-        match p {
-            Part::Image { .. } => out.push(p),
-            Part::ToolResult { content, .. } => collect_images(content, out),
-            _ => {}
-        }
-    }
-}
-
 /// Structural match for a RACE-curated suffix of the current turn (where RACE may have applied
 /// birth-squeeze, `[curator]` tool-result stubs, or ephemeral trailing text notes, while preserving
 /// human messages, non-result user instructions, message order/roles, tool calls, result IDs, and
@@ -220,8 +210,8 @@ pub(super) fn curated_turn_boundary(turn: &[Message], view: &[Message], notes: O
             return None;
         }
         let (mut v_imgs, mut h_imgs) = (Vec::new(), Vec::new());
-        collect_images(&vm.content, &mut v_imgs);
-        collect_images(&hm.content, &mut h_imgs);
+        collect_media(&vm.content, &mut v_imgs);
+        collect_media(&hm.content, &mut h_imgs);
         if v_imgs != h_imgs {
             return None;
         }

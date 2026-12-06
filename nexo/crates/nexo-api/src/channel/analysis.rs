@@ -255,7 +255,8 @@ pub fn observe(kind: Kind, origin: &str, path: &str, msgs: &[Msg], span: Option<
     }
 }
 
-pub(super) fn slug(s: &str) -> String {
+/// Letters and digits stay, every run of anything else becomes one `_`.
+pub(crate) fn slug(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
         if c.is_ascii_alphanumeric() {

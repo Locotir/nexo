@@ -1,6 +1,8 @@
 //! Telling a cut or damaged file from a good one, in words an agent can act on: what the headers promise,
 //! where the file ends, and the offset of the first promise it does not keep.
 
+use crate::macho::u64_at;
+
 fn u16_at(b: &[u8], o: u64) -> Option<u64> {
     let o = usize::try_from(o).ok()?;
     Some(u16::from_le_bytes(b.get(o..o.checked_add(2)?)?.try_into().ok()?) as u64)
@@ -9,11 +11,6 @@ fn u32_at(b: &[u8], o: u64) -> Option<u64> {
     let o = usize::try_from(o).ok()?;
     Some(u32::from_le_bytes(b.get(o..o.checked_add(4)?)?.try_into().ok()?) as u64)
 }
-fn u64_at(b: &[u8], o: u64) -> Option<u64> {
-    let o = usize::try_from(o).ok()?;
-    Some(u64::from_le_bytes(b.get(o..o.checked_add(8)?)?.try_into().ok()?))
-}
-
 /// What a file that starts like an ELF or a PE but is too short to be one says about itself.
 pub(crate) fn short_magic(data: &[u8]) -> Option<String> {
     let len = data.len();

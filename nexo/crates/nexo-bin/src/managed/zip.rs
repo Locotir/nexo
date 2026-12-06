@@ -1,6 +1,7 @@
 //! A small zip reader for `.jar` files: the central directory, stored and deflated entries.
 //! Zip64 and encrypted entries are reported by name, never skipped quietly.
 
+use super::dotnet::{rd16, rd32};
 use crate::{Error, Result};
 
 /// Largest file this reads (a jar bigger than this is not a program's own classes).
@@ -22,13 +23,6 @@ pub struct Zip<'a> {
     pub entries: Vec<Entry>,
 }
 
-fn u16_at(d: &[u8], o: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(d.get(o..o + 2)?.try_into().ok()?))
-}
-fn u32_at(d: &[u8], o: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(d.get(o..o + 4)?.try_into().ok()?))
-}
-
 impl<'a> Zip<'a> {
     pub fn open(data: &'a [u8]) -> Result<Self> {
         let bad = |m: &str| Error::NotRead(format!("not a readable zip/jar: {m}"));
@@ -43,8 +37,8 @@ impl<'a> Zip<'a> {
             .rev()
             .find(|&i| data[i..].starts_with(b"PK\x05\x06"))
             .ok_or_else(|| bad("no end-of-directory record"))?;
-        let count = u16_at(data, eocd + 10).ok_or_else(|| bad("cut short"))? as usize;
-        let mut at = u32_at(data, eocd + 16).ok_or_else(|| bad("cut short"))? as usize;
+        let count = rd16(data, eocd + 10).ok_or_else(|| bad("cut short"))? as usize;
+        let mut at = rd32(data, eocd + 16).ok_or_else(|| bad("cut short"))? as usize;
         if count == 0xFFFF || at == 0xFFFF_FFFF {
             return Err(Error::NotRead("zip64 archives are not read yet".into()));
         }
@@ -53,9 +47,9 @@ impl<'a> Zip<'a> {
             if data.get(at..at + 4) != Some(b"PK\x01\x02") {
                 return Err(bad("central directory is damaged"));
             }
-            let (flags, method) = (u16_at(data, at + 8), u16_at(data, at + 10));
-            let (csize, usize_, nlen) = (u32_at(data, at + 20), u32_at(data, at + 24), u16_at(data, at + 28));
-            let (xlen, clen, local) = (u16_at(data, at + 30), u16_at(data, at + 32), u32_at(data, at + 42));
+            let (flags, method) = (rd16(data, at + 8), rd16(data, at + 10));
+            let (csize, usize_, nlen) = (rd32(data, at + 20), rd32(data, at + 24), rd16(data, at + 28));
+            let (xlen, clen, local) = (rd16(data, at + 30), rd16(data, at + 32), rd32(data, at + 42));
             let (Some(flags), Some(method), Some(csize), Some(usize_), Some(nlen), Some(xlen), Some(clen), Some(local)) =
                 (flags, method, csize, usize_, nlen, xlen, clen, local)
             else {
@@ -90,7 +84,7 @@ impl<'a> Zip<'a> {
         if self.data.get(l..l + 4) != Some(b"PK\x03\x04") {
             return Err("local header is damaged".into());
         }
-        let (n, x) = (u16_at(self.data, l + 26).unwrap_or(0) as usize, u16_at(self.data, l + 28).unwrap_or(0) as usize);
+        let (n, x) = (rd16(self.data, l + 26).unwrap_or(0) as usize, rd16(self.data, l + 28).unwrap_or(0) as usize);
         let start = l + 30 + n + x;
         let raw = self.data.get(start..start + e.csize as usize).ok_or("data cut short")?;
         match e.method {

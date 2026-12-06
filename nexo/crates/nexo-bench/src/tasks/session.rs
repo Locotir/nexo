@@ -188,7 +188,7 @@ fn tree(wd: &Path) -> Vec<(String, String)> {
     out
 }
 
-fn squash(s: &str) -> String {
+pub(super) fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

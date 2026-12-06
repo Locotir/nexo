@@ -25,7 +25,7 @@ pub mod sign;
 use self::chains::*;
 pub(crate) use self::fat::*;
 pub(crate) use self::info::*;
-use nexo_binmagic::{CPU_ARM64, CPU_X86_64, FAT_MAGIC, FAT_MAGIC_64, MAX_SLICES, MH_MAGIC_64};
+use nexo_binmagic::{be32, u32_at, CPU_ARM64, CPU_X86_64, FAT_MAGIC, FAT_MAGIC_64, MAX_SLICES, MH_MAGIC_64};
 pub use sigcheck::{read_signature, Signature};
 
 const MAX_CMDS: u32 = 16_384;
@@ -136,19 +136,11 @@ pub(crate) struct Slice {
     pub(crate) size: u64,
 }
 
-fn u32_at(b: &[u8], o: u64) -> Option<u32> {
-    let o = usize::try_from(o).ok()?;
-    Some(u32::from_le_bytes(b.get(o..o.checked_add(4)?)?.try_into().ok()?))
-}
-fn u64_at(b: &[u8], o: u64) -> Option<u64> {
+pub(crate) fn u64_at(b: &[u8], o: u64) -> Option<u64> {
     let o = usize::try_from(o).ok()?;
     Some(u64::from_le_bytes(b.get(o..o.checked_add(8)?)?.try_into().ok()?))
 }
-fn be32(b: &[u8], o: u64) -> Option<u32> {
-    let o = usize::try_from(o).ok()?;
-    Some(u32::from_be_bytes(b.get(o..o.checked_add(4)?)?.try_into().ok()?))
-}
-fn be64(b: &[u8], o: u64) -> Option<u64> {
+pub(crate) fn be64(b: &[u8], o: u64) -> Option<u64> {
     let o = usize::try_from(o).ok()?;
     Some(u64::from_be_bytes(b.get(o..o.checked_add(8)?)?.try_into().ok()?))
 }

@@ -53,6 +53,22 @@ pub mod version;
 pub mod walk;
 pub mod worktree;
 
+/// Edits between two texts in characters: insert, delete or change one character (Levenshtein).
+pub fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != *cb)).min(row[j] + 1).min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
 /// `n` and the word, plural unless `n` is one: `count(1, "line")` is "1 line".
 pub fn count(n: usize, word: &str) -> String {
     match (n, word.strip_suffix('y')) {
@@ -91,5 +107,17 @@ mod count_tests {
         assert_eq!(super::count(0, "line"), "0 lines");
         assert_eq!(super::count(2, "match"), "2 matches");
         assert_eq!(super::count(3, "entry"), "3 entries");
+    }
+
+    #[test]
+    fn edit_distance_counts_character_edits() {
+        use super::edit_distance as d;
+        assert_eq!(d("", ""), 0);
+        assert_eq!(d("", "abc"), 3);
+        assert_eq!(d("abc", ""), 3);
+        assert_eq!(d("kitten", "sitting"), 3);
+        assert_eq!(d("ab", "ba"), 2);
+        assert_eq!(d("héllo", "hello"), 1);
+        assert_eq!(d("日本語", "日本"), 1);
     }
 }

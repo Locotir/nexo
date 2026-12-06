@@ -97,10 +97,10 @@ struct Pe<'a> {
     clr: (u32, u32),
 }
 
-fn rd16(d: &[u8], o: usize) -> Option<u16> {
+pub(super) fn rd16(d: &[u8], o: usize) -> Option<u16> {
     Some(u16::from_le_bytes(d.get(o..o + 2)?.try_into().ok()?))
 }
-fn rd32(d: &[u8], o: usize) -> Option<u32> {
+pub(super) fn rd32(d: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_le_bytes(d.get(o..o + 4)?.try_into().ok()?))
 }
 

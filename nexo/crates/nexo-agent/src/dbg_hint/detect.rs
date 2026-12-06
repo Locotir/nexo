@@ -8,7 +8,7 @@ use crate::hint_cmd::{self, Input, Seg};
 /// A program of the project that died by a fault signal: the run that stops there. Only the last command of the
 /// line gives the shell's exit code (`./p | head` says nothing about `./p`).
 pub(super) fn fault(segs: &[Seg], result: &str, cwd: &Path) -> Option<String> {
-    let code = exit_code(result).filter(|c| FAULTS.contains(c))?;
+    let code = nexo_core::shell::exit_code_in(result).filter(|c| FAULTS.contains(c))?;
     let k = segs.len().checked_sub(1)?;
     let s = &segs[k];
     let prog = s.words.first().filter(|w| hint_cmd::opens(&s.dir, w))?;
@@ -149,9 +149,4 @@ pub(super) fn script_lines(segs: &[Seg], k: usize, name: &str) -> Vec<String> {
         std::fs::read_to_string(&here).ok()
     });
     text.map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default()
-}
-
-/// The exit code the shell tool wrote at the end of a result.
-pub(super) fn exit_code(text: &str) -> Option<i32> {
-    text.lines().rev().map(str::trim).find_map(|l| l.strip_prefix("[exit code ")?.strip_suffix(']')?.parse().ok())
 }

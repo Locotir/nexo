@@ -45,7 +45,7 @@ pub(super) fn unread_in(raw: &toml::Table, read: &toml::Table, at: &str, out: &m
             }
             (_, Some(_)) => {}
             (_, None) => {
-                let near = read.keys().filter(|s| near(k, s)).min_by_key(|s| distance(k, s));
+                let near = read.keys().filter(|s| near(k, s)).min_by_key(|s| crate::edit_distance(k, s));
                 out.push(match near {
                     Some(s) => format!("{path} (did you mean {s}?)"),
                     None if k.contains("curator") || k == "spec" => {
@@ -60,21 +60,5 @@ pub(super) fn unread_in(raw: &toml::Table, read: &toml::Table, at: &str, out: &m
 
 /// Two keys close enough that one is likely a slip for the other.
 pub(super) fn near(a: &str, b: &str) -> bool {
-    distance(a, b) <= 2.max(a.len().min(b.len()) / 5)
-}
-
-/// Edits between two keys (insert, delete, replace one character).
-pub(super) fn distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut prev = row[0];
-        row[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let cur = row[j + 1];
-            row[j + 1] = (prev + usize::from(ca != *cb)).min(row[j] + 1).min(cur + 1);
-            prev = cur;
-        }
-    }
-    row[b.len()]
+    crate::edit_distance(a, b) <= 2.max(a.len().min(b.len()) / 5)
 }

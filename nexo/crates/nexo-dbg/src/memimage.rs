@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 use nexo_bin::Image;
 
+use crate::corefile::{u32_at, u64_at};
+
 const MH_MAGIC_64: u32 = 0xfeed_facf;
 const LC_SEGMENT_64: u32 = 0x19;
 const LC_DYLD_INFO: u32 = 0x22;
@@ -16,14 +18,6 @@ const LC_DYLD_EXPORTS_TRIE: u32 = 0x8000_0033;
 /// The most bytes read for the load commands and for the trie; a system library's trie takes tens of KiB.
 const MAX_CMDS: usize = 1 << 16;
 const MAX_TRIE: usize = 16 << 20;
-
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
-}
-
-fn u64_at(b: &[u8], at: usize) -> Option<u64> {
-    Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
-}
 
 /// The library loaded at `base`, and how many bytes from `base` its `__TEXT` segment (its code) reaches; `None` when
 /// no 64-bit Mach-O header with a `__TEXT` segment is there. `rd` reads the program's memory and returns the count

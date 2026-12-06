@@ -275,23 +275,9 @@ fn writer_gone(name: &str, age: Option<Duration>) -> bool {
         Some(pid) if cfg!(target_os = "linux") && Path::new("/proc/self").exists() => {
             !Path::new(&format!("/proc/{pid}")).exists()
         }
-        Some(pid) if cfg!(unix) => no_such_process(pid),
+        Some(pid) if cfg!(unix) => crate::context::saved::no_such_process(pid),
         _ => false,
     }
-}
-
-/// Whether signal 0 finds no process under `pid` (a process of another user still exists: EPERM).
-#[cfg(unix)]
-fn no_such_process(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
-    // SAFETY: signal 0 sends nothing; it only reports whether the process exists.
-    let r = unsafe { libc::kill(pid, 0) };
-    r != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-}
-
-#[cfg(not(unix))]
-fn no_such_process(_pid: u32) -> bool {
-    false
 }
 
 /// Removes the trial files a killed run left in the keys folder: those of this process that no check

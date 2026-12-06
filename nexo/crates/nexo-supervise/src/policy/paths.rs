@@ -5,9 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use globset::GlobBuilder;
 use serde_json::Value;
 
-pub(super) fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
-}
+pub(super) use nexo_core::paths::user_home as home_dir;
 
 /// `separators` marks a file name pattern: on macOS and Windows the volume folds its case. A command or tool pattern
 /// never folds, so `git branch -d *` approved by the person does not cover `-D`.

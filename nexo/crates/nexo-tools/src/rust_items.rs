@@ -56,28 +56,13 @@ pub fn close(names: &[String], name: &str) -> Vec<String> {
         let last = n.rsplit("::").next().unwrap_or(n).to_lowercase();
         let near = last == want
             || (want.len() >= 3 && (last.contains(&want) || want.contains(&last) && last.len() >= 3))
-            || distance(&last, &want) <= if want.len() > 5 { 2 } else { 1 };
+            || nexo_core::edit_distance(&last, &want) <= if want.len() > 5 { 2 } else { 1 };
         if near && !out.contains(n) {
             out.push(n.clone());
         }
     }
     out.truncate(8);
     out
-}
-
-fn distance(a: &str, b: &str) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.iter().enumerate() {
-        let mut prev = row[0];
-        row[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let cur = row[j + 1];
-            row[j + 1] = (prev + usize::from(ca != cb)).min(row[j] + 1).min(cur + 1);
-            prev = cur;
-        }
-    }
-    row[b.len()]
 }
 
 struct Find<'a> {

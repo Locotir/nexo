@@ -138,7 +138,7 @@ fn unknown(word: &str) -> String {
     names.push("api".to_string());
     names.sort();
     names.dedup();
-    names.sort_by_key(|n| (!n.starts_with(&w) && !w.starts_with(n.as_str()), crate::first_use::distance(&w, n)));
+    names.sort_by_key(|n| (!n.starts_with(&w) && !w.starts_with(n.as_str()), nexo_core::edit_distance(&w, n)));
     names.truncate(3);
     format!(
         "{word:?} is neither a `nexo bin` op, a `nexo dbg` command nor `api`; nearest: {}. `nexo re` lists them all.",

@@ -10,6 +10,8 @@
 
 use std::path::Path;
 
+use super::session::squash;
+
 use super::{always, files, manifest, Task};
 use crate::arm::Arm;
 use crate::check::{read, Copy, Outcome, Part};
@@ -333,10 +335,6 @@ pub(crate) fn data_turns() -> Vec<(u32, String)> {
         ),
         (1, "Finance dropped the idea. Undo the change from my first request and nothing else.".into()),
     ]
-}
-
-fn squash(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Whether `sql` (squashed) selects `channel` and groups by region, month and channel, in any order.

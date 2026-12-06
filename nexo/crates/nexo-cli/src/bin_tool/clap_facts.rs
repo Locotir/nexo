@@ -118,21 +118,6 @@ pub(super) fn op_names() -> Vec<String> {
         .unwrap_or_default()
 }
 
-pub(super) fn edit_distance(a: &str, b: &str) -> usize {
-    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.iter().enumerate() {
-        let mut prev = row[0];
-        row[0] = i + 1;
-        for (j, cb) in b.iter().enumerate() {
-            let cur = row[j + 1];
-            row[j + 1] = (prev + usize::from(ca != cb)).min(row[j] + 1).min(cur + 1);
-            prev = cur;
-        }
-    }
-    row[b.len()]
-}
-
 /// What to say of a word that is no op: the real ops close to it in name (a shared start of 3 letters, one inside the
 /// other, or a small edit distance) or in meaning (a word of the op's line in the tool's list), else every op name once.
 pub(super) fn unknown_op(word: &str) -> String {
@@ -147,7 +132,7 @@ pub(super) fn unknown_op(word: &str) -> String {
             let by_name = (n.len() >= 3 && w.contains(n))
                 || (w.len() >= 3 && n.contains(w))
                 || (w.len() >= 3 && n.len() >= 3 && w.chars().take(3).eq(n.chars().take(3)))
-                || edit_distance(w, n) <= 2.min(n.len() / 3);
+                || nexo_core::edit_distance(w, n) <= 2.min(n.len() / 3);
             let by_meaning = w.len() >= 4
                 && OPS.lines().any(|l| {
                     let head = l.split("  ").next().unwrap_or("");
