@@ -10,7 +10,7 @@ fn a_sent_message_shows_in_the_empty_boxs_placeholder_until_it_arrives() {
     assert!(!on_screen(&rows, "also check the lexer"), "the message is not drawn a second time");
     item(&mut a, RUN, person("also check the lexer"));
     let rows = pending_text(&mut a, 100);
-    assert!(on_screen(&rows, "message this sub-agent · Esc back"), "{}", rows.join("\n"));
+    assert!(on_screen(&rows, "message this sub-agent"), "{}", rows.join("\n"));
     assert!(!on_screen(&rows, "sent ·"));
 }
 
@@ -41,7 +41,7 @@ fn leaving_the_view_forgets_the_pending_count_and_the_placeholder_is_cut_when_na
     press(&mut a, KeyCode::Esc);
     a.open_sub(RUN);
     answer(&mut a, RUN, vec![reply("x")], 0);
-    assert!(on_screen(&pending_text(&mut a, 100), "message this sub-agent · Esc back"));
+    assert!(on_screen(&pending_text(&mut a, 100), "message this sub-agent"));
 }
 
 #[test]

@@ -53,7 +53,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Double / triple click", "word / whole block or line"),
             ("Alt+Drag / Ctrl+Drag", "select freely, with no box limits"),
             ("Ctrl+Click", "open the link under the pointer in the browser"),
-            ("Shift+Drag", "select with the terminal · /settings mouse turns the mouse off"),
+            ("Shift+Drag", "select with the terminal · /settings mouse turns the mouse on or off"),
             ("Scrollbar", "drag it, or click to jump"),
             ("Ctrl+L", "redraw the screen"),
         ],
@@ -107,7 +107,7 @@ pub fn help_rows(macos: bool) -> Vec<(&'static str, Vec<(&'static str, &'static 
                 "Shift+Drag" => *row = (
                     "Option+Drag / Fn+Drag",
                     "Option+Drag (iTerm2, VS Code) · Fn+Drag (Terminal.app) · Shift+Drag (kitty, Ghostty, WezTerm): \
-                         select with the terminal · /settings mouse turns the mouse off",
+                         select with the terminal · /settings mouse turns the mouse on or off",
                 ),
                 _ => {}
             }

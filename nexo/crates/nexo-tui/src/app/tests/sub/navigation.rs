@@ -282,7 +282,7 @@ fn not_delivered_is_one_line_and_an_ended_run_says_so() {
     a.handle_agent(AgentEvent::SubState { info: info(RUN, "survey the parser", SubState::Ok) });
     let rows = frame(&mut a, 100, 30);
     assert!(on_screen(&rows, "sub · survey the parser · ended"), "{}", rows.join("\n"));
-    assert!(on_screen(&rows, "ended · Esc back"));
+    assert!(on_screen(&rows, "ended") && !on_screen(&rows, "· Esc back"), "the rule says esc back");
     a.input.set_text("hello?");
     a.submit();
     a.handle_agent(AgentEvent::SubNotDelivered {
@@ -299,7 +299,7 @@ fn the_rule_and_the_placeholder_name_the_run_in_the_accent_colour() {
     let (mut a, _rx) = opened(vec![reply("x")]);
     let rows = frame(&mut a, 100, 30);
     assert!(on_screen(&rows, "─ sub · survey the parser ─"), "{}", rows.join("\n"));
-    assert!(on_screen(&rows, "message this sub-agent · Esc back"));
+    assert!(on_screen(&rows, "message this sub-agent") && !on_screen(&rows, "· Esc back"));
     let buf = buf_of(&mut a, 100, 30);
     let row = rows.iter().position(|r| r.contains("sub · survey")).unwrap() as u16;
     let col = rows[row as usize].chars().position(|c| c == 's').unwrap() as u16;

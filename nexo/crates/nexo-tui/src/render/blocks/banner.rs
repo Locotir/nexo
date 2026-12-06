@@ -222,8 +222,10 @@ pub(super) fn welcome(
         }
         lines.push(row(v));
     }
-    // quiet: name, model and folder only; the commands are in /help
-    if detail == nexo_core::config::Detail::Full {
+    // quiet: name, model and folder only; the commands are in /help. With a model the keys under the card say the
+    // rest, so the line shows only before one is set up
+    let no_model = model.is_empty() || model.ends_with('/');
+    if detail == nexo_core::config::Detail::Full && no_model {
         lines.push(row(vec![]));
         let hint = "/model sets up a model · /resume picks a session · ? help";
         lines.push(row(type_in(vec![Span::styled(truncate(hint, inner), theme.dim())], TYPE_HINT)));
@@ -290,12 +292,8 @@ fn start_keys(
         return lines;
     }
     const KEY_COL: usize = 12;
-    let rows: [(&str, &str); 4] = [
-        ("type", "ask anything · Enter sends"),
-        ("/", "commands"),
-        ("Ctrl+Space", "command palette (Alt+P)"),
-        ("?", "all keys and commands"),
-    ];
+    let rows: [(&str, &str); 3] =
+        [("type", "ask anything · Enter sends"), ("/", "commands"), ("?", "all keys and commands")];
     for (k, d) in rows {
         let pad = " ".repeat(KEY_COL.saturating_sub(width(k)));
         let spans = vec![

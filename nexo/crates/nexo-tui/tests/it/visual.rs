@@ -346,9 +346,9 @@ fn a_short_window_gives_the_keys_line_to_the_text() {
     let mut a = app(false);
     let tall = check(&mut a, 80, 24, "tall");
     let keys = &tall[tall.len() - 2];
-    assert!(keys.contains("Enter send"), "{keys}");
+    assert!(keys.contains("? help"), "{keys}");
     let short = check(&mut a, 80, 10, "short");
-    assert!(!short.join("\n").contains("Enter send"), "{}", short.join("\n"));
+    assert!(!short.iter().any(|r| r.starts_with(" ? help")), "{}", short.join("\n"));
 }
 
 #[test]

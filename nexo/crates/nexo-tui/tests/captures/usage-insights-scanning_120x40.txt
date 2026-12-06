@@ -2,11 +2,11 @@
  │ ●─╮ ╭─●   nexo 0.3.0                                                     │
  │   ╰●╯     deepseek/deepseek-chat · ask                                   │
  │ ●─╯ ╰─●   /tmp/project                                                   │
- │                                                                          │
- │ /model sets up a model · /resume picks a session · ? help                │
  ╰──────────────────────────────────────────────────────────────────────────╯
 
    type        ask anything · Enter sends                             ▀
+   /           commands                                           ▄████████▄
+   ?           all keys and commands                              ██  ██  ██
                      ╭ usage ────────────────────────────────────────────────────────────────[✗]──╮
                      │  1 Context   2 Usage   3 Session                                           │
                      │ ────────────────────────────────────────────────────────────────────────── │

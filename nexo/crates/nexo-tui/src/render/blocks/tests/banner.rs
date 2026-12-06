@@ -44,7 +44,18 @@ fn model_card_and_welcome_box() {
     assert!(t[1].contains("●─╮") && t[1].contains("nexo"));
     assert!(t.iter().any(|l| l.contains("p/m · ask")));
     assert!(t.iter().any(|l| l.contains("~/x · main")));
-    assert!(t.iter().any(|l| l.contains("/model sets up a model")));
+    // with a model the keys under the card say it all: no command line in the card, no second palette key
+    assert!(!t.iter().any(|l| l.contains("/model sets up a model") || l.contains("Ctrl+Space")));
+    let unset = Block::Welcome {
+        provider: String::new(),
+        model: String::new(),
+        cwd: "~/x".into(),
+        branch: None,
+        permission_mode: "ask".into(),
+        last: None,
+    };
+    let u = texts(&unset.render(100, &Theme::nexo(), opts()));
+    assert!(u.iter().any(|l| l.contains("/model sets up a model")), "no model yet: the card says how");
     let narrow = texts(&w.render(30, &Theme::nexo(), opts()));
     assert!(narrow[1].contains("nexo") && !narrow[1].contains('●'), "a narrow box drops the mark");
     assert!(t.iter().any(|l| l.starts_with("╰──")), "the card closes");

@@ -2,14 +2,12 @@
  │ ●─╮ ╭─●   nexo 0.3.0                                                     │
  │   ╰●╯     deepseek/deepseek-chat · ask                                   │
  │ ●─╯ ╰─●   /tmp/project                                                   │
- │                                                                          │
- │ /model sets up a model · /resume picks a session · ? help                │
  ╰──────────────────────────────────────────────────────────────────────────╯
 
    type        ask anything · Enter sends                             ▀
    /           commands                                           ▄████████▄
-   Ctrl+Space  command palette (Alt+P)                            ██  ██  ██
-   ?           all keys and commands                              ▀█▀█▀▀█▀█▀
+   ?           all keys and commands                              ██  ██  ██
+                                                                  ▀█▀█▀▀█▀█▀
 
   ▌ fix the failing test in the parser
 
@@ -54,7 +52,9 @@
 
 
 
+
+
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ›   ask anything
- Enter send · Ctrl+J newline · / commands · @ files · ! shell · Shift+↑ blocks · ? help                                                                                                           10:00
+ ? help                                                                                                                                                                                           10:00
  nexo │ deepseek/deepseek-chat │ /tmp/project │ ask │ ━━━━━━━━ 69% 6.2k/9.0k │ session ⠋ counting…                                                                      Σ 6.5k billed · $0.0031  │ 10:00

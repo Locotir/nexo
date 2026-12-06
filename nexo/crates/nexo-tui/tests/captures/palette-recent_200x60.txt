@@ -2,14 +2,12 @@
  │ ●─╮ ╭─●   nexo 0.3.0                                                     │
  │   ╰●╯     deepseek/deepseek-chat · ask                                   │
  │ ●─╯ ╰─●   /tmp/project                                                   │
- │                                                                          │
- │ /model sets up a model · /resume picks a session · ? help                │
  ╰──────────────────────────────────────────────────────────────────────────╯
 
    type        ask anything · Enter sends                             ▀
    /           commands                                           ▄████████▄
-   Ctrl+Space  command palette (Alt+P)                            ██  ██  ██
-   ?           all keys and commands                              ▀█▀█▀▀█▀█▀
+   ?           all keys and commands                              ██  ██  ██
+                                                                  ▀█▀█▀▀█▀█▀
 
   ▌ fix the failing test in the parser
 
@@ -34,6 +32,8 @@
   ◇ compacted 2 messages
 
        0ms   1 step   ↑ 6.2k  ↓  340  hit 81%  $0.0031  1 read 1 edit
+
+
 
 
 

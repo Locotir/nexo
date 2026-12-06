@@ -114,7 +114,10 @@ fn mem_shares_another_sessions_memory_and_shows_it_waiting() {
     a.handle_agent(AgentEvent::MemoryShared { pending: vec![("s1".into(), "the parser".into(), 2100)] });
     assert!(crate::ui::hint_right_text(&a).contains("⊕ mem 1 · 2.1k"), "{}", crate::ui::hint_right_text(&a));
     let rows = frame(&mut a, 120, 20).join("\n");
-    assert!(rows.contains("what «the parser» knows goes with your next message"), "{rows}");
+    assert!(
+        rows.contains("⊕ «the parser» goes with your next message") && !rows.contains("/shared-memory off"),
+        "{rows}"
+    );
     a.input.set_text("/shared-memory s1 the tokenizer tabs");
     a.submit();
     assert!(

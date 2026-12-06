@@ -110,7 +110,7 @@ fn idle_queued_requests_say_they_join_the_next_message() {
     a.queued_msgs.push("x".into());
     a.queued = 1;
     let r = rows(&mut a, 100, 30);
-    assert!(has(&r, "1 queued for next message"), "{r:#?}");
+    assert!(has(&r, "◷ 1 queued") && !has(&r, "queued for next message"), "{r:#?}");
     assert!(!has(&r, "Enter send now"), "{r:#?}");
 }
 
@@ -157,7 +157,7 @@ fn busy_and_hints_off_say_nothing_extra() {
     a.turns_ended = 3;
     a.busy = true;
     let r = rows(&mut a, 100, 30);
-    assert!(has(&r, "joins the turn") && !has(&r, "tip:"), "{r:#?}");
+    assert!(has(&r, "add to this turn") && !has(&r, "tip:"), "{r:#?}");
 
     let mut a = app_with(false);
     a.turns_ended = 3;

@@ -229,7 +229,8 @@ fn the_layout_at_100_by_30() {
     assert!(all.contains("◇ compacted 2 messages"));
     assert!(all.contains("1 step   ↑ 6.2k  ↓  340  hit 81%  $0.0031  1 read 1 edit"), "{all}");
     assert!(rows[27].starts_with("›   ask anything"), "an empty editor says what it takes: {}", rows[27]);
-    assert!(rows[rows.len() - 2].contains("Enter send"), "{}", rows[rows.len() - 2]);
+    assert!(rows[rows.len() - 2].contains("? help"), "{}", rows[rows.len() - 2]);
+    assert!(!rows[rows.len() - 2].contains("Enter send"), "the keys are in ? help: {}", rows[rows.len() - 2]);
     assert!(
         !rows[rows.len() - 2].contains("…ab12") && !rows[rows.len() - 2].trim_end().ends_with('·'),
         "the id gives way whole to the keys: {}",
@@ -400,7 +401,8 @@ fn the_banner_shows_on_an_empty_session_and_the_model_card_after_a_question() {
     let all = rows.join("\n");
     assert!(all.contains("╭──") && all.contains("nexo "), "{all}");
     assert!(all.contains("deepseek/deepseek-chat · ask") && all.contains("●─╮"), "{all}");
-    assert!(all.contains("/resume picks a session"), "{all}");
+    // a model is set: the keys under the card say the rest, the card has no line of commands
+    assert!(!all.contains("/resume picks a session") && all.contains("all keys and commands"), "{all}");
     assert!(
         rows[rows.len() - 1].contains(" ~0%"),
         "the gauge is there before the window is known: {}",
@@ -512,7 +514,8 @@ fn the_files_panel_and_a_diff_card() {
     assert!(rows[rows.len() - 2].contains("2 queued"), "{}", rows[0]);
     // while busy, the line above the editor says what the agent does
     assert!(rows[26].starts_with("─ ") && rows[26].contains("Thinking") && !rows[26].contains("Esc"), "{}", rows[26]);
-    assert!(rows[27].contains("joins the turn at its next step"), "{}", rows[27]);
+    assert!(rows[27].contains("add to this turn"), "{}", rows[27]);
+    assert!(!rows[rows.len() - 2].contains("Enter send"), "the row says the count only: {}", rows[rows.len() - 2]);
     let rows = draw(&mut a, 50, 12);
     assert!(!rows[rows.len() - 1].contains("/tmp/project"), "narrow bars drop the directory: {}", rows[rows.len() - 1]);
 }
@@ -1224,11 +1227,11 @@ fn a_tool_card_estimates_input_cost_without_claiming_provider_cache_hits() {
 fn the_keys_row_goes_blank_while_a_draft_is_typed_and_nothing_moves() {
     let mut a = app();
     let rows = draw(&mut a, 100, 30);
-    assert!(rows[28].contains("Enter send"), "an empty draft shows the keys: {}", rows[28]);
+    assert!(rows[28].contains("? help"), "an empty draft shows the keys: {}", rows[28]);
     let before = rows[..27].to_vec();
     a.input.set_text("hello");
     let rows = draw(&mut a, 100, 30);
-    assert!(!rows[28].contains("Enter send"), "typing hides them");
+    assert!(!rows[28].contains("? help"), "typing hides them");
     // the row keeps its line: the draft and the text above stay where they were
     assert!(rows[27].starts_with("› hello"), "the draft stays put: {}", rows[27]);
     assert!(rows[28].trim().is_empty(), "their line is blank: {}", rows[28]);
@@ -1242,7 +1245,7 @@ fn the_keys_row_goes_blank_while_a_draft_is_typed_and_nothing_moves() {
     a.input.set_text("");
     a.refresh_palette();
     let rows = draw(&mut a, 100, 30);
-    assert!(rows[28].contains("Enter send"), "{}", rows[28]);
+    assert!(rows[28].contains("? help"), "{}", rows[28]);
 }
 
 #[test]

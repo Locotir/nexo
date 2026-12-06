@@ -477,9 +477,9 @@ mod tests {
     #[test]
     fn hints_that_do_not_fit_are_dropped_whole() {
         let h = " Enter send · Ctrl+J newline · / commands · @ files";
-        assert_eq!(super::fit_hints("", h, "", true, 40), " Enter send · Ctrl+J newline · @ files");
-        assert_eq!(super::fit_hints("", h, "", true, 100), h);
-        assert!(super::fit_hints("", h, "", true, 5).chars().count() <= 5);
+        assert_eq!(super::fit_hints("", h, true, 40), " Enter send · Ctrl+J newline · @ files");
+        assert_eq!(super::fit_hints("", h, true, 100), h);
+        assert!(super::fit_hints("", h, true, 5).chars().count() <= 5);
     }
 
     #[test]

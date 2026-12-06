@@ -124,12 +124,16 @@ fn full_keeps_the_keys_row_and_the_long_placeholder() {
         let (mut a, _rx) = app(Detail::Full);
         let rows = render(&mut a, w, h);
         let n = rows.len();
-        assert!(rows[n - 2].contains("Enter send") && rows[n - 2].contains("? help"), "{:?}", rows[n - 2]);
+        assert!(rows[n - 2].starts_with(" ? help"), "{:?}", rows[n - 2]);
+        for gone in ["Enter send", "Ctrl+J", "mouse off", "/settings mouse"] {
+            assert!(!rows[n - 2].contains(gone), "{gone}: {:?}", rows[n - 2]);
+        }
         assert!(rows[n - 3].starts_with('›'), "the draft sits above the keys row");
         busy(&mut a);
         let rows = render(&mut a, w, h);
-        assert!(rows[n - 2].contains("Enter add a message") && !rows[n - 2].contains("Esc"), "{:?}", rows[n - 2]);
-        assert!(rows[n - 3].contains("type a message: it joins the turn"), "{:?}", rows[n - 3]);
+        assert!(rows[n - 2].trim().is_empty() || !rows[n - 2].contains("Enter"), "{:?}", rows[n - 2]);
+        assert!(!rows.join("\n").contains("Enter add a message") && !rows.join("\n").contains("PgUp"));
+        assert!(rows[n - 3].contains("add to this turn"), "{:?}", rows[n - 3]);
         assert!(!rows[n - 1].contains("? help"), "full has no help chip in the bar");
     }
 }
@@ -342,8 +346,10 @@ fn the_welcome_box_has_name_model_and_folder_only() {
     let text = rows.join("\n");
     assert!(text.contains("nexo") && text.contains("deepseek/deepseek-chat") && text.contains("/tmp/project"));
     assert!(!text.contains("/resume picks a session"), "{text}");
+    // full, with a model: the keys under the card say it, so the card has no line of commands
     let (mut f, _rx) = app(Detail::Full);
-    assert!(render(&mut f, 120, 36).join("\n").contains("/resume picks a session"));
+    let full = render(&mut f, 120, 36).join("\n");
+    assert!(!full.contains("/resume picks a session") && full.contains("all keys and commands"), "{full}");
 }
 
 #[test]
@@ -374,9 +380,11 @@ fn the_start_screen_lists_the_keys_under_the_card_and_collapses_when_narrow() {
     for (w, h) in [(100u16, 30u16), (200, 50)] {
         let (mut a, _rx) = app(Detail::Full);
         let text = render(&mut a, w, h).join("\n");
-        for want in ["type", "ask anything", "commands", "Ctrl+Space", "all keys and commands"] {
+        for want in ["type", "ask anything", "commands", "all keys and commands"] {
             assert!(text.contains(want), "{w}x{h}: {want}\n{text}");
         }
+        // the palette is a second way to the commands: it is in ? help, not on the start screen
+        assert!(!text.contains("Ctrl+Space"), "{w}x{h}\n{text}");
         assert!(!text.contains("ago"), "no earlier session, no last-session row\n{text}");
     }
     let (mut a, _rx) = app(Detail::Full);

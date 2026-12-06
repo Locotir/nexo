@@ -158,13 +158,9 @@ fn a_picked_block_takes_the_arrows_even_over_a_draft() {
 }
 
 #[test]
-fn the_blocks_hint_shows_only_when_there_is_a_block_to_step_into() {
+fn the_blocks_key_stays_in_help_and_off_the_keys_row() {
     let hints = |a: &mut App, w: u16, h: u16| {
-        screen(a, w, h)
-            .lines()
-            .find(|l| l.contains("Enter send") || l.contains("Enter add a message"))
-            .unwrap_or_default()
-            .to_string()
+        screen(a, w, h).lines().find(|l| l.contains("? help")).unwrap_or_default().to_string()
     };
     for (w, h) in [(120u16, 40u16), (200, 40)] {
         // an empty transcript: Shift+↑ would only say "nothing to select yet"
@@ -176,11 +172,11 @@ fn the_blocks_hint_shows_only_when_there_is_a_block_to_step_into() {
         empty.root = false;
         empty.unlock();
         let line = hints(&mut empty, w, h);
-        assert!(line.contains("Enter send") && !line.contains("Shift+↑"), "{w}x{h}: {line}");
-        // with the cards of a turn (it still runs: its own line of keys) the hint is back
+        assert!(line.contains("? help") && !line.contains("Shift+↑"), "{w}x{h}: {line}");
+        // with the cards of a turn the row still does not list it: `?` help does
         let mut full = app_with(true);
         let all = screen(&mut full, w, h);
-        assert!(all.contains("Shift+↑ blocks"), "{w}x{h}: {all}");
+        assert!(!all.contains("Shift+↑ blocks"), "{w}x{h}: {all}");
     }
 }
 

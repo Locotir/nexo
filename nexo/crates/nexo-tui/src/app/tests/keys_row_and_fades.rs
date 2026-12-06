@@ -342,8 +342,8 @@ fn a_queued_request_fades_in_and_the_keys_row_crossfades() {
     fx_at(&mut a, t0, 1600);
     let later = find(&buf_of(&mut a, 100, 20));
     assert_ne!(first, later, "the row's text comes up");
-    // the keys change with the state: a busy turn fades its row in
-    a.busy = true;
+    // the keys change with the state: vim's normal mode fades its row in
+    a.input.vim = Some(crate::input::VimMode::Normal);
     let k0 = buf_of(&mut a, 100, 20);
     fx_at(&mut a, t0, 2200);
     let k1 = buf_of(&mut a, 100, 20);

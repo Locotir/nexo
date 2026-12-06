@@ -2,14 +2,14 @@
  │ ●─╮ ╭─●   nexo 0.3.0                                                     │
  │   ╰●╯     deepseek/deepseek-chat · ask                                   │
  │ ●─╯ ╰─●   /tmp/project                                                   │
- │                                                                          │
- │ /model sets up a model · /resume picks a session · ? help                │
  ╰──────────────────────────────────────────────────────────────────────────╯
 
    type        ask anything · Enter sends                             ▀
    /           commands                                           ▄████████▄
-   Ctrl+Space  command palette (Alt+P)                            ██  ██  ██
-   ?           all keys and commands                              ▀█▀█▀▀█▀█▀
+   ?           all keys and commands                              ██  ██  ██
+                                                                  ▀█▀█▀▀█▀█▀
+
+
 
 
 
@@ -36,5 +36,5 @@
 
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ›   ask anything
- Enter send · Ctrl+J newline · / commands · @ files · ! shell · ? help                                            10:00
+ ? help                                                                                                           10:00
  nexo │ deepseek/deepseek-chat │ /tmp/project │ ask │ ━━━━━━━━ ~0% 0                                             │ 10:00

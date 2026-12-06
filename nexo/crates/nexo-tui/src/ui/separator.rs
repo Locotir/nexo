@@ -133,9 +133,9 @@ pub(crate) fn mode_tint(theme: &Theme, mode: PermissionMode) -> Option<(ratatui:
     match mode {
         PermissionMode::Ask => None,
         PermissionMode::AcceptEdits => Some((theme.warn, "✎ accept edits")),
-        PermissionMode::Auto => Some((theme.error, "▲ YOLO · never asks")),
+        PermissionMode::Auto => Some((theme.error, "▲ YOLO")),
         PermissionMode::ReadOnly => Some((theme.info, "◉ read-only")),
-        PermissionMode::Plan => Some((theme.accent2, "◇ plan · reads, then a plan to approve")),
+        PermissionMode::Plan => Some((theme.accent2, "◇ plan")),
     }
 }
 

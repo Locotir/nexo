@@ -144,14 +144,12 @@ fn the_vim_normal_mark_wears_no_permission_colour() {
 fn the_keys_line_keeps_the_send_key_and_help_when_it_is_narrow() {
     let mut a = app();
     let rows = rows_of(&draw(&mut a, 120, 24));
-    assert!(rows[22].contains("Enter send") && rows[22].contains("? help"));
+    // idle, the row says only where every key is
+    assert!(rows[22].starts_with(" ? help") && !rows[22].contains("Enter send"), "{}", rows[22]);
     for w in [45u16, 40, 36] {
         let rows = rows_of(&draw(&mut a, w, 24));
         let r = &rows[22];
-        assert!(r.contains("Enter send"), "{w}: {r}");
-        assert!(r.contains("? help"), "{w}: {r}");
-        // every hint is whole: no half word at the end
-        assert!(!r.contains("Shift+↑ b") || r.contains("Shift+↑ blocks"), "{w}: {r}");
+        assert!(r.contains("? help") && !r.contains("Ctrl+J") && !r.contains("mouse off"), "{w}: {r}");
     }
 }
 

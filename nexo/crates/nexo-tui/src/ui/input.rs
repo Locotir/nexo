@@ -43,11 +43,11 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
         let width_room = (editor.width as usize).saturating_sub(2);
         let text = if let Some((_, ended)) = app.sub_label() {
             if ended {
-                "ended · Esc back"
+                "ended"
             } else {
                 let n = app.sub_pending();
                 if n == 0 {
-                    "message this sub-agent · Esc back"
+                    "message this sub-agent"
                 } else if n == 1 {
                     "sent · arrives at its next step"
                 } else {
@@ -64,17 +64,14 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
             if app.quiet() {
                 "add a message"
             } else {
-                "type a message: it joins the turn at its next step"
+                "add to this turn"
             }
         } else if let Some((id, title, _)) = app.shared.last() {
             let name = if title.is_empty() { id } else { title };
-            shared = format!("⊕ what «{name}» knows goes with your next message · /shared-memory off drops it");
+            shared = format!("⊕ «{name}» goes with your next message");
             shared.as_str()
         } else if !app.mounted_projects.is_empty() {
-            shared = format!(
-                "◈ projects: {} · /panel for Mission Control · /project to mount/unmount",
-                app.mounted_projects.join(", ")
-            );
+            shared = format!("◈ projects: {}", app.mounted_projects.join(", "));
             shared.as_str()
         } else if let Some((t, s)) = tip_for_box(app, width_room) {
             tip_shown = Some(t);

@@ -86,14 +86,8 @@ pub(super) fn hint_pieces(app: &App, status_room: usize) -> Vec<Piece> {
             4,
             Some(HintHit::Queued),
             vec![Span::styled(
-                if app.quiet() {
-                    format!(" ◷ {} queued", app.queued)
-                } else if app.busy {
-                    format!(" ◷ {} queued · Enter send now", app.queued)
-                } else {
-                    // as short as the busy form, so it keeps its place beside the idle keys at 100 columns
-                    format!(" ◷ {} queued for next message", app.queued)
-                },
+                // the box under it says what Enter does with them
+                format!(" ◷ {} queued", app.queued),
                 base.fg(theme.warn).add_modifier(lit(HintHit::Queued)),
             )],
         ));
@@ -240,19 +234,14 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
     } else if app.selected.is_some() && app.input.is_empty() {
         let key = app.keymap.label(crate::keymap::Action::Diff).to_uppercase();
         let dk = if app.selected_is_edit() { format!(" {key} diff · ") } else { " ".to_string() };
-        format!("{dk}↑↓ move · → open · ← fold · Enter toggle · Esc or typing back to the draft")
-    } else if app.quiet() {
+        format!("{dk}↑↓ move · → open · ← fold · Enter toggle · Esc back")
+    } else if app.quiet() || app.busy {
+        // a running turn: the box under it says what typing does; every key is in `?`
         String::new()
-    } else if app.busy {
-        // the blocks key is said only once there is a block to step into
-        let blocks = if app.has_navigable() { " · Shift+↑ blocks" } else { "" };
-        format!(" Enter add a message · PgUp/PgDn scroll{blocks}")
     } else {
-        let blocks = if app.has_navigable() { " · Shift+↑ blocks" } else { "" };
-        format!(" Enter send · Ctrl+J newline · / commands · @ files · ! shell{blocks} · ? help")
+        " ? help".to_string()
     };
     let quiet = app.quiet();
-    let suffix = if app.mouse_on || quiet { "" } else { " · mouse off · /settings mouse to enable" };
     let mut prefix = match (app.input.vim, app.modal.is_some()) {
         (Some(crate::input::VimMode::Normal), false) => " NORMAL · i insert ·".to_string(),
         (Some(crate::input::VimMode::Insert), false) => " INSERT · Esc normal ·".to_string(),
@@ -266,7 +255,7 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
     if quiet && left.is_empty() {
         prefix = prefix.trim_end_matches('·').trim_end().to_string();
     }
-    let full = format!("{prefix}{left}{suffix}");
+    let full = format!("{prefix}{left}");
     let w = area.width as usize;
     // the keys come first, and the right side is whole pieces: the one that matters least goes first
     let keys_min = if app.status.is_some() { width(&full).min(w / 2) } else { width(&full).min(w) };
@@ -296,7 +285,7 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
     let keep_last = left.ends_with("? help");
     // the keys and what stands on the right never touch: a message (Ctrl+C again to quit) is not a continuation of the last key
     let gap = if right_w > 0 { HINT_GAP } else { 0 };
-    let left = fit_hints(&prefix, &left, suffix, keep_last, w.saturating_sub(right_w + gap));
+    let left = fit_hints(&prefix, &left, keep_last, w.saturating_sub(right_w + gap));
     let pad = w.saturating_sub(width(&left) + right_w);
     // a change of state (idle, busy, a block, the palette, a dialog) fades the new keys in
     let key = {
@@ -367,17 +356,14 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
     app.hint_hits.extend(hits);
 }
 
-/// Whole hints are dropped until the rest fits, so a key is never cut from its word: first the
-/// `suffix` (mouse note), then `base` from its end (with `keep_last`, from the one before the last,
-/// so the first hint, the main key, and the last, the help, stay); only what is left is truncated.
-pub(super) fn fit_hints(prefix: &str, base: &str, suffix: &str, keep_last: bool, w: usize) -> String {
+/// Whole hints are dropped until the rest fits, so a key is never cut from its word: `base` from its end (with
+/// `keep_last`, from the one before the last, so the first hint, the main key, and the last, the help, stay); only
+/// what is left is truncated.
+pub(super) fn fit_hints(prefix: &str, base: &str, keep_last: bool, w: usize) -> String {
     let mut parts: Vec<&str> = base.split(" · ").collect();
-    let mut suffix = suffix;
-    let build = |parts: &[&str], suffix: &str| format!("{prefix}{}{suffix}", parts.join(" · "));
-    while width(&build(&parts, suffix)) > w {
-        if !suffix.is_empty() {
-            suffix = "";
-        } else if keep_last && parts.len() > 2 {
+    let build = |parts: &[&str]| format!("{prefix}{}", parts.join(" · "));
+    while width(&build(&parts)) > w {
+        if keep_last && parts.len() > 2 {
             parts.remove(parts.len() - 2);
         } else if parts.len() > 1 {
             parts.pop();
@@ -385,7 +371,7 @@ pub(super) fn fit_hints(prefix: &str, base: &str, suffix: &str, keep_last: bool,
             break;
         }
     }
-    truncate(&build(&parts, suffix), w)
+    truncate(&build(&parts), w)
 }
 
 /// The local `HH:MM` a session began, read from its id (`20261115-205700-ab12`, UTC); the id itself when it is

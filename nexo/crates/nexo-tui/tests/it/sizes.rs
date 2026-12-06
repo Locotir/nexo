@@ -422,14 +422,14 @@ fn narrow_bars_drop_whole_hints_and_keep_the_first() {
         let hints = rows
             .iter()
             .rev()
-            .find(|r| r.contains("Enter send") || r.contains("Esc") || r.contains("↑↓"))
+            .find(|r| r.contains("? help") || r.contains("Esc") || r.contains("↑↓"))
             .cloned()
             .unwrap_or_default()
             .trim_end()
             .to_string();
         assert!(hints.chars().count() <= w as usize, "{w}: hint bar wider than the window: {hints:?}");
         if w >= 30 {
-            assert!(hints.contains("Enter send"), "{w}: the first hint is gone: {hints:?}");
+            assert!(hints.contains("? help"), "{w}: the help key is gone: {hints:?}");
         }
         for full in ["Ctrl+J newline", "/ commands", "@ files", "! shell", "Shift+↑ blocks"] {
             let (key, _) = full.split_once(' ').unwrap();

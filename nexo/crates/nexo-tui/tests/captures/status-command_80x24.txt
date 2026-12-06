@@ -2,8 +2,6 @@
  │ ●─╮ ╭─●   nexo 0.3.0                                                     │
  │   ╰●╯     deepseek/deepseek-chat · ask                                   │
  │ ●─╯ ╰─●   /tmp/project                                                   │
- │                                                                          │
- │ /model sets up a model · /resume picks a session · ? help                │
  ╰──────────────────────────────────────────────────────────────────────────╯
 
    type to ask · / commands · ? help
@@ -18,7 +16,9 @@
 
 
 
+
+
 ─ ask ──────────────────────────────────────────────────────────────────────────
 ›   ask anything
- Enter send · Ctrl+J newline · / commands · @ files · ! shell · ? help    14:00
+ ? help                                                                   14:00
  deepseek-chat on deepseek | ctx 42% | $0.0123 | 20261102-140000-ab12 …  │ 14:00
