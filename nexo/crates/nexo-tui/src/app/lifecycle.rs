@@ -56,6 +56,7 @@ impl App {
             queued: 0,
             queued_msgs: Vec::new(),
             queued_at: None,
+            enter_at: None,
             queue_rows: Vec::new(),
             hint_hits: Vec::new(),
             jobs: Vec::new(),

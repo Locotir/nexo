@@ -34,14 +34,42 @@ fn an_enter_right_after_queueing_does_not_stop_the_turn() {
     a.fx.clock = Some(t0 + Duration::from_millis(100));
     enter(&mut a, KeyEventKind::Press);
     assert_eq!(interrupts(&mut rx), 0, "100 ms after the queueing Enter");
-    // measured from the last Enter, the ignored one: 600 ms
-    a.fx.clock = Some(t0 + Duration::from_millis(700));
-    enter(&mut a, KeyEventKind::Press);
-    assert_eq!(interrupts(&mut rx), 0, "600 ms after the last Enter");
     a.fx.clock = Some(t0 + Duration::from_millis(1500));
     enter(&mut a, KeyEventKind::Press);
     assert_eq!(interrupts(&mut rx), 1, "a deliberate Enter after a pause stops the turn");
     assert_eq!(a.queued, 1, "the queue is the agent's to run");
+}
+
+#[test]
+fn enters_pressed_again_and_again_stop_the_turn_once_the_wait_has_passed() {
+    let t0 = Instant::now();
+    let (mut a, mut rx) = queued_at(t0);
+    // a person pressing Enter every 200 ms: the ones inside the wait after the queueing Enter only queue, and
+    // they do not push the wait further
+    for ms in [200, 400, 600] {
+        a.fx.clock = Some(t0 + Duration::from_millis(ms));
+        enter(&mut a, KeyEventKind::Press);
+        assert_eq!(interrupts(&mut rx), 0, "{ms} ms after the queueing Enter");
+    }
+    a.fx.clock = Some(t0 + Duration::from_millis(800));
+    enter(&mut a, KeyEventKind::Press);
+    assert_eq!(interrupts(&mut rx), 1, "the first press after the wait sends the queued request");
+}
+
+#[test]
+fn a_held_enter_sent_as_presses_does_not_stop_the_turn() {
+    // a terminal that does not report repeats sends a held key as presses, 30 ms apart after the first delay
+    let t0 = Instant::now();
+    let (mut a, mut rx) = queued_at(t0);
+    for ms in (660..=3000).step_by(30) {
+        a.fx.clock = Some(t0 + Duration::from_millis(ms));
+        enter(&mut a, KeyEventKind::Press);
+    }
+    assert_eq!(interrupts(&mut rx), 0, "the held key only queued");
+    // let go; a deliberate press after a pause stops the turn
+    a.fx.clock = Some(t0 + Duration::from_millis(4000));
+    enter(&mut a, KeyEventKind::Press);
+    assert_eq!(interrupts(&mut rx), 1);
 }
 
 #[test]

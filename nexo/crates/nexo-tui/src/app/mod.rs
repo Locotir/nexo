@@ -176,8 +176,10 @@ pub struct App {
     /// The text of each queued request, oldest first (the agent keeps the same order); may hold
     /// fewer than `queued` when the count came from the agent alone.
     pub queued_msgs: Vec<String>,
-    /// When the last Enter that queued a request, or that was ignored right after one, came (see `ENTER_AGAIN_WAIT`).
+    /// When the Enter that queued a request came, renewed by a held Enter's repeats (see `ENTER_AGAIN_WAIT`).
     pub queued_at: Option<Instant>,
+    /// When the last Enter on an empty draft with a request queued (or the queueing one) came, to tell a held key.
+    pub enter_at: Option<Instant>,
     /// The queued rows of the last frame, with the index of the request each one shows.
     pub queue_rows: Vec<(Rect, usize)>,
     /// The pieces of the keys row a click opens something from.

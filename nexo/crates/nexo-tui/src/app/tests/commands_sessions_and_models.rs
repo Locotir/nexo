@@ -819,3 +819,27 @@ fn effort_lists_xhigh_and_max_for_a_model_that_takes_them() {
     let values: Vec<&str> = p.items.iter().map(|i| i.value.as_str()).collect();
     assert_eq!(values, ["default", "low", "medium", "high", "xhigh", "max"]);
 }
+
+#[test]
+fn a_bare_model_name_typed_before_the_full_list_comes_goes_to_the_provider_whose_catalogue_lists_it() {
+    nexo_providers::catalogue::install(
+        nexo_providers::catalogue::Catalogue::parse(include_str!(
+            "../../../../nexo-providers/tests/fixtures/models_dev_excerpt.json"
+        ))
+        .unwrap(),
+    );
+    let (mut a, mut rx) = app();
+    // the configured pairs only: the catalogue's part of the list has not come yet
+    a.opts.models.push(("openai".into(), "gpt-5".into()));
+    a.run_command(Command::Model(Some("gpt-5-mini".into())));
+    let sent = drain(&mut rx);
+    assert!(
+        sent.iter().any(|c| matches!(c, AgentCommand::SetModel { provider: Some(p), model }
+            if p == "openai" && model == "gpt-5-mini")),
+        "{sent:?}"
+    );
+    // a name neither the list nor the catalogue knows stays on the provider in use
+    a.run_command(Command::Model(Some("my-local-model".into())));
+    let sent = drain(&mut rx);
+    assert!(sent.iter().any(|c| matches!(c, AgentCommand::SetModel { provider: None, .. })), "{sent:?}");
+}

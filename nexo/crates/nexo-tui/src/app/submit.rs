@@ -5,11 +5,15 @@ use super::*;
 /// How long a sent request may go unechoed before the screen says so.
 const UNECHOED_AFTER: Duration = Duration::from_secs(3);
 
-/// An empty-draft Enter this soon after the Enter that queued a request (or after a later ignored one) does not stop
-/// the turn: a double press or a held key only queues. It is longer than the system's key-repeat delay (660 ms on
-/// X11), because a held Enter's first repeat comes after it and only the repeats after that are measured from the
-/// last Enter.
+/// An empty-draft Enter this soon after the Enter that queued a request does not stop the turn: a double press only
+/// queues. The wait is measured from the queueing Enter, not from an ignored one, so pressing again and again stops
+/// the turn once it has passed. It is longer than the system's key-repeat delay (660 ms on X11), so a held Enter's
+/// first repeat is ignored; the repeats after it (see `HELD_GAP`) renew the wait.
 const ENTER_AGAIN_WAIT: Duration = Duration::from_millis(700);
+
+/// Two Enters closer than this are a held key's repeats (25 to 40 a second), not presses a person makes: a terminal
+/// that does not report repeats sends them as presses, and they renew the wait instead of stopping the turn.
+const HELD_GAP: Duration = Duration::from_millis(120);
 
 #[cfg(test)]
 thread_local! {
@@ -222,9 +226,14 @@ impl App {
             // Enter again with a request waiting: stop the turn and run the queued request now
             if self.busy && self.queued > 0 {
                 let now = self.now();
-                if self.queued_at.is_some_and(|t| now.saturating_duration_since(t) < ENTER_AGAIN_WAIT) {
-                    // too soon after the last Enter to be a decision: wait for a deliberate one
+                let last = self.enter_at.replace(now);
+                if last.is_some_and(|t| now.saturating_duration_since(t) < HELD_GAP) {
+                    // a held key: its repeats renew the wait
                     self.queued_at = Some(now);
+                    return;
+                }
+                if self.queued_at.is_some_and(|t| now.saturating_duration_since(t) < ENTER_AGAIN_WAIT) {
+                    // too soon after the queueing Enter to be a decision; the wait is not renewed by this press
                     return;
                 }
                 self.queued_at = None;
@@ -334,6 +343,7 @@ impl App {
             self.queued += 1;
             self.queued_msgs.push(body.to_string());
             self.queued_at = Some(self.now());
+            self.enter_at = self.queued_at;
             self.flash("queued: joins the turn at its next step · Enter again to stop the turn");
         }
         self.pulse(if self.busy { crate::fx_pulse::Cue::UserQueued } else { crate::fx_pulse::Cue::UserSent });
@@ -728,7 +738,9 @@ impl App {
     }
 
     /// The provider and model a `/model` argument names: `provider/model` as said, else a bare
-    /// name stays on the provider in use unless only another provider lists it.
+    /// name stays on the provider in use unless only another provider lists it. A name the list lacks
+    /// (the catalogue's part of it comes after the first frame) is looked up in the catalogue, among
+    /// the providers the list has.
     pub(super) fn model_target(&self, name: String) -> (Option<String>, String) {
         if let Some((p, m)) = name.split_once('/') {
             return (Some(p.to_string()), m.to_string());
@@ -737,9 +749,20 @@ impl App {
         if has(&self.provider) {
             return (None, name);
         }
-        let mut owners = self.opts.models.iter().filter(|(_, m)| *m == name).map(|(p, _)| p);
-        match (owners.next(), owners.next()) {
-            (Some(p), None) => (Some(p.clone()), name),
+        let mut owners: Vec<&String> = self.opts.models.iter().filter(|(_, m)| *m == name).map(|(p, _)| p).collect();
+        if owners.is_empty() {
+            if let Some(c) = nexo_providers::catalogue::cached() {
+                let mut known: Vec<&String> = self.opts.models.iter().map(|(p, _)| p).collect();
+                known.sort();
+                known.dedup();
+                owners = known.into_iter().filter(|p| c.chat_models_of(p).contains(&name)).collect();
+                if owners.contains(&&self.provider) {
+                    return (None, name);
+                }
+            }
+        }
+        match owners[..] {
+            [p] => (Some(p.clone()), name),
             _ => (None, name),
         }
     }
