@@ -1,0 +1,47 @@
+use super::*;
+use crate::render::markdown::text_of;
+
+#[test]
+fn renders_horizontal_flowchart_with_box_drawing_and_labels() {
+    let md = "flowchart LR\n  A[Client] -->|HTTPS| B{Router}\n  B -->|OK| C[(Postgres)]";
+    let lines = render(md, 80, &Theme::nexo()).expect("flowchart");
+    let joined = lines.iter().map(text_of).collect::<Vec<_>>().join("\n");
+    assert!(joined.contains("Client") && joined.contains("Router") && joined.contains("Postgres"), "{joined}");
+    assert!(joined.contains("HTTPS") && joined.contains('▶'), "{joined}");
+    assert!(lines.iter().all(|l| width(&text_of(l)) <= 80), "{joined}");
+}
+
+#[test]
+fn renders_sequence_diagram_with_lifelines_and_arrows() {
+    let md =
+        "sequenceDiagram\n  participant C as Client\n  participant S as API\n  C->>S: POST /login\n  S-->>C: 200 OK";
+    let lines = render(md, 70, &Theme::nexo()).expect("sequence");
+    let joined = lines.iter().map(text_of).collect::<Vec<_>>().join("\n");
+    assert!(joined.contains("Client") && joined.contains("API"), "{joined}");
+    assert!(joined.contains("POST /login") && joined.contains("200 OK"), "{joined}");
+    assert!(joined.contains('▶') && joined.contains('◀'), "{joined}");
+    assert!(lines.iter().all(|l| width(&text_of(l)) <= 70), "{joined}");
+}
+
+#[test]
+fn renders_state_and_pie_diagrams_within_width() {
+    let st = "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running : start\n  Running --> [*]";
+    let slines = render(st, 50, &Theme::nexo()).expect("state");
+    let sjoined = slines.iter().map(text_of).collect::<Vec<_>>().join("\n");
+    assert!(sjoined.contains("Idle") && sjoined.contains("Running") && sjoined.contains("start"), "{sjoined}");
+
+    let pie = "pie title Token split\n  \"Cached\" : 74\n  \"Fresh\" : 26";
+    let plines = render(pie, 50, &Theme::nexo()).expect("pie");
+    let pjoined = plines.iter().map(text_of).collect::<Vec<_>>().join("\n");
+    assert!(pjoined.contains("Token split") && pjoined.contains("74.0%") && pjoined.contains("26.0%"), "{pjoined}");
+    assert!(plines.iter().all(|l| width(&text_of(l)) <= 50), "{pjoined}");
+}
+
+#[test]
+fn narrow_widths_never_overflow_or_panic() {
+    let md = "flowchart TD\n  A[Very Long Node Name Here] -->|edge label| B[Another Long Node]\n  B --> C[Third]";
+    for w in [12, 20, 32, 60] {
+        let lines = render(md, w, &Theme::nexo()).expect("renders at narrow width");
+        assert!(lines.iter().all(|l| width(&text_of(l)) <= w), "overflow at {w}");
+    }
+}
