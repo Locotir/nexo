@@ -2,7 +2,7 @@
 
 Checked against the code of `main` after the masking rename (2026-12-01). The running engine is the one in
 `nexo/crates/nexo-race/src/masking/` (`MaskingEngine`), driven by `BuiltIn` in
-`nexo/crates/nexo-agent/src/context.rs` and the turn loop in `nexo/crates/nexo-agent/src/turn/start.rs`.
+`nexo/crates/nexo-agent/src/context.rs` and the turn loop in `nexo/crates/nexo-agent/src/turn/start/`.
 Constants are quoted with the file that holds them. Diagrams show the mechanism; their numbers are illustrative.
 
 ## Principles
@@ -27,7 +27,7 @@ spec asks for it (below).
 
 ## One model call, in order
 
-1. **The host sets the window.** `view_window` (`turn/start.rs`) gives the engine
+1. **The host sets the window.** `view_window` (`turn/start/view.rs`) gives the engine
    `room x 0.95 / ratio` estimated tokens once the provider's token count has been compared with the estimate
    (`ratio`), and `room x 17/20` before any count. `room` is the model's window less the reply. After a
    request the provider refused as too long with no number, the ceiling is three quarters of that request

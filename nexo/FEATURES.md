@@ -166,7 +166,7 @@ runs all of them; the last column names the test function.
 | Git worktrees for a session or sub-agent | `nexo -w NAME`, `nexo worktree list/remove/prune`, [docs/WORKTREES.md](docs/WORKTREES.md) |
 | Background lanes on a clock | `nexo team`, `team.toml`, [docs/TEAM.md](docs/TEAM.md) |
 | Sub-agent kind `lead` (up to 4 workers, checks each report) and the `work` tool | [docs/work.md](docs/work.md), [docs/agent-profile-survey.md](docs/agent-profile-survey.md) |
-| Dual-graph coordination (linked entity/coverage graph + execution frontier with hot/cold folding and dead-end detection, in the ephemeral tail and worker briefings) | `[agent] coordination_graph`, `crates/nexo-agent/src/dual_graph.rs` |
+| Dual-graph coordination (linked entity/coverage graph + execution frontier with hot/cold folding and dead-end detection, in the ephemeral tail and worker briefings) | `[agent] coordination_graph`, `crates/nexo-agent/src/dual_graph/mod.rs` |
 | Managed policy pinned by an administrator | `managed.toml`, [docs/MANAGED-POLICY.md](docs/MANAGED-POLICY.md) |
 | Editors over the Agent Client Protocol | `nexo acp`, [docs/ACP.md](docs/ACP.md) |
 | The site API of a capture, called through your own browser if needed | `nexo api`, [docs/api.md](docs/api.md), [../docs/api.md](../docs/api.md) |
