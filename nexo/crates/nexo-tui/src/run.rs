@@ -113,6 +113,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
         let resting = app.load() == frame::Load::Idle;
         let dirty_before = app.dirty;
         let mut by_event = true;
+        let mut by_input = false;
         let mut usage_notified = false;
         let wake = {
             let now = Instant::now();
@@ -124,7 +125,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
         // Prioritize keyboard/mouse input over incoming subagent event floods so typing and scrolling stay instant.
         tokio::select! {
             biased;
-            ev = events.next() => match ev {
+            ev = events.next() => match ev.inspect(|_| by_input = true) {
                 Some(Ok(e)) if event::may_start_paste(&e) && (pasting.is_some() || app.takes_paste()) => {
                     // keys arriving faster than hands type are a paste (terminals without
                     // bracketed paste, the Windows console): gather them, through the pauses
@@ -226,6 +227,10 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
         let now = Instant::now();
         if pasting.as_ref().is_some_and(|(_, last)| last.elapsed() >= event::PASTE_GAP * 2) {
             end_paste(&mut app, &mut pasting);
+        }
+        // what a key or the mouse changed is drawn at once, not at the next frame of the streaming pace
+        if by_input && app.dirty {
+            pacer.input();
         }
         if by_event && resting && ((app.dirty && !dirty_before) || app.load() != frame::Load::Idle) {
             pacer.kick();

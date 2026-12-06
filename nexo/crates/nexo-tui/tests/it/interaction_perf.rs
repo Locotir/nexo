@@ -742,3 +742,39 @@ fn idle_tick_with_live_block_among_history() {
     }
     report("idle-tick", CARDS, &mut ticks);
 }
+
+/// Key-to-screen while output streams: the run loop's pacer draws a typed key within
+/// [`frame::INPUT_FRAME`] of the last frame instead of waiting out the 16 ms streaming frame
+/// (median 14 ms for a key between frames before, in a real pty), and the streaming pace holds.
+#[test]
+fn key_during_streaming_is_drawn_without_waiting_out_the_frame() {
+    use nexo_tui::frame::{self, Load, Pacer};
+    let t0 = Instant::now();
+    let mut p = Pacer::new(t0, true);
+    let mut worst = Duration::ZERO;
+    let mut stream_draws = 0;
+    let mut now = t0;
+    // one second of a streamed reply (dirty every 2 ms), a key every 30 ms at an offset that walks the frame
+    let mut next_key = t0 + Duration::from_millis(7);
+    let mut typed: Option<Instant> = None;
+    while now < t0 + Duration::from_secs(1) {
+        if now >= next_key {
+            p.input();
+            typed.get_or_insert(now);
+            next_key += Duration::from_millis(30);
+        }
+        if p.draw(now, true) {
+            match typed.take() {
+                Some(at) => worst = worst.max(now - at),
+                None => stream_draws += 1,
+            }
+        }
+        // the loop sleeps until the pacer's next wake, or until the next key or streamed piece
+        let sleep = p.sleep(now, Load::Motion, true, None).unwrap_or(Duration::from_millis(2));
+        now = (now + sleep.max(Duration::from_micros(100))).min(next_key).min(now + Duration::from_millis(2));
+    }
+    eprintln!("key during streaming: worst key-to-frame {worst:?}, {stream_draws} streamed frames");
+    assert!(worst <= frame::INPUT_FRAME, "a key waited {worst:?} for its frame");
+    // the stream keeps its ~60 fps cap: no more frames than one per FRAME besides the keys' own
+    assert!(stream_draws <= 1000 / frame::FRAME.as_millis() as usize + 1, "{stream_draws}");
+}

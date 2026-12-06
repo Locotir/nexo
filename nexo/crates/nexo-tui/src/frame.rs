@@ -12,6 +12,9 @@ use ratatui::Terminal;
 
 /// The shortest time between two frames (~60 fps).
 pub const FRAME: Duration = Duration::from_millis(16);
+/// The shortest time between two frames when a key or the mouse changed the screen: what was typed
+/// shows at once instead of waiting out the frame, while a key held down still cannot spin the loop.
+pub const INPUT_FRAME: Duration = Duration::from_millis(4);
 /// The spinner beat: one step of `App::spinner`, about 12 a second (the one rate every looping mark moves at).
 pub const BEAT: Duration = Duration::from_millis(83);
 /// What an idle screen still checks now and then (the git branch, a status command).
@@ -54,11 +57,27 @@ pub struct Pacer {
     /// Something happened while the clock rested: the next tick comes within a frame, so a
     /// window or a fade that the event started moves at once instead of after the slow tick.
     kicked: bool,
+    /// Input changed the screen since the last frame: the next one may come after [`INPUT_FRAME`].
+    input: bool,
 }
 
 impl Pacer {
     pub fn new(now: Instant, animations: bool) -> Pacer {
-        Pacer { last_draw: None, last_tick: now, last_beat: now, animations, kicked: false }
+        Pacer { last_draw: None, last_tick: now, last_beat: now, animations, kicked: false, input: false }
+    }
+
+    /// A key or the mouse changed the screen: its frame is due [`INPUT_FRAME`] after the last.
+    pub fn input(&mut self) {
+        self.input = true;
+    }
+
+    /// The shortest gap before the next frame.
+    fn gap(&self) -> Duration {
+        if self.input {
+            INPUT_FRAME
+        } else {
+            FRAME
+        }
     }
 
     /// An event came while resting: the next tick is due one frame after the last.
@@ -98,10 +117,11 @@ impl Pacer {
 
     /// Whether to draw now (something changed and the last frame is old enough); marks it.
     pub fn draw(&mut self, now: Instant, dirty: bool) -> bool {
-        if !dirty || self.last_draw.is_some_and(|t| now.saturating_duration_since(t) < FRAME) {
+        if !dirty || self.last_draw.is_some_and(|t| now.saturating_duration_since(t) < self.gap()) {
             return false;
         }
         self.last_draw = Some(now);
+        self.input = false;
         true
     }
 
@@ -111,7 +131,7 @@ impl Pacer {
         let mut at: Option<Instant> = deadline;
         let mut soon = |t: Instant| at = Some(at.map_or(t, |a| a.min(t)));
         if dirty {
-            soon(self.last_draw.map_or(now, |t| t + FRAME));
+            soon(self.last_draw.map_or(now, |t| t + self.gap()));
         }
         soon(self.last_tick + self.cadence(load));
         at.map(|t| t.saturating_duration_since(now))
@@ -255,6 +275,20 @@ mod tests {
         let mut p = Pacer::new(t0, true);
         assert_eq!(p.sleep(t0, Load::Idle, true, None), Some(Duration::ZERO));
         assert!(p.draw(t0, true));
+    }
+
+    #[test]
+    fn held_keys_cannot_spin_the_loop() {
+        let t0 = Instant::now();
+        let mut p = Pacer::new(t0, true);
+        let draws = (0..1000u64)
+            .filter(|i| {
+                p.input();
+                p.draw(t0 + Duration::from_micros(i * 100), true)
+            })
+            .count();
+        // 100 ms of a key every 0.1 ms: at most one frame per INPUT_FRAME
+        assert!(draws <= 26, "{draws}");
     }
 
     #[test]
