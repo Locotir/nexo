@@ -86,6 +86,7 @@ pub fn flush<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> anyhow::R
         let part = part.to_vec();
         terminal.insert_before(part.len() as u16, |buf| {
             Paragraph::new(part).render(buf.area, buf);
+            crate::ui::scrub(buf);
         })?;
     }
     app.dirty = true;
