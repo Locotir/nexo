@@ -3,9 +3,9 @@
 //! doc of [`RelayBrowser`] lists what differs on purpose.
 
 use crate::{
-    browsers, ActionEvent, Browser, BrowserEntry, CaptureStats, ConsoleEntry, Element, Error, ExportOptions,
-    FillReport, LaunchOptions, Modifiers, NetDetail, NetEntry, PageText, PageTree, ReadPageOptions, RecordInfo,
-    RecordOptions, RecordSummary, RelayBrowser, Result, Snapshot, TabInfo, Wait,
+    browsers, ActionEvent, AnyTab, Browser, BrowserEntry, CaptureStats, Closed, ConsoleEntry, Element, Error,
+    ExportOptions, FillReport, LaunchOptions, Modifiers, NetDetail, NetEntry, PageText, PageTree, ReadPageOptions,
+    RecordInfo, RecordOptions, RecordSummary, RelayBrowser, Result, Snapshot, TabInfo, Wait,
 };
 use nexo_relay::Dirs;
 use std::path::Path;
@@ -41,6 +41,13 @@ impl AnyBrowser {
             AnyBrowser::Real(b) => b.export_har(),
         }
     }
+}
+
+fn all_tabs_unsupported(what: &str) -> Error {
+    Error::NotConnected(format!(
+        "{what} works on the person's own browser; nexo's headless browser has only the tabs nexo opened (use `tabs` \
+         and `tab_close`, or `select_browser` first)"
+    ))
 }
 
 pub enum AnyBrowser {
@@ -195,6 +202,22 @@ impl AnyBrowser {
         match self {
             AnyBrowser::Headless(_) => "headless",
             AnyBrowser::Real(r) => &r.info().id,
+        }
+    }
+
+    /// Every tab of the person's browser (see [`RelayBrowser::all_tabs`]); nexo's own browser has only its tabs.
+    pub async fn all_tabs(&self) -> Result<Vec<AnyTab>> {
+        match self {
+            AnyBrowser::Real(b) => b.all_tabs().await,
+            AnyBrowser::Headless(_) => Err(all_tabs_unsupported("all_tabs")),
+        }
+    }
+
+    /// Closes any tabs of the person's browser by id (see [`RelayBrowser::close_tabs`]).
+    pub async fn close_tabs(&self, ids: &[i64]) -> Result<Closed> {
+        match self {
+            AnyBrowser::Real(b) => b.close_tabs(ids).await,
+            AnyBrowser::Headless(_) => Err(all_tabs_unsupported("close_tabs")),
         }
     }
 

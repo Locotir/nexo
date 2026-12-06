@@ -21,8 +21,9 @@ const HANDSHAKE: Duration = Duration::from_secs(5);
 
 /// Requests an agent can make that name a tab.
 const TAB_METHODS: [&str; 4] = ["tabs.close", "tabs.activate", "window.resize", "cdp"];
-/// Requests that name none.
-const FREE_METHODS: [&str; 2] = ["tabs.list", "tabs.create"];
+/// Requests that name none. `tabs.all` and `tabs.closeAny` reach every tab, so the extension answers them only when
+/// the person turned that on in its options, and never for another session's tabs.
+const FREE_METHODS: [&str; 4] = ["tabs.list", "tabs.create", "tabs.all", "tabs.closeAny"];
 
 struct Session {
     name: String,

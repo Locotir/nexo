@@ -37,7 +37,7 @@ pub use record::{ActionEvent, ActionKind, RecordInfo, RecordOptions, RecordSumma
 pub use redact::{body_marked, header_value_marked, marker, REDACTED};
 pub use relay::{browsers, BrowserEntry, RelayBrowser};
 pub use snapshot::{Element, Filter, PageTree, ReadPageOptions, Snapshot, DEFAULT_DEPTH, DEFAULT_MAX_CHARS};
-pub use tabs::TabInfo;
+pub use tabs::{AnyTab, Closed, TabInfo};
 
 use chromiumoxide::browser::{Browser as Chrome, BrowserConfig};
 use chromiumoxide::cdp::browser_protocol::dom::SetFileInputFilesParams;

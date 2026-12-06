@@ -48,7 +48,7 @@ impl Tool for BrowserTool {
                     "option": {"type": "string", "description": "select: option text or value."},
                     "checked": {"type": "boolean", "description": "set_checkbox: tick or untick."},
                     "keys": {"type": "string", "description": "press: \"Enter\", \"Ctrl+A\", \"Tab Tab Enter\"."},
-                    "to": {"type": "string", "description": "scroll: up, down, top, bottom or a target. resize: 1280x720. click_xy, double_click, right_click, hover_xy: 120,300. drag: X1,Y1,X2,Y2. scroll_xy: X,Y,DX,DY. tab_switch, tab_close: tab number. network: request number for details."},
+                    "to": {"type": "string", "description": "scroll: up, down, top, bottom or a target. resize: 1280x720. click_xy, double_click, right_click, hover_xy: 120,300. drag: X1,Y1,X2,Y2. scroll_xy: X,Y,DX,DY. tab_switch, tab_close: tab number. close_tabs: tab ids from all_tabs, e.g. 812,815. network: request number for details."},
                     "modifiers": {"type": "string", "description": "click_xy, double_click, right_click, drag: ctrl, shift, alt, meta joined by +."},
                     "selector": {"type": "string", "description": "read_text: only this part (CSS). wait: what to wait for. console, network: regex filter."},
                     "filter": {"type": "string", "enum": ["all", "interactive"], "description": "read_page: default all."},
@@ -73,7 +73,7 @@ impl Tool for BrowserTool {
                           first `browsers`, then `select_browser`; no /chrome if listed. Discovery grants no access. \
                           Never bypass CAPTCHA/bot checks: stop and tell the person.",
             params: &[
-                ("action", "open{url?,profile?,visible?} navigate{url} snapshot read_page{filter?,depth?,ref_id?,max_chars?} read_text{selector?} click{target} fill{target,value} fill_batch{fields} select{target,option} set_checkbox{target,checked} press{keys} hover{target} scroll{to} wait{selector?,ms?} screenshot{full?} back forward reload eval{value} console{selector?} network{selector?,to?} tabs tab_new{url} tab_switch{to} tab_close{to} upload{target,value} resize{to} find{target} click_xy|double_click|right_click|drag|hover_xy|scroll_xy{to,modifiers?} type_text{value} start_recording stop_recording export_gif{value?,gif?} clear_recording capture_start capture_stop capture_save{path} batch{steps} close browsers select_browser{id} switch_browser"),
+                ("action", "open{url?,profile?,visible?} navigate{url} snapshot read_page{filter?,depth?,ref_id?,max_chars?} read_text{selector?} click{target} fill{target,value} fill_batch{fields} select{target,option} set_checkbox{target,checked} press{keys} hover{target} scroll{to} wait{selector?,ms?} screenshot{full?} back forward reload eval{value} console{selector?} network{selector?,to?} tabs tab_new{url} tab_switch{to} tab_close{to} all_tabs close_tabs{to} upload{target,value} resize{to} find{target} click_xy|double_click|right_click|drag|hover_xy|scroll_xy{to,modifiers?} type_text{value} start_recording stop_recording export_gif{value?,gif?} clear_recording capture_start capture_stop capture_save{path} batch{steps} close browsers select_browser{id} switch_browser"),
                 ("target", "ref (e3), CSS selector or text"),
                 ("profile", "persistent keeps logins"),
                 ("keys", "e.g. Enter, Ctrl+A, Tab Tab"),

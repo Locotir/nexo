@@ -36,7 +36,9 @@ per-session confirmation. Chrome's debugging bar remains visible and provides th
 - `close` leaves the tabs open; nexo only lets go of them.
 - JavaScript dialogs (alert, confirm, prompt) are dismissed automatically.
 - File inputs cannot be clicked: use `upload`.
-- Only tabs nexo opened (or that they opened) are in scope.
+- Only tabs nexo opened (or that they opened) are in scope. With "Allow nexo to see and close all tabs" on in the
+  extension's options, `all_tabs` lists every tab (title and address) and `close_tabs` closes any of them except
+  pinned tabs, another session's tabs and a window's last tab; with it off both answer how to turn it on.
 - Cookie, storage and download commands are refused, and so are the browser's own pages (`chrome://`, `edge://`, the
   extensions page): the extension answers "nexo does not open the browser's own pages".
 - Cancel on the debugging bar, or closing the browser, ends the session.

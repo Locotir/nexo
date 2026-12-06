@@ -124,6 +124,8 @@ impl BrowserTool {
                 let tabs = b.tabs().await.map(|t| show_tabs(&t)).unwrap_or_default();
                 Ok(Step { text: format!("closed tab {i}\n{tabs}"), page: true })
             }
+            Action::AllTabs => read("all_tabs", b.all_tabs().await.map(|t| show_all_tabs(&t))),
+            Action::CloseTabs(ids) => read("close_tabs", b.close_tabs(&ids).await.map(|c| show_closed(&c))),
             Action::Upload(t, path) => {
                 changed(b.upload(t, resolve(cwd, path)).await.map(|_| format!("uploaded {path} to {t}")))
             }

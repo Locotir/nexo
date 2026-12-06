@@ -81,6 +81,10 @@ fn every_action_parses_from_its_arguments() {
         (json!({"action": "tab_new", "url": "https://a.b"}), Action::TabNew("https://a.b")),
         (json!({"action": "tab_switch", "to": 1}), Action::TabSwitch(1)),
         (json!({"action": "tab_close", "to": "2"}), Action::TabClose(2)),
+        (json!({"action": "all_tabs"}), Action::AllTabs),
+        (json!({"action": "close_tabs", "to": "812, 815 9"}), Action::CloseTabs(vec![812, 815, 9])),
+        (json!({"action": "close_tabs", "to": [3, "4"]}), Action::CloseTabs(vec![3, 4])),
+        (json!({"action": "close_tabs", "to": 7}), Action::CloseTabs(vec![7])),
         (json!({"action": "upload", "target": "e7", "value": "cv.pdf"}), Action::Upload("e7", "cv.pdf")),
         (json!({"action": "resize", "to": "390x844"}), Action::Resize(390, 844)),
         (json!({"action": "click_xy", "to": "10, 20.5"}), Action::ClickXy(10.0, 20.5, Modifiers::default())),
@@ -611,4 +615,45 @@ fn a_fill_report_says_what_did_not_take() {
             && text.contains("NOT FOUND (1): Phone")
             && text.contains("FAILED (1): e2 (disabled)")
     );
+}
+
+#[test]
+fn close_tabs_refuses_what_is_not_a_list_of_tab_ids() {
+    let err = |v: Value| parse(&v).unwrap_err();
+    assert!(err(json!({"action": "close_tabs"})).contains("tab ids from `all_tabs`"));
+    assert!(err(json!({"action": "close_tabs", "to": ""})).contains("tab ids"));
+    assert!(err(json!({"action": "close_tabs", "to": "1,x"})).contains("tab ids"));
+    assert!(err(json!({"action": "close_tabs", "to": [-1]})).contains("tab ids"));
+    let many: Vec<i64> = (0..101).collect();
+    assert!(err(json!({"action": "close_tabs", "to": many})).contains("at most 100"));
+}
+
+#[test]
+fn all_tabs_and_closed_read_as_lines() {
+    let tabs = [
+        nexo_browser::AnyTab {
+            id: 812,
+            window: 1,
+            title: "Inbox".into(),
+            url: "https://mail.example".into(),
+            active: true,
+            pinned: true,
+            nexo: false,
+        },
+        nexo_browser::AnyTab {
+            id: 815,
+            window: 1,
+            title: "Docs".into(),
+            url: "https://docs.example".into(),
+            active: false,
+            pinned: false,
+            nexo: true,
+        },
+    ];
+    let text = show_all_tabs(&tabs);
+    assert!(text.starts_with("2 tabs"), "{text}");
+    assert!(text.contains("812* pinned w1 Inbox  https://mail.example"), "{text}");
+    assert!(text.contains("815 nexo w1 Docs  https://docs.example"), "{text}");
+    let c = nexo_browser::Closed { closed: vec![815], skipped: vec![(812, "pinned".into())] };
+    assert_eq!(show_closed(&c), "closed 815\nleft 812 open: pinned");
 }

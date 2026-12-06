@@ -47,9 +47,33 @@ fn extension_asks_for_what_the_design_needs_and_no_more() {
 
 #[test]
 fn the_extension_opens_no_page_of_its_own() {
-    // consent is given in nexo, so the extension has no page to ship
+    // consent is given in nexo; the only page is the options page Chrome opens when the person asks for it
     let background = EXTENSION_FILES[1].1;
     assert!(!background.contains(".html") && !background.contains("runtime.getURL"));
+    let m: serde_json::Value = serde_json::from_str(EXTENSION_FILES[0].1).unwrap();
+    assert_eq!(m["options_ui"]["page"], "options.html");
+    assert!(EXTENSION_FILES.iter().any(|(name, _)| *name == "options.html"));
+}
+
+#[test]
+fn every_tab_is_reached_only_with_the_option_on_and_never_through_the_debugger() {
+    let background = EXTENSION_FILES[1].1;
+    let options = EXTENSION_FILES.iter().find(|(n, _)| *n == "options.js").unwrap().1;
+    // the same storage key on both sides, and it must be exactly true (off by default)
+    assert!(background.contains("const ALL_TABS_KEY = \"allowAllTabs\""));
+    assert!(options.contains("const KEY = \"allowAllTabs\""));
+    assert!(background.contains("got[ALL_TABS_KEY] !== true"));
+    for case in ["case \"tabs.all\":", "case \"tabs.closeAny\":"] {
+        let at = background.find(case).expect(case);
+        assert!(background[at..at + 80].contains("await needAllTabs();"), "{case} is not gated");
+    }
+    // listing reads the tab strip only; closing never touches pinned tabs, other sessions' or a window's last tab
+    let all = &background[background.find("async function allTabs").unwrap()..];
+    let all = &all[..all.find("\n}\n").unwrap()];
+    assert!(!all.contains("debugger") && !all.contains("attach"));
+    for rule in ["t.pinned", "owner !== sid", "<= 1"] {
+        assert!(background.contains(rule), "{rule}");
+    }
 }
 
 #[test]

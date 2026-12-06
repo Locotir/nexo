@@ -26,8 +26,8 @@ use crate::export::{self, ExportOptions};
 use crate::pointer::{self, Modifiers};
 use crate::record::Frame;
 use crate::{
-    Error, FillReport, Filter, PageText, PageTree, ReadPageOptions, RecordOptions, RecordSummary, Result, Snapshot,
-    TabInfo, Wait, ACT_JS, WAIT_CAP_MS,
+    AnyTab, Closed, Error, FillReport, Filter, PageText, PageTree, ReadPageOptions, RecordOptions, RecordSummary,
+    Result, Snapshot, TabInfo, Wait, ACT_JS, WAIT_CAP_MS,
 };
 use base64::Engine;
 use nexo_relay::client::{Client, Error as WireError, Event};

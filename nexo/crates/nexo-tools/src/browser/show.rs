@@ -140,6 +140,39 @@ pub(super) fn show_lines<T>(list: &[T], line: impl Fn(&T) -> String) -> String {
 }
 
 /// `index* title  url`; the star marks the tab the actions work on.
+/// Every tab of the person's browser: `id[*][ pinned][ nexo] window title  url`.
+pub(super) fn show_all_tabs(tabs: &[nexo_browser::AnyTab]) -> String {
+    if tabs.is_empty() {
+        return "no tabs".to_string();
+    }
+    let lines: Vec<String> = tabs
+        .iter()
+        .map(|t| {
+            format!(
+                "{}{}{}{} w{} {}  {}",
+                t.id,
+                if t.active { "*" } else { "" },
+                if t.pinned { " pinned" } else { "" },
+                if t.nexo { " nexo" } else { "" },
+                t.window,
+                one_line(&t.title, 80),
+                one_line(&t.url, 200)
+            )
+        })
+        .collect();
+    format!("{} tabs (id, * = selected in its window; close_tabs takes the ids)\n{}", tabs.len(), lines.join("\n"))
+}
+
+/// What `close_tabs` did.
+pub(super) fn show_closed(c: &nexo_browser::Closed) -> String {
+    let ids = |v: &[i64]| v.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
+    let mut out = if c.closed.is_empty() { "closed no tab".to_string() } else { format!("closed {}", ids(&c.closed)) };
+    for (id, why) in &c.skipped {
+        out.push_str(&format!("\nleft {id} open: {}", one_line(why, 80)));
+    }
+    out
+}
+
 pub(super) fn show_tabs(tabs: &[TabInfo]) -> String {
     let lines: Vec<String> = tabs
         .iter()

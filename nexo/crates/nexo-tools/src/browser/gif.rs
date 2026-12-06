@@ -115,6 +115,7 @@ fn label_of(action: &Action<'_>) -> Option<String> {
         Action::TabNew(url) => format!("new tab {url}"),
         Action::TabSwitch(i) => format!("switch to tab {i}"),
         Action::TabClose(i) => format!("close tab {i}"),
+        Action::CloseTabs(ids) => format!("close {} tabs", ids.len()),
         Action::Upload(target, _) => format!("upload to {target}"),
         Action::Resize(w, h) => format!("resize {w}x{h}"),
         Action::TypeText(t) => format!("type {} characters", t.chars().count()),

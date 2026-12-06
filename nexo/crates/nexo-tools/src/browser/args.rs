@@ -34,6 +34,10 @@ pub(super) enum Action<'a> {
     TabNew(&'a str),
     TabSwitch(usize),
     TabClose(usize),
+    /// Every tab of the person's browser, by browser tab id (needs the extension's "all tabs" option).
+    AllTabs,
+    /// Closes tabs of the person's browser by the ids `all_tabs` gave.
+    CloseTabs(Vec<i64>),
     Upload(&'a str, &'a str),
     Resize(u32, u32),
     ClickXy(f64, f64, Modifiers),
@@ -87,7 +91,7 @@ impl ReadPageArgs<'_> {
 }
 
 pub(super) const ACTIONS: &str = "open, navigate, snapshot, read_page, read_text, click, fill, fill_batch, select, set_checkbox, press, hover, scroll, \
-                       wait, screenshot, back, forward, reload, eval, console, network, tabs, tab_new, tab_switch, tab_close, \
+                       wait, screenshot, back, forward, reload, eval, console, network, tabs, tab_new, tab_switch, tab_close, all_tabs, close_tabs, \
                        upload, resize, find, click_xy, double_click, right_click, drag, hover_xy, scroll_xy, type_text, start_recording, stop_recording, export_gif, clear_recording, capture_start, capture_stop, capture_save, batch, close, browsers, select_browser, switch_browser";
 
 /// A required text argument; the error says which action needs it.
@@ -161,6 +165,34 @@ pub(super) fn index_arg(args: &Value, action: &str) -> Result<usize, String> {
     int_arg(args, "to")
         .map(|i| i as usize)
         .ok_or_else(|| format!("browser {action}: `to` (the tab number, from `tabs`) is required"))
+}
+
+/// Most tabs one `close_tabs` call closes.
+const MAX_CLOSE: usize = 100;
+
+/// The browser tab ids of `close_tabs`: `to` as "12,34 56" or a list of numbers.
+pub(super) fn tab_ids(args: &Value) -> Result<Vec<i64>, String> {
+    let bad = || "browser close_tabs: `to` must be tab ids from `all_tabs`, e.g. \"812,815\"".to_string();
+    let ids: Vec<i64> = match args.get("to") {
+        Some(Value::String(s)) => s
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|p| !p.is_empty())
+            .map(|p| p.parse::<i64>().map_err(|_| bad()))
+            .collect::<Result<_, _>>()?,
+        Some(Value::Number(n)) => vec![n.as_i64().ok_or_else(bad)?],
+        Some(Value::Array(a)) => a
+            .iter()
+            .map(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).ok_or_else(bad))
+            .collect::<Result<_, _>>()?,
+        _ => return Err(bad()),
+    };
+    if ids.is_empty() || ids.iter().any(|i| *i < 0) {
+        return Err(bad());
+    }
+    if ids.len() > MAX_CLOSE {
+        return Err(format!("browser close_tabs: at most {MAX_CLOSE} tabs per call"));
+    }
+    Ok(ids)
 }
 
 /// A positive whole number that may be left out; present but unusable is an error that says what it must be.
@@ -246,6 +278,8 @@ pub(super) fn parse(args: &Value) -> Result<Action<'_>, String> {
         "tab_new" => Action::TabNew(need(args, "url", action)?),
         "tab_switch" => Action::TabSwitch(index_arg(args, action)?),
         "tab_close" => Action::TabClose(index_arg(args, action)?),
+        "all_tabs" => Action::AllTabs,
+        "close_tabs" => Action::CloseTabs(tab_ids(args)?),
         "upload" => Action::Upload(need(args, "target", action)?, need(args, "value", action)?),
         "resize" => match pair(need(args, "to", action)?) {
             Some((w, h)) if (1.0..=65535.0).contains(&w) && (1.0..=65535.0).contains(&h) => {

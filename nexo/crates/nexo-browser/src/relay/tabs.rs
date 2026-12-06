@@ -132,6 +132,30 @@ impl RelayBrowser {
         Ok(())
     }
 
+    /// Every tab of the browser's normal windows (title and address only). The extension answers only when the
+    /// person turned on "Allow nexo to see and close all tabs" in its options.
+    pub async fn all_tabs(&self) -> Result<Vec<AnyTab>> {
+        let reply = self.inner.req("tabs.all", json!({})).await?;
+        Ok(parse_all_tabs(&reply))
+    }
+
+    /// Closes tabs by the ids `all_tabs` gave. Pinned tabs, another session's tabs and the last tab of a window
+    /// stay open; the answer says which and why. Same option as [`RelayBrowser::all_tabs`].
+    pub async fn close_tabs(&self, ids: &[i64]) -> Result<Closed> {
+        let reply = self.inner.req("tabs.closeAny", json!({"tabs": ids})).await?;
+        let closed: Vec<i64> =
+            reply["closed"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+        let skipped = reply["skipped"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|s| Some((s["tab"].as_i64()?, str_of(s, "why").to_string()))).collect())
+            .unwrap_or_default();
+        let mut st = lock(&self.inner.state);
+        for tab in &closed {
+            forget(&mut st, *tab);
+        }
+        Ok(Closed { closed, skipped })
+    }
+
     /// Sets the file of an `<input type=file>` (ref, CSS selector or label) as if picked in the dialog; the
     /// dialog never opens.
     pub async fn upload(&self, target: &str, path: impl AsRef<Path>) -> Result<()> {
@@ -158,4 +182,26 @@ impl RelayBrowser {
     pub async fn resize(&self, width: u32, height: u32) -> Result<()> {
         self.inner.req("window.resize", json!({"tab": self.tab()?, "width": width, "height": height})).await.map(drop)
     }
+}
+
+/// The list `tabs.all` answers, skipping entries without an id.
+pub(crate) fn parse_all_tabs(reply: &Value) -> Vec<AnyTab> {
+    reply["tabs"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|t| {
+                    Some(AnyTab {
+                        id: t["tab"].as_i64()?,
+                        window: t["window"].as_i64().unwrap_or(0),
+                        title: str_of(t, "title").to_string(),
+                        url: str_of(t, "url").to_string(),
+                        active: t["active"].as_bool().unwrap_or(false),
+                        pinned: t["pinned"].as_bool().unwrap_or(false),
+                        nexo: t["nexo"].as_bool().unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }

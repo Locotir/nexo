@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>nexo browser</title>
+  <style>
+    body { font: 14px system-ui, sans-serif; margin: 16px; min-width: 360px; }
+    label { display: flex; gap: 8px; align-items: flex-start; }
+    p { color: #555; margin: 8px 0 0 24px; }
+  </style>
+</head>
+<body>
+  <label><input type="checkbox" id="all"> <span>Allow nexo to see and close all tabs</span></label>
+  <p>Off: nexo only sees the tabs it opened. On: nexo can list the title and address of every tab and close tabs
+    (never pinned tabs, the last tab of a window or another session's tabs). It still cannot read or control
+    the pages of tabs it did not open.</p>
+  <script src="options.js"></script>
+</body>
+</html>

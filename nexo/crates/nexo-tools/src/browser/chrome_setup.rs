@@ -16,9 +16,11 @@ pub const HOST_NAME: &str = "dev.nexo.browser";
 pub const EXTENSION_ID: &str = "lollgkhihanglklkkahimoikiegabdon";
 
 /// The extension's files: name and text, as this nexo carries them.
-pub const EXTENSION_FILES: [(&str, &str); 2] = [
+pub const EXTENSION_FILES: [(&str, &str); 4] = [
     ("manifest.json", include_str!("../../assets/chrome-extension/manifest.json")),
     ("background.js", include_str!("../../assets/chrome-extension/background.js")),
+    ("options.html", include_str!("../../assets/chrome-extension/options.html")),
+    ("options.js", include_str!("../../assets/chrome-extension/options.js")),
 ];
 
 /// A browser that reads native-messaging manifests. An empty folder name means the browser has no build for that

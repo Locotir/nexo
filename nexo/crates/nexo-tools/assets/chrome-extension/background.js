@@ -35,6 +35,9 @@ const FORWARD = new Set([
   "Page.loadEventFired", "Page.screencastFrame", "Page.javascriptDialogOpening",
 ]);
 const NEEDS_TAB = new Set(["tabs.close", "tabs.activate", "window.resize", "cdp"]);
+// The option (set on the extension's options page, off by default) that lets nexo list and close every tab.
+const ALL_TABS_KEY = "allowAllTabs";
+const MAX_CLOSE = 100;
 
 let port = null;
 let connecting = false;
@@ -287,6 +290,12 @@ async function onRequest(msg) {
       case "tabs.close":
         await chrome.tabs.remove(p.tab);
         return ok({ tab: p.tab });
+      case "tabs.all":
+        await needAllTabs();
+        return ok({ tabs: await allTabs() });
+      case "tabs.closeAny":
+        await needAllTabs();
+        return ok(await closeAny(sid, p));
       case "window.resize":
         return ok(await resize(p));
       case "cdp":
@@ -338,6 +347,62 @@ async function listTabs(s) {
     }
   }
   return list;
+}
+
+// ---- every tab of the browser (only when the person turned it on) --------------------------------------------
+
+async function needAllTabs() {
+  const got = await chrome.storage.local.get(ALL_TABS_KEY);
+  if (got[ALL_TABS_KEY] !== true) {
+    throw new Error(
+      "listing and closing all tabs is off; the person can turn it on in the nexo browser extension's options " +
+        "(chrome://extensions, nexo browser, Details, Extension options: \"Allow nexo to see and close all tabs\")",
+    );
+  }
+}
+
+// Every tab of the normal windows: what the tab strip shows (title and address), never the page itself. The
+// address of the browser's own pages is shown, their content is not read.
+async function allTabs() {
+  const tabs = await chrome.tabs.query({ windowType: "normal" });
+  return tabs.map((t) => ({
+    tab: t.id,
+    window: t.windowId,
+    title: text(t.title, 300),
+    url: text(t.url || t.pendingUrl, 2000),
+    active: Boolean(t.active),
+    pinned: Boolean(t.pinned),
+    nexo: tabOwner.has(t.id),
+  }));
+}
+
+// Closes the tabs asked for, except pinned ones, the tabs of another session and the last tab of a window.
+async function closeAny(sid, p) {
+  const ids = Array.isArray(p.tabs) ? p.tabs.filter(Number.isInteger).slice(0, MAX_CLOSE) : [];
+  if (!ids.length) throw new Error("tabs.closeAny needs a list of tab ids (from tabs.all)");
+  const tabs = await chrome.tabs.query({ windowType: "normal" });
+  const byId = new Map(tabs.map((t) => [t.id, t]));
+  const left = new Map(); // window id -> tabs that stay open
+  for (const t of tabs) left.set(t.windowId, (left.get(t.windowId) || 0) + 1);
+  const closed = [];
+  const skipped = [];
+  for (const id of [...new Set(ids)]) {
+    const t = byId.get(id);
+    const owner = tabOwner.get(id);
+    let why = "";
+    if (!t) why = "no such tab";
+    else if (t.pinned) why = "pinned";
+    else if (owner !== undefined && owner !== sid) why = "another nexo session's tab";
+    else if (left.get(t.windowId) <= 1) why = "last tab of its window";
+    if (why) {
+      skipped.push({ tab: id, why });
+      continue;
+    }
+    left.set(t.windowId, left.get(t.windowId) - 1);
+    closed.push(id);
+  }
+  if (closed.length) await chrome.tabs.remove(closed);
+  return { closed, skipped };
 }
 
 async function resize(p) {

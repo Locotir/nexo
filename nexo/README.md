@@ -745,8 +745,11 @@ browser open `chrome://extensions`, turn on Developer mode, click Load unpacked 
 The panel ticks each step as it happens, and `u` tells the session to use the browser. Without the slash
 command, `nexo chrome-setup` does the same in the shell. Once installed, the extension automatically grants
 connections from authenticated local nexo relay sessions; it does not show a separate Allow dialog. Those sessions
-can use your existing logins in tabs they create, but cannot list or control your other tabs. Chrome's debugging
-bar, the nexo tab group and the ON badge remain visible; Cancel on the debugging bar revokes that session.
+can use your existing logins in tabs they create, but cannot list or control your other tabs, unless you turn on
+"Allow nexo to see and close all tabs" in the extension's options (`chrome://extensions`, nexo browser, Details,
+Extension options): then the `all_tabs` and `close_tabs` actions can list the title and address of every tab and
+close tabs (never pinned ones, another session's or a window's last tab); the pages of those tabs stay unreadable.
+Chrome's debugging bar, the nexo tab group and the ON badge remain visible; Cancel on the debugging bar revokes that session.
 A new session can connect again. Only install the extension if you trust local programs that can read nexo's relay token.
 
 ### Compiled programs
