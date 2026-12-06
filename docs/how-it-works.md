@@ -4,7 +4,7 @@
 nexo keeps the whole conversation; RACE decides the **view**, what the next model call is sent.
 Each message is processed once, when it arrives, and nothing is recomputed per call. The code is in
 `nexo/crates/nexo-race` (`engine.rs` and `engine/` the view, `goal.rs` the threads, `ledger.rs` the ledger,
-`mechanical.rs` the squeeze), and its learned weights ship in `nexo-race/data/model.json`. The
+`mechanical/` the squeeze), and its learned weights ship in `nexo-race/data/model.json`. The
 principles it keeps, in short: it is never switched off; no sawtooth and no lossy summary; every fact the
 call needs goes into the call; the cache prefix is stable; the view may inflate up to about 99 % of the
 window for a call that needs it (ceiling 95 %); not forgetting ranks above cost. Details and the code
