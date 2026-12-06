@@ -162,7 +162,36 @@ fn toast_icons_are_single_width_and_differ_in_shape() {
     a.toast(Kind::Success, "two");
     a.toast(Kind::Error, "three");
     let rows = rows_of(&draw(&mut a, 80, 24));
-    assert!(rows[0].trim_end().ends_with("· one"), "{}", rows[0]);
-    assert!(rows[1].trim_end().ends_with("✓ two"), "{}", rows[1]);
-    assert!(rows[2].trim_end().ends_with("✗ three"), "{}", rows[2]);
+    // the stack starts under the welcome card, one row each
+    let top = rows.iter().position(|r| r.trim_end().ends_with("· one")).expect("the first toast is drawn");
+    assert!(rows[top + 1].trim_end().ends_with("✓ two"), "{}", rows[top + 1]);
+    assert!(rows[top + 2].trim_end().ends_with("✗ three"), "{}", rows[top + 2]);
+}
+
+#[test]
+fn a_toast_waits_under_the_welcome_card_and_the_card_names_the_model_without_a_date() {
+    let model = "claude-opus-4-5-20251101-extended-thinking";
+    let mut a = app();
+    a.handle_agent(nexo_core::agent::AgentEvent::Ready {
+        session_id: "s".into(),
+        provider: "anthropic".into(),
+        model: model.into(),
+        cwd: PathBuf::from("/tmp/project"),
+        permission_mode: PermissionMode::Ask,
+    });
+    a.toast(Kind::Error, "job 4 failed · benchmark the batch exporter");
+    for w in [60, 80, 120] {
+        let rows = rows_of(&draw(&mut a, w, 24));
+        let bottom = rows.iter().position(|r| r.contains('╰')).expect("the card is drawn");
+        let at = rows.iter().position(|r| r.contains("job 4 failed")).expect("the toast is drawn");
+        assert!(at > bottom, "{w} columns: the toast is under the card: {rows:#?}");
+        assert!(rows[..=bottom].iter().all(|r| r.trim_end().ends_with(['╮', '│', '╯'])), "{rows:#?}");
+    }
+    // 60 columns: the card drops the provider and the date, the status bar keeps the whole name
+    let rows = rows_of(&draw(&mut a, 60, 24));
+    assert!(rows.iter().any(|r| r.contains("claude-opus-4-5-extended-thinking · ask")), "{rows:#?}");
+    assert!(rows[23].contains(model), "{}", rows[23]);
+    // wide: the card keeps the full name
+    let rows = rows_of(&draw(&mut a, 120, 30));
+    assert!(rows.iter().any(|r| r.contains(&format!("anthropic/{model} · ask"))), "{rows:#?}");
 }

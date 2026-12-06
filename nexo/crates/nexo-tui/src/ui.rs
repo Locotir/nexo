@@ -211,8 +211,14 @@ fn draw_all(f: &mut Frame, app: &mut App) {
     if (!app.locked || app.status.is_some()) && !matches!(app.modal, Some(Modal::Permission(_))) {
         draw_hints(f, app, hints);
     }
-    // toasts: one row each, top right of the transcript, under every dialog and off the scrollbar column
-    let toast_area = Rect { width: transcript.width.saturating_sub(1), ..transcript };
+    // toasts: one row each, top right of the transcript, under every dialog and off the scrollbar column;
+    // never over the welcome card in sight: they start on the row under it
+    let mut toast_area = Rect { width: transcript.width.saturating_sub(1), ..transcript };
+    let card = card_rect(app);
+    if card.height > 0 && card.y == toast_area.y && card.height < toast_area.height {
+        toast_area.y += card.height;
+        toast_area.height -= card.height;
+    }
     crate::toast::draw(f, &app.toasts, &app.theme, toast_area, app.now(), app.fx_on());
     if app.palette.is_some() {
         draw_palette(f, app, transcript);

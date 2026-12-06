@@ -124,6 +124,21 @@ fn chars(spans: &[Span]) -> usize {
     spans.iter().map(|s| s.content.chars().count()).sum()
 }
 
+/// The model's name in `room` columns: whole when it fits, else without its provider, then without a
+/// date part (`-20251101`), and only then cut with `…`. The status bar keeps the name whole.
+fn fit_model(model: &str, room: usize) -> String {
+    if width(model) <= room {
+        return model.to_string();
+    }
+    let bare = model.rsplit_once('/').map_or(model, |(_, n)| n);
+    if width(bare) <= room {
+        return bare.to_string();
+    }
+    let is_date = |p: &str| p.len() == 8 && p.starts_with("20") && p.bytes().all(|b| b.is_ascii_digit());
+    let undated: Vec<&str> = bare.split('-').filter(|p| !is_date(p)).collect();
+    truncate(&undated.join("-"), room)
+}
+
 /// The banner of an empty session: the mark beside the version, the model and the place, then one line of hints.
 pub(super) fn welcome(
     w: usize,
@@ -170,7 +185,7 @@ pub(super) fn welcome(
             Span::styled(format!(" {}", nexo_core::version::get()), theme.dim()),
         ],
         vec![
-            Span::raw(truncate(model, text.saturating_sub(width(permissions) + 3))),
+            Span::raw(fit_model(model, text.saturating_sub(width(permissions) + 3))),
             Span::styled(" · ", theme.dim()),
             Span::styled(permissions.to_string(), mode_style),
         ],

@@ -47,6 +47,8 @@ fn draw(a: &mut App) -> Buffer {
 fn a_toast_slides_in_stays_and_fades_out() {
     let t0 = Instant::now();
     let mut a = app(true);
+    // the stack from the transcript's top row: no welcome card to wait under
+    a.drop_banner();
     a.fx.clock = Some(t0);
     a.toast(Kind::Success, "copied 3 lines");
     let start = rows_of(&draw(&mut a))[0].clone();
@@ -66,6 +68,8 @@ fn a_toast_slides_in_stays_and_fades_out() {
 fn the_stack_shows_three_at_80_columns_and_never_touches_the_input() {
     let t0 = Instant::now();
     let mut a = app(false);
+    // the stack from the transcript's top row: no welcome card to wait under
+    a.drop_banner();
     a.fx.clock = Some(t0);
     for i in 0..4 {
         a.toast(Kind::Info, &format!("note {i}"));
