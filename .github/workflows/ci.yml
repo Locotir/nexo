@@ -22,15 +22,19 @@ env:
 
 jobs:
   nexo:
-    # All three hosts gate releases; Windows is split into two nextest shards so every OS finishes in ~10-15 min.
+    # All three hosts gate releases. The test run, not the build, sets the wall time: macOS (3 cores) took ~14 min
+    # to run the suite after ~8 min of compiling, Windows ~6 min per half after ~10. macOS is split in two nextest
+    # shards (its extra checks go one per shard) and Windows in three, so no job stays far above the others.
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: ubuntu-latest, name: ubuntu-latest, partition: "" }
-          - { os: macos-latest, name: macos-latest, partition: "" }
-          - { os: windows-latest, name: windows-latest-1/2, partition: "hash:1/2" }
-          - { os: windows-latest, name: windows-latest-2/2, partition: "hash:2/2" }
+          - { os: macos-latest, name: macos-latest-1/2, partition: "hash:1/2" }
+          - { os: macos-latest, name: macos-latest-2/2, partition: "hash:2/2" }
+          - { os: windows-latest, name: windows-latest-1/3, partition: "hash:1/3" }
+          - { os: windows-latest, name: windows-latest-2/3, partition: "hash:2/3" }
+          - { os: windows-latest, name: windows-latest-3/3, partition: "hash:3/3" }
     name: nexo (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     defaults:
@@ -73,7 +77,7 @@ jobs:
         run: rustup target add x86_64-apple-darwin
       # This test otherwise returns success when rustc cannot build its sample. Require one executed test and no skip.
       - name: verify the Rust overview test actually runs on macOS
-        if: matrix.os == 'macos-latest'
+        if: matrix.name == 'macos-latest-1/2'
         shell: bash
         run: |
           set -o pipefail
@@ -105,13 +109,13 @@ jobs:
       - name: run doc-tests
         if: matrix.os == 'ubuntu-latest'
         run: cargo test --workspace --doc --locked
-      # Run macOS clippy + Intel check inside this job instead of a separate macos-latest runner so CI + release
-      # only ask GitHub for two concurrent macOS arm64 runners instead of three.
+      # macOS clippy + Intel check run in the second macOS test shard instead of a runner of their own, so CI + release
+      # ask GitHub for three concurrent macOS arm64 runners, not four.
       - name: clippy (macos)
-        if: matrix.os == 'macos-latest'
+        if: matrix.name == 'macos-latest-2/2'
         run: cargo clippy --workspace --locked --all-targets --keep-going -- -D warnings
       - name: the Intel Mac build still compiles (the release builds it natively)
-        if: (success() || failure()) && matrix.os == 'macos-latest'
+        if: (success() || failure()) && matrix.name == 'macos-latest-2/2'
         run: cargo check --workspace --locked --target x86_64-apple-darwin
 
   clippy:
