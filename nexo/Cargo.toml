@@ -159,8 +159,9 @@ httpmock = "0.9"
 debug = "line-tables-only"
 
 [profile.release]
-lto = "thin"
-codegen-units = 4
+# fat LTO + one codegen unit: -13% binary (74.6 -> 65.0 MB), same startup and hot path, slower build
+lto = "fat"
+codegen-units = 1
 strip = true
 # macOS arm64: never strip or patch the file after the build; the signature would break (the release workflow checks it)
 
