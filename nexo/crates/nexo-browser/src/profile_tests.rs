@@ -4,6 +4,7 @@
 use super::*;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::path::Path;
 
 /// A page server on 127.0.0.1 (cookies and localStorage need a real origin, not `file://`). `/set` stores a
 /// cookie and a localStorage value; every other path is a page that only reads them.
