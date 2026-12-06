@@ -119,6 +119,8 @@ fn hook(info: &std::panic::PanicHookInfo<'_>) {
     let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
     let trace = std::backtrace::Backtrace::force_capture().to_string();
     let path = write_report(&crash_report(&thread, at, &message, &trace));
+    // the session file's queued writes reach the disk before the process can end, never waiting past 200 ms
+    nexo_tui::terminal::flush_mailbox_within(std::time::Duration::from_millis(200));
     let interface_died = nexo_tui::terminal::on_tui_thread();
     if interface_died {
         nexo_tui::terminal::restore();

@@ -20,11 +20,24 @@ const IDLE_POLL: Duration = Duration::from_millis(1000);
 
 impl Keys {
     pub(crate) fn spawn() -> Self {
-        use std::sync::atomic::Ordering;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = paused.clone();
-        std::thread::spawn(move || loop {
+        std::thread::spawn(move || {
+            // the keyboard question, from the only thread that reads keys: nothing waits on crossterm's reader
+            #[cfg(unix)]
+            crate::terminal::probe_keys_from_input_thread(|read| Self::send(&tx, read));
+            Self::read_loop(&flag, &tx);
+        });
+        Keys { rx, paused }
+    }
+
+    fn read_loop(
+        flag: &std::sync::atomic::AtomicBool,
+        tx: &tokio::sync::mpsc::UnboundedSender<std::io::Result<crossterm::event::Event>>,
+    ) {
+        use std::sync::atomic::Ordering;
+        loop {
             if flag.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
@@ -34,15 +47,22 @@ impl Keys {
                 Ok(_) => continue,
                 Err(e) => Err(e),
             };
-            if let Ok(e) = &read {
-                trace::event(e);
-            }
-            let failed = read.is_err();
-            if tx.send(read).is_err() || failed {
+            if !Self::send(tx, read) {
                 break;
             }
-        });
-        Keys { rx, paused }
+        }
+    }
+
+    /// Hands one read on; false when the reading must stop (a failed read, or nobody listens).
+    fn send(
+        tx: &tokio::sync::mpsc::UnboundedSender<std::io::Result<crossterm::event::Event>>,
+        read: std::io::Result<crossterm::event::Event>,
+    ) -> bool {
+        if let Ok(e) = &read {
+            trace::event(e);
+        }
+        let failed = read.is_err();
+        tx.send(read).is_ok() && !failed
     }
 
     pub(crate) async fn next(&mut self) -> Option<std::io::Result<crossterm::event::Event>> {

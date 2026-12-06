@@ -97,8 +97,8 @@ fn enter_screen(out: &mut Stdout) -> std::io::Result<()> {
     // the terminal says when the window gains or loses the focus (`notify`, `away_summary`)
     execute!(out, EnableFocusChange)?;
     // a terminal with the kitty keyboard protocol tells Shift+Enter from Enter (a new line, not a send);
-    // on Unix the question is asked after the first frame (`probe_keys_in_background`), since crossterm
-    // waits 2 s for a terminal that never answers it
+    // on Unix the input thread asks it before its first read (`probe_keys_from_input_thread`), with a
+    // 200 ms bound, since crossterm waits 2 s for a terminal that never answers it
     if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_UNKNOWN && !cfg!(unix) {
         probe_keys();
     }
@@ -120,13 +120,104 @@ fn push_keys(out: &mut impl Write) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Asks about the kitty keyboard protocol on a thread of its own, after the first frame is up.
-/// crossterm keeps the keys that come meanwhile in its queue, so none is lost; the interface thread
-/// pushes the flags with [`Term::apply_keys`] once the answer is in.
-pub fn probe_keys_in_background() {
-    if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_UNKNOWN {
-        std::thread::spawn(probe_keys);
+/// How long the input thread waits for any answer to its keyboard question before it reads keys.
+#[cfg(unix)]
+const PROBE_BOUND: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Asks about the kitty keyboard protocol from the input thread, before its read loop, so no other
+/// thread holds crossterm's reader. crossterm alone would wait 2 s for a terminal that never answers:
+/// here the question goes out first and, for at most [`PROBE_BOUND`], keys are read and handed to
+/// `forward` as usual. Bytes that came in but made no event are the answer (crossterm keeps it as an
+/// internal event); only then is crossterm asked, and it finds that answer at once. A silent terminal is a
+/// no after 200 ms, and no key waits meanwhile. The interface thread pushes the flags with
+/// [`Term::apply_keys`] once the answer is in. `forward` returning false stops the wait.
+#[cfg(unix)]
+pub(crate) fn probe_keys_from_input_thread(mut forward: impl FnMut(std::io::Result<crossterm::event::Event>) -> bool) {
+    use std::os::fd::AsRawFd;
+    if KEYS_PROBE.load(Ordering::Relaxed) != PROBE_UNKNOWN {
+        return;
     }
+    // the descriptor crossterm reads (`use-dev-tty`: stdin when it is a terminal, else /dev/tty): watched here
+    // for bytes, read by crossterm
+    // SAFETY: isatty only looks at the descriptor
+    let tty = match unsafe { libc::isatty(libc::STDIN_FILENO) } == 1 {
+        true => Ok(None),
+        false => std::fs::File::open("/dev/tty").map(Some),
+    };
+    let mut out = stdout();
+    let asked = out.write_all(b"\x1b[?u\x1b[c").and_then(|()| out.flush());
+    let (Ok(tty), Ok(())) = (tty, asked) else {
+        KEYS_PROBE.store(PROBE_NO, Ordering::Relaxed);
+        return;
+    };
+    let fd = tty.as_ref().map_or(libc::STDIN_FILENO, |f| f.as_raw_fd());
+    let answered =
+        wait_answer(fd, PROBE_BOUND, || match crossterm::event::poll(std::time::Duration::from_millis(10)) {
+            Ok(true) => Some(forward(crossterm::event::read())),
+            Ok(false) => None,
+            Err(e) => {
+                forward(Err(e));
+                Some(false)
+            }
+        });
+    if answered {
+        probe_keys();
+    } else {
+        KEYS_PROBE.store(PROBE_NO, Ordering::Relaxed);
+    }
+}
+
+/// Waits at most `bound` for bytes on `fd` that `take` reads without making an event (`None`): the answer.
+/// `take` gives crossterm a few ms to read: a zero wait can miss bytes that are there.
+/// `take` gives `Some(keep_going)` for an event it handled.
+#[cfg(unix)]
+fn wait_answer(fd: i32, bound: std::time::Duration, mut take: impl FnMut() -> Option<bool>) -> bool {
+    let deadline = std::time::Instant::now() + bound;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if !readable_within(fd, left) {
+            return false;
+        }
+        match take() {
+            None => return true,
+            Some(false) => return false,
+            Some(true) => {}
+        }
+    }
+}
+
+/// Whether `fd` has bytes to read within `bound`, without reading them (they stay for crossterm).
+#[cfg(unix)]
+fn readable_within(fd: i32, bound: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + bound;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+        // SAFETY: one valid pollfd, a timeout of at most `bound`
+        let n = unsafe { libc::poll(&mut p, 1, left.as_millis().min(i32::MAX as u128) as i32) };
+        if n > 0 {
+            return p.revents & libc::POLLIN != 0;
+        }
+        if n == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted || left.is_zero() {
+            return false;
+        }
+    }
+}
+
+/// Waits at most `bound` for the session mailbox's queued writes to reach the disk (the panic hook, so the
+/// last state is not lost); false when there was none to flush or it took longer (the flush goes on alone).
+pub fn flush_mailbox_within(bound: std::time::Duration) -> bool {
+    crate::globals::mailbox().is_some_and(|m| within(bound, move || m.flush()))
+}
+
+/// Runs `work` on a thread of its own and waits at most `bound` for it to end.
+fn within(bound: std::time::Duration, work: impl FnOnce() + Send + 'static) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new().spawn(move || {
+        work();
+        let _ = tx.send(());
+    });
+    spawned.is_ok() && rx.recv_timeout(bound).is_ok()
 }
 
 impl Term {
@@ -228,6 +319,81 @@ pub fn restore() {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn the_keyboard_answer_wait_is_bounded_and_sees_an_answer_at_once() {
+        use std::time::{Duration, Instant};
+        let mut fds = [0; 2];
+        // SAFETY: a fresh pipe for the test
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let t = Instant::now();
+        assert!(!super::readable_within(fds[0], Duration::from_millis(60)), "a silent terminal is a no");
+        let waited = t.elapsed();
+        assert!(waited >= Duration::from_millis(50) && waited < Duration::from_millis(1000), "{waited:?}");
+        // SAFETY: writes two bytes from a valid buffer
+        assert_eq!(unsafe { libc::write(fds[1], b"\x1b[".as_ptr().cast(), 2) }, 2);
+        let t = Instant::now();
+        assert!(super::readable_within(fds[0], Duration::from_secs(5)));
+        assert!(t.elapsed() < Duration::from_millis(500), "an answer ends the wait at once");
+        let mut buf = [0u8; 2];
+        // SAFETY: reads into a valid buffer; the bytes were left for the real reader
+        assert_eq!(unsafe { libc::read(fds[0], buf.as_mut_ptr().cast(), 2) }, 2);
+        // SAFETY: closes the test's own pipe
+        unsafe { libc::close(fds[0]) };
+        unsafe { libc::close(fds[1]) };
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keys_before_the_answer_are_handed_on_and_silence_ends_the_wait_in_time() {
+        use std::time::{Duration, Instant};
+        let mut fds = [0; 2];
+        // SAFETY: a fresh pipe for the test
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        let take_one = |fd: i32| {
+            let mut b = [0u8; 1];
+            // SAFETY: reads one byte into a valid buffer
+            unsafe { libc::read(fd, b.as_mut_ptr().cast(), 1) };
+            b[0]
+        };
+        let put = |fd: i32, b: &[u8]| {
+            // SAFETY: writes from a valid buffer
+            assert_eq!(unsafe { libc::write(fd, b.as_ptr().cast(), b.len()) }, b.len() as isize);
+        };
+        // two keys then the answer: both keys go on, the answer ends the wait at once
+        put(fds[1], b"ab?");
+        let mut keys = Vec::new();
+        let t = Instant::now();
+        let answered = super::wait_answer(fds[0], Duration::from_secs(5), || match take_one(fds[0]) {
+            b'?' => None,
+            k => {
+                keys.push(k);
+                Some(true)
+            }
+        });
+        assert!(answered && keys == b"ab" && t.elapsed() < Duration::from_millis(500), "{keys:?}");
+        // a key, then silence: the key goes on and the wait ends at the bound, not later
+        put(fds[1], b"x");
+        let t = Instant::now();
+        let answered = super::wait_answer(fds[0], Duration::from_millis(80), || Some(take_one(fds[0]) == b'x'));
+        let waited = t.elapsed();
+        assert!(!answered && waited >= Duration::from_millis(70) && waited < Duration::from_millis(1000), "{waited:?}");
+        // SAFETY: closes the test's own pipe
+        unsafe {
+            libc::close(fds[0]);
+            libc::close(fds[1]);
+        }
+    }
+
+    #[test]
+    fn a_bounded_flush_never_waits_past_its_bound() {
+        use std::time::{Duration, Instant};
+        assert!(super::within(Duration::from_secs(5), || {}), "quick work is waited for");
+        let t = Instant::now();
+        assert!(!super::within(Duration::from_millis(50), || std::thread::sleep(Duration::from_secs(3))));
+        assert!(t.elapsed() < Duration::from_millis(1000), "{:?}", t.elapsed());
+    }
+
     #[test]
     fn only_the_thread_that_holds_the_terminal_counts_as_the_interface_thread() {
         super::claim_thread();
