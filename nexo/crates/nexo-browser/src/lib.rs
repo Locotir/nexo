@@ -208,6 +208,11 @@ impl Browser {
         // Helper processes can outlive the main one and keep profile files open; end them, then delete the
         // profile, waiting out any lock that is still held.
         self.guard = None;
+        // A kept profile is reused by the next launch, and a Chrome started while the last one's helpers still hold
+        // the folder can die at once (seen on macOS); wait until no process of this browser is left on it.
+        let dir = self.dir.clone();
+        let _ =
+            tokio::task::spawn_blocking(move || platform::wait_profile_released(&dir, platform::RELEASE_BOUND)).await;
         if let Some(profile) = self.profile.take() {
             let _ = tokio::task::spawn_blocking(move || profile.remove()).await;
         }

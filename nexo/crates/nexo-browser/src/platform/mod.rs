@@ -15,7 +15,7 @@ pub use discover::{find_browser, installed_browsers, override_problem, tried_nam
 #[cfg(test)]
 pub(crate) use paths::file_url;
 pub(crate) use paths::{existing_file, navigable};
-pub(crate) use process::ProcessGuard;
+pub(crate) use process::{wait_profile_released, ProcessGuard};
 pub(crate) use profile::TempProfile;
 
 /// How long to wait for the browser to open its debugging port. A cold start on Windows (antivirus scanning a
@@ -25,3 +25,6 @@ pub const LAUNCH_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// How long `close` waits for the browser process to exit before killing it.
 pub const CLOSE_GRACE: Duration = Duration::from_secs(5);
+
+/// How long `close` waits for the browser's helper processes to leave its profile folder.
+pub const RELEASE_BOUND: Duration = Duration::from_secs(15);

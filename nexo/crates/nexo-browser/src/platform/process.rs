@@ -47,6 +47,54 @@ impl ProcessGuard {
     }
 }
 
+/// Waits, at most `bound`, until no process runs with `dir` as its `--user-data-dir`: the helpers of a browser
+/// whose main process has exited (or was killed) can hold the folder a while longer, and a browser launched on it
+/// meanwhile can die at once. Whatever is still there after `bound` is killed. True when the folder was released
+/// without that. (On Windows the job object has ended them already; there it returns at once.)
+pub fn wait_profile_released(dir: &std::path::Path, bound: std::time::Duration) -> bool {
+    #[cfg(unix)]
+    {
+        let needle = format!("--user-data-dir={}", dir.display());
+        let deadline = std::time::Instant::now() + bound;
+        loop {
+            let Ok(out) = std::process::Command::new("ps").args(["-axww", "-o", "pid=,command="]).output() else {
+                return true;
+            };
+            let left = holders(&String::from_utf8_lossy(&out.stdout), &needle);
+            if left.is_empty() {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                for pid in left {
+                    // SAFETY: kill only sends a signal; the pid came from the listing just read.
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (dir, bound);
+        true
+    }
+}
+
+/// The pids in a `ps -o pid=,command=` listing whose command has exactly the argument `needle`
+/// (`--user-data-dir=<dir>`, not a folder under it or beside it).
+#[cfg(any(unix, test))]
+fn holders(listing: &str, needle: &str) -> Vec<i32> {
+    listing
+        .lines()
+        .filter(|line| {
+            line.match_indices(needle)
+                .any(|(at, _)| matches!(line[at + needle.len()..].chars().next(), None | Some(' ')))
+        })
+        .filter_map(|line| line.split_whitespace().next()?.parse().ok())
+        .collect()
+}
+
 /// One entry of a process listing. `created` is the creation time (any unit, only compared) when it could be read.
 #[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +300,23 @@ mod tests {
         // A child whose time cannot be read is left out; so are all the children of a parent whose time cannot.
         assert_eq!(pids(family(&[proc(10, 1, 5), unknown(11, 10), proc(12, 10, 6)], 10)), vec![10, 12]);
         assert_eq!(pids(family(&[unknown(10, 1), proc(11, 10, 6)], 10)), vec![10]);
+    }
+
+    #[test]
+    fn a_profile_is_held_only_by_processes_naming_that_exact_folder() {
+        let needle = "--user-data-dir=/t/p";
+        let listing = " 11 /c/chrome --type=gpu --user-data-dir=/t/p --x\n12 /c/chrome --user-data-dir=/t/p\n\
+                       13 /c/chrome --user-data-dir=/t/p2 --x\n14 /c/chrome --user-data-dir=/t/p/sub\n15 bash\n";
+        assert_eq!(holders(listing, needle), vec![11, 12]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_no_process_uses_is_released_at_once() {
+        let d = tempfile::tempdir().unwrap();
+        let start = std::time::Instant::now();
+        assert!(wait_profile_released(d.path(), std::time::Duration::from_secs(5)));
+        assert!(start.elapsed() < std::time::Duration::from_secs(2));
     }
 
     #[test]
