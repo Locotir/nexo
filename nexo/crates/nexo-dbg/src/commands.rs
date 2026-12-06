@@ -147,7 +147,7 @@ mod tests {
 
     /// `(spellings, target)` of each arm of the gdb alias table.
     fn aliases() -> Vec<(Vec<String>, String)> {
-        let src = include_str!("gdbdialect.rs");
+        let src = include_str!("gdbdialect/mod.rs");
         let body = src.split("pub fn alias(name: &str) -> &str {").nth(1).expect("alias is there");
         let body = body.split("other => other").next().expect("the table ends");
         let mut v = Vec::new();
