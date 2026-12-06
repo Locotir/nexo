@@ -57,6 +57,7 @@ pub struct Input {
 }
 
 /// A draft set aside while the commands window has the box.
+#[derive(Clone)]
 pub struct Draft {
     editor: TextArea<'static>,
     pastes: Vec<(String, String)>,
@@ -209,6 +210,12 @@ impl Input {
         let bang = std::mem::take(&mut self.bang);
         let bang_seen = std::mem::take(&mut self.bang_seen);
         Draft { editor, pastes, bang, bang_seen }
+    }
+
+    /// A copy of the draft as it is (text, cursor, undo, folded pastes), for [`Input::put_draft`] later.
+    pub fn snapshot(&self) -> Draft {
+        let (editor, pastes) = (self.editor.clone(), self.pastes.clone());
+        Draft { editor, pastes, bang: self.bang, bang_seen: self.bang_seen.clone() }
     }
 
     /// Puts a draft from [`Input::take_draft`] back, as it was.

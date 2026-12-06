@@ -7,8 +7,38 @@ use nexo_core::agent::AgentHandle;
 use crate::terminal_io::{edit_file, edit_notice, Hangup, Keys};
 use crate::{event, frame, hints, inline, terminal, App, TuiOptions};
 
-fn end_paste(app: &mut App, pasting: &mut Option<(String, Instant)>) {
-    if let Some((text, _)) = pasting.take() {
+/// A paste coming as keys, in pieces: its text so far, when the last piece came, and the draft before it.
+/// Where the draft takes it, it is shown there piece by piece (the draft put back, the text so far pasted
+/// in), so keys a terminal hands over in a burst never sit unseen while the rest of the screen moves.
+struct Pasting {
+    text: String,
+    last: Instant,
+    before: Option<crate::input::Draft>,
+}
+
+impl Pasting {
+    fn new(app: &App) -> Self {
+        let draft = app.modal.is_none()
+            && app.diffview.is_none()
+            && !app.locked
+            && !app.search.as_ref().is_some_and(|s| s.focused);
+        Pasting { text: String::new(), last: Instant::now(), before: draft.then(|| app.input.snapshot()) }
+    }
+
+    fn add(&mut self, app: &mut App, piece: &str) {
+        self.text.push_str(piece);
+        self.last = Instant::now();
+        if let Some(before) = &self.before {
+            app.input.put_draft(before.clone());
+            app.paste_text(&event::unmark(&self.text));
+            app.dirty = true;
+        }
+    }
+}
+
+fn end_paste(app: &mut App, pasting: &mut Option<Pasting>) {
+    // a paste the draft took is in it already; elsewhere (the model setup) it lands whole now
+    if let Some(Pasting { text, before: None, .. }) = pasting.take() {
         event::handle(app, crossterm::event::Event::Paste(event::unmark(&text)));
     }
 }
@@ -104,8 +134,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
     let mut title_key: Option<(bool, usize, String)> = None;
     let mut noted_session: Option<String> = None;
     let mut tab = crate::tab_progress::Tab::new(app.opts.tab_progress, &|k| std::env::var(k).ok());
-    // a paste coming as keys, in pieces: its text so far and when the last piece came
-    let mut pasting: Option<(String, Instant)> = None;
+    let mut pasting: Option<Pasting> = None;
     // Initial plan usage sync on entry; subsequent syncs run only on usage notifications, ticks, or explicit requests.
     app.sync_plan_usage();
     loop {
@@ -117,7 +146,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
         let mut usage_notified = false;
         let wake = {
             let now = Instant::now();
-            let paste_deadline = pasting.as_ref().map(|(_, last)| *last + event::PASTE_GAP * 2);
+            let paste_deadline = pasting.as_ref().map(|p| p.last + event::PASTE_GAP * 2);
             let project_deadline = app.project_view_interval().map(|interval| now + interval);
             let deadline = paste_deadline.into_iter().chain(project_deadline).min();
             pacer.sleep(now, app.load(), app.dirty, deadline).map(|d| tokio::time::Instant::now() + d)
@@ -135,9 +164,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
                     let batch = events.paste_batch(e, pasting.is_some()).await;
                     match event::paste_burst(&batch, pasting.is_some()).filter(|_| app.takes_paste()) {
                         Some(text) => {
-                            let (all, last) = pasting.get_or_insert_with(|| (String::new(), Instant::now()));
-                            all.push_str(&text);
-                            *last = Instant::now();
+                            pasting.get_or_insert_with(|| Pasting::new(&app)).add(&mut app, &text);
                             batch
                                 .into_iter()
                                 .filter(|e| !matches!(e, crossterm::event::Event::Key(_)))
@@ -225,7 +252,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
             inline::flush(&mut term.terminal, &mut app)?;
         }
         let now = Instant::now();
-        if pasting.as_ref().is_some_and(|(_, last)| last.elapsed() >= event::PASTE_GAP * 2) {
+        if pasting.as_ref().is_some_and(|p| p.last.elapsed() >= event::PASTE_GAP * 2) {
             end_paste(&mut app, &mut pasting);
         }
         // what a key or the mouse changed is drawn at once, not at the next frame of the streaming pace
@@ -293,4 +320,39 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
         println!("{h}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut a = App::new(TuiOptions { cwd: ".".into(), ..Default::default() }, tx);
+        a.root = false;
+        a.locked = false;
+        a
+    }
+
+    #[test]
+    fn keys_gathered_as_a_paste_show_in_the_draft_as_they_come() {
+        let mut a = app();
+        a.input.insert_paste("say ");
+        let mut p = Pasting::new(&a);
+        p.add(&mut a, "hel");
+        assert_eq!(a.input.text(), "say hel", "the first piece is drawn, not held until the paste ends");
+        assert!(a.dirty);
+        p.add(&mut a, "lo\nthere");
+        assert_eq!(a.input.text(), "say hello\nthere", "its Enters are new lines");
+        let mut pasting = Some(p);
+        end_paste(&mut a, &mut pasting);
+        assert_eq!(a.input.text(), "say hello\nthere", "the end does not paste it twice");
+        // a long one folds into one chip, the same chip however many pieces it came in
+        let mut p = Pasting::new(&a);
+        for n in 1..=6 {
+            p.add(&mut a, &format!("row {n}\n"));
+        }
+        assert_eq!(a.input.text(), "say hello\nthere[Pasted text #1 +6 lines]");
+        assert!(a.input.full_text().ends_with("row 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\n"));
+    }
 }
