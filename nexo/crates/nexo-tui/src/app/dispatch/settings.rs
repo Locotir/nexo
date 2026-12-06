@@ -254,25 +254,7 @@ impl App {
                 );
                 return;
             }
-            let items: Vec<PickItem> = summaries
-                .iter()
-                .map(|s| {
-                    let mut hint = format!("{}/{} done", s.done_nodes, s.total_nodes);
-                    if s.working_nodes > 0 {
-                        hint.push_str(&format!(" · {} working", s.working_nodes));
-                    }
-                    if s.waiting_nodes > 0 {
-                        hint.push_str(&format!(" · {} WAITING", s.waiting_nodes));
-                    }
-                    if s.blocked_nodes > 0 {
-                        hint.push_str(&format!(" · {} blocked", s.blocked_nodes));
-                    }
-                    if s.proposed_knowledge > 0 {
-                        hint.push_str(&format!(" · {} proposed", s.proposed_knowledge));
-                    }
-                    PickItem { label: format!("{} ({})", s.title, s.slug), value: s.slug.clone(), hint }
-                })
-                .collect();
+            let items = crate::modal::project_items(&summaries);
             let picker = Picker::new(
                 PickKind::Project,
                 "Mount projects · Space toggle · Enter apply",
@@ -280,7 +262,8 @@ impl App {
                 self.mounted_projects.first().map(String::as_str),
             )
             .multiple()
-            .with_ticked(self.mounted_projects.clone());
+            .with_ticked(self.mounted_projects.clone())
+            .following(store);
             self.modal = Some(Modal::Picker(picker));
             return;
         };

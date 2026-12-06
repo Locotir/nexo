@@ -371,7 +371,7 @@ fn show_the_panel() {
 /// Let the background check run now instead of after its interval, then wait for it to settle.
 fn live_check(view: &mut AgentsView) -> bool {
     let m = view.mission.as_mut().unwrap();
-    m.last_seq_check = None;
+    m.cadence.force();
     let changed = view.poll_project_read();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let mut changed = changed;
@@ -468,7 +468,7 @@ fn live_check_ui_thread_cost() {
             store.upsert_node("p3", NodeUpsert { title: Some(format!("R{round}")), ..Default::default() }).unwrap();
         }
         let m = view.mission.as_mut().unwrap();
-        m.last_seq_check = None;
+        m.cadence.force();
         let t = std::time::Instant::now();
         view.poll_project_read();
         let schedule = t.elapsed();

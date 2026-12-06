@@ -47,7 +47,7 @@ pub enum PickKind {
     Shared,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickItem {
     pub label: String,
     pub value: String,
@@ -71,6 +71,10 @@ pub struct Picker {
     pub ticked: Vec<String>,
     /// Whether the user explicitly toggled at least one tick (allows submitting an empty set to unmount all).
     pub touched: bool,
+    /// The store this picker follows while open (`/project`); see [`Picker::following`].
+    feed: Option<Box<project_feed::ProjectFeed>>,
+    /// Rows that changed by themselves since the person last pressed a key (a dim hint by the filter).
+    pub fresh: usize,
 }
 
 impl Picker {
@@ -86,6 +90,8 @@ impl Picker {
             multi: false,
             ticked: Vec::new(),
             touched: false,
+            feed: None,
+            fresh: 0,
         };
         p.refilter();
         if let Some(c) = current {
@@ -496,6 +502,8 @@ mod help;
 pub use help::{help_rows, HELP};
 
 mod interaction;
+mod project_feed;
+pub(crate) use project_feed::project_items;
 
 pub fn contains(r: Rect, x: u16, y: u16) -> bool {
     // checked: a rect at the edge of the u16 grid must not overflow

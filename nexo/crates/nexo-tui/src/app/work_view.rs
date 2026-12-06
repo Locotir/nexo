@@ -3,11 +3,12 @@
 use super::*;
 
 impl App {
-    /// Wake promptly for a hand-off, and check open boards at four Hz when idle.
+    /// Wake promptly for a hand-off, and check open boards (and the `/project` picker) at four Hz when idle.
     pub(crate) fn project_view_interval(&self) -> Option<std::time::Duration> {
         let pending = match self.modal.as_ref()? {
             Modal::Agents(v) => v.project_read_pending()?,
             Modal::Work(v) => v.project_read_pending(),
+            Modal::Picker(p) => p.feed_pending()?,
             _ => return None,
         };
         Some(std::time::Duration::from_millis(if pending { 16 } else { 250 }))
@@ -17,6 +18,7 @@ impl App {
         let changed = match self.modal.as_mut() {
             Some(Modal::Agents(v)) => v.poll_project_read(),
             Some(Modal::Work(v)) => v.poll_project_read(),
+            Some(Modal::Picker(p)) => p.poll_feed(),
             _ => false,
         };
         self.dirty |= changed;

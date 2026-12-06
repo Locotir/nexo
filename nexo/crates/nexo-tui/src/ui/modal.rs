@@ -135,14 +135,15 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                 if p.kind == PickKind::Explore {
                     pinned = vec![Line::from(Span::styled("↑/↓ move · Enter jump · Esc close", theme.dim()))];
                 }
-                let mut lines = vec![
-                    Line::from(vec![
-                        Span::styled("› ", theme.style(theme.accent)),
-                        Span::raw(p.query.clone()),
-                        Span::styled("▏", theme.dim()),
-                    ]),
-                    Line::default(),
+                let mut filter = vec![
+                    Span::styled("› ", theme.style(theme.accent)),
+                    Span::raw(p.query.clone()),
+                    Span::styled("▏", theme.dim()),
                 ];
+                if p.fresh > 0 {
+                    filter.push(Span::styled(format!("  ↻ {} updated", p.fresh), theme.dim()));
+                }
+                let mut lines = vec![Line::from(filter), Line::default()];
                 if p.ranked.is_empty() {
                     lines.push(Line::from(Span::styled("no match", theme.dim())));
                 }

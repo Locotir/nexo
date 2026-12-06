@@ -78,13 +78,12 @@ pub(super) struct MissionState {
     pub inbox: Vec<InboxEntry>,
     pub goal: Option<String>,
     pub todo: Vec<nexo_core::tool::TodoItem>,
-    /// Fingerprint of the store the shown data came from (see [`stamp`]).
+    /// Fingerprint of the store the shown data came from (see [`crate::project_read::stamp`]).
     pub stamp: u64,
     read: crate::project_read::ProjectRead<MissionData>,
     session: Option<String>,
-    last_seq_check: Option<std::time::Instant>,
-    /// When the shown data last changed: checks slow down once it has been quiet a while.
-    last_change: std::time::Instant,
+    /// When to check the store again: it slows down once the shown data has been quiet a while.
+    pub(super) cadence: crate::project_read::Cadence,
     /// The read in flight was started by the background check, not by an action of the person.
     live_read: bool,
     /// Items that changed by themselves since the person last pressed a key (shown in the tab bar).
@@ -134,8 +133,7 @@ impl MissionState {
             stamp: 0,
             read: Default::default(),
             session: None,
-            last_seq_check: None,
-            last_change: std::time::Instant::now(),
+            cadence: Default::default(),
             live_read: false,
             fresh: 0,
             graph_sel: 0,
@@ -159,10 +157,7 @@ impl MissionState {
     /// Poll every frame; schedule a background check four times a second, once a second when quiet.
     pub fn sync_if_changed(&mut self) {
         self.poll_read();
-        let now = std::time::Instant::now();
-        let quiet = now.saturating_duration_since(self.last_change) > std::time::Duration::from_secs(10);
-        let gap = std::time::Duration::from_millis(if quiet { 1000 } else { 250 });
-        if self.read.pending || self.last_seq_check.is_some_and(|t| now.saturating_duration_since(t) < gap) {
+        if self.read.pending || !self.cadence.due(std::time::Instant::now()) {
             return;
         }
         self.reload(false);
@@ -170,12 +165,12 @@ impl MissionState {
     }
 
     pub fn reload(&mut self, initial: bool) {
-        self.last_seq_check = Some(std::time::Instant::now());
+        self.cadence.checked(std::time::Instant::now());
         self.live_read = false;
         let store = self.store.clone();
         let previous = (!initial && self.read.loaded).then_some(self.stamp);
         self.read.request(move || {
-            let stamp = stamp(&store);
+            let stamp = crate::project_read::stamp(&store);
             (Some(stamp) != previous).then(|| MissionData {
                 stamp,
                 projects: store.list_projects(false),
@@ -188,7 +183,7 @@ impl MissionState {
         let initial = !self.read.loaded;
         let live = self.live_read;
         let Some(data) = self.read.poll() else { return };
-        self.last_change = std::time::Instant::now();
+        self.cadence.changed(std::time::Instant::now());
         let prev_node = self.selected_node().map(|n| n.id.clone());
         let prev_entry = self.selected_knowledge().map(|k| k.id.clone());
         let prev_inbox = self.inbox.get(self.inbox_sel).map(inbox_key);
@@ -310,28 +305,6 @@ impl MissionState {
         self.knowledge_sel = 0;
         self.knowledge_scroll = 0;
     }
-}
-
-/// What the board looks like from outside: the store's sequence and each project file's name,
-/// size and change time. One directory listing and no file read, so an idle check costs a few stats;
-/// it also sees a project file written by hand or by another program, which leaves the sequence alone.
-fn stamp(store: &ProjectStore) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    store.latest_seq().hash(&mut h);
-    if let Ok(entries) = std::fs::read_dir(store.root()) {
-        let mut files: Vec<_> = entries
-            .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-            .map(|e| {
-                let meta = e.metadata().ok();
-                (e.file_name(), meta.as_ref().map_or(0, |m| m.len()), meta.and_then(|m| m.modified().ok()))
-            })
-            .collect();
-        files.sort();
-        files.hash(&mut h);
-    }
-    h.finish()
 }
 
 /// Which inbox row this is, across refreshes.

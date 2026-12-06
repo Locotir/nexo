@@ -26,6 +26,9 @@ impl Modal {
     }
 
     pub fn key(&mut self, key: KeyEvent) -> ModalOut {
+        if let Modal::Picker(p) = self {
+            p.fresh = 0;
+        }
         match self {
             Modal::Question(a) => a.key(key),
             Modal::Permission(p) => {
