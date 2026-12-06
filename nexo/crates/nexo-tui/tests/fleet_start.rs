@@ -93,12 +93,15 @@ fn another_live_session_never_lights_the_chip() {
     }
 }
 
-/// The heartbeat is written by a thread of its own: with every write taking 100 ms, the events of a turn that
-/// starts ten sub-agents still go through the screen's thread in a few ms each, and the file ends up saying the last step.
+/// The heartbeat is written by a thread of its own: with every write taking a second, the events of a turn that
+/// starts ten sub-agents still go through the screen's thread, and the file ends up saying the last step.
+/// An event that waited on a write would take the whole second; the bound is half of it, not a few ms, because a
+/// busy CI runner can take the thread away for tens of ms between two clock reads without any disk wait.
 #[test]
 fn a_slow_heartbeat_write_never_holds_an_agent_event() {
     let own = own_mailbox();
-    own.slow_writes(Duration::from_millis(100));
+    const WRITE: Duration = Duration::from_secs(1);
+    own.slow_writes(WRITE);
     let mut a = app();
     let mut worst = Duration::ZERO;
     let mut timed = |a: &mut App, ev: AgentEvent| {
@@ -112,7 +115,7 @@ fn a_slow_heartbeat_write_never_holds_an_agent_event() {
         timed(&mut a, AgentEvent::ToolCall { id: format!("c{i}"), name: "Task".into(), args, summary: String::new() });
         timed(&mut a, AgentEvent::ToolStart { id: format!("c{i}") });
     }
-    assert!(worst < Duration::from_millis(20), "an event waited on the disk: {worst:?}");
+    assert!(worst < WRITE / 2, "an event waited on the disk: {worst:?}");
     own.slow_writes(Duration::ZERO);
     own.flush();
     let file = nexo_core::mailbox::mail_root().join("20261115-100000-aaaa").join("session.json");
