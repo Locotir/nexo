@@ -4,5 +4,5 @@ mod commands;
 mod doctor;
 mod settings;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) use doctor::doctor_probe;
