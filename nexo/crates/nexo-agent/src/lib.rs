@@ -70,6 +70,9 @@ pub use context::{ContextPolicy, View};
 pub use limits::Limits;
 pub use permission::{Decision, Policy};
 pub use session::{LoopRecord, SaveNews, Session, SessionMeta};
+#[cfg(feature = "test-knobs")]
+#[doc(hidden)]
+pub use turn::set_test_min_interval;
 
 /// Everything the loop needs to start.
 pub struct AgentSetup {

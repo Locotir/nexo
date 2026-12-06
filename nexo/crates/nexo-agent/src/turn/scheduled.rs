@@ -6,6 +6,26 @@ use crate::session::LoopRecord;
 
 const MAX_LOOPS: usize = 8;
 const MAX_INTERVAL: u64 = 30 * 24 * 60 * 60;
+/// The shortest interval a person can ask for.
+const MIN_INTERVAL: u64 = 60;
+
+/// Tests only (feature `test-knobs`): a shorter floor, so a test of the loop's timing does not wait a minute.
+#[cfg(feature = "test-knobs")]
+static TEST_MIN_INTERVAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(MIN_INTERVAL);
+
+/// Tests only: lowers the shortest interval `/loop` accepts in this process. Never built into nexo itself.
+#[cfg(feature = "test-knobs")]
+#[doc(hidden)]
+pub fn set_test_min_interval(seconds: u64) {
+    TEST_MIN_INTERVAL.store(seconds, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn min_interval() -> u64 {
+    #[cfg(feature = "test-knobs")]
+    return TEST_MIN_INTERVAL.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "test-knobs"))]
+    MIN_INTERVAL
+}
 const USAGE: &str = "usage: /loop <interval> <prompt> (e.g. 60s, 5m, 2h, 1d), /loop list, /loop cancel <id>, /loop resume <id>; intervals: 60s–30d";
 
 struct Task {
@@ -211,7 +231,7 @@ fn interval(s: &str) -> Option<u64> {
         return None;
     }
     let n = number.parse::<u64>().ok()?.checked_mul(factor)?;
-    (60..=MAX_INTERVAL).contains(&n).then_some(n)
+    (min_interval()..=MAX_INTERVAL).contains(&n).then_some(n)
 }
 
 fn wall_ms() -> u64 {
@@ -484,11 +504,12 @@ mod tests {
 
     #[test]
     fn intervals_are_bounded_and_checked() {
+        assert_eq!(min_interval(), MIN_INTERVAL);
         assert_eq!(interval("60s"), Some(60));
         assert_eq!(interval("1m"), Some(60));
         assert_eq!(interval("2h"), Some(7200));
         assert_eq!(interval("30d"), Some(MAX_INTERVAL));
-        for s in ["", "1", "59s", "0m", "31d", "-1m", "1.5m", "18446744073709551615d", "é"] {
+        for s in ["", "1", "2s", "30s", "59s", "0m", "31d", "-1m", "1.5m", "18446744073709551615d", "é"] {
             assert_eq!(interval(s), None, "{s}");
         }
     }

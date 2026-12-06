@@ -215,7 +215,7 @@ fn label(b: usize) -> String {
 
 #[test]
 fn tail_bias_table_and_invariants() {
-    // (dense, role, same-topic, bucket) -> trials; trials run on two threads
+    // (dense, role, same-topic, bucket) -> trials; trials run on all cores
     let mut jobs = vec![];
     for dense in [false, true] {
         for &role in &ROLES {
@@ -228,9 +228,11 @@ fn tail_bias_table_and_invariants() {
             }
         }
     }
+    // spread over the cores (at most 16); chunks keep their order, so the CSV and cells are the same on any machine
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).clamp(2, 16);
     let done: Vec<_> = std::thread::scope(|sc| {
         let hs: Vec<_> = jobs
-            .chunks(jobs.len().div_ceil(2))
+            .chunks(jobs.len().div_ceil(threads))
             .map(|ch| {
                 sc.spawn(move || {
                     ch.iter().map(|&(d, r, s, b, seed)| ((d, r, s, b, seed), run(r, b, seed, s, d))).collect::<Vec<_>>()

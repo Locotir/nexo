@@ -77,6 +77,8 @@ mod round;
 mod runtime;
 mod saved_state;
 mod scheduled;
+#[cfg(feature = "test-knobs")]
+pub use scheduled::set_test_min_interval;
 mod settings;
 mod shutdown;
 mod start;

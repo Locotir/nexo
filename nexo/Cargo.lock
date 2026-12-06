@@ -1812,6 +1812,7 @@ dependencies = [
  "ignore",
  "libc",
  "miniz_oxide 0.8.9",
+ "nexo-agent",
  "nexo-bin",
  "nexo-binmagic",
  "nexo-core",

@@ -346,38 +346,58 @@ fn fn_to_and_bytes_pages_cover_the_range_asked() {
     let (exe, start, hi) = exe_code();
     let s = format!("{start:#x}");
     let more = |t: &str| t.lines().any(|l| l.starts_with("... ") && l.contains(" more lines: "));
-    // bytes: a short length is its rows, a long one is not cut at the default 120, and neither is a longer one
-    let t = ask(&["bytes", &exe, &s, "32"]).unwrap();
-    assert_eq!(t.lines().count(), 2, "{t}");
-    let t = ask(&["bytes", &exe, &s, "4096"]).unwrap();
-    assert!(t.lines().count() == 256 && !more(&t), "{t}");
-    let t = ask(&["bytes", &exe, &s, "16384"]).unwrap();
-    assert!(t.lines().count() == 1024 && !more(&t), "{} lines", t.lines().count());
-    // --lines still bounds it
-    assert_eq!(ask(&["bytes", &exe, &s, "4096", "--lines", "50"]).unwrap().lines().count(), 50);
-    // fn --to: a range longer than 120 lines comes whole, exactly its lines (the range is grown until it is one)
-    let (to, total) = (0x200..0x4000u64.min(hi - start))
-        .step_by(0x40)
-        .map(|k| format!("{:#x}", start + k))
-        .map(|to| {
-            let n = whole_json(&["fn", &exe, &s, "--to", &to])["lines"].as_u64().unwrap();
-            (to, n)
-        })
-        .find(|(_, n)| (130..390).contains(n))
-        .expect("a range of 130 to 390 lines in the code");
-    let t = ask(&["fn", &exe, &s, "--to", &to]).unwrap();
-    assert!(t.lines().count() as u64 == total && !more(&t), "{total}: {t}");
-    // a range xref that does not fit is cut like any other answer and resumes with --to (grown until the whole
-    // answer is longer than the page, however many references this build has)
-    let far = std::iter::successors(Some(0x1000u64), |k| (*k < hi - start).then(|| (k * 2).min(hi - start)))
-        .map(|k| format!("{:#x}", start + k))
-        .find(|far| whole_json(&["xref", &exe, &s, "--to", far])["shown"].as_u64().unwrap() > 10)
-        .expect("more than 10 lines of references into the code section");
-    let t = ask(&["xref", &exe, &s, "--to", &far, "--lines", "10"]).unwrap();
-    assert!(t.lines().count() == 10 && t.lines().last().unwrap().contains(&format!(" --to {far} --from ")), "{t}");
-    // without --to, fn keeps the default page
-    let t = ask(&["fn", &exe, &s]).unwrap();
-    assert!(t.lines().count() <= nexo_bin::DEFAULT_LINES, "{t}");
+    // each `nexo bin` run on this large program takes seconds: the three independent parts run side by side
+    std::thread::scope(|sc| {
+        sc.spawn(|| {
+            // bytes: a short length is its rows, a long one is not cut at the default 120, and neither is a longer one
+            let t = ask(&["bytes", &exe, &s, "32"]).unwrap();
+            assert_eq!(t.lines().count(), 2, "{t}");
+            let t = ask(&["bytes", &exe, &s, "4096"]).unwrap();
+            assert!(t.lines().count() == 256 && !more(&t), "{t}");
+            let t = ask(&["bytes", &exe, &s, "16384"]).unwrap();
+            assert!(t.lines().count() == 1024 && !more(&t), "{} lines", t.lines().count());
+            // --lines still bounds it
+            assert_eq!(ask(&["bytes", &exe, &s, "4096", "--lines", "50"]).unwrap().lines().count(), 50);
+        });
+        sc.spawn(|| {
+            // a range xref that does not fit is cut like any other answer and resumes with --to (grown until the whole
+            // answer is longer than the page, however many references this build has)
+            let far = std::iter::successors(Some(0x1000u64), |k| (*k < hi - start).then(|| (k * 2).min(hi - start)))
+                .map(|k| format!("{:#x}", start + k))
+                .find(|far| whole_json(&["xref", &exe, &s, "--to", far])["shown"].as_u64().unwrap() > 10)
+                .expect("more than 10 lines of references into the code section");
+            let t = ask(&["xref", &exe, &s, "--to", &far, "--lines", "10"]).unwrap();
+            assert!(
+                t.lines().count() == 10 && t.lines().last().unwrap().contains(&format!(" --to {far} --from ")),
+                "{t}"
+            );
+        });
+        // fn --to: a range longer than 120 lines comes whole, exactly its lines (the end doubles from 0x200 and,
+        // once past the band, is bisected back into it)
+        let lines_to =
+            |k: u64| whole_json(&["fn", &exe, &s, "--to", &format!("{:#x}", start + k)])["lines"].as_u64().unwrap();
+        let cap = 0x4000u64.min(hi - start);
+        let (mut lo, mut above, mut k) = (0u64, None::<u64>, 0x200u64);
+        let (to, total) = loop {
+            let n = lines_to(k);
+            if (130..390).contains(&n) {
+                break (format!("{:#x}", start + k), n);
+            }
+            if n < 130 {
+                lo = k;
+            } else {
+                above = Some(k);
+            }
+            let next = above.map_or((k * 2).min(cap), |a| (lo + (a - lo) / 2) & !0x3f);
+            assert!(next > lo && Some(next) != above, "no range of 130 to 390 lines in the code ({k:#x}: {n})");
+            k = next;
+        };
+        let t = ask(&["fn", &exe, &s, "--to", &to]).unwrap();
+        assert!(t.lines().count() as u64 == total && !more(&t), "{total}: {t}");
+        // without --to, fn keeps the default page
+        let t = ask(&["fn", &exe, &s]).unwrap();
+        assert!(t.lines().count() <= nexo_bin::DEFAULT_LINES, "{t}");
+    });
 }
 
 #[test]

@@ -485,21 +485,23 @@ async fn approved_hook_is_invalidated_by_human_and_queued_turns() {
 #[cfg(unix)]
 #[tokio::test]
 async fn hook_longer_than_interval_does_not_immediately_repeat() {
+    // a 2 s interval (the floor is lowered for this test process only) and a 3 s hook: the same check as 60 s / 61 s
+    nexo_agent::set_test_min_interval(1);
     let d = test_tmpdir().unwrap();
     let marker = d.path().join("starts");
     let client = Scripted::new(vec![Reply::Events(text("done"))]);
     let mut cfg = config(PermissionMode::Auto);
-    let mut hook = hook_cfg("user_prompt_submit", None, &format!("echo x >> '{}'; sleep 61", marker.display()));
-    hook.timeout = Some(75);
+    let mut hook = hook_cfg("user_prompt_submit", None, &format!("echo x >> '{}'; sleep 3", marker.display()));
+    hook.timeout = Some(15);
     cfg.hooks.push(hook);
     let mut r = start(client.clone(), cfg, None, d.path()).await;
-    r.send(loop_cmd("60s scheduled"));
+    r.send(loop_cmd("2s scheduled"));
     loop {
-        if matches!(r.raw_within(Duration::from_secs(75)).await, AgentEvent::TurnEnd { .. }) {
+        if matches!(r.raw_within(Duration::from_secs(15)).await, AgentEvent::TurnEnd { .. }) {
             break;
         }
     }
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_eq!(client.requests().len(), 1);
     assert_eq!(std::fs::read_to_string(marker).unwrap().lines().count(), 1);
     r.stop().await;
