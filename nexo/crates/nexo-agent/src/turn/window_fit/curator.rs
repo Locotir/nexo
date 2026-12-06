@@ -1,0 +1,113 @@
+//! The curator's view that fits a request, and the notice of one that does not.
+
+use super::*;
+
+/// The curator spec of the view that fits a request to the window: the engine of the turn itself (`relations`, or any
+/// other setting of the previous engine, would run that one instead), without `recall`.
+pub(super) const FIT_SPEC: &str = "recall=0";
+
+/// `req`'s messages as the curator would send them under the window, with the room `reply` asked for, and
+/// the tokens the curator counts them at, or `None` when the curator fails or its view does not hold the person's
+/// newest message whole.
+pub(super) async fn curator_view(
+    st: &mut State,
+    req: &ModelRequest,
+    notes: Option<&str>,
+    extra: u64,
+    ratio: Option<f64>,
+    target_cap: u64,
+) -> Option<(Vec<Message>, u64, usize)> {
+    let _window = st.limits.context_window?;
+    let names: Vec<String> = req.tools.iter().map(|s| s.name.clone()).collect();
+    let (_, cfg, model) = st.target.get();
+    let prices = st.limits.pricing.or_else(|| cfg.pricing_for(&model));
+    let (overhead, _) = message_overheads(&st.history, &cfg.protocol, &model, ratio);
+    // `recall` is offered only with the curator's own policy: this view leaves out what it cannot hold without
+    // pointing at a tool the model does not have
+    let cur = st.fit_view.get_or_insert_with(|| context::BuiltIn::lenient(FIT_SPEC));
+    cur.tools(&names);
+    cur.msg_overhead(overhead);
+    cur.window(target_cap.max(1));
+    if let Some(p) = prices {
+        let long_ttl = cfg.extra.get("cache_ttl_1h").and_then(|v| v.as_bool()).unwrap_or(true)
+            && super::cache_ttl::wants_long(
+                st.pauses.seen(),
+                fixed_tokens(&st.system, &req.tools).saturating_add(st.history.tokens()),
+                st.config.agent.long_cache_over,
+                Some(&p),
+            );
+        let cache_write = if long_ttl { p.write_1h() } else { p.write_5m() };
+        let long_above = p.long.map(|t| view_window(t.above, st.tok_ratio));
+        cur.cache_pricing(p.input, p.cache_read, cache_write, long_above);
+    }
+    cur.history_version(st.history.version());
+    let view = match cur.view(fixed_tokens(&st.system, &req.tools) + extra, &st.history).await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::warn!("the curator could not fit a request to the window: {e}");
+            return None;
+        }
+    };
+    let tokens = view.tokens;
+    let mut trailing = view.trailing_ephemeral;
+    let (mut messages, _) = nexo_core::message::well_formed(view.messages);
+    // the person's newest words always go as they wrote them
+    if let Some(i) = nexo_core::message::latest_person(&st.history) {
+        if !messages.contains(&st.history[i]) {
+            return None;
+        }
+    }
+    if let Some(n) = notes {
+        attach_hidden(&mut messages, n.to_string());
+        trailing += 1;
+    }
+    Some((messages, tokens, trailing))
+}
+
+/// The notice of a request that goes over the window: its parts in tokens against the window, and its largest part.
+pub(super) fn over_window(st: &State, req: &ModelRequest, window: u64, ratio: Option<f64>) -> String {
+    let t = |est: u64| provider_tokens(est, ratio);
+    let (_, provider, _) = st.target.get();
+    let system = t(req.system.len() as u64 / 4);
+    let tools = t(serde_json::to_string(&req.tools).map_or(0, |s| s.len() as u64) / 4);
+    let op = opaque_reserve(&req.messages, &provider.protocol, &req.model);
+    let fixed = fixed_tokens(&req.system, &req.tools);
+    let total = t(fixed.saturating_add(generic_admission_tokens(&req.messages, &provider.protocol, &req.model)))
+        .saturating_add(op);
+    let conversation = total.saturating_sub(system + tools);
+    let reply = u64::from(req.max_tokens);
+    let mut largest = ("the system prompt".to_string(), system);
+    if tools > largest.1 {
+        largest = ("the tool list".to_string(), tools);
+    }
+    let turn = nexo_core::message::latest_person(&req.messages).unwrap_or(0);
+    let from = nexo_core::message::latest_person(&req.messages).map_or(0, |i| i + 1);
+    for (i, m) in req.messages.iter().enumerate() {
+        let n = t(message_generic_admission_tokens(m, i, from, &provider.protocol, &req.model))
+            .saturating_add(message_opaque_reserve(m, i, turn, &provider.protocol, &req.model));
+        if n > largest.1 {
+            largest = (part_name(m, i + 1), n);
+        }
+    }
+    format!(
+        "request over the window: about {} tokens with the reply, for a {window}-token window (system {system}, \
+         tools {tools}, conversation {conversation}, reply {reply}); the largest part is {} at {} tokens. Not sent. Try a shorter request; your session history is unchanged.",
+        total + reply,
+        largest.0,
+        largest.1
+    )
+}
+
+/// What message `n` (from 1) of a request is, for the person.
+pub(super) fn part_name(m: &Message, n: usize) -> String {
+    let tool = m.content.iter().find_map(|p| match p {
+        Part::ToolResult { name, .. } => Some(name.clone().unwrap_or_else(|| "tool".into())),
+        _ => None,
+    });
+    match tool {
+        Some(name) => format!("the {name} result in message {n}"),
+        None if m.is_person() => format!("your message (message {n})"),
+        None if m.role == Role::Assistant => format!("a reply of the model (message {n})"),
+        None => format!("message {n}"),
+    }
+}

@@ -184,7 +184,7 @@ It is `Engine` in `nexo-race/src/engine.rs`, with its own spec (`D_SPEC` in `par
 `uses_legacy_spec` is true: the spec has `engine=legacy`, `legacy=1` or `v1=1`, or any key of `D_SPEC` other
 than `recall`, `directives` and `ratio`. Examples: a `[context] working_set = "20000/40000/80000"` sets
 `target`, `cap` and `hard`, so it switches to the previous engine, and the transcript logs one line when it
-does (`policies.rs`). The window-fit view of the host (`window_fit.rs`, `FIT_SPEC = "recall=0"`) uses the
+does (`policies.rs`). The window-fit view of the host (`window_fit/curator.rs`, `FIT_SPEC = "recall=0"`) uses the
 turn's own engine. Nothing in a default session sets these keys.
 
 ## Settings
