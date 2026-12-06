@@ -506,6 +506,79 @@ fn project_views_io_latency() {
     }
 }
 
+const HEAVY: &str = "| name | state | cost |\n|---|---|---|\n| alpha | ok | 1.20 |\n| beta | failed | 0.35 |\n\n\
+                     ```mermaid\nflowchart LR\n  A[start] --> B{check}\n  B -->|yes| C[done]\n  B -->|no| A\n```\n\n\
+                     ```diff\n- let x = old_value(1);\n+ let x = new_value(1, 2);\n  unchanged();\n```\n\n\
+                     ```rust\nfn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n```";
+
+/// A heavy session: 3,000 blocks with code, tables, Mermaid and diffs, scrolled to the middle,
+/// ten live sub-agents and twenty lines of mixed Unicode in the input. Prints the median and p99
+/// of a steady frame and of a scroll frame over 5 runs.
+#[test]
+#[ignore = "manual latency measurement"]
+fn heavy_session_frame_measurement() {
+    use nexo_core::subs::{SubInfo, SubState};
+    let (mut steady, mut scrolls) = (Vec::new(), Vec::new());
+    for _ in 0..5 {
+        let (mut a, _rx) = bare();
+        for i in 0..1500 {
+            a.push(Block::User { text: format!("question {i}: how does this work?"), at: None });
+            let body = if i % 3 == 0 { HEAVY } else { TEXT };
+            a.push(Block::Assistant {
+                text: format!("Answer {i}. {body}"),
+                streaming: false,
+                at: None,
+                started: None,
+                took_ms: None,
+            });
+        }
+        for n in 0..10 {
+            a.handle_agent(AgentEvent::SubState {
+                info: SubInfo {
+                    id: format!("run-{n}"),
+                    profile: "general".into(),
+                    provider: Some("mock".into()),
+                    model: Some("m1".into()),
+                    reasoning_effort: None,
+                    title: format!("inspect files part {n}"),
+                    state: SubState::Background,
+                    started_ms: 0,
+                    ended_ms: None,
+                    tokens_in: 100 * n,
+                    tokens_out: 10 * n,
+                    cost_usd: 0.0,
+                },
+            });
+        }
+        a.input.set_text(&(0..20).map(|_| "hello 世界 👩\u{200d}💻 e\u{301} naïve ✓").collect::<Vec<_>>().join("\n"));
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+        frame(&mut t, &mut a);
+        a.follow = false;
+        a.scroll = a.total_lines / 2;
+        for _ in 0..20 {
+            a.tick_frame(false);
+            frame(&mut t, &mut a);
+        }
+        for _ in 0..200 {
+            let start = Clock::now();
+            a.tick_frame(false);
+            frame(&mut t, &mut a);
+            steady.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+        for i in 0..200 {
+            let start = Clock::now();
+            a.scroll_by(if (i / 20) % 2 == 0 { 7 } else { -7 });
+            a.scroll_fx.snap(a.scroll as f64);
+            frame(&mut t, &mut a);
+            scrolls.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    for (name, s) in [("steady", &mut steady), ("scroll", &mut scrolls)] {
+        s.sort_by(f64::total_cmp);
+        eprintln!("BENCH heavy {name}: median={:.3}ms p99={:.3}ms", s[s.len() / 2], s[s.len() * 99 / 100]);
+    }
+}
+
 #[test]
 #[ignore = "manual latency measurement"]
 fn input_palette_latency_measurement() {
