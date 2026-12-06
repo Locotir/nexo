@@ -94,8 +94,8 @@ pub(super) fn classify(subject: &str) -> Group {
     if let Some(&(_, g)) = WORDS.iter().find(|(w, _)| *w == first) {
         return g;
     }
-    let ms = words.windows(2).any(|w| w[1] == "ms" && w[0].parse::<u32>().is_ok());
-    if lower.contains("faster") || ms {
+    // a number of ms alone can be a bound or a wait, not a speed-up: only the words say it
+    if ["faster", "sooner", "quicker"].iter().any(|w| lower.contains(w)) {
         return Group::Faster;
     }
     Group::Other
