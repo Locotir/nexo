@@ -36,11 +36,11 @@ spec asks for it (below).
 2. **New messages are indexed once** (`sync_with_prefix`, `ingest_message`): file reads and writes, failures,
    facts of the ledger, the size of every message. Shell output over 400 bytes is squeezed at birth
    (`birth_squeeze`, below), so the squeezed form is what the first call already sends.
-3. **The planner decides whether to cut** (`MaskPlanner::plan_epoch`, `planner.rs`):
+3. **The planner decides whether to cut** (`MaskPlanner::plan_epoch`, `masking/planner/`):
    - A cut is *forced* when the view is over the budget the host gave, or the total (system prompt plus view)
      passes `ceiling_frac` of the window (0.85), or passes the long-context price cliff of the provider
      (`long_above`, when the provider has one).
-   - A forced cut lands at `FORCED_LAND_FRAC = 0.70` of the effective ceiling (`planner.rs`), so about 30 %
+   - A forced cut lands at `FORCED_LAND_FRAC = 0.70` of the effective ceiling (`masking/planner/mod.rs`), so about 30 %
      of runway is left before the next cut. Within tiers 2 and 3 it orders message batches by reuse risk per
      saved token, and below the landing target it only sweeps extra tier-2 results that sit behind the prefix
      break already being paid and pass their marginal risk test.
