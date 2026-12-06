@@ -1,0 +1,161 @@
+//! Session, history, script, capture and tab verbs.
+
+use super::*;
+
+impl RelayBrowser {
+    /// Ends the session: untouched blank tabs are closed; pages stay open for the person.
+    pub async fn close(self) -> Result<()> {
+        let recording = lock(&self.inner.state).sink.take();
+        if let (Some(sink), Ok(tab)) = (recording, self.tab()) {
+            let _ = self.inner.cdp(tab, "Page.stopScreencast", json!({})).await;
+            drop(sink);
+        }
+        Ok(())
+    }
+
+    /// Goes one page back in the history of the active tab.
+    pub async fn back(&self) -> Result<()> {
+        self.step_history("back", -1).await
+    }
+
+    pub async fn forward(&self) -> Result<()> {
+        self.step_history("forward", 1).await
+    }
+
+    pub async fn reload(&self) -> Result<()> {
+        let tab = self.tab()?;
+        let before = self.inner.loads(tab);
+        self.inner.cdp(tab, "Page.reload", json!({})).await?;
+        self.inner.settled(tab, before).await;
+        Ok(())
+    }
+
+    /// Runs JavaScript in the page (top-level `await` works, promises are awaited) and returns the result as JSON
+    /// text, `undefined` when there is none. A script that throws is an error.
+    pub async fn eval(&self, js: &str) -> Result<String> {
+        let result = self.inner.evaluate(self.tab()?, js, true, true).await?;
+        Ok(match (result.get("value"), result.get("unserializableValue").and_then(Value::as_str)) {
+            (Some(v), _) => v.to_string(),
+            (None, Some(u)) => u.to_string(),
+            (None, None) => "undefined".to_string(),
+        })
+    }
+
+    pub async fn console(&self, filter: Option<&str>) -> Result<Vec<crate::ConsoleEntry>> {
+        self.flush().await;
+        self.inner.buffers.console(filter)
+    }
+
+    pub async fn network(&self, filter: Option<&str>) -> Result<Vec<crate::NetEntry>> {
+        self.flush().await;
+        self.inner.buffers.network(filter)
+    }
+
+    /// Starts API capture; see [`crate::Browser::capture_start`]. From the person's own browser it records address,
+    /// method, resource type, status and mime type only: the extension keeps headers, bodies and cookies in the
+    /// browser and forwards no `loadingFinished`, so there are no headers or bodies in a relay capture.
+    pub fn capture_start(&self) {
+        self.inner.buffers.capture_start();
+    }
+
+    /// Stops API capture and says what was kept.
+    pub async fn capture_stop(&self) -> crate::CaptureStats {
+        self.flush().await;
+        self.inner.buffers.capture_stop().await
+    }
+
+    pub fn capture_stats(&self) -> crate::CaptureStats {
+        self.inner.buffers.capture_stats()
+    }
+
+    pub fn captured(&self) -> Vec<crate::CapturedRequest> {
+        self.inner.buffers.captured()
+    }
+
+    /// The capture as a HAR 1.2 file (JSON text).
+    pub fn export_har(&self) -> String {
+        crate::export_har(&self.inner.buffers.captured())
+    }
+
+    /// Lets events the browser already sent reach the buffers before they are read.
+    pub(super) async fn flush(&self) {
+        if let Ok(tab) = self.tab() {
+            let _ = self.inner.evaluate(tab, "0", true, false).await;
+        }
+        for _ in 0..4 {
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    /// The tabs nexo opened, in order, with the active one flagged.
+    pub async fn tabs(&self) -> Result<Vec<TabInfo>> {
+        let listed = self.listed().await?;
+        self.reconcile(&listed);
+        let (order, current) = {
+            let st = lock(&self.inner.state);
+            (st.tabs.clone(), st.current)
+        };
+        Ok(order
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let (title, url) =
+                    listed.iter().find(|t| t.0 == *id).map(|t| (t.1.clone(), t.2.clone())).unwrap_or_default();
+                TabInfo { index, title, url, active: Some(*id) == current }
+            })
+            .collect())
+    }
+
+    pub async fn tab_new(&self, url: &str) -> Result<usize> {
+        self.open_tab(url).await
+    }
+
+    pub async fn tab_switch(&self, index: usize) -> Result<()> {
+        let tab = lock(&self.inner.state).tabs.get(index).copied().ok_or_else(|| bad_index(index))?;
+        self.inner.req("tabs.activate", json!({"tab": tab})).await?;
+        lock(&self.inner.state).current = Some(tab);
+        Ok(())
+    }
+
+    /// Closes a tab nexo opened. Closing the last one leaves the session without a tab (`tab_new` opens another).
+    pub async fn tab_close(&self, index: usize) -> Result<()> {
+        let tab = lock(&self.inner.state).tabs.get(index).copied().ok_or_else(|| bad_index(index))?;
+        self.inner.req("tabs.close", json!({"tab": tab})).await?;
+        let mut st = lock(&self.inner.state);
+        let was = st.tabs.iter().position(|t| *t == tab).unwrap_or(0);
+        forget(&mut st, tab);
+        if st.current.is_some() && st.tabs.get(was.saturating_sub(1)).is_some() && was > 0 {
+            // The tab before the closed one is the natural neighbour.
+            st.current = st.tabs.get(was - 1).copied();
+        }
+        Ok(())
+    }
+
+    /// Sets the file of an `<input type=file>` (ref, CSS selector or label) as if picked in the dialog; the
+    /// dialog never opens.
+    pub async fn upload(&self, target: &str, path: impl AsRef<Path>) -> Result<()> {
+        let file = std::fs::canonicalize(path)?;
+        let tab = self.tab()?;
+        let js = format!("({FIND_JS})({ACT_JS}, {})", serde_json::to_string(target)?);
+        let el = self.inner.evaluate(tab, &js, false, false).await?;
+        let object =
+            el.get("objectId").and_then(Value::as_str).ok_or_else(|| Error::NotFound(target.to_string()))?.to_string();
+        let check = json!({
+            "objectId": object, "returnByValue": true,
+            "functionDeclaration": "function() { return this.matches('input[type=file]'); }",
+        });
+        let is_file = self.inner.cdp(tab, "Runtime.callFunctionOn", check).await?;
+        if is_file["result"]["value"] != json!(true) {
+            return Err(Error::Unusable { target: target.to_string(), reason: "not a file input".to_string() });
+        }
+        let params = json!({"files": [file.to_string_lossy()], "objectId": object});
+        self.inner.cdp(tab, "DOM.setFileInputFiles", params).await?;
+        Ok(())
+    }
+
+    /// Resizes the browser window (outer size, in pixels) the active tab is in.
+    pub async fn resize(&self, width: u32, height: u32) -> Result<()> {
+        self.inner.req("window.resize", json!({"tab": self.tab()?, "width": width, "height": height})).await.map(drop)
+    }
+}
