@@ -140,7 +140,7 @@ fn the_caret_never_adds_a_line() {
             v[..v.len() - 1]
                 .iter()
                 .map(|r| {
-                    if r.contains("Esc interrupt") {
+                    if r.starts_with("─ •") {
                         r.replace("...", "   ").replace("..", "  ").replacen(". ", "  ", 1)
                     } else {
                         r.clone()
@@ -152,7 +152,7 @@ fn the_caret_never_adds_a_line() {
         assert_eq!(a.len(), b.len());
         for (x, y) in a.iter().zip(&b) {
             assert_eq!(x.chars().count(), y.chars().count(), "{n} letters: a row keeps its width");
-            if !x.contains("Esc interrupt") {
+            if !x.starts_with("─ •") {
                 assert_eq!(x, y, "{n} letters: the same text on every row");
             }
         }

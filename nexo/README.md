@@ -140,7 +140,7 @@ Every word nexo puts on screen follows the rules in [docs/READABLE-TEXT.md](docs
 | `@` | attach a file (fuzzy picker over the project); an image (`png`, `jpg`, `gif`, `webp`, up to 5 MB) goes as an image for models that see |
 | `!cmd` | run a shell command without a model call |
 
-While the agent works, the line above the editor says what it does (`⠴ Editing… 12s · ↓ 1.3k tok · Esc interrupts`),
+While the agent works, the line above the editor says what it does (`⠴ Editing… 12s · ↓ 1.3k tok`),
 with a light sweeping across the word; the reply grows behind a blinking caret. While the terminal is unfocused, a turn that took 20 s or more, a goal met, or a question or permission waiting
 sends a desktop notification (`notify-send` when installed, else the terminal's own OSC 9/777 and the bell):
 `[ui] notify = false` turns it off, `notify_after` sets the seconds (0: never for turns). Coming back after 5 minutes

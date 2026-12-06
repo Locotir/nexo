@@ -140,7 +140,7 @@ fn enter_as_the_kitty_protocol_reports_it_sends() {
 }
 
 fn work_line(a: &mut App) -> String {
-    screen(a, 100, 16).into_iter().find(|r| r.contains("Esc interrupt")).unwrap_or_default()
+    screen(a, 100, 16).into_iter().find(|r| r.starts_with("─ •")).unwrap_or_default()
 }
 
 fn notice_count(a: &App) -> usize {

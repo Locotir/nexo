@@ -246,7 +246,7 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
     } else if app.busy {
         // the blocks key is said only once there is a block to step into
         let blocks = if app.has_navigable() { " · Shift+↑ blocks" } else { "" };
-        format!(" Esc interrupt · Enter add a message · PgUp/PgDn scroll{blocks}")
+        format!(" Enter add a message · PgUp/PgDn scroll{blocks}")
     } else {
         let blocks = if app.has_navigable() { " · Shift+↑ blocks" } else { "" };
         format!(" Enter send · Ctrl+J newline · / commands · @ files · ! shell{blocks} · ? help")

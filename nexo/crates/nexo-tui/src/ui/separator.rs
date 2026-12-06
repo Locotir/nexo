@@ -273,7 +273,7 @@ fn rise_from_rule(line: Line<'static>, theme: &Theme, k: f32) -> Line<'static> {
 /// The still mark in front of the wait verb.
 pub(crate) const WAIT_GLYPH: &str = "•";
 
-/// `─ • Thinking… 3.7s · ↓ 120 tok · Esc interrupt ───`: what the agent is doing. Nothing on it moves; only the
+/// `─ • Thinking… 3.7s · ↓ 120 tok ───`: what the agent is doing. Nothing on it moves; only the
 /// clock and the token count change their text.
 /// Spinner beats (83 ms each) per step of the working dots: about half a second.
 pub(crate) const DOT_BEATS: usize = 6;
@@ -302,7 +302,7 @@ pub fn activity_line(app: &App, verb: &str, w: usize) -> Line<'static> {
     // one fixed style: nothing about the verb loops, so nothing pulls the eye while the agent works
     spans.push(Span::styled(word.clone(), theme.bold(theme.accent)));
     let secs = app.turn_started.map(|t| app.now().saturating_duration_since(t).as_millis() as u64).unwrap_or(0);
-    // Keep the complete activity first, then the interrupt hint, clock and token count.
+    // Keep the complete activity first, then the clock and token count.
     // Display the retained segments in their usual order, without partial hints or separators.
     let time = crate::render::blocks::fmt_secs(secs / 1000);
     let toks = (app.streamed_chars > 0).then(|| format!("↓ {} tok", fmt_k((app.streamed_chars / 4) as u64)));
@@ -317,11 +317,10 @@ pub fn activity_line(app: &App, verb: &str, w: usize) -> Line<'static> {
         gap = 3;
         true
     };
-    let hint = keep("Esc interrupt").then_some("Esc interrupt");
     let clock = keep(&time).then_some(time.as_str());
     let count = toks.as_deref().filter(|s| keep(s));
     // the plan's progress is the status bar's to-do chip, not this line's
-    let parts: Vec<_> = [clock, count, hint].into_iter().flatten().collect();
+    let parts: Vec<_> = [clock, count].into_iter().flatten().collect();
     if !parts.is_empty() {
         let rest = format!(" {} ", parts.join(" · "));
         spans.push(Span::styled(rest, theme.dim()));

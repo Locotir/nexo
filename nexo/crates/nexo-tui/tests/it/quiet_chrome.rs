@@ -109,12 +109,12 @@ fn the_busy_screen_has_two_chrome_rows_and_a_short_placeholder() {
         busy(&mut a);
         let rows = render(&mut a, w, h);
         let n = rows.len();
-        assert!(rows[n - 3].starts_with('─') && rows[n - 3].contains("Esc interrupt"), "{:?}", rows[n - 3]);
+        assert!(rows[n - 3].starts_with("─ •") && !rows[n - 3].contains("Esc"), "{:?}", rows[n - 3]);
         assert!(rows[n - 2].starts_with('›') && rows[n - 2].contains("add a message"), "{:?}", rows[n - 2]);
         assert!(!rows[n - 2].contains("joins the turn"));
         assert!(rows[n - 1].contains("nexo"));
-        // the interrupt key is said once, on the rule
-        assert_eq!(rows.join("\n").matches("Esc interrupt").count(), 1);
+        // the interrupt key is never spelled out
+        assert!(!rows.join("\n").contains("Esc interrupt"));
     }
 }
 
@@ -128,7 +128,7 @@ fn full_keeps_the_keys_row_and_the_long_placeholder() {
         assert!(rows[n - 3].starts_with('›'), "the draft sits above the keys row");
         busy(&mut a);
         let rows = render(&mut a, w, h);
-        assert!(rows[n - 2].contains("Esc interrupt"), "{:?}", rows[n - 2]);
+        assert!(rows[n - 2].contains("Enter add a message") && !rows[n - 2].contains("Esc"), "{:?}", rows[n - 2]);
         assert!(rows[n - 3].contains("type a message: it joins the turn"), "{:?}", rows[n - 3]);
         assert!(!rows[n - 1].contains("? help"), "full has no help chip in the bar");
     }

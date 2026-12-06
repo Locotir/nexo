@@ -162,7 +162,7 @@ fn the_blocks_hint_shows_only_when_there_is_a_block_to_step_into() {
     let hints = |a: &mut App, w: u16, h: u16| {
         screen(a, w, h)
             .lines()
-            .find(|l| l.contains("Enter send") || l.contains("Esc interrupt"))
+            .find(|l| l.contains("Enter send") || l.contains("Enter add a message"))
             .unwrap_or_default()
             .to_string()
     };

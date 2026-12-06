@@ -449,9 +449,7 @@ fn a_narrow_activity_line_drops_whole_segments() {
         let line = rows.iter().find(|r| r.contains("Thinking")).unwrap_or_else(|| panic!("{w}: no activity line"));
         let words = line.trim_end_matches(['─', ' ']);
         assert!(!words.ends_with('·'), "{w}: a separator is left alone: {line:?}");
-        if line.contains("Esc") {
-            assert!(line.contains("Esc interrupt"), "{w}: the hint is cut: {line:?}");
-        }
+        assert!(!line.contains("Esc"), "{w}: no interrupt hint: {line:?}");
         if line.contains("↓") {
             assert!(line.contains("tok"), "{w}: the count is cut: {line:?}");
         }
@@ -460,7 +458,7 @@ fn a_narrow_activity_line_drops_whole_segments() {
     a.handle_agent(AgentEvent::TurnStart { turn: 1 });
     a.streamed_chars = 480;
     let wide = capture(&mut a, 80, 24).into_iter().find(|r| r.contains("Thinking")).unwrap();
-    assert!(wide.contains("tok · Esc interrupt"), "{wide:?}");
+    assert!(wide.contains("tok") && !wide.contains("Esc"), "{wide:?}");
 }
 
 fn press(a: &mut App, code: crossterm::event::KeyCode) {

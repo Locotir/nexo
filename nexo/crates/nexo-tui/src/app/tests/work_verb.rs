@@ -40,7 +40,7 @@ fn screen(a: &mut App, w: u16) -> Vec<String> {
 }
 
 fn line(rows: &[String]) -> String {
-    rows.iter().find(|r| r.contains("Esc interrupt") || r.contains("•")).cloned().unwrap_or_default()
+    rows.iter().find(|r| r.starts_with("─ •")).cloned().unwrap_or_default()
 }
 
 #[test]
@@ -105,12 +105,12 @@ fn the_plan_stays_in_the_status_bar_not_on_the_work_line() {
     for w in [40u16, 80, 160] {
         let l = line(&screen(&mut a, w));
         assert!(!l.contains("todo"), "w{w}: {l}");
-        assert!(l.contains("Esc interrupt") || l.contains("Running"), "w{w}: {l}");
+        assert!(l.contains("Running") && !l.contains("Esc"), "w{w}: {l}");
     }
 }
 
 #[test]
-fn chips_and_the_hint_stay_beside_the_verb() {
+fn chips_stay_beside_the_verb_and_no_interrupt_hint_is_shown() {
     use nexo_core::jobs::{JobInfo, JobKind, JobStatus};
     let mut a = busy();
     tool(&mut a, "read", json!({"path": "a.rs"}));
@@ -124,5 +124,5 @@ fn chips_and_the_hint_stay_beside_the_verb() {
         held: false,
     }];
     let l = line(&screen(&mut a, 100));
-    assert!(l.contains("Reading a.rs") && l.contains("$ 1s cargo build") && l.contains("Esc interrupt"), "{l}");
+    assert!(l.contains("Reading a.rs") && l.contains("$ 1s cargo build") && !l.contains("Esc"), "{l}");
 }

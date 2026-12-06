@@ -511,11 +511,7 @@ fn the_files_panel_and_a_diff_card() {
     let rows = draw(&mut a, 120, 30);
     assert!(rows[rows.len() - 2].contains("2 queued"), "{}", rows[0]);
     // while busy, the line above the editor says what the agent does
-    assert!(
-        rows[26].starts_with("─ ") && rows[26].contains("Thinking") && rows[26].contains("Esc interrupt"),
-        "{}",
-        rows[26]
-    );
+    assert!(rows[26].starts_with("─ ") && rows[26].contains("Thinking") && !rows[26].contains("Esc"), "{}", rows[26]);
     assert!(rows[27].contains("joins the turn at its next step"), "{}", rows[27]);
     let rows = draw(&mut a, 50, 12);
     assert!(!rows[rows.len() - 1].contains("/tmp/project"), "narrow bars drop the directory: {}", rows[rows.len() - 1]);

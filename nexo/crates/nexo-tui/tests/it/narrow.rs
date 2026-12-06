@@ -100,23 +100,24 @@ fn the_draft_size_on_the_rule_never_cuts_the_working_line() {
         let rows = draw(&mut a, w, h);
         let rule = rows.iter().find(|r| r.contains("Thinking")).expect("working line").clone();
         assert!(rule.contains("chars"), "{w}x{h}: the size tag is gone\n{}", rows.join("\n"));
-        let esc = rule.matches("Esc").count();
-        assert_eq!(esc, rule.matches("Esc interrupt").count(), "{w}x{h}: a cut hint {rule:?}");
+        assert!(!rule.contains("Esc"), "{w}x{h}: an interrupt hint {rule:?}");
         assert!(!rule.contains("·  "), "{w}x{h}: a dangling dot {rule:?}");
         assert!(rule.chars().count() <= w as usize, "{w}x{h}: {rule:?}");
     }
 }
 
-/// Quiet has no other interrupt hint: keep it whole even when the clock no longer fits.
+/// The work line never spells out the interrupt key, at any width or detail level.
 #[test]
-fn activity_prefers_interrupt_to_clock_when_narrow() {
+fn activity_never_shows_an_interrupt_hint() {
     let mut a = app();
     a.opts.detail = nexo_core::config::Detail::Quiet;
     a.handle_agent(AgentEvent::TurnStart { turn: 1 });
-    let rows = draw(&mut a, 30, 15);
-    let rule = rows.iter().find(|r| r.contains("Thinking")).expect("working line");
-    assert!(rule.contains("Esc interrupt"), "{rule:?}");
-    assert!(!rule.contains(" · "), "clock or dangling separator: {rule:?}");
+    for w in [30u16, 60, 120] {
+        let rows = draw(&mut a, w, 15);
+        let rule = rows.iter().find(|r| r.contains("Thinking")).expect("working line");
+        assert!(!rule.contains("Esc"), "{w}: {rule:?}");
+        assert!(!rule.trim_end_matches(['─', ' ']).ends_with('·'), "{w}: dangling separator: {rule:?}");
+    }
 }
 
 /// A long activity is clipped at grapheme boundaries before the overlaid draft counter.
@@ -135,7 +136,7 @@ fn long_unicode_activity_stays_clear_of_the_tag() {
     assert!(!rule.contains("Esc") && !rule.contains(" ·  "), "{rule:?}");
 }
 
-/// With space, retain the full activity and the original clock, tokens, hint order.
+/// With space, retain the full activity, then the clock and tokens, and no interrupt hint.
 #[test]
 fn generous_activity_keeps_all_segments() {
     let mut a = app();
@@ -146,8 +147,7 @@ fn generous_activity_keeps_all_segments() {
     assert!(text.contains("Preparing the complete request"), "{text:?}");
     let clock = text.find("0s").expect("clock");
     let tokens = text.find("↓ 100 tok").expect("tokens");
-    let esc = text.find("Esc interrupt").expect("hint");
-    assert!(clock < tokens && tokens < esc, "{text:?}");
+    assert!(clock < tokens && !text.contains("Esc"), "{text:?}");
 }
 
 /// Tiny widths show the activity, not a broken spinner or an invented shortcut.

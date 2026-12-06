@@ -82,7 +82,7 @@ fn chips_fit_every_width_and_collapse_to_a_count() {
 }
 
 #[test]
-fn names_are_capped_and_the_interrupt_hint_stays() {
+fn names_are_capped_and_no_interrupt_hint_is_shown() {
     let (mut a, _rx) = bare();
     a.busy = true;
     a.turn_started = Some(a.now());
@@ -92,7 +92,7 @@ fn names_are_capped_and_the_interrupt_hint_stays() {
     // cut after a whole word, the time before the name
     assert!(all.contains(" 1m an extremely…"), "{all}");
     assert!(!all.contains("an extremely l"));
-    assert!(all.contains("Esc interrupt"), "the interrupt hint is kept\n{all}");
+    assert!(!all.contains("Esc interrupt"), "the interrupt hint is never shown\n{all}");
     if std::env::var("NEXO_SHOW").is_ok() {
         println!("120: {}", work_line(&rows));
     }

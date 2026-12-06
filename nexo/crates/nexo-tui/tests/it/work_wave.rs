@@ -43,9 +43,7 @@ fn draw(a: &mut App, w: u16, ms_in: u64, t0: Instant) -> Buffer {
 /// The work line's cells with their styles, the clock digits blanked (they are the only thing allowed to change).
 fn work_line(b: &Buffer) -> Vec<(String, Style)> {
     let y = (0..b.area.height)
-        .find(|y| {
-            (0..b.area.width).map(|x| b[(x, *y)].symbol().to_string()).collect::<String>().contains("Esc interrupt")
-        })
+        .find(|y| (0..b.area.width).map(|x| b[(x, *y)].symbol().to_string()).collect::<String>().starts_with("─ •"))
         .expect("the work line");
     (0..b.area.width)
         .map(|x| {
