@@ -24,7 +24,7 @@ ledger. A green quota indicator is not a spending guarantee.
 - Provider percentages cover the entire account, including other clients and
   sessions. Their difference is not attributable cost of this session, tool
   block or subagent. Rounded/delayed readings also hide small requests.
-- `crates/nexo-agent/src/turn/round.rs` admits once before calling the model
+- `crates/nexo-agent/src/turn/round/run.rs` admits once before calling the model
   client; `crates/nexo-providers/src/client.rs` can issue multiple HTTP attempts
   and reopen a failed pre-content stream internally. An admission check outside
   those retry paths cannot protect each provider request.

@@ -21,12 +21,12 @@ Status as of 2026-11-16, checked against the code. "Shipped" means the behaviour
 | 5 | open | No `explore_model` setting exists. Sub-agent profiles (`subagent/profile.rs`) take a `model` of their own, which is the nearest thing. |
 | 6 | shipped | `turn/prefix.rs` keeps the parts of the prompt that could change by themselves stable. The test `tool_round_and_next_turn_preserve_prefix_and_account_for_cache_usage` (`tests/agent_loop/request_prefix.rs`) asserts that the system text, the tools and every earlier message are identical across consecutive requests. Cache misses are counted after the fact from the session files (`InsightKind::CacheMisses` in `session_scan`, shown in the Usage tab); there is no live debug counter. |
 | 7 | shipped | `turn/cache_ttl.rs` chooses the 1-hour cache write when the session's own past pauses exceed the 5-minute lifetime and the write costs less than a re-write (`Pricing::long_cache_pays`; `anthropic/request.rs:59`). A one-token keep-warm request does not exist. |
-| 8 | partial | `postcheck.rs` answers "same output as the check above" for an unchanged check. `repeat.rs` adds one line when the same failure comes back (`st.repeats.round`, `turn/round.rs`). Output of other `bash`, `grep` or `glob` calls that repeats an earlier one is sent whole. |
+| 8 | partial | `postcheck.rs` answers "same output as the check above" for an unchanged check. `repeat.rs` adds one line when the same failure comes back (`st.repeats.round`, `turn/round/run.rs`). Output of other `bash`, `grep` or `glob` calls that repeats an earlier one is sent whole. |
 | 9 | partial | The briefing has a token budget with the ledger limited to 40% of it (`brief.rs`). Sizing it by what the parent read or by the length of the task prompt is not done. |
 | 10 | open | Compaction (`turn/compaction.rs`) still asks the model for a summary. No ledger-only compaction was found. |
 | 11 | shipped | `grep` keeps `max_per_file` (default 20) and `max_results` (default 200) and ends with "N more matches in M files; narrow the pattern or the path" (`grep.rs:20-51`, test near line 720). `glob` grouping by folder was not found. |
 | 12 | open | No report contract with cited `path:line` was found in the sub-agent profiles, and no `subagent_report` setting. |
-| 13 | partial | Only the asks after a reply cut at `agent.reasoning_budget` use the lowest effort a model lists (`calm_level`, `turn/round.rs:736`). Lowering effort for read-only steps is not done. |
+| 13 | partial | Only the asks after a reply cut at `agent.reasoning_budget` use the lowest effort a model lists (`calm_level`, `turn/round/run.rs`). Lowering effort for read-only steps is not done. |
 | 14 | partial | The briefing ledger exists (`brief/ledger.rs`) and is rebuilt from the history for each briefing. It is not kept in the session file and there is no `/ledger` command. |
 
 | # | Idea | Why it saves | Effort | Measure |
