@@ -109,10 +109,10 @@ jobs:
       - name: run doc-tests
         if: matrix.os == 'ubuntu-latest'
         run: cargo test --workspace --doc --locked
-      # macOS clippy + Intel check run in the second macOS test shard instead of a runner of their own, so CI + release
-      # ask GitHub for three concurrent macOS arm64 runners, not four.
+      # macOS clippy + Intel check run in the macOS test shards (clippy in the first, which also checks the Rust overview;
+      # the Intel check in the second) instead of a runner of their own, so CI + release ask for three macOS runners, not four.
       - name: clippy (macos)
-        if: matrix.name == 'macos-latest-2/2'
+        if: matrix.name == 'macos-latest-1/2'
         run: cargo clippy --workspace --locked --all-targets --keep-going -- -D warnings
       - name: the Intel Mac build still compiles (the release builds it natively)
         if: (success() || failure()) && matrix.name == 'macos-latest-2/2'
