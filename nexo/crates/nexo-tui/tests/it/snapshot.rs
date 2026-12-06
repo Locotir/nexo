@@ -1276,7 +1276,7 @@ fn the_jobs_window_lists_running_then_ended_jobs_with_their_output_and_opens_one
     // opens the window
     let all = draw(&mut a, 120, 30);
     assert!(!all.iter().any(|r| r.contains("1 job")), "the count is not shown twice:\n{}", all.join("\n"));
-    let (row, text) = all.iter().enumerate().find(|(_, r)| r.contains("$ npm run")).expect("the chip shows");
+    let (row, text) = all.iter().enumerate().find(|(_, r)| r.contains("$ 2m npm run")).expect("the chip shows");
     let col = text.chars().position(|c| c == '$').unwrap() as u16;
     mouse(&mut a, MouseEventKind::Down(MouseButton::Left), col, row as u16);
     assert!(matches!(&a.modal, Some(Modal::Jobs(_))));

@@ -89,8 +89,9 @@ fn names_are_capped_and_the_interrupt_hint_stays() {
     a.jobs = vec![job(1, JobKind::Agent, "an extremely long description of what the sub-agent does all day")];
     let rows = screen(&mut a, 120);
     let all = rows.join("\n");
-    assert!(all.contains("an extremely lo"), "{all}");
-    assert!(!all.contains("an extremely long"));
+    // cut after a whole word, the time before the name
+    assert!(all.contains(" 1m an extremely…"), "{all}");
+    assert!(!all.contains("an extremely l"));
     assert!(all.contains("Esc interrupt"), "the interrupt hint is kept\n{all}");
     if std::env::var("NEXO_SHOW").is_ok() {
         println!("120: {}", work_line(&rows));

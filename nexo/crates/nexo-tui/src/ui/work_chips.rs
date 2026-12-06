@@ -1,8 +1,8 @@
 //! The jobs that run beside the main agent, as chips at the right end of the work line:
-//! `◐ effort fix 3m  ◓ RE A/B 13m  $ cargo build 2m`. A sub-agent wears a quarter-turn glyph that steps with the
+//! `◐ 3m effort fix  ◓ 13m RE A/B  $ 2m cargo build`: the time comes first, where it does not move with the name. A sub-agent wears a quarter-turn glyph that steps with the
 //! seconds of its own clock (phase-shifted per chip, so several look alive; no timer of its own: the line is
 //! already redrawn once a second while a job runs), a shell job a `$`. A job that just ended shows `✓` or `✗` for a
-//! moment and leaves. What does not fit collapses to `+N more`; the chips only use the room the left side leaves.
+//! moment and leaves. What does not fit collapses to `+N`; the chips only use the room the left side leaves.
 
 use super::*;
 use nexo_core::jobs::{JobInfo, JobKind};
@@ -100,6 +100,20 @@ fn short(secs: u64) -> String {
     }
 }
 
+/// `s` in at most `cap` columns, cut after a whole word when one ends past half the room: `benchmark the…`, not
+/// `benchmark the b…`. A single long word is cut where it must be.
+fn cut_name(s: &str, cap: usize) -> String {
+    if width(s) <= cap {
+        return s.to_string();
+    }
+    let hard = truncate(s, cap);
+    let body = hard.trim_end_matches('…');
+    match body.rfind(' ') {
+        Some(i) if width(&body[..i]) * 2 >= cap => format!("{}…", body[..i].trim_end()),
+        _ => hard,
+    }
+}
+
 fn glyph(m: Mark) -> &'static str {
     match m {
         Mark::Sub(f) if crate::ascii::wanted() => ["|", "/", "-", "\\"][f % 4],
@@ -124,13 +138,14 @@ fn spans_of(theme: &Theme, c: &Chip, cap: usize) -> Vec<Span<'static>> {
     } else {
         mark_style
     };
-    let mut v = vec![
-        Span::styled(glyph(c.mark).to_string(), mark_style),
-        Span::styled(format!(" {}", truncate(&c.name, if c.mark == Mark::Work { cap * 2 } else { cap })), name_style),
-    ];
+    let mut v = vec![Span::styled(glyph(c.mark).to_string(), mark_style)];
     if let Some(s) = c.secs {
         v.push(Span::styled(format!(" {}", short(s)), theme.dim()));
     }
+    v.push(Span::styled(
+        format!(" {}", cut_name(&c.name, if c.mark == Mark::Work { cap * 2 } else { cap })),
+        name_style,
+    ));
     v
 }
 
@@ -148,7 +163,7 @@ pub(crate) fn fit(theme: &Theme, chips: &[Chip], room: usize) -> Vec<Span<'stati
     let more_w = |k: usize| -> usize {
         if k < n {
             let rem = n - k;
-            format!(" +{rem} more").len()
+            format!(" +{rem}").len()
         } else {
             0
         }
@@ -162,7 +177,7 @@ pub(crate) fn fit(theme: &Theme, chips: &[Chip], room: usize) -> Vec<Span<'stati
             v.extend(spans_of(theme, c, cap));
         }
         if k < n {
-            v.push(Span::styled(format!(" +{} more", n - k), theme.dim()));
+            v.push(Span::styled(format!(" +{}", n - k), theme.dim()));
         }
         v
     };
@@ -202,7 +217,7 @@ pub(crate) fn fit(theme: &Theme, chips: &[Chip], room: usize) -> Vec<Span<'stati
 
 /// `line` with the chips over the end of its trailing rule: `── ◐ effort fix 3m  $ build 2m ─`, left of the draft
 /// counter when there is one, and with `idle · ` before them when the main agent is not working. The left side of
-/// the line is never touched: what does not fit collapses to `+N more`. Returns the line and the columns the chips took
+/// the line is never touched: what does not fit collapses to `+N`. Returns the line and the columns the chips took
 /// (from the right edge of the line, and their width), for the click.
 pub(crate) fn overlay(app: &App, line: Line<'static>, w: usize, idle: bool) -> (Line<'static>, Option<(usize, usize)>) {
     let list = chips(app);

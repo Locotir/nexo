@@ -124,5 +124,5 @@ fn chips_and_the_hint_stay_beside_the_verb() {
         held: false,
     }];
     let l = line(&screen(&mut a, 100));
-    assert!(l.contains("Reading a.rs") && l.contains("$ cargo build") && l.contains("Esc interrupt"), "{l}");
+    assert!(l.contains("Reading a.rs") && l.contains("$ 1s cargo build") && l.contains("Esc interrupt"), "{l}");
 }
