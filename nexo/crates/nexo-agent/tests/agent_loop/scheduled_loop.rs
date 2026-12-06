@@ -485,17 +485,18 @@ async fn approved_hook_is_invalidated_by_human_and_queued_turns() {
 #[cfg(unix)]
 #[tokio::test]
 async fn hook_longer_than_interval_does_not_immediately_repeat() {
-    // a 2 s interval (the floor is lowered for this test process only) and a 3 s hook: the same check as 60 s / 61 s
+    // a 5 s interval (the floor is lowered for this test process only) and a 6 s hook: the same check as 60 s / 61 s,
+    // with room for a loaded machine between the turn's end and the count
     nexo_agent::set_test_min_interval(1);
     let d = test_tmpdir().unwrap();
     let marker = d.path().join("starts");
     let client = Scripted::new(vec![Reply::Events(text("done"))]);
     let mut cfg = config(PermissionMode::Auto);
-    let mut hook = hook_cfg("user_prompt_submit", None, &format!("echo x >> '{}'; sleep 3", marker.display()));
+    let mut hook = hook_cfg("user_prompt_submit", None, &format!("echo x >> '{}'; sleep 6", marker.display()));
     hook.timeout = Some(15);
     cfg.hooks.push(hook);
     let mut r = start(client.clone(), cfg, None, d.path()).await;
-    r.send(loop_cmd("2s scheduled"));
+    r.send(loop_cmd("5s scheduled"));
     loop {
         if matches!(r.raw_within(Duration::from_secs(15)).await, AgentEvent::TurnEnd { .. }) {
             break;
