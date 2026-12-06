@@ -1,0 +1,45 @@
+name: release-retry
+
+# A ci run that fails once and passes on a rerun leaves its commit unreleased: release's wait-ci saw the first,
+# red attempt and gave up. When a ci run on main ends green, this reruns the failed jobs of that commit's release
+# run whose wait-ci failed. wait-ci then checks ci again and passes, and the jobs after it publish with the
+# binaries the run already built. Nothing here publishes by itself, and a red ci never starts it.
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun-release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: rerun the release whose wait-ci saw a failed ci attempt
+        run: |
+          set -eu
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs?head_sha=$SHA&event=push&per_page=10"
+          # a release run still building finishes first (wait-ci may have failed while the builds go on)
+          for _ in $(seq 1 120); do
+            open=$(gh api "$runs" -q '[.workflow_runs[] | select(.status != "completed")] | length')
+            [ "$open" = "0" ] && break
+            echo "release run for $SHA still running..."
+            sleep 30
+          done
+          for id in $(gh api "$runs" -q '.workflow_runs[] | select(.status == "completed" and .conclusion == "failure") | .id'); do
+            waited=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" -q '[.jobs[] | select(.name == "wait-ci" and .conclusion == "failure")] | length')
+            if [ "$waited" = "0" ]; then
+              echo "release run $id failed for another reason: left as it is"
+              continue
+            fi
+            echo "release run $id: wait-ci saw a failed ci attempt and ci is now green; rerunning its failed jobs"
+            gh run rerun "$id" --failed --repo "$GITHUB_REPOSITORY"
+          done
