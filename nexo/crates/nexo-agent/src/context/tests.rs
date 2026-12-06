@@ -342,13 +342,15 @@ async fn notes_come_back_when_a_session_is_resumed() {
         let body: String = (0..300).map(|l| format!("{l:>4}  fn f_{i}_{l}() {{}} // module {i}\n")).collect();
         h.push(Message::new(Role::User, vec![Part::tool_result(format!("c{i}"), body, false)]));
     }
+    // the cut this test needs comes from aging outputs past protect_turns, which it pins rather than take the default
+    const SPEC: &str = "protect_turns=2";
     // the open session saw the history grow; the resumed one gets it whole, with a fresh curator
-    let mut open = BuiltIn::new("").unwrap();
+    let mut open = BuiltIn::new(SPEC).unwrap();
     for n in (4..=h.len()).step_by(2) {
         open.view(3000, &h[..n]).await.unwrap();
     }
     let open = open.view(3000, &h).await.unwrap();
-    let resumed = BuiltIn::new("").unwrap().view(3000, &h).await.unwrap();
+    let resumed = BuiltIn::new(SPEC).unwrap().view(3000, &h).await.unwrap();
     for v in [&open, &resumed] {
         let sent = serde_json::to_string(&v.messages).unwrap();
         assert!(sent.contains("0x4f2a"), "the note is in the view");
