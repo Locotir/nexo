@@ -651,7 +651,8 @@ mod tests {
             std::fs::File::options().write(true).open(&theirs).unwrap().set_modified(old).unwrap();
             // a killed run's file is old enough to go at once, where its process can be looked up (Unix)
             std::fs::File::options().write(true).open(&killed).unwrap().set_modified(old_enough()).unwrap();
-            assert_eq!(sweep_trial_keys(), if cfg!(unix) { 3 } else { 2 });
+            // a turn started by another test sweeps too and may take some first: count what is left
+            assert!(sweep_trial_keys() <= if cfg!(unix) { 3 } else { 2 });
             assert!(!mine.exists() && !theirs.exists());
             assert_eq!(killed.exists(), !cfg!(unix), "a killed run's key goes at the next start");
             assert!(fresh_theirs.exists(), "a young file of another process may be a check running there");
