@@ -49,7 +49,8 @@ fn resume_draws_tail_without_wrapping_old_blocks() {
         a.scroll_by(20);
         draw_frame(&mut t, &mut a).unwrap();
     }
-    assert!(a.cache.iter().all(Option::is_some));
+    // the welcome card of a resumed session takes no rows, so it is never wrapped
+    assert!(a.cache.iter().enumerate().all(|(i, c)| c.is_some() || a.hidden(i)));
     a.layout(a.last_width);
     let exact: usize = (0..a.blocks.len())
         .map(|i| {

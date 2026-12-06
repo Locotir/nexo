@@ -237,7 +237,7 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                         }
                     }
                 }
-                (" help ".to_string(), lines, None)
+                (format!(" help · nexo {} ", nexo_core::version::get()), lines, None)
             }
             Modal::Jobs(v) => {
                 let title;

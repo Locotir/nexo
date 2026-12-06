@@ -401,8 +401,10 @@ fn the_banner_shows_on_an_empty_session_and_the_model_card_after_a_question() {
     let all = rows.join("\n");
     assert!(all.contains("╭──") && all.contains("nexo "), "{all}");
     assert!(all.contains("deepseek/deepseek-chat · ask") && all.contains("●─╮"), "{all}");
-    // a model is set: the keys under the card say the rest, the card has no line of commands
-    assert!(!all.contains("/resume picks a session") && all.contains("all keys and commands"), "{all}");
+    // a model is set: the key under the card says the rest, the card has no line of commands; `?` help is on the
+    // hint row, so the start keys do not repeat it
+    assert!(!all.contains("/resume picks a session") && all.contains("commands"), "{all}");
+    assert!(!all.contains("all keys and commands") && !all.contains("Enter sends"), "{all}");
     assert!(
         rows[rows.len() - 1].contains(" ~0%"),
         "the gauge is there before the window is known: {}",
@@ -443,7 +445,9 @@ fn the_banner_shows_on_an_empty_session_and_the_model_card_after_a_question() {
     });
     let rows = draw(&mut a, 120, 30);
     let all = rows.join("\n");
-    assert!(all.contains("╭──"), "the banner stays on top of the first message");
+    // once the conversation starts the card gives its rows to it; model and folder stay in the status bar
+    assert!(!all.contains("╭──") && !all.contains("●─╮"), "the banner leaves with the first message\n{all}");
+    assert!(rows[rows.len() - 2..].join(" ").contains("deepseek"), "the model is still named\n{all}");
     assert!(
         all.replace("
     ", " ").contains("◈ model deepseek/deepseek-chat · 128k context · 8.2k max reply · $0.28 in · $0.42 out · $0.028 cached · from catalogue"),

@@ -249,7 +249,7 @@ fn draw_all(f: &mut Frame, app: &mut App) {
             )
         ) {
             clear_bg(f, area_for, &app.theme);
-        } else if app.has_welcome() && matches!(app.modal, Some(Modal::Permission(_))) {
+        } else if app.has_welcome() && !app.hidden(0) && matches!(app.modal, Some(Modal::Permission(_))) {
             // only the rows the card holds, so the text around a dialog stays in sight
             let card_end = app.offsets.get(1).copied().unwrap_or(app.total_lines);
             let rows = card_end.saturating_sub(app.view_top()).min(usize::from(area_for.height)) as u16;
@@ -333,7 +333,7 @@ fn clear_margin(f: &mut Frame, r: Rect, area: Rect, theme: &Theme) {
 
 /// Where the welcome card is on the screen (an empty rectangle when it is not in sight).
 fn card_rect(app: &App) -> Rect {
-    if !app.has_welcome() {
+    if !app.has_welcome() || app.hidden(0) {
         return Rect::default();
     }
     let t = app.transcript_area;

@@ -346,10 +346,12 @@ fn the_welcome_box_has_name_model_and_folder_only() {
     let text = rows.join("\n");
     assert!(text.contains("nexo") && text.contains("deepseek/deepseek-chat") && text.contains("/tmp/project"));
     assert!(!text.contains("/resume picks a session"), "{text}");
-    // full, with a model: the keys under the card say it, so the card has no line of commands
+    // full, with a model: the key under the card says it, so the card has no line of commands; `?` is on the
+    // hint row, so the start keys do not say it again
     let (mut f, _rx) = app(Detail::Full);
     let full = render(&mut f, 120, 36).join("\n");
-    assert!(!full.contains("/resume picks a session") && full.contains("all keys and commands"), "{full}");
+    assert!(!full.contains("/resume picks a session") && full.contains("commands"), "{full}");
+    assert!(!full.contains("all keys and commands"), "{full}");
 }
 
 #[test]
@@ -380,8 +382,12 @@ fn the_start_screen_lists_the_keys_under_the_card_and_collapses_when_narrow() {
     for (w, h) in [(100u16, 30u16), (200, 50)] {
         let (mut a, _rx) = app(Detail::Full);
         let text = render(&mut a, w, h).join("\n");
-        for want in ["type", "ask anything", "commands", "all keys and commands"] {
+        // the input box says "ask anything", the start keys only what nothing else on screen says
+        for want in ["ask anything", "commands"] {
             assert!(text.contains(want), "{w}x{h}: {want}\n{text}");
+        }
+        for gone in ["all keys and commands", "Enter sends", "type to ask"] {
+            assert!(!text.contains(gone), "{w}x{h}: {gone} is said elsewhere\n{text}");
         }
         // the palette is a second way to the commands: it is in ? help, not on the start screen
         assert!(!text.contains("Ctrl+Space"), "{w}x{h}\n{text}");
@@ -389,7 +395,10 @@ fn the_start_screen_lists_the_keys_under_the_card_and_collapses_when_narrow() {
     }
     let (mut a, _rx) = app(Detail::Full);
     let text = render(&mut a, 70, 24).join("\n");
-    assert!(text.contains("type to ask · / commands · ? help"), "{text}");
+    assert!(text.contains("/ commands"), "{text}");
+    for gone in ["type to ask", "all keys and commands", "Enter sends"] {
+        assert!(!text.contains(gone), "narrow: {gone} is said elsewhere\n{text}");
+    }
     assert!(!text.contains("Ctrl+Space"), "{text}");
     let (mut q, _rx) = app(Detail::Quiet);
     assert!(!render(&mut q, 100, 30).join("\n").contains("Ctrl+Space"));
@@ -441,4 +450,33 @@ fn the_help_key_column_fits_the_longest_key_and_goes_two_columns_when_wide() {
     let rows = render(&mut a, 200, 50);
     let stop = rows.iter().find(|r| r.contains("Stop") && r.contains("Blocks")).unwrap_or_else(|| panic!("{rows:?}"));
     assert!(stop.find("Stop").unwrap() < stop.find("Blocks").unwrap(), "{stop}");
+}
+
+#[test]
+fn the_welcome_card_gives_its_rows_to_the_conversation_once_it_starts() {
+    let (mut a, _rx) = app(Detail::Full);
+    let start = render(&mut a, 80, 24);
+    let card_end = start.iter().position(|r| r.trim_start().starts_with('╰')).expect("the welcome card");
+    a.push(nexo_tui::render::blocks::Block::User { text: "fix the parser".into(), at: None });
+    let rows = render(&mut a, 80, 24);
+    let text = rows.join("\n");
+    assert!(!text.contains("●─╮") && !text.contains("╭──"), "the card is gone after the first message\n{text}");
+    let asked = rows.iter().position(|r| r.contains("fix the parser")).expect(&text);
+    // the message takes the card's place at the top instead of sitting under it
+    assert!(asked < 3 && asked < card_end, "the card's {card_end} rows went to the conversation\n{text}");
+}
+
+#[test]
+fn the_start_keys_never_repeat_what_the_input_box_and_the_help_row_say() {
+    for (w, h) in [(40u16, 12u16), (70, 24), (80, 24), (120, 40), (200, 60)] {
+        for detail in [Detail::Full, Detail::Quiet] {
+            let (mut a, _rx) = app(detail);
+            let mut seen = render(&mut a, w, h).join("\n");
+            a.push(nexo_tui::render::blocks::Block::User { text: "hi".into(), at: None });
+            seen.push_str(&render(&mut a, w, h).join("\n"));
+            for gone in ["type to ask", "all keys and commands", "Enter sends", "ask anything · Enter"] {
+                assert!(!seen.contains(gone), "{w}x{h} {detail:?}: {gone}\n{seen}");
+            }
+        }
+    }
 }

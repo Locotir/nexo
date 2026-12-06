@@ -286,36 +286,20 @@ fn start_keys(
     };
     let room = card_w.min(w).saturating_sub(2);
     let mut lines = vec![Line::default()];
-    if w < 80 {
-        let t = truncate("type to ask · / commands · ? help", room);
-        lines.push(Line::from(type_in(vec![Span::raw("  "), Span::styled(t, theme.dim())], TYPE_HINT)));
-        return lines;
-    }
+    // typing and `?` are said by the input box and the key row; only the commands and the last session are new
     const KEY_COL: usize = 12;
-    let rows: [(&str, &str); 3] =
-        [("type", "ask anything · Enter sends"), ("/", "commands"), ("?", "all keys and commands")];
-    for (k, d) in rows {
-        let pad = " ".repeat(KEY_COL.saturating_sub(width(k)));
-        let spans = vec![
-            Span::raw("  "),
-            Span::styled(k.to_string(), theme.style(theme.accent)),
-            Span::raw(pad),
-            Span::styled(truncate(d, room.saturating_sub(KEY_COL)), theme.dim()),
-        ];
-        lines.push(Line::from(type_in(spans, TYPE_HINT)));
-    }
-    if let Some((title, ago)) = last {
+    let key = |k: &str, d: Vec<Span<'static>>| {
+        let mut spans = vec![Span::raw("  "), Span::styled(k.to_string(), theme.style(theme.accent))];
+        spans.push(Span::raw(" ".repeat(if w < 80 { 1 } else { KEY_COL.saturating_sub(width(k)) })));
+        spans.extend(d);
+        Line::from(type_in(spans, TYPE_HINT))
+    };
+    lines.push(key("/", vec![Span::styled(truncate("commands", room.saturating_sub(KEY_COL)), theme.dim())]));
+    if let Some((title, ago)) = last.filter(|_| w >= 80) {
         let title = if title.trim().is_empty() { "untitled" } else { title.trim() };
         let tail = format!("  {ago} ago");
         let t = truncate(title, room.saturating_sub(KEY_COL + width(&tail)));
-        let spans = vec![
-            Span::raw("  "),
-            Span::styled("/resume".to_string(), theme.style(theme.accent)),
-            Span::raw(" ".repeat(KEY_COL.saturating_sub(7))),
-            Span::raw(t),
-            Span::styled(tail, theme.dim()),
-        ];
-        lines.push(Line::from(type_in(spans, TYPE_HINT)));
+        lines.push(key("/resume", vec![Span::raw(t), Span::styled(tail, theme.dim())]));
     }
     lines
 }

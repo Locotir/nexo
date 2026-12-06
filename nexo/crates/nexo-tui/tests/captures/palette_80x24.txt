@@ -2,8 +2,8 @@
     • the input is 3 1 2                                                       │
     • the output must be 1 2 3                                                 │
                                                                                │
-    rust ───────────────────────────────────────────────────────────────────── │
-    ▎ fn main() {}                                                             │
+    rust ───────────────────────────────────────────────────────────────────── ┃
+    ▎ fn main() {}                                                             ┃
  /help                             keys and commands
  /model        [name|effort|fast…  model, effort, fast mode, prices, sign-out
  /permissions  [ask|accept-edits…  set the permission mode

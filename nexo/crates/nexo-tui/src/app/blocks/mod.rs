@@ -157,6 +157,11 @@ impl App {
     /// group's single live line stands for (avoiding vertical expansion while working). Pending
     /// calls awaiting user approval stay in sight with their real command.
     pub fn hidden(&self, i: usize) -> bool {
+        // the welcome card is the first screen only: once the conversation starts (a message sent, a session
+        // resumed) its rows go to the transcript; model and folder stay in the status bar, the version in help
+        if i == 0 && matches!(self.blocks.first(), Some(Block::Welcome { .. })) && !self.fresh() {
+            return true;
+        }
         // A task's card owns its run header. Keep the registry block for updates, but do not
         // announce the same launch twice. Workflow runs without a task card keep their own line.
         if let Some(Block::Agent(run)) = self.blocks.get(i) {

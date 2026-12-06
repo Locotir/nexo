@@ -4,9 +4,9 @@
  │ ●─╯ ╰─●   /tmp/project                                                   │
  ╰──────────────────────────────────────────────────────────────────────────╯
 
-   type        ask anything · Enter sends                             ▀
-   /           commands                                           ▄████████▄
-   ?           all keys and commands                              ██  ██  ██
+   /           commands                                               ▀
+                                                                  ▄████████▄
+                                                                  ██  ██  ██
                                                                   ▀█▀█▀▀█▀█▀
 
 

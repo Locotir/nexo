@@ -1,14 +1,3 @@
- ╭──────────────────────────────────────────────────────────────────────────╮
- │ ●─╮ ╭─●   nexo 0.3.0                                                     │
- │   ╰●╯     deepseek/deepseek-chat · ask                                   │
- │ ●─╯ ╰─●   /tmp/project                                                   │
- ╰──────────────────────────────────────────────────────────────────────────╯
-
-   type        ask anything · Enter sends                             ▀
-   /           commands                                           ▄████████▄
-   ?           all keys and commands                              ██  ██  ██
-                                                                  ▀█▀█▀▀█▀█▀
-
   ▌ fix the failing test in the parser
 
     ▸ thinking · 1 line · 0ms
@@ -20,6 +9,17 @@
 
     rust ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
     ▎ fn main() {}
+
+    ◉ read tests/a.rs · 2 lines  12ms ▸
+    ✎ edit src/lib.rs · +1 −1  3ms
+    │ @@ -1,1 +1,1 @@
+    │ 1 - let x = 1;
+    └ 1 + let x = 2;
+
+  ◈ model deepseek/deepseek-chat · 9.0k context · no prices (/pricing) · from config
+
+  ◇ compacted 2 messages
+
  crates/nexo-bench/src/tasks/mod.rs                          crates/nexo-bench/src/task… · can't read: entity not found
  crates/nexo-bench/src/tasks/realm.rs
  crates/nexo-bench/src/tasks/small.rs

@@ -248,6 +248,8 @@ fn item6_diff_outside_git_says_no_git_session_edits() {
 fn a_plain_one_tool_turn_takes_fewer_rows_in_quiet() {
     let rows = |detail| {
         let mut a = app(detail);
+        // the conversation has started, so the welcome card is already out of the count
+        a.push(Block::User { text: "run the tests".into(), at: None });
         let before = transcript_rows(&mut a);
         a.notice(Level::Info, CURATOR);
         turn(&mut a, &[("bash", "cargo test")]);

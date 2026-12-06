@@ -66,8 +66,14 @@ fn help_and_jobs_leave_nothing_of_the_welcome_card_beside_them() {
         for cmd in [Command::Help, Command::Jobs(None)] {
             let mut a = app();
             a.run_command(cmd.clone());
-            let text = draw(&mut a, w, h).join("\n");
-            assert!(!text.contains(SHOWN) && !text.contains("●─╮"), "{w}x{h} {cmd:?}\n{text}");
+            let rows = draw(&mut a, w, h);
+            let text = rows.join("\n");
+            // the version is in the help window's own title, nowhere else: no piece of the card is left
+            let card = rows.iter().filter(|r| r.contains(SHOWN) && !r.contains(&format!(" help · {SHOWN} ")));
+            assert!(card.count() == 0 && !text.contains("●─╮"), "{w}x{h} {cmd:?}\n{text}");
+            if cmd == Command::Help {
+                assert!(text.contains(&format!(" help · {SHOWN} ")), "{w}x{h}: help names the version\n{text}");
+            }
         }
     }
 }
