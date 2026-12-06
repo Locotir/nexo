@@ -151,8 +151,13 @@ fn grouped_tool_results_remain_visible_after_replay() {
 /// without paying that load, which took most of an 88 ms first draw in a release build.
 #[test]
 fn highlighter_warms_off_the_ui_thread() {
+    use crate::render::code::{warm_sets, Sets};
+    // fresh sets, so another test's highlighting cannot have loaded them first
+    let sets: &'static Sets = Box::leak(Box::new(Sets::new()));
+    assert!(!sets.loaded());
+    warm_sets(sets).join().unwrap();
+    assert!(sets.loaded(), "the worker loaded both sets");
     crate::render::code::warm().join().unwrap();
-    assert!(crate::render::code::warmed(), "the worker loaded both sets");
     let lines = crate::render::code::highlight("fn main() {}\n", "rust", &crate::theme::Theme::nexo());
     assert!(!lines.is_empty());
 }

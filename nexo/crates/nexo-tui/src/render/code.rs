@@ -10,36 +10,60 @@ use syntect::parsing::{SyntaxReference, SyntaxSet};
 
 use crate::theme::Theme;
 
-static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
-static THEMES: OnceLock<ThemeSet> = OnceLock::new();
+/// The syntax and theme sets, each loaded on first use.
+pub(crate) struct Sets {
+    syntaxes: OnceLock<SyntaxSet>,
+    themes: OnceLock<ThemeSet>,
+}
+
+impl Sets {
+    pub(crate) const fn new() -> Self {
+        Self { syntaxes: OnceLock::new(), themes: OnceLock::new() }
+    }
+
+    fn syntaxes(&self) -> &SyntaxSet {
+        self.syntaxes.get_or_init(two_face::syntax::extra_newlines)
+    }
+
+    fn themes(&self) -> &ThemeSet {
+        // syntect's own themes and bat's (Monokai Extended and others)
+        self.themes.get_or_init(|| {
+            let mut set = ThemeSet::load_defaults();
+            let extra: ThemeSet = two_face::theme::extra().into();
+            set.themes.extend(extra.themes);
+            set
+        })
+    }
+
+    /// Whether both sets are loaded, so highlighting no longer pays for them.
+    #[cfg(test)]
+    pub(crate) fn loaded(&self) -> bool {
+        self.syntaxes.get().is_some() && self.themes.get().is_some()
+    }
+}
+
+static SETS: Sets = Sets::new();
 
 fn syntaxes() -> &'static SyntaxSet {
-    SYNTAXES.get_or_init(two_face::syntax::extra_newlines)
+    SETS.syntaxes()
 }
 
 fn themes() -> &'static ThemeSet {
-    // syntect's own themes and bat's (Monokai Extended and others)
-    THEMES.get_or_init(|| {
-        let mut set = ThemeSet::load_defaults();
-        let extra: ThemeSet = two_face::theme::extra().into();
-        set.themes.extend(extra.themes);
-        set
-    })
+    SETS.themes()
 }
 
 /// Loads the syntax and theme sets on a worker thread, so the first code block drawn
 /// (often while a resumed session replays) does not pay their tens of milliseconds on the UI thread.
 pub fn warm() -> std::thread::JoinHandle<()> {
-    std::thread::spawn(|| {
-        syntaxes();
-        themes();
-    })
+    warm_sets(&SETS)
 }
 
-/// Whether both sets are loaded, so highlighting no longer pays for them.
-#[cfg(test)]
-pub(crate) fn warmed() -> bool {
-    SYNTAXES.get().is_some() && THEMES.get().is_some()
+/// Loads `sets` on a worker thread.
+pub(crate) fn warm_sets(sets: &'static Sets) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        sets.syntaxes();
+        sets.themes();
+    })
 }
 
 /// Expands tabs to four spaces.

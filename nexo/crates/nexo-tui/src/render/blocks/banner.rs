@@ -125,18 +125,21 @@ fn chars(spans: &[Span]) -> usize {
 }
 
 /// The model's name in `room` columns: whole when it fits, else without its provider, then without a
-/// date part (`-20251101`), and only then cut with `…`. The status bar keeps the name whole.
-fn fit_model(model: &str, room: usize) -> String {
+/// date part (`-20251101`), and only then cut with `…`; never empty when the name is not. The status bar keeps
+/// the name whole.
+pub(super) fn fit_model(model: &str, room: usize) -> String {
     if width(model) <= room {
         return model.to_string();
     }
+    // each shorter form only when something is left of it; else the longer one is cut
     let bare = model.rsplit_once('/').map_or(model, |(_, n)| n);
+    let bare = if bare.is_empty() { model } else { bare };
     if width(bare) <= room {
         return bare.to_string();
     }
     let is_date = |p: &str| p.len() == 8 && p.starts_with("20") && p.bytes().all(|b| b.is_ascii_digit());
-    let undated: Vec<&str> = bare.split('-').filter(|p| !is_date(p)).collect();
-    truncate(&undated.join("-"), room)
+    let undated = bare.split('-').filter(|p| !is_date(p)).collect::<Vec<_>>().join("-");
+    truncate(if undated.is_empty() { bare } else { &undated }, room)
 }
 
 /// The banner of an empty session: the mark beside the version, the model and the place, then one line of hints.

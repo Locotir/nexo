@@ -152,3 +152,32 @@ fn the_banner_intro_never_jumps_and_ends_on_the_still_banner() {
     ));
     assert!(mid[1].contains("nex▍") && !mid[3].contains("~/work"), "{mid:?}");
 }
+
+/// The card's model name is never empty and never wider than its room, whatever the name.
+#[test]
+fn fit_model_never_empty() {
+    use crate::render::blocks::banner::fit_model;
+    let names = [
+        "anthropic/claude-opus-4-5-20251101-extended-thinking",
+        "20251101",
+        "20251101-20250101",
+        "openai/20251101",
+        "openai/",
+        "claude-opus-4-5",
+        "模型/通义千问-20251101-超长名字",
+        "",
+    ];
+    for name in names {
+        for room in 0..=10 {
+            let got = fit_model(name, room);
+            assert!(width(&got) <= room, "{name:?} in {room}: {got:?}");
+            assert!(room == 0 || name.is_empty() || !got.is_empty(), "{name:?} in {room} is empty");
+        }
+    }
+    assert_eq!(fit_model("claude-opus-4-5", 15), "claude-opus-4-5", "fits exactly");
+    assert_eq!(fit_model("openai/gpt-5", 5), "gpt-5", "drops the provider");
+    assert_eq!(fit_model("gpt-5-20251101-mini", 10), "gpt-5-mini", "drops the date");
+    assert_eq!(fit_model("20251101", 8), "20251101");
+    assert_eq!(fit_model("20251101", 5), "2025…", "a name that is only a date is cut, not emptied");
+    assert_eq!(fit_model("openai/", 4), "ope…", "only a provider is cut, not emptied");
+}
