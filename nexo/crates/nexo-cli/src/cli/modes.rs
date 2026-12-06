@@ -136,11 +136,15 @@ pub(super) async fn interactive(
     let mut agent = tokio::spawn(nexo_agent::run(ends, agent_setup));
     let commands = handle.commands.clone();
     nexo_tui::set_supervise_options(nexo_supervise::Options::detect());
-    if let Some(m) = mailbox {
+    if let Some(m) = mailbox.clone() {
         nexo_tui::set_mailbox(m);
     }
     let ui = nexo_tui::run(handle, opts).await;
     finish(&mut agent, &commands, CLOSE_WAIT).await;
+    // the session file is written by a thread of its own: what still waits reaches the disk before the process ends
+    if let Some(m) = &mailbox {
+        m.flush();
+    }
     ui?;
     Ok(0)
 }
