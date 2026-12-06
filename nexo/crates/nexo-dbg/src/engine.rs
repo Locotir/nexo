@@ -188,6 +188,9 @@ pub struct Session {
     pub out: Vec<u8>,
     pub out_seen: usize,
     pub out_dropped: u64,
+    /// Let go at a fork (`follow child`): the pipe is the child's session's to read from then, so what the parent
+    /// writes after it is free lands there and not in this session, which ends with the answer.
+    out_handed: bool,
     pub log: VecDeque<String>,
     pub history: VecDeque<Rec>,
     /// `record`: the instructions that ran, bounded.
@@ -353,6 +356,7 @@ impl Session {
             out: Vec::new(),
             out_seen: 0,
             out_dropped: 0,
+            out_handed: false,
             log: VecDeque::new(),
             history: VecDeque::new(),
             tape: Default::default(),
@@ -628,6 +632,9 @@ impl Session {
                         text.push_str("; ");
                         text.push_str(&l);
                     }
+                    // what it wrote while traced is this session's; the rest is read by the child's session
+                    self.drain_output();
+                    self.out_handed = true;
                     let _ = self.t.detach();
                     self.ended("let go at a fork (`follow child`)".into());
                 }
@@ -642,6 +649,9 @@ impl Session {
     }
 
     pub fn drain_output(&mut self) {
+        if self.out_handed {
+            return;
+        }
         let new = self.t.output();
         if new.is_empty() {
             return;
