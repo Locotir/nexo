@@ -200,3 +200,61 @@ fn drawing_the_long_turn_stays_fast() {
         std::fs::write(PathBuf::from(dir).join("draw_us.txt"), format!("{per:.1}\n")).unwrap();
     }
 }
+
+/// The long turn and a failing run after it: 80 lines with two failures in the middle.
+fn with_failures(a: &mut App) -> usize {
+    long_turn(a);
+    let stdout: String = (1..=80)
+        .map(|i| match i {
+            30 => "test parser::case_30 ... FAILED\n".to_string(),
+            50 => "thread 'case_50' panicked at src/parser.rs:9:5\n".to_string(),
+            _ => format!("test parser::case_{i} ... ok\n"),
+        })
+        .collect();
+    let out = ToolOutput::ok(stdout.clone()).with_display(ToolDisplay::Shell {
+        command: "cargo test".into(),
+        stdout,
+        stderr: String::new(),
+        exit_code: Some(0),
+    });
+    call(a, "b2", "bash", json!({ "command": "cargo test" }), "bash: cargo test", out);
+    a.blocks.iter().rposition(|b| matches!(b, Block::Tool { id, .. } if id == "b2")).unwrap()
+}
+
+/// The rows of block `i` as drawn on a `w`x`h` screen.
+fn card(a: &mut App, i: usize, w: u16, h: u16) -> String {
+    capture(a, w, h);
+    let lw = a.last_width;
+    a.lines(i, lw)
+        .iter()
+        .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn an_opened_output_is_bounded_until_a_second_right() {
+    for (w, h) in [(80u16, 24u16), (120, 40)] {
+        let mut a = app();
+        let i = with_failures(&mut a);
+        a.fold_all();
+        a.selected = Some(i);
+        // opened, the card keeps its ends and its failures and says what it left out
+        let s = card(&mut a, i, w, h);
+        assert!(s.contains("more lines · → all"), "{w}x{h}:\n{s}");
+        assert!(s.contains("case_1 ... ok") && s.contains("case_80 ... ok"), "{w}x{h}:\n{s}");
+        assert!(s.contains("case_30 ... FAILED") && s.contains("'case_50' panicked"), "{w}x{h}:\n{s}");
+        assert!(!s.contains("case_40 ... ok"), "{w}x{h}:\n{s}");
+        assert!(s.lines().count() <= h as usize, "{w}x{h}:\n{s}");
+        dump(&format!("bounded_{w}x{h}.txt"), &capture(&mut a, w, h));
+        // a second → shows it whole; ← folds it, and the next opening is bounded again
+        a.open_selected(true);
+        let s = card(&mut a, i, w, h);
+        assert!(s.contains("case_40 ... ok") && s.contains("case_65 ... ok"), "{w}x{h}:\n{s}");
+        assert!(!s.contains("→ all"), "{w}x{h}:\n{s}");
+        a.open_selected(false);
+        a.open_selected(true);
+        let s = card(&mut a, i, w, h);
+        assert!(s.contains("→ all") && !s.contains("case_40 ... ok"), "{w}x{h}:\n{s}");
+    }
+}

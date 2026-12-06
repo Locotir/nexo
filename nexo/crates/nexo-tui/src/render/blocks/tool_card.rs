@@ -84,6 +84,17 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
         (_, Some(out)) => render_output(out, name, args, body_w, theme, &pad, o.interpreted, !*folded, &mut body_meta),
         (_, None) => Vec::new(),
     };
+    // opened, a long output keeps its ends and its failures; a second → shows it whole
+    let (body, mut body_meta) = match output.as_ref().map(|o| &o.display) {
+        Some(
+            d @ (ToolDisplay::Shell { .. } | ToolDisplay::Plain | ToolDisplay::File { .. } | ToolDisplay::List { .. }),
+        ) if !*folded && !running && name != "exit_plan" => {
+            let shell = matches!(d, ToolDisplay::Shell { .. });
+            let errors = shell || matches!(d, ToolDisplay::Plain);
+            bounded(body, body_meta, o.open_cap, shell, errors, theme.style(rail_color), theme)
+        }
+        _ => (body, body_meta),
+    };
     let stat = match (status, output) {
         (ToolStatus::Denied, _) => " · denied".to_string(),
         (_, Some(ToolOutput { display: ToolDisplay::File { text, .. }, .. })) => {

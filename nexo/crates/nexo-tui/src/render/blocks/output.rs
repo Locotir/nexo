@@ -225,3 +225,111 @@ pub(super) fn command_lines(command: &str, w: usize, theme: &Theme, pad: &[Span<
     }
     lines
 }
+
+/// The end of the row that stands for the rows an opened card leaves out; the key it names shows them.
+pub const MORE_ALL: &str = "→ all";
+
+/// Whether a row of output reads as a failure, which a bounded view never leaves out.
+pub(super) fn is_error_row(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    ["error", "failed", "panicked", "fatal", "exception", "traceback"].iter().any(|w| t.contains(w))
+}
+
+/// An opened card's `body` cut to about `cap` rows: the rows before the first box (a command), the
+/// first `head` rows of the output and its last ones, every row that reads as a failure (up to `cap`
+/// of them), and for each run left out one row `… N more lines · → all`. A wrapped line stays whole.
+/// The boxes of `meta` are split around the left-out runs, so a copy still takes only content.
+pub(super) fn bounded(
+    body: Vec<Line<'static>>,
+    meta: Meta,
+    cap: usize,
+    tail_first: bool,
+    errors: bool,
+    rail: Style,
+    theme: &Theme,
+) -> (Vec<Line<'static>>, Meta) {
+    let n = body.len();
+    if cap == 0 || n <= cap + 1 {
+        return (body, meta);
+    }
+    let lead = meta.regions.first().map_or(0, |r| r.start as usize).min(n);
+    let budget = cap.saturating_sub(lead + 1).max(4);
+    let (head, tail) = if tail_first {
+        let head = (budget / 4).clamp(1, 3);
+        (head, budget - head)
+    } else {
+        let tail = (budget / 4).clamp(1, 3);
+        (budget - tail, tail)
+    };
+    let mut keep = vec![false; n];
+    keep[..(lead + head).min(n)].fill(true);
+    keep[n.saturating_sub(tail)..].fill(true);
+    if errors {
+        let mut found = 0;
+        for (r, k) in keep.iter_mut().enumerate().skip(lead) {
+            if !*k && found < cap && is_error_row(&markdown::text_of(&body[r])) {
+                *k = true;
+                found += 1;
+            }
+        }
+    }
+    // a wrapped line is kept or left out whole
+    let cont = |r: usize| meta.cont_of(r).is_some();
+    for r in 0..n {
+        if keep[r] && cont(r) && !keep[r - 1] {
+            let mut s = r;
+            while s > 0 && cont(s) {
+                s -= 1;
+                keep[s] = true;
+            }
+        }
+    }
+    for r in 1..n {
+        if keep[r - 1] && !keep[r] && cont(r) {
+            keep[r] = true;
+        }
+    }
+    if keep.iter().all(|k| *k) {
+        return (body, meta);
+    }
+    let mut lines = Vec::with_capacity(cap + 2);
+    let mut at: Vec<Option<u32>> = vec![None; n];
+    let mut r = 0;
+    for (k, line) in body.into_iter().enumerate() {
+        if keep[k] {
+            at[k] = Some(lines.len() as u32);
+            lines.push(line);
+            r = k + 1;
+        } else if keep.get(k + 1).is_none_or(|x| *x) {
+            let hidden = k + 1 - r;
+            let word = if hidden == 1 { "line" } else { "lines" };
+            lines.push(Line::from(vec![
+                Span::styled(GUIDE, rail),
+                Span::styled(format!("… {hidden} more {word} · {MORE_ALL}"), theme.dim()),
+            ]));
+        }
+    }
+    let mut out = Meta { margin: meta.margin, stamped: meta.stamped, ..Meta::default() };
+    out.conts =
+        meta.conts.iter().filter_map(|c| Some(crate::regions::Cont { line: at[c.line as usize]?, ..*c })).collect();
+    for reg in &meta.regions {
+        let (s, e) = (reg.start as usize, (reg.end as usize).min(n - 1));
+        let mut k = s;
+        while k <= e {
+            if !keep[k] {
+                k += 1;
+                continue;
+            }
+            let from = k;
+            while k <= e && keep[k] {
+                k += 1;
+            }
+            let mut part =
+                Region::new(reg.kind, at[from].unwrap() as usize, at[k - 1].unwrap() as usize, reg.deco as usize);
+            part.skip = reg.skip.iter().filter_map(|x| at.get(*x as usize).copied().flatten()).collect();
+            part.src = reg.src.as_ref().map(|src| std::sync::Arc::new(src[from - s..k - s].to_vec()));
+            out.regions.push(part);
+        }
+    }
+    (lines, out)
+}

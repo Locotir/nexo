@@ -13,6 +13,7 @@ pub(super) fn opts() -> RenderOpts {
         timestamps: true,
         fx: false,
         detail: nexo_core::config::Detail::Full,
+        open_cap: 0,
     }
 }
 

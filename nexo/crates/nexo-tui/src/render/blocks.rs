@@ -233,6 +233,8 @@ pub struct RenderOpts {
     pub fx: bool,
     /// `[ui] detail`: `quiet` leaves the sentence of commands out of the welcome box.
     pub detail: nexo_core::config::Detail,
+    /// About how many rows an opened tool card shows before it leaves the middle out (0: all of it).
+    pub open_cap: usize,
 }
 
 impl Block {

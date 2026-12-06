@@ -137,6 +137,9 @@ impl App {
         if !self.blocks[i].toggle_fold() {
             self.looks[i].folded = !self.looks[i].folded;
         }
+        if self.is_folded(i) {
+            self.looks[i].whole = false;
+        }
         self.looks[i].opened = self.opts.animations.then(|| (self.now(), before));
         if self.looks[i].opened.is_some() {
             self.has_opening = true;
@@ -190,6 +193,7 @@ impl App {
         for (i, b) in self.blocks.iter_mut().enumerate() {
             if matches!(b, Block::Tool { .. } | Block::Reasoning { .. } | Block::Group { .. }) {
                 b.set_fold(any_open);
+                self.looks[i].whole &= !any_open;
                 self.cache[i] = None;
             }
         }
@@ -314,6 +318,11 @@ impl App {
         let shown = self.companion(i).unwrap_or(i);
         if i < self.blocks.len() && self.foldable(i) && self.is_folded(shown) == open {
             self.toggle_block(i);
+        } else if open && matches!(self.blocks.get(i), Some(Block::Tool { folded: false, .. })) && !self.looks[i].whole
+        {
+            // a second → shows an opened card's whole body
+            self.looks[i].whole = true;
+            self.invalidate(i);
         }
         self.scroll_into_view(i);
     }

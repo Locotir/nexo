@@ -251,7 +251,24 @@ impl App {
             timestamps: self.timestamps,
             fx: self.fx_on(),
             detail: self.opts.detail,
+            open_cap: 0,
         }
+    }
+
+    /// Re-renders the opened tool cards, whose bounded view follows the screen's height.
+    pub fn invalidate_opened_tools(&mut self) {
+        for i in 0..self.blocks.len() {
+            if matches!(self.blocks[i], Block::Tool { folded: false, .. }) {
+                self.invalidate(i);
+            }
+        }
+    }
+
+    /// The options block `i` renders with: an opened tool card is bounded to the screen unless asked whole.
+    pub(super) fn opts_for(&self, i: usize) -> RenderOpts {
+        let whole = self.looks.get(i).is_some_and(|l| l.whole);
+        let open_cap = if whole { 0 } else { (self.last_height * 3 / 4).max(8) };
+        RenderOpts { open_cap, ..self.render_opts() }
     }
 
     /// Sends a git command's prompt as the next request, or says why there is none.

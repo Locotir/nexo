@@ -198,12 +198,12 @@ impl App {
                             ));
                             v
                         } else {
-                            let (l, m) = self.blocks[i].render_meta(width - indent, &self.theme, self.render_opts());
+                            let (l, m) = self.blocks[i].render_meta(width - indent, &self.theme, self.opts_for(i));
                             meta = m;
                             l
                         }
                     } else {
-                        let (l, m) = self.blocks[i].render_meta(width - indent, &self.theme, self.render_opts());
+                        let (l, m) = self.blocks[i].render_meta(width - indent, &self.theme, self.opts_for(i));
                         meta = m;
                         l
                     }
@@ -226,7 +226,7 @@ impl App {
                     } else {
                         b
                     };
-                    let (l, m) = b.render_meta(width - indent, &self.theme, self.render_opts());
+                    let (l, m) = b.render_meta(width - indent, &self.theme, self.opts_for(i));
                     meta = m;
                     l
                 }

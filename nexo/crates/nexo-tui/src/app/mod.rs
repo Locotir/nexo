@@ -270,6 +270,8 @@ pub struct App {
     pub keymap: crate::keymap::Keymap,
     files: Option<Vec<String>>,
     pub last_width: usize,
+    /// The transcript's height at the last draw: an opened tool card shows about this many rows.
+    pub last_height: usize,
     /// Some block still has the height estimated from another width, not the one wrapped for real.
     pub(super) estimated: bool,
     /// The width, scroll line and block count of the layout that last chose the blocks to wrap for real,
@@ -524,4 +526,6 @@ struct Look {
     spent: f64,
     /// Billing basis captured when charged; None for unknown or mixed actual/API value.
     spent_plan: Option<bool>,
+    /// An opened tool card shows its whole body, not the bounded view (a second →).
+    whole: bool,
 }

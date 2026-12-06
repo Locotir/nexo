@@ -16,6 +16,10 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
     app.transcript_area = area;
     let text_w = area.width.saturating_sub(1).max(1) as usize;
     let height = area.height as usize;
+    if height != app.last_height {
+        app.last_height = height;
+        app.invalidate_opened_tools();
+    }
     let t = crate::trace::span("layout");
     app.layout(text_w);
     drop(t);

@@ -74,6 +74,7 @@ mod tests {
             timestamps: true,
             fx: false,
             detail: nexo_core::config::Detail::Full,
+            open_cap: 0,
         }
     }
 

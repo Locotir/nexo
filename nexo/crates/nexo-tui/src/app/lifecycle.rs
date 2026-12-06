@@ -116,6 +116,7 @@ impl App {
             keymap: crate::keymap::Keymap::from_config(&opts.keys).0,
             files: None,
             last_width: 80,
+            last_height: 24,
             estimated: false,
             near: None,
             #[cfg(test)]
