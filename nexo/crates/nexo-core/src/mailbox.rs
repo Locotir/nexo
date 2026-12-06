@@ -43,6 +43,7 @@ mod fsx;
 mod ledger;
 mod live;
 mod peers;
+mod writer;
 
 pub use facts::LiveFacts;
 use fsx::{age_ms, make_dir, pid_alive, text_hash, write_atomic};
@@ -126,6 +127,8 @@ pub struct Mailbox {
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     externals: Mutex<Option<Externals>>,
     st: Mutex<State>,
+    /// Set by [`Mailbox::write_behind`]: the session file is written by a thread of its own.
+    writer: std::sync::OnceLock<writer::Writer>,
 }
 
 impl Mailbox {
@@ -164,6 +167,7 @@ impl Mailbox {
             started: now,
             clock,
             externals: Mutex::new(None),
+            writer: Default::default(),
             st: Mutex::new(State {
                 id: id.to_string(),
                 name: clean_name(name),
@@ -190,6 +194,7 @@ impl Mailbox {
             started: now_ms(),
             clock: Arc::new(now_ms),
             externals: Mutex::new(None),
+            writer: Default::default(),
             st: Mutex::new(State { bypass, inbound: Some(inbound), ..Default::default() }),
         })
     }
@@ -203,7 +208,7 @@ impl Mailbox {
         let old = self.id();
         if old != id {
             if !old.is_empty() {
-                let _ = fs::remove_file(self.root.join(&old).join("session.json"));
+                self.put(writer::Op::Remove(self.root.join(&old).join("session.json")));
             }
             for d in ["inbox", "done", "bad", "receipts"] {
                 let _ = make_dir(&self.root.join(id).join(d));
@@ -283,35 +288,78 @@ impl Mailbox {
     }
 
     fn write_session(&self, now: i64) {
-        let (id, name, bypass, busy, jobs, facts) = {
+        // the bytes are queued under the state's lock, so of two threads that rewrite at once the later state lands last
+        let op = {
             let mut s = self.lock();
             s.last_beat = now;
-            (s.id.clone(), s.name.clone(), s.bypass, !s.idle, s.jobs.clone(), s.live.facts.clone())
+            if s.id.is_empty() {
+                return;
+            }
+            let f = SessionFile {
+                v: MAIL_VERSION,
+                id: s.id.clone(),
+                name: s.name.clone(),
+                cwd: self.cwd.clone(),
+                pid: std::process::id(),
+                started: self.started,
+                beat: now,
+                bypass: s.bypass,
+                busy: Some(!s.idle),
+                jobs: s.jobs.clone(),
+                facts: s.live.facts.clone(),
+            };
+            let Ok(b) = serde_json::to_vec(&f) else { return };
+            let op = writer::Op::Write(self.root.join(&s.id).join("session.json"), b);
+            match self.writer.get() {
+                Some(w) => return w.put(op),
+                None => op,
+            }
         };
-        if id.is_empty() {
-            return;
+        op.run();
+    }
+
+    /// From now on the session file is written by a thread of its own, in order, the latest rewrite replacing one
+    /// that still waits: a host that calls in from the thread that draws never waits on the disk.
+    pub fn write_behind(&self) -> std::io::Result<()> {
+        if self.writer.get().is_none() {
+            let _ = self.writer.set(writer::Writer::start()?);
         }
-        let f = SessionFile {
-            v: MAIL_VERSION,
-            id,
-            name,
-            cwd: self.cwd.clone(),
-            pid: std::process::id(),
-            started: self.started,
-            beat: now,
-            bypass,
-            busy: Some(busy),
-            jobs,
-            facts,
-        };
-        if let Ok(b) = serde_json::to_vec(&f) {
-            let _ = write_atomic(&self.dir().join("session.json"), &b);
+        Ok(())
+    }
+
+    /// The session file as it will be once every queued write is done (now, when writes are not behind).
+    pub fn flush(&self) {
+        if let Some(w) = self.writer.get() {
+            w.flush();
+        }
+    }
+
+    /// Session-file writes and removals the writing thread has done (0 when writes are not behind).
+    #[doc(hidden)]
+    pub fn writes_done(&self) -> usize {
+        self.writer.get().map_or(0, writer::Writer::done)
+    }
+
+    /// Tests only: the writing thread pauses this long before each write, as a slow disk would.
+    #[doc(hidden)]
+    pub fn slow_writes(&self, d: std::time::Duration) {
+        if let Some(w) = self.writer.get() {
+            w.set_delay(d);
+        }
+    }
+
+    /// A change of the session file: queued when writes are behind, else done now.
+    fn put(&self, op: writer::Op) {
+        match self.writer.get() {
+            Some(w) => w.put(op),
+            None => op.run(),
         }
     }
 
     /// Leaves: the session file goes, so the others stop seeing it.
     pub fn close(&self) {
-        let _ = fs::remove_file(self.dir().join("session.json"));
+        self.put(writer::Op::Remove(self.dir().join("session.json")));
+        self.flush();
     }
 
     fn push_event(s: &mut State, ev: AgentEvent) {

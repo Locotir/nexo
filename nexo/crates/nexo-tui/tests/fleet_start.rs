@@ -5,8 +5,10 @@
 #![cfg(unix)]
 
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use nexo_core::agent::AgentEvent;
 use nexo_core::mail::Inbound;
 use nexo_core::mailbox::Mailbox;
 use nexo_tui::{App, TuiOptions};
@@ -52,24 +54,35 @@ fn app() -> App {
     App::new(opts, tx)
 }
 
+/// The process-wide mailbox of this binary, set once in a fixture folder: its own session and another live one.
+fn own_mailbox() -> Arc<Mailbox> {
+    static OWN: OnceLock<(tempfile::TempDir, Arc<Mailbox>)> = OnceLock::new();
+    OWN.get_or_init(|| {
+        let home = tempfile::tempdir().unwrap();
+        std::env::set_var("NEXO_DATA_DIR", home.path().join("data"));
+        std::env::set_var("NEXO_CONFIG_DIR", home.path().join("config"));
+        std::env::set_var("NEXO_CACHE_DIR", home.path().join("cache"));
+        let root = nexo_core::mailbox::mail_root();
+        assert!(root.starts_with(home.path()), "the fixture folder, never the real one: {root:?}");
+        std::fs::create_dir_all(&root).unwrap();
+        let own = Mailbox::open(&root, "20261115-100000-aaaa", "here", "/w", false, Inbound::Auto).unwrap();
+        // another session: a heartbeat whose process is alive and is not this one (the test's parent)
+        let peer = Mailbox::open(&root, "20261115-100000-bbbb", "other", "/w", false, Inbound::Auto).unwrap();
+        let file = root.join("20261115-100000-bbbb").join("session.json");
+        let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        v["pid"] = std::os::unix::process::parent_id().into();
+        std::fs::write(&file, v.to_string()).unwrap();
+        std::mem::forget(peer);
+        nexo_tui::set_mailbox(own.clone());
+        (home, own)
+    })
+    .1
+    .clone()
+}
+
 #[test]
 fn another_live_session_never_lights_the_chip() {
-    let home = tempfile::tempdir().unwrap();
-    std::env::set_var("NEXO_DATA_DIR", home.path().join("data"));
-    std::env::set_var("NEXO_CONFIG_DIR", home.path().join("config"));
-    std::env::set_var("NEXO_CACHE_DIR", home.path().join("cache"));
-    let root = nexo_core::mailbox::mail_root();
-    assert!(root.starts_with(home.path()), "the fixture folder, never the real one: {root:?}");
-    std::fs::create_dir_all(&root).unwrap();
-    let own = Mailbox::open(&root, "20261115-100000-aaaa", "here", "/w", false, Inbound::Auto).unwrap();
-    // another session: a heartbeat whose process is alive and is not this one (the test's parent)
-    let _peer = Mailbox::open(&root, "20261115-100000-bbbb", "other", "/w", false, Inbound::Auto).unwrap();
-    let file = root.join("20261115-100000-bbbb").join("session.json");
-    let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    v["pid"] = std::os::unix::process::parent_id().into();
-    std::fs::write(&file, v.to_string()).unwrap();
-    nexo_tui::set_mailbox(own);
-
+    own_mailbox();
     let mut a = app();
     // the watch starts at startup and polls once a second: a few polls see the other session
     let until = Instant::now() + Duration::from_secs(3);
@@ -78,4 +91,31 @@ fn another_live_session_never_lights_the_chip() {
         assert!(a.fleet.is_none(), "{:?}", a.fleet);
         std::thread::sleep(Duration::from_millis(200));
     }
+}
+
+/// The heartbeat is written by a thread of its own: with every write taking 100 ms, the events of a turn that
+/// starts ten sub-agents still go through the screen's thread in a few ms each, and the file ends up saying the last step.
+#[test]
+fn a_slow_heartbeat_write_never_holds_an_agent_event() {
+    let own = own_mailbox();
+    own.slow_writes(Duration::from_millis(100));
+    let mut a = app();
+    let mut worst = Duration::ZERO;
+    let mut timed = |a: &mut App, ev: AgentEvent| {
+        let t = Instant::now();
+        a.handle_agent(ev);
+        worst = worst.max(t.elapsed());
+    };
+    timed(&mut a, AgentEvent::TurnStart { turn: 1 });
+    for i in 0..10 {
+        let args = serde_json::json!({ "description": format!("task {i}") });
+        timed(&mut a, AgentEvent::ToolCall { id: format!("c{i}"), name: "Task".into(), args, summary: String::new() });
+        timed(&mut a, AgentEvent::ToolStart { id: format!("c{i}") });
+    }
+    assert!(worst < Duration::from_millis(20), "an event waited on the disk: {worst:?}");
+    own.slow_writes(Duration::ZERO);
+    own.flush();
+    let file = nexo_core::mailbox::mail_root().join("20261115-100000-aaaa").join("session.json");
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    assert_eq!(v["step"], "Task task 9", "{v}");
 }

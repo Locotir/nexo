@@ -522,3 +522,36 @@ fn a_dead_heartbeat_older_than_a_day_is_removed_and_nothing_else_is() {
     assert!(beat("bbbb2222").exists(), "a live session keeps its heartbeat");
     assert!(rig.root.join("dead-old/inbox/m.json").exists(), "the mail is not touched");
 }
+
+#[test]
+fn a_slow_disk_never_holds_the_caller_and_the_latest_heartbeat_lands() {
+    let rig = Rig::new();
+    let a = rig.session("aaaa1111", "api", false, Inbound::Auto);
+    a.write_behind().unwrap();
+    a.slow_writes(std::time::Duration::from_millis(100));
+    let file = rig.root.join("aaaa1111/session.json");
+    let started = std::time::Instant::now();
+    for turn in 0..20 {
+        a.observe(&AgentEvent::TurnStart { turn });
+        a.observe(&AgentEvent::ToolCall {
+            id: format!("c{turn}"),
+            name: "Bash".into(),
+            args: serde_json::json!({ "command": format!("step {turn}") }),
+            summary: String::new(),
+        });
+        a.set_idle(turn % 2 == 0);
+    }
+    let took = started.elapsed();
+    assert!(took < std::time::Duration::from_millis(50), "the caller waited on the disk: {took:?}");
+    a.flush();
+    // the rewrites that waited behind a slow one were folded into the latest: a few writes, not sixty
+    assert!(a.writes_done() < 10, "{} writes", a.writes_done());
+    let f: SessionFile = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(f.facts.step.as_deref(), Some("Bash step 19"));
+    assert_eq!(f.busy, Some(true), "the last set_idle(false) is what the file says");
+    // leaving removes the file even when a rewrite still waits before it
+    a.slow_writes(std::time::Duration::ZERO);
+    a.observe(&AgentEvent::HistoryCleared);
+    a.close();
+    assert!(!file.exists());
+}

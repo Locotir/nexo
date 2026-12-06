@@ -6,7 +6,9 @@ static MAILBOX: std::sync::OnceLock<std::sync::Arc<nexo_core::mailbox::Mailbox>>
 
 /// The mailbox of this process: the interface polls it, hands its deliveries to the agent and shows what
 /// it brings. Unset (as in tests, or with mail off), nothing is polled.
+/// The session file is written by a thread of its own from then on: the thread that draws never waits on the disk.
 pub fn set_mailbox(m: std::sync::Arc<nexo_core::mailbox::Mailbox>) {
+    let _ = m.write_behind();
     let _ = MAILBOX.set(m);
 }
 
