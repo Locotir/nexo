@@ -113,7 +113,7 @@ instructions on every request, and final registry state. A bounded timeout and
 waiting write sentinel catch accidental execution rather than just schema drift.
 
 The project-escape assertion covers standalone workers without a parent host.
-Hosted workers consult the parent's permission policy (`subagent/run.rs:953–957`)
+Hosted workers consult the parent's permission policy (`subagent/run/tools.rs:116`)
 instead; this test does not claim hosted reads are always project-confined. Reads
 and writes use deterministic test tools: no live model, network, or quality claim.
 No new profile, permission, model default, or skill was introduced in this follow-up.

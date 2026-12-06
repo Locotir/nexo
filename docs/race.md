@@ -190,7 +190,7 @@ turn's own engine. Nothing in a default session sets these keys.
 ## Settings
 
 `[context] curator_spec` is a `key=value;key=value` string. These keys run the masking engine
-(`Config::parse`, `masking/mod.rs`); an unknown key is an error and `BuiltIn::lenient` then leaves it out.
+(`Config::parse`, `masking/config.rs`); an unknown key is an error and `BuiltIn::lenient` then leaves it out.
 
 | Key | Default | Range | Meaning |
 |---|---|---|---|
