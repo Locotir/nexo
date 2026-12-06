@@ -106,7 +106,7 @@ fn a_folded_header_shows_edit_totals_and_drops_them_first_when_narrow() {
     }
     // 1 edit
     let one = [edit_with("t1", "a.rs", "a\n", "b\nc\n"), done("read")];
-    assert!(head(&one, 80).contains(" · +2 −1 in 1 file"), "{}", head(&one, 80));
+    assert!(head(&one, 80).contains(" · +2 −1 a.rs"), "{}", head(&one, 80));
     // 3 edits in 2 files
     let three = [
         edit_with("t2", "a.rs", "a\n", "b\n"),
@@ -115,13 +115,13 @@ fn a_folded_header_shows_edit_totals_and_drops_them_first_when_narrow() {
         done("read"),
     ];
     let t80 = head(&three, 80);
-    assert!(t80.contains(" · +3 −2 in 2 files") && t80.ends_with('▸'), "{t80}");
-    assert!(head(&three, 160).contains("in 2 files"));
+    assert!(t80.contains(" · +3 −2 a.rs, b.rs") && t80.ends_with('▸'), "{t80}");
+    assert!(head(&three, 160).contains("+3 −2 a.rs, b.rs"));
     // narrow: the totals go, the sentence's own numbers stay out, the chevron stays
     let t40 = head(&three, 40);
-    assert!(!t40.contains("in 2 files") && t40.ends_with('▸'), "{t40}");
+    assert!(!t40.contains("+3 −2") && t40.ends_with('▸'), "{t40}");
     assert!(text(&header_for(&three, true, 0, 80, &theme, nexo_core::config::Detail::Quiet))
-        .contains(" · +3 −2 in 2 files"));
+        .contains(" · +3 −2 a.rs, b.rs"));
     eprintln!("{t80}\n{}\n{}", head(&one, 80), head(&none, 80));
 }
 
@@ -173,6 +173,33 @@ fn failed_count_in_error_colour_never_cut_at_narrow_width() {
         let t = text(&header(&m, true, 0, w, &theme));
         assert!(width(&t) <= w, "{w}: {t:?} is {}", width(&t));
         assert!((t.contains("failed") || t.contains("✗1")) && (t.contains("1 denied") || t.contains("⊘1")), "{w}: {t}");
+    }
+}
+
+#[test]
+fn edit_chip_cuts_names_then_falls_back_to_a_count() {
+    let f = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(edit_chip(3, 2, &f(&["src/a.rs", "b.rs"]), 40), " · +3 −2 a.rs, b.rs");
+    let cut = edit_chip(3, 2, &f(&["src/parser_long_name.rs", "src/lexer_long_name.rs"]), 24);
+    assert!(cut.starts_with(" · +3 −2 parser_long") && cut.ends_with('…') && width(&cut) <= 24, "{cut}");
+    assert_eq!(edit_chip(3, 2, &f(&["src/parser_long_name.rs"]), 18), " · +3 −2 parser_l…");
+    assert_eq!(edit_chip(3, 2, &f(&["", "b.rs"]), 40), " · +3 −2 in 2 files");
+    assert_eq!(edit_chip(3, 2, &f(&["a.rs"]), 6), "");
+}
+
+#[test]
+fn a_failed_run_is_named_on_the_folded_line() {
+    let theme = Theme::dark();
+    let mut bad = call("bash", ToolStatus::Failed);
+    if let Block::Tool { summary, .. } = &mut bad {
+        *summary = "bash: cargo test -p parser".into();
+    }
+    let m = [done("read"), bad, done("bash")];
+    let t = text(&header(&m, true, 0, 80, &theme));
+    assert!(t.contains(" · 1 failed: cargo test -p parser") && t.ends_with('▸'), "{t}");
+    for w in [24usize, 40, 50] {
+        let t = text(&header(&m, true, 0, w, &theme));
+        assert!(width(&t) <= w && (t.contains("failed") || t.contains("✗1")) && t.ends_with('▸'), "{w}: {t}");
     }
 }
 

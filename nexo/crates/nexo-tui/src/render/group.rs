@@ -143,9 +143,9 @@ fn sentence_with(members: &[Block], numbers: bool) -> String {
     s
 }
 
-/// The line totals of every edit or write in `members` and how many files they touch:
-/// `(added, removed, files)`; None when no call carries a diff.
-pub fn edit_totals(members: &[Block]) -> Option<(usize, usize, usize)> {
+/// The line totals of every edit or write in `members` and the files they touch, in order:
+/// `(added, removed, paths)` (a path is empty when the call did not say it); None when no call carries a diff.
+pub fn edit_totals(members: &[Block]) -> Option<(usize, usize, Vec<String>)> {
     let (mut a, mut d, mut any) = (0, 0, false);
     let mut files: Vec<String> = Vec::new();
     for b in members {
@@ -176,7 +176,34 @@ pub fn edit_totals(members: &[Block]) -> Option<(usize, usize, usize)> {
             files.push(path);
         }
     }
-    any.then(|| (a, d, files.len().max(1)))
+    any.then_some((a, d, files))
+}
+
+/// The edit chip of a folded head, at most `room` cells: ` · +3 −2 parser.rs, lexer.rs`, the names cut
+/// to fit; ` · +3 −2 in 2 files` when a name is unknown or too little room is left for one. Empty when not even that fits.
+fn edit_chip(a: usize, d: usize, files: &[String], room: usize) -> String {
+    let counts = format!(" · +{a} −{d}");
+    let names: Vec<&str> = files.iter().map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p)).collect();
+    let left = room.saturating_sub(width(&counts) + 1);
+    if !names.is_empty() && names.iter().all(|n| !n.is_empty()) && left >= 8.min(width(&names.join(", "))) {
+        return format!("{counts} {}", truncate(&names.join(", "), left));
+    }
+    let plain = format!("{counts} in {}", nexo_core::count(files.len().max(1), "file"));
+    if width(&plain) <= room {
+        plain
+    } else {
+        String::new()
+    }
+}
+
+/// The label of the first failed call: `cargo test -p parser`. None when no call failed.
+fn failed_label(members: &[Block]) -> Option<String> {
+    members.iter().find_map(|b| match b {
+        Block::Tool { name, summary, args, status: ToolStatus::Failed, .. } => {
+            clean_call_label(name, summary, args, ToolStatus::Failed)
+        }
+        _ => None,
+    })
 }
 
 /// The quiet sentence: counts only, `todo, 1 read, 1 edit +1 -1, 1 run`. Calls of one kind are one
@@ -550,8 +577,7 @@ pub fn header_with(
     let stamp = if w.saturating_sub(fixed(&stamp)) < width(&text).min(24) { String::new() } else { stamp };
     // the edit totals are the first thing to go when the line is tight
     let chip = totals
-        .map(|(a, d, f)| format!(" · +{a} −{d} in {}", nexo_core::count(f, "file")))
-        .filter(|c| w >= fixed(&stamp) + width(&text) + width(c))
+        .map(|(a, d, files)| edit_chip(a, d, &files, w.saturating_sub(fixed(&stamp) + width(&text))))
         .unwrap_or_default();
     let (text, chip) = if chip.is_empty() && !numbers {
         // too narrow for the totals: they go, the sentence is the plain one
@@ -560,6 +586,14 @@ pub fn header_with(
         (text, chip)
     };
     let room = w.saturating_sub(fixed(&stamp) + width(&chip)).max(4);
+    // a failure names its call when the line has room left: which run went wrong, not only how many
+    if fails.starts_with(" · ") && !(live && show_call) {
+        let spare = room.saturating_sub(width(&text) + 2);
+        if let Some(label) = failed_label(members).filter(|_| spare >= 8) {
+            fails.push_str(": ");
+            fails.push_str(&truncate(&label, spare));
+        }
+    }
     // the summary is secondary to the answer: grey, so the eye lands on the text; the calls open on demand
     let mut spans = vec![Span::styled(format!("{icon} "), istyle)];
     spans.extend(tinted(&truncate(&text, room), theme));
