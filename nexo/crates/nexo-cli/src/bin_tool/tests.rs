@@ -13,6 +13,12 @@ fn this_binary() -> std::path::PathBuf {
     std::env::current_exe().unwrap()
 }
 
+/// A small ELF with `main` (the fixture of `nexo_bin`), for tests of how a script is read rather than of what an op
+/// finds: this test program is hundreds of megabytes in a debug build and every op on it takes seconds.
+fn small_prog(dir: &std::path::Path, name: &str) {
+    std::fs::write(dir.join(name), nexo_bin::fixtures::elf64_xref().bytes).unwrap();
+}
+
 #[test]
 fn it_is_a_read_tool_and_every_request_carries_only_the_short_text() {
     let mut set = nexo_core::tool::ToolSet::new();
@@ -213,7 +219,7 @@ async fn an_error_in_a_script_is_reported_and_the_rest_still_runs() {
 #[tokio::test]
 async fn a_word_that_is_not_an_op_gets_a_fact_and_the_script_goes_on() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::copy(this_binary(), dir.path().join("prog")).unwrap();
+    small_prog(dir.path(), "prog");
     let o = call(dir.path(), "info prog; echo ===; info prog").await;
     assert!(!o.content.contains("error: error:"), "{}", o.content);
     assert!(
@@ -315,7 +321,7 @@ async fn a_missing_argument_gets_the_first_line_and_the_ops_usage() {
 #[tokio::test]
 async fn a_pipe_and_a_redirect_are_named_and_the_op_still_runs() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::copy(this_binary(), dir.path().join("paint")).unwrap();
+    small_prog(dir.path(), "paint");
     let o = call(dir.path(), "info ./paint; info ./paint 2>/dev/null | head -1").await;
     assert!(!o.is_error, "{}", o.content);
     assert_eq!(o.content.matches("note: ").count(), 1, "{}", o.content);
