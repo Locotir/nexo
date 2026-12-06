@@ -102,6 +102,12 @@ fn enter_screen(out: &mut Stdout) -> std::io::Result<()> {
     if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_UNKNOWN && !cfg!(unix) {
         probe_keys();
     }
+    // the question goes out here, on the thread that draws, so it never lands inside a frame's escape codes
+    #[cfg(unix)]
+    if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_UNKNOWN {
+        out.write_all(b"\x1b[?u\x1b[c")?;
+        out.flush()?;
+    }
     push_keys(out)
 }
 
@@ -144,23 +150,29 @@ pub(crate) fn probe_keys_from_input_thread(mut forward: impl FnMut(std::io::Resu
         true => Ok(None),
         false => std::fs::File::open("/dev/tty").map(Some),
     };
-    let mut out = stdout();
-    let asked = out.write_all(b"\x1b[?u\x1b[c").and_then(|()| out.flush());
-    let (Ok(tty), Ok(())) = (tty, asked) else {
+    // the question itself went out from `enter_screen`, before the first frame
+    let Ok(tty) = tty else {
         KEYS_PROBE.store(PROBE_NO, Ordering::Relaxed);
         return;
     };
     let fd = tty.as_ref().map_or(libc::STDIN_FILENO, |f| f.as_raw_fd());
+    let mut keys = false;
     let answered =
         wait_answer(fd, PROBE_BOUND, || match crossterm::event::poll(std::time::Duration::from_millis(10)) {
-            Ok(true) => Some(forward(crossterm::event::read())),
+            Ok(true) => {
+                keys = true;
+                Some(forward(crossterm::event::read()))
+            }
             Ok(false) => None,
             Err(e) => {
                 forward(Err(e));
                 Some(false)
             }
         });
-    if answered {
+    // a key read together with the answer leaves the answer in crossterm's own queue and the descriptor
+    // empty: crossterm is asked then too, and that queued answer settles it at once (a silent terminal
+    // with a key typed in these 200 ms costs crossterm's own wait, as before this bound existed)
+    if answered || keys {
         probe_keys();
     } else {
         KEYS_PROBE.store(PROBE_NO, Ordering::Relaxed);
@@ -192,15 +204,45 @@ fn readable_within(fd: i32, bound: std::time::Duration) -> bool {
     let deadline = std::time::Instant::now() + bound;
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
-        let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
-        // SAFETY: one valid pollfd, a timeout of at most `bound`
-        let n = unsafe { libc::poll(&mut p, 1, left.as_millis().min(i32::MAX as u128) as i32) };
+        let n = wait_readable(fd, left);
         if n > 0 {
-            return p.revents & libc::POLLIN != 0;
+            return true;
         }
         if n == 0 || std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted || left.is_zero() {
             return false;
         }
+    }
+}
+
+/// poll() on the descriptor: > 0 when it has bytes.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn wait_readable(fd: i32, left: std::time::Duration) -> i32 {
+    let mut p = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    // SAFETY: one valid pollfd, a timeout of at most `left`
+    let n = unsafe { libc::poll(&mut p, 1, left.as_millis().min(i32::MAX as u128) as i32) };
+    if n > 0 && p.revents & libc::POLLIN == 0 {
+        0
+    } else {
+        n
+    }
+}
+
+/// select() on the descriptor: macOS poll() does not work on terminal devices.
+#[cfg(target_os = "macos")]
+fn wait_readable(fd: i32, left: std::time::Duration) -> i32 {
+    if fd >= libc::FD_SETSIZE as i32 {
+        return 0;
+    }
+    // SAFETY: a zeroed fd_set filled by FD_SET with one valid descriptor below FD_SETSIZE, a timeout of at most `left`
+    unsafe {
+        let mut set: libc::fd_set = std::mem::zeroed();
+        libc::FD_ZERO(&mut set);
+        libc::FD_SET(fd, &mut set);
+        let mut tv = libc::timeval {
+            tv_sec: left.as_secs() as libc::time_t,
+            tv_usec: left.subsec_micros() as libc::suseconds_t,
+        };
+        libc::select(fd + 1, &mut set, std::ptr::null_mut(), std::ptr::null_mut(), &mut tv)
     }
 }
 
@@ -382,6 +424,37 @@ mod tests {
         unsafe {
             libc::close(fds[0]);
             libc::close(fds[1]);
+        }
+    }
+
+    /// On a terminal device, not a pipe: macOS poll() fails on those, so a pipe alone would not show it.
+    #[cfg(unix)]
+    #[test]
+    fn the_answer_wait_sees_bytes_on_a_terminal_device() {
+        use std::time::{Duration, Instant};
+        let (mut master, mut slave) = (0, 0);
+        // SAFETY: openpty fills two descriptors; the null name, termios and winsize pointers are allowed
+        let opened = unsafe {
+            libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut())
+        };
+        assert_eq!(opened, 0, "openpty: {}", std::io::Error::last_os_error());
+        // SAFETY: a zeroed termios filled by tcgetattr on the valid slave, then set raw like the interface does
+        unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            assert_eq!(libc::tcgetattr(slave, &mut t), 0);
+            libc::cfmakeraw(&mut t);
+            assert_eq!(libc::tcsetattr(slave, libc::TCSANOW, &t), 0);
+        }
+        assert!(!super::readable_within(slave, Duration::from_millis(60)), "a silent terminal is a no");
+        // SAFETY: writes the answer from a valid buffer to the terminal's other end
+        assert_eq!(unsafe { libc::write(master, b"\x1b[?0u".as_ptr().cast(), 5) }, 5);
+        let t = Instant::now();
+        assert!(super::readable_within(slave, Duration::from_secs(5)), "the answer is seen on a terminal device");
+        assert!(t.elapsed() < Duration::from_millis(500), "{:?}", t.elapsed());
+        // SAFETY: closes the test's own descriptors
+        unsafe {
+            libc::close(slave);
+            libc::close(master);
         }
     }
 
