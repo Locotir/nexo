@@ -1,4 +1,4 @@
-    in=… out=… cache=…) · from config  │
+    from config                        │
                                        │
   ◇ compacted 2 messages               │
                                        │

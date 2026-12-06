@@ -1,7 +1,7 @@
                                        │
   ◈ model deepseek/deepseek-chat · 9.0k│
-    context · no prices known (/pricing│
-    in=… out=… cache=…) · from config  │
+    context · no prices (/pricing) ·   │
+    from config                        │
                                        │
   ◇ compacted 2 messages               │
                                        │

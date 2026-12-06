@@ -250,7 +250,7 @@ impl Block {
                             parts.push(format!("${} cache write", fmt_price(p.cache_write)));
                         }
                     }
-                    _ => parts.push("no prices known (/pricing in=… out=… cache=…)".to_string()),
+                    _ => parts.push("no prices (/pricing)".to_string()),
                 }
                 // "from unknown" says nothing: the source is named only when it is known
                 if !source.is_empty() && source != "unknown" {

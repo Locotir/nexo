@@ -70,12 +70,10 @@ const POP_MS: u64 = 700;
 const DOUBLE_MS: u128 = 400;
 
 /// What the tree says with no row to show: what `/panel` is and how rows get here.
-const EMPTY_STATE: [&str; 5] = [
+const EMPTY_STATE: [&str; 3] = [
     "Nothing running besides this session yet.",
-    "Rows appear here on their own:",
-    "this session after your message, its sub-agents,",
-    "nexo team lanes, other nexo sessions,",
-    "and other agents whose logs nexo reads.",
+    "Sub-agents, nexo team lanes and other sessions",
+    "appear here on their own.",
 ];
 
 /// What the pane says with nothing selected: the groups the tree will hold, in their order.

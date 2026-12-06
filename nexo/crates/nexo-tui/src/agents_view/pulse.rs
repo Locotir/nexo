@@ -176,7 +176,13 @@ impl AgentsView {
             )],
         });
         let idle = n("idle", t.idle as f64);
-        out.push(Piece { drop: 3, spans: vec![Span::styled(format!("{} {idle} idle", sym("○", "o")), theme.dim())] });
+        // nobody idle is nothing to read: the count shows only when it is not zero
+        if idle > 0 {
+            out.push(Piece {
+                drop: 3,
+                spans: vec![Span::styled(format!("{} {idle} idle", sym("○", "o")), theme.dim())],
+            });
+        }
 
         // who needs the person: always last to go
         let need = n("need", t.need as f64);

@@ -94,7 +94,7 @@ pub(super) fn job_card(text: &str, w: usize, theme: &Theme) -> Vec<Line<'static>
     }
     if missing_output {
         lines.push(Line::default());
-        lines.extend(markdown::render(&format!("Some job output is not included. {instruction}"), w, theme));
+        lines.extend(markdown::render("Some output is left out: `/jobs` shows it.", w, theme));
     }
     lines
 }

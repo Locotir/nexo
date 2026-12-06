@@ -1,11 +1,11 @@
 ╭ panel ────────────────────────────────────────────────────────────────────────────────────────────────── 13:46 ─[✗]──╮
-│ ● 0 working  ○ 0 idle  ! 0 needs you   ▕▁▁▁▁▁▁▁▁▏ 0/min                                                    read-only │
+│ ● 0 working  ! 0 needs you   ▕▁▁▁▁▁▁▁▁▏ 0/min                                                              read-only │
 ├───────────────────────────────────────────────────┬──────────────────────────────────────────────────────────────────┤
 │ Nothing running besides this session yet.         │ NEEDS YOU      permission waits, errors, failed lanes, held mail │
-│ Rows appear here on their own:                    │ THIS SESSION   this session, its sub-agents and its jobs         │
-│ this session after your message, its sub-agents,  │ LANES          nexo team lanes: s start, x stop, p pause all     │
-│ nexo team lanes, other nexo sessions,             │ NEXO SESSIONS  nexo running in other terminals                   │
-│ and other agents whose logs nexo reads.           │ other programs one group per program, folded to its count        │
+│ Sub-agents, nexo team lanes and other sessions    │ THIS SESSION   this session, its sub-agents and its jobs         │
+│ appear here on their own.                         │ LANES          nexo team lanes: s start, x stop, p pause all     │
+│                                                   │ NEXO SESSIONS  nexo running in other terminals                   │
+│                                                   │ other programs one group per program, folded to its count        │
 │                                                   │                                                                  │
 │                                                   │                                                                  │
 │                                                   │                                                                  │

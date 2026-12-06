@@ -91,7 +91,7 @@ impl AgentsView {
                 lines.push(format!("Last result: {result}"));
             }
             if row.source == SourceKind::Nexo && self.panel.is_some() {
-                lines.push("Saved history (last 256 KiB; updated every second; not live output; tool arguments and images omitted):".into());
+                lines.push("Saved history (last 256 KiB, without tool arguments or images):".into());
                 match &self.history {
                     None => lines.push("Loading saved history…".into()),
                     Some(Err(e)) => lines.push(format!("Saved history unavailable: {e}")),
@@ -122,7 +122,7 @@ impl AgentsView {
                     }
                 }
             }
-            lines.push("Recent observed events (up to 12; not a transcript):".into());
+            lines.push("Recent events:".into());
             if row.ribbon.is_empty() {
                 lines.push("No events available yet.".into());
             }

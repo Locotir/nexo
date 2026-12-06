@@ -461,6 +461,9 @@ fn a_session_less_panel_says_what_it_is_for_and_how_rows_appear() {
         for needle in ["Nothing running besides this session", "appear here on their own", "nexo team lanes"] {
             assert!(text.contains(needle), "{w}x{h}: no {needle:?}\n{text}");
         }
+        for gone in ["0 idle", "Rows appear here", "whose logs nexo reads"] {
+            assert!(!text.contains(gone), "{w}x{h}: {gone:?} tells nothing\n{text}");
+        }
     }
     // the smallest window still tells what it is
     let tiny = window_lines(&mut scene(vec![]), 40, 12).join("\n");

@@ -180,7 +180,10 @@ fn ended_jobs_note_shows_as_a_compact_card() {
     let b = Block::User { text: note.into(), at: None };
     let t = texts(&b.render(70, &Theme::dark(), opts()));
     let all = t.join("\n");
-    assert!(!all.contains("[background jobs ended]") && all.contains("Read the output"), "{all}");
+    assert!(
+        !all.contains("[background jobs ended]") && all.contains("/jobs shows it") && !all.contains("Read the output"),
+        "{all}"
+    );
     assert!(!all.contains('▌'), "{all}");
     assert!(all.contains("for t in a b c; do echo $t; done"), "{all}");
     assert!(all.contains("✓") && all.contains("exit 0 · 2 min 43 s · 40 lines"), "{all}");
@@ -199,8 +202,8 @@ fn ended_jobs_show_when_output_is_missing_with_or_without_reports() {
         for w in [20, 40, 80] {
             let rendered = block.render(w, &Theme::dark(), opts());
             let text = texts(&rendered).join(" ");
-            assert!(text.contains("Some job output is not included."), "{text}");
-            assert!(text.contains("jobs") && text.contains("output") && text.contains("job's id"), "{text}");
+            assert!(text.contains("Some output is left out: /jobs shows it."), "{text}");
+            assert!(!text.contains("job's id") && !text.contains("action"), "the tool syntax is for the agent: {text}");
             assert!(rendered.iter().all(|l| width(&markdown::text_of(l)) <= w), "{text}");
             if !report.is_empty() {
                 assert!(text.contains("Review complete."), "{text}");

@@ -30,7 +30,7 @@ fn model_card_and_welcome_box() {
         max_output: None,
         source: String::new(),
     };
-    assert!(texts(&b.render(120, &Theme::nexo(), opts()))[0].contains("no prices known"));
+    assert!(texts(&b.render(120, &Theme::nexo(), opts()))[0].contains("no prices (/pricing)"));
     let w = Block::Welcome {
         provider: "p".into(),
         model: "m".into(),
