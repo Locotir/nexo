@@ -32,7 +32,7 @@ against that: a cost that rises while forgotten facts fall is kept on purpose.
 request by request, as the host does, and what RACE would have sent is scored.
 
 - *Cold replay.* The 22 fixtures of the lab set (recorded and synthetic sessions; the public ones are in
-  `nexo/crates/nexo-race/tests/fixtures/`) replay through `examples/replay.rs` with the default spec.
+  `nexo/crates/nexo-race/tests/fixtures/`) replay through `examples/replay/` with the default spec.
   A shell script of the lab runs them all and sums the lines. Columns: the priced cost of the view, the
   number of forgotten words (distinctive words of a reply that the whole history held and the view did not),
   and the largest view. The script is not in this repository.
@@ -323,7 +323,7 @@ answers.
 
 These figures are from nexo (`nexo-curator` at the commit that added the predictor, before the epoch
 rewrite of 2026-11-09), not from the earlier engine; the replay was not repeated since. The data is 656 nexo sessions recorded whole and replayed cold through the
-RACE with its default settings and a 40-step limit per request (`examples/replay.rs --bank`), split
+RACE with its default settings and a 40-step limit per request (`examples/replay/ --bank`), split
 by length: xs up to 5 requests (222 sessions), s up to 20 (167), m up to 80 (185), l up to 300 (63),
 xl up to 1000 (14), xxl over 1000 (5). The recordings are not published. The measure of harm is a
 **lost reply**: a reply of the recorded session that repeats a distinctive word which the curated view

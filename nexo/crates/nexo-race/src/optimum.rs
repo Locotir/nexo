@@ -1,6 +1,6 @@
 //! The exact clairvoyant optimum of a prefix-cached conversation, as a pure function.
 //!
-//! This is the reference the cold replay (`examples/replay.rs`) and the tests use. The engine never calls it.
+//! This is the reference the cold replay (`examples/replay/`) and the tests use. The engine never calls it.
 //!
 //! Request `i` sends a view `V_i` of the history. It costs `hit * tokens(V_i) + (miss - hit) * missed_i`, where
 //! `missed_i` is the tokens of `V_i` at or after the first position where it differs from `V_{i-1}` (everything

@@ -248,3 +248,30 @@ fn breaks_line(
         );
     }
 }
+
+/// `--bank FILE...`: reads its flags and prints one JSON line per session.
+pub(super) fn run_bank(args: &[String]) {
+    let mut spec = String::new();
+    let mut files = Vec::new();
+    let (mut recall, mut oracle, mut dump) = (false, false, None);
+    let (mut window, mut rounds, mut life) = (0u64, None, 0.0f64);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--bank" => {}
+            "--recall" => recall = true,
+            "--oracle" => oracle = true,
+            "--dump" => dump = it.next().cloned(),
+            "--spec" => spec = it.next().cloned().unwrap_or_default(),
+            "--window" => window = it.next().and_then(|n| n.parse().ok()).unwrap_or(0),
+            "--rounds" => rounds = it.next().and_then(|n| n.parse().ok()),
+            "--life" => life = it.next().and_then(|n| n.parse().ok()).unwrap_or(0.0),
+            _ => files.push(a.clone()),
+        }
+    }
+    for f in files {
+        let line = bank(&f, &spec, Bank { recall, oracle, dump: dump.as_deref(), window, rounds, life })
+            .unwrap_or_else(|e| json!({"file": f, "error": e}));
+        println!("{line}");
+    }
+}

@@ -24,7 +24,7 @@ nexo-race = { path = ".", features = ["sim"] }
 tempfile = { workspace = true }
 
 [features]
-# the closed-loop session simulator (src/sim, examples/sim.rs, examples/replay.rs)
+# the closed-loop session simulator (src/sim, examples/sim.rs, examples/replay/)
 sim = []
 
 [[example]]

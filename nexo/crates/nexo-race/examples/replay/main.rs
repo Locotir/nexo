@@ -85,98 +85,52 @@ use nexo_race::sim::price::{blocks_of, cached, grown, tokens_of, Cache};
 use nexo_race::{distinctive_words, Race};
 use serde_json::{json, Value};
 
+mod args;
 mod bank;
 mod belady;
 mod call_keys;
 mod chunks;
 mod copied_lines;
 mod failed_calls;
+mod last_view;
 mod lost_words;
 mod oracle;
+mod oracle_report;
 mod own_replies;
 mod plain_counts;
 mod priced_pieces;
+mod report;
 mod rereads;
+mod revisits;
 mod sending;
+#[cfg(test)]
+mod tests;
+use args::*;
 use bank::*;
 use belady::*;
 use call_keys::*;
 use chunks::*;
 use copied_lines::*;
 use failed_calls::*;
+use last_view::*;
 use lost_words::*;
 use oracle::*;
+use oracle_report::*;
 use own_replies::*;
 use plain_counts::*;
 use priced_pieces::*;
+use report::*;
 use rereads::*;
+use revisits::*;
 use sending::*;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--bank") {
-        let mut spec = String::new();
-        let mut files = Vec::new();
-        let (mut recall, mut oracle, mut dump) = (false, false, None);
-        let (mut window, mut rounds, mut life) = (0u64, None, 0.0f64);
-        let mut it = args.iter();
-        while let Some(a) = it.next() {
-            match a.as_str() {
-                "--bank" => {}
-                "--recall" => recall = true,
-                "--oracle" => oracle = true,
-                "--dump" => dump = it.next().cloned(),
-                "--spec" => spec = it.next().cloned().unwrap_or_default(),
-                "--window" => window = it.next().and_then(|n| n.parse().ok()).unwrap_or(0),
-                "--rounds" => rounds = it.next().and_then(|n| n.parse().ok()),
-                "--life" => life = it.next().and_then(|n| n.parse().ok()).unwrap_or(0.0),
-                _ => files.push(a.clone()),
-            }
-        }
-        for f in files {
-            let line = bank(&f, &spec, Bank { recall, oracle, dump: dump.as_deref(), window, rounds, life })
-                .unwrap_or_else(|e| json!({"file": f, "error": e}));
-            println!("{line}");
-        }
+        run_bank(&args);
         return;
     }
-    let mut path = None;
-    let mut spec = String::new();
-    let mut every = 1usize;
-    let mut quiet = false;
-    let mut census = false;
-    let mut no_oracle = false;
-    let mut window = 0u64;
-    let mut save: Option<(usize, String)> = None;
-    let (mut life, mut gap, mut pause): (f64, Option<f64>, Option<(usize, f64)>) = (0.0, None, None);
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--spec" => spec = it.next().cloned().unwrap_or_default(),
-            "--every" => every = it.next().and_then(|n| n.parse().ok()).unwrap_or(1).max(1),
-            "--quiet" => quiet = true,
-            "--census" => census = true,
-            "--no-oracle" => no_oracle = true,
-            "--window" => window = it.next().and_then(|n| n.parse().ok()).unwrap_or(0),
-            "--save" => {
-                let n = it.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-                save = it.next().map(|f| (n, f.clone()));
-            }
-            "--life" => life = it.next().and_then(|n| n.parse().ok()).unwrap_or(0.0),
-            "--gap" => gap = it.next().and_then(|n| n.parse().ok()),
-            "--pause" => {
-                pause = it
-                    .next()
-                    .and_then(|p| p.split_once(':'))
-                    .and_then(|(n, s)| Some((n.parse::<usize>().ok()?.max(1), s.parse().ok()?)))
-            }
-            _ => path = Some(a.clone()),
-        }
-    }
-    let Some(path) = path else {
-        eprintln!("usage: replay FILE.jsonl [--spec SPEC] [--every N] [--quiet] [--census] [--no-oracle] [--window N] [--save N FILE] [--life S] [--gap S] [--pause N:S]");
-        std::process::exit(2);
-    };
+    let Opts { path, spec, every, quiet, census, no_oracle, window, save, life, gap, pause } = parse_args(&args);
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
         eprintln!("{path}: {e}");
         std::process::exit(1);
@@ -417,137 +371,14 @@ fn main() {
         if plain > low { 100.0 * (plain - now) / (plain - low) } else { 100.0 }
     );
     let share = |part: i64, whole: i64| if whole > 0 { 100.0 * part as f64 / whole as f64 } else { 0.0 };
-    let mut fair = None;
-    let mut fair_sent = 0;
-    let mut fair_optimum = None;
     let times: Vec<f64> = requests
         .iter()
         .enumerate()
         .map(|(i, r)| gap.map_or(r.now, |g| g * i as f64) + pause.map_or(0.0, |(n, s)| (i / n) as f64 * s))
         .collect();
-    if !no_oracle {
-        for (chunk, digest, what) in [
-            (0, Digest::No, "whole results"),
-            (1, Digest::No, "results down to the lines used later"),
-            (1, Digest::Text, "results the agent has written about down to the lines used later"),
-            (1, Digest::Evidence, "results the agent has written or acted on down to the lines used later"),
-        ] {
-            let (or, per, loss) = [false, true]
-                .map(|b| oracle(&requests, b, chunk, digest, life, &times))
-                .map(|(m, h, per, loss)| (dollars(m, h), per, loss))
-                .into_iter()
-                .fold((f64::MAX, Vec::new(), Loss::default()), |a, b| if b.0 < a.0 { b } else { a });
-            if digest == Digest::Text {
-                fair = Some(or);
-                fair_sent = loss.sent;
-            }
-            if digest == Digest::Text && std::env::var("REPLAY_GAP").is_ok_and(|v| v == "1") {
-                // the requests where this view costs most over the fair oracle, in millionths of a dollar
-                let mut gaps: Vec<(usize, f64, f64)> = per_view
-                    .iter()
-                    .zip(&per)
-                    .enumerate()
-                    .map(|(i, (&(vm, vh), &(om, oh)))| (i + 1, 1e6 * dollars(vm, vh), 1e6 * dollars(om, oh)))
-                    .collect();
-                gaps.sort_by(|a, b| (b.1 - b.2).total_cmp(&(a.1 - a.2)));
-                for (i, v, o) in gaps.iter().take(12) {
-                    println!("r{i} gap {:.0} µ$ (view {v:.0}, fair oracle {o:.0})", v - o);
-                }
-            }
-            println!(
-            "oracle that cuts {what}: {or:.4} $; this view reaches {:.1}% of what it saves over plain; blind {} of {} tokens ({:.1}%), denied {} of {} ({:.1}%), forgotten {} words; sends {} tokens",
-            if plain > or { 100.0 * (plain - now) / (plain - or) } else { 100.0 },
-            loss.blind.0,
-            loss.blind.1,
-            share(loss.blind.0, loss.blind.1),
-            loss.denied.0,
-            loss.denied.1,
-            share(loss.denied.0, loss.denied.1),
-            loss.forgotten,
-            loss.sent
-        );
-            let Some(pieces) = optimum_pieces(&requests, chunk, digest) else {
-                println!("  optimum, same rules: not defined, the history is rewritten between requests");
-                continue;
-            };
-            let (lo, hi) = priced_optimum(&pieces, requests.len());
-            let usd = |x: f64| x / 1e6;
-            println!(
-            "  optimum, same rules: {:.4} $ to {:.4} $ (rent {:.4} + rewrites {:.4}, {} cuts{}); the oracle above is {:.1} % over it",
-            usd(lo.total),
-            usd(hi.total),
-            usd(lo.rent),
-            usd(lo.rewrite),
-            lo.cuts,
-            if pieces.coarse { ", coarse" } else { "" },
-            if lo.total > 0.0 { 100.0 * (or - usd(lo.total)) / usd(lo.total) } else { 0.0 }
-        );
-            if digest == Digest::Text {
-                fair_optimum = Some((lo, hi, pieces.coarse));
-            }
-        }
-    }
-    if let Some(fair) = fair {
-        println!(
-            "fair oracle (reference: digested, lines used later): {fair:.4} $; this view {now:.4} $ is {:+.4} $ ({:+.1}%) from it; sends {fair_sent} tokens",
-            now - fair,
-            if fair > 0.0 { 100.0 * (now - fair) / fair } else { 0.0 }
-        );
-        if let Some((lo, hi, coarse)) = fair_optimum {
-            let (m, h) = prices();
-            let (rent, rewrite) = (h * (sum_miss + sum_hit) as f64 / 1e6, (m - h) * sum_miss as f64 / 1e6);
-            let low = lo.total / 1e6;
-            println!(
-                "exact optimum (reference): {low:.4} $ to {:.4} $; this view ({now:.4} $ = rent {rent:.4} + rewrites {rewrite:.4}) is {:+.1} % from it{}",
-                hi.total / 1e6,
-                if low > 0.0 { 100.0 * (now - low) / low } else { 0.0 },
-                if coarse { " (coarse)" } else { "" }
-            );
-        }
-        let kinds = plain_kinds(&requests);
-        let sum: f64 = kinds.iter().sum();
-        let pct = |k: usize| if sum > 0.0 { 100.0 * kinds[k] / sum } else { 0.0 };
-        println!(
-            "plain mode sends {:.0} tokens: system and tools {:.1} %, user {:.1} %, assistant text {:.1} %, assistant tool arguments {:.1} %, tool results {:.1} %",
-            sum,
-            pct(0),
-            pct(1),
-            pct(2),
-            pct(3),
-            pct(4)
-        );
-    }
-    if std::env::var("REPLAY_CHUNKS").is_ok_and(|v| v == "1") {
-        // how much of the saving is left when a cut keeps or drops whole runs of lines, not single lines
-        for chunk in [2, 4, 8, 16, 32, 64] {
-            let or = [false, true]
-                .map(|b| {
-                    let (m, h, _, _) = oracle(&requests, b, chunk, Digest::No, life, &times);
-                    dollars(m, h)
-                })
-                .into_iter()
-                .fold(f64::MAX, f64::min);
-            println!("oracle that cuts results down to the runs of {chunk} lines used later: {or:.4} $");
-        }
-    }
-    if let Ok(out) = std::env::var("REPLAY_PREDICT") {
-        // what predicts that a run of result lines is used later: rows for a study, appended to a file
-        use std::io::Write;
-        let (rows, texts) = chunk_rows(&requests);
-        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&out).expect("REPLAY_PREDICT file");
-        for row in &rows {
-            writeln!(f, "{row}").expect("REPLAY_PREDICT write");
-        }
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(format!("{out}.texts"))
-            .expect("REPLAY_PREDICT texts file");
-        for (k, t) in &texts {
-            writeln!(f, "{}", json!({"k": k.to_string(), "text": t})).expect("REPLAY_PREDICT write");
-        }
-        println!("predict: {} rows to {out}, {} texts to {out}.texts", rows.len(), texts.len());
-    }
+    print_oracles(&requests, &times, life, no_oracle, &per_view, (plain, now), (sum_miss, sum_hit));
+    print_chunk_oracles(&requests, life, &times);
+    write_predict(&requests);
     let once = dollars(once_miss, once_hit);
     println!(
         "efficiency, each new message seen once: {:.1}% (least {once:.4} $)",
@@ -580,28 +411,7 @@ fn main() {
     println!(
         "copied lines: {copied_gone} of {copied_all} lines of a result that a call wrote again were not in the view, in {copied_replies} of {copying_replies} replies"
     );
-    // lines of a block a window cut took out that a reply written after the cut cites word for word
-    let mut cited = 0usize;
-    for (&(mi, bi), &at) in &first_cut {
-        let Some(block) = last_msgs.get(mi).map(blocks_of).and_then(|b| b.get(bi).cloned()) else { continue };
-        let text = text_of(&json!({"content": [block]}));
-        let from = requests[at].messages.len();
-        let replies: Vec<String> = last_msgs
-            .iter()
-            .skip(from)
-            .filter(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
-            .map(text_of)
-            .collect();
-        let lines: HashSet<&str> = text.lines().map(str::trim).filter(|l| l.chars().count() >= 16).collect();
-        let hit: Vec<&&str> = lines.iter().filter(|l| replies.iter().any(|r| r.contains(**l))).collect();
-        // REPLAY_CITED=1 names the lines of a cut block that a later reply cites
-        if std::env::var("REPLAY_CITED").is_ok_and(|v| v == "1") {
-            for l in &hit {
-                println!("cited after the cut at r{}: m{mi} b{bi}: {l}", at + 1);
-            }
-        }
-        cited += hit.len();
-    }
+    let cited = cited_after_cut(&first_cut, &last_msgs, &requests);
     println!(
         "window: max view {max_view} tokens, sticky set at most {max_sticky} tokens, {} blocks cut, sticky lines dropped (lines of a cut block cited by a later reply): {cited}",
         first_cut.len()
@@ -625,32 +435,7 @@ fn main() {
         share(unused_again as i64, unused as i64),
         share(other_again as i64, other as i64)
     );
-    // REPLAY_REREAD=1 names each call that asked again; =2 adds the tool, whether input and output were the
-    // same, the requests apart, a write in between and how the earlier result stood in the view
-    let reread = std::env::var("REPLAY_REREAD").unwrap_or_default();
-    if reread == "1" {
-        for l in &rereads.lines {
-            println!("{l}");
-        }
-    }
-    if reread == "2" {
-        for d in &rereads.detail {
-            let same = match d.identical {
-                Some(true) => "same-out",
-                Some(false) => "diff-out",
-                None => "no-out",
-            };
-            println!(
-                "repeat\t{}\t{}\t{same}\tapart={}\t{}\tsaw={}\t{}",
-                d.tool,
-                if d.same_input { "same-in" } else { "diff-in" },
-                d.apart,
-                if d.wrote_between { "wrote" } else { "nowrite" },
-                d.saw,
-                rereads.lines.get(d.line).map_or("", String::as_str)
-            );
-        }
-    }
+    print_reread_lines(&rereads);
     println!(
         "revisits: {revisits} requests sent a view already sent before, call ids and the counts in curator lines aside{}",
         if first_revisits.is_empty() { String::new() } else { format!(" (first: {})", first_revisits.join(", ")) }
@@ -665,162 +450,5 @@ fn main() {
         json!(prev_stats.iter().map(|(k, v)| (k.clone(), json!(v))).collect::<serde_json::Map<_, _>>())
     );
 
-    // the last view: which messages go as they are, which are rebuilt, and the anchor
-    let raw_index: HashMap<String, usize> = last_msgs.iter().enumerate().map(|(i, m)| (m.to_string(), i)).collect();
-    let mut plain = 0;
-    let mut rebuilt = Vec::new();
-    for (j, v) in last_view.iter().enumerate() {
-        if raw_index.contains_key(&v.to_string()) {
-            plain += 1;
-        } else {
-            rebuilt.push((j, v));
-        }
-    }
-    println!();
-    println!(
-        "last view: {} of {} messages sent as they are, {} rebuilt by the curator",
-        plain,
-        last_msgs.len(),
-        rebuilt.len()
-    );
-    for (j, v) in &rebuilt {
-        let t = text_of(v);
-        let role = v["role"].as_str().unwrap_or("?");
-        let one_line: String = t.chars().take(110).map(|c| if c == '\n' { ' ' } else { c }).collect();
-        println!("  view[{j}] {role} {}tok: {one_line}", tokens_of(v));
-    }
-    if let Some(anchor) = last_view.first().filter(|v| !raw_index.contains_key(&v.to_string())) {
-        println!();
-        println!("===== anchor (the first message of the last view, rebuilt by the curator) =====");
-        println!("{}", text_of(anchor));
-    } else if let Some(first) = last_view.first() {
-        // the anchor is folded into the first message: print the part that is not the original text
-        let orig = last_msgs.first().map(text_of).unwrap_or_default();
-        let now = text_of(first);
-        if now.len() > orig.len() {
-            println!();
-            println!("===== added to the first message by the curator =====");
-            println!("{}", &now[orig.len()..]);
-        }
-    }
-}
-
-/// A view with what a model cannot tell apart left out: call ids, and the numbers in the curator's own lines
-/// (a count that went up by one). A model sent a view of the same shape as one before, at a fixed
-/// temperature, takes the same step again; a history that only ever grows never does this.
-fn shape(view: &[Value]) -> String {
-    fn walk(v: &Value) -> Value {
-        match v {
-            Value::Object(m) => Value::Object(
-                m.iter()
-                    .filter(|(k, _)| *k != "id" && *k != "tool_use_id")
-                    .map(|(k, x)| (k.clone(), walk(x)))
-                    .collect(),
-            ),
-            Value::Array(a) => Value::Array(a.iter().map(walk).collect()),
-            Value::String(s) if s.contains("[curator]") => Value::String(
-                s.lines()
-                    .map(|l| {
-                        if l.contains("[curator]") {
-                            l.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect()
-                        } else {
-                            l.to_string()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-            x => x.clone(),
-        }
-    }
-    view.iter().map(|m| walk(m).to_string()).collect::<Vec<_>>().join("\n")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn history(call: Value) -> Vec<Value> {
-        let listing = (0..40).map(|i| format!("quillmark_module_{i}.rs")).collect::<Vec<_>>().join("\n");
-        vec![
-            json!({"role": "user", "content": "list the files"}),
-            json!({"role": "assistant", "content": [{"type": "tool_use", "id": "a", "name": "ls", "input": {"p": "."}}]}),
-            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": listing}]}),
-            call,
-        ]
-    }
-
-    fn dropped(h: &[Value]) -> Vec<Value> {
-        let mut view = h.to_vec();
-        view[2] = json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": "[out]"}]});
-        view
-    }
-
-    #[test]
-    fn blind_is_zero_when_a_later_call_drew_on_the_result() {
-        let credited = history(json!({"role": "assistant", "content": [
-            {"type": "tool_use", "id": "b", "name": "cat", "input": {"path": "quillmark_module_7.rs"}}]}));
-        let h = credited;
-        assert_eq!(blind(&h, &dropped(&h)), (0, 0));
-        let unrelated = history(json!({"role": "assistant", "content": [
-            {"type": "tool_use", "id": "b", "name": "cat", "input": {"path": "somewhere_else.rs"}}]}));
-        let (missing, open) = blind(&unrelated, &dropped(&unrelated));
-        assert!(open > 0 && missing == open, "an unread result left out is blind: {missing} of {open}");
-        assert_eq!(blind(&unrelated, &unrelated), (0, open));
-    }
-
-    fn call(id: &str, command: &str, out: &str) -> [Value; 2] {
-        [
-            json!({"role": "assistant", "content": [{"type": "tool_use", "id": id, "name": "bash", "input": {"command": command}}]}),
-            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": out}]}),
-        ]
-    }
-
-    #[test]
-    fn a_log_folded_into_a_table_with_every_value_kept_counts_nothing_left_out() {
-        // the audit log of bench-marathon: a form and one row per line, every shard and checksum still sent
-        let sum = |k: u64| format!("{:08x}", k.wrapping_mul(2_654_435_761) & 0xffff_ffff);
-        let mut lines: Vec<String> =
-            (0..80).map(|k| format!("INFO audit shard {k:03}: flushed, checksum {}", sum(k))).collect();
-        lines.extend((0..60).map(|k| format!("INFO audit shard {k:03}: closed")));
-        lines.push("WARN inventory/report.py:11 leftover TODO comment".into());
-        lines.push("audit failed: 3 problems".into());
-        let mut msgs = vec![json!({"role": "user", "content": "Run the audit and fix what it reports."})];
-        msgs.extend(call("c1", "python tools/audit.py", &lines.join("\n")));
-        let view = Race::new("").unwrap().view(1_000, &msgs, 0.0).unwrap().view;
-        assert!(view.iter().any(|m| text_of(m).contains("lines of the form")), "the log is folded into a form");
-        // the lines are no longer there as they were: counting line shapes called them left out
-        let shown: HashSet<String> = view.iter().flat_map(segments).collect();
-        let result = json!({"role": "user", "content": [msgs[2]["content"][0].clone()]});
-        assert!(segments(&result).iter().filter(|s| !shown.contains(*s)).count() > 100);
-        // every value is there, so none counts
-        let (missing, open) = blind(&msgs, &view);
-        assert!(open > 100 && missing == 0, "blind {missing} of {open}");
-        let (missing, open) = denied_values(&msgs, &view);
-        assert!(open > 100 && missing == 0, "denied {missing} of {open}");
-    }
-
-    #[test]
-    fn a_window_cut_that_drops_lines_still_counts_their_values_left_out() {
-        let out: String =
-            (0..2_000).map(|l| format!("data/part_0/row_{l}.csv:{l}: amount_0_{l} = {}\n", l * 7)).collect();
-        let mut msgs = vec![json!({"role": "user", "content": "Read the export."})];
-        msgs.extend(call("c0", "cat data/part_0", &out));
-        let mut cur = Race::new("").unwrap();
-        cur.window(8_000);
-        let view = cur.view(500, &msgs, 0.0).unwrap().view;
-        assert!(view.iter().any(|m| text_of(m).contains("left out here")), "the window cut");
-        let (missing, open) = blind(&msgs, &view);
-        assert!(missing * 2 > open, "blind: most of the rows are gone: {missing} of {open}");
-        let (missing, open) = denied_values(&msgs, &view);
-        assert!(missing * 2 > open, "denied: most of the rows are gone: {missing} of {open}");
-    }
-
-    #[test]
-    fn short_numbers_are_three_digits_and_decimals_standing_alone() {
-        let found = short_numbers("paid 250 coins, rate 0.75, v1.2 and abc123 and 1234 and 12");
-        let mut found: Vec<_> = found.into_iter().collect();
-        found.sort();
-        assert_eq!(found, ["0.75", "250"]);
-    }
+    print_last_view(&last_msgs, &last_view);
 }
