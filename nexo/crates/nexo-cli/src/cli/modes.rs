@@ -41,7 +41,14 @@ pub(super) async fn interactive(
             }
         },
     );
-    let models = setup::model_choices(&config);
+    // the configured models now; the catalogue's (a big file to parse) come in after the first frame
+    let models = config.model_choices();
+    {
+        let (config, events) = (config.clone(), ends.events.clone());
+        tokio::task::spawn_blocking(move || {
+            let _ = events.send(AgentEvent::ModelsListed { models: setup::model_choices(&config) });
+        });
+    }
     // The session files are read while the agent is set up, not before it.
     let listing = {
         let cwd = cwd.clone();

@@ -1,7 +1,7 @@
 //! Taking the terminal and giving it back, whatever happens.
 
 use std::io::{stdout, Stdout, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Mutex;
 use std::thread::ThreadId;
 
@@ -25,6 +25,12 @@ static MOUSE: AtomicBool = AtomicBool::new(false);
 
 /// Whether the kitty keyboard flags are pushed (so Shift+Enter arrives as itself); `restore` pops them.
 static KEYS: AtomicBool = AtomicBool::new(false);
+
+/// What the terminal said about the kitty keyboard protocol: not asked yet, yes, or no.
+static KEYS_PROBE: AtomicU8 = AtomicU8::new(PROBE_UNKNOWN);
+const PROBE_UNKNOWN: u8 = 0;
+const PROBE_YES: u8 = 1;
+const PROBE_NO: u8 = 2;
 
 /// The thread that drives the interface while it holds the terminal. The process-wide panic hook (in `nexo-cli`)
 /// leaves raw mode only for a panic on this thread: tokio catches a panic in a spawned task and the interface keeps
@@ -90,12 +96,37 @@ fn enter_screen(out: &mut Stdout) -> std::io::Result<()> {
     execute!(out, EnableBracketedPaste)?;
     // the terminal says when the window gains or loses the focus (`notify`, `away_summary`)
     execute!(out, EnableFocusChange)?;
-    // a terminal with the kitty keyboard protocol tells Shift+Enter from Enter (a new line, not a send)
-    if !KEYS.load(Ordering::Relaxed) && crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false) {
+    // a terminal with the kitty keyboard protocol tells Shift+Enter from Enter (a new line, not a send);
+    // on Unix the question is asked after the first frame (`probe_keys_in_background`), since crossterm
+    // waits 2 s for a terminal that never answers it
+    if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_UNKNOWN && !cfg!(unix) {
+        probe_keys();
+    }
+    push_keys(out)
+}
+
+/// Asks the terminal whether it speaks the kitty keyboard protocol and keeps the answer.
+fn probe_keys() {
+    let yes = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
+    KEYS_PROBE.store(if yes { PROBE_YES } else { PROBE_NO }, Ordering::Relaxed);
+}
+
+/// Pushes the kitty keyboard flags once the terminal said it takes them.
+fn push_keys(out: &mut impl Write) -> std::io::Result<()> {
+    if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_YES && !KEYS.load(Ordering::Relaxed) {
         execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
         KEYS.store(true, Ordering::Relaxed);
     }
     Ok(())
+}
+
+/// Asks about the kitty keyboard protocol on a thread of its own, after the first frame is up.
+/// crossterm keeps the keys that come meanwhile in its queue, so none is lost; the interface thread
+/// pushes the flags with [`Term::apply_keys`] once the answer is in.
+pub fn probe_keys_in_background() {
+    if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_UNKNOWN {
+        std::thread::spawn(probe_keys);
+    }
 }
 
 impl Term {
@@ -127,6 +158,11 @@ impl Term {
 }
 
 impl Term {
+    /// Pushes the kitty keyboard flags when the background question came back yes (a no-op otherwise).
+    pub fn apply_keys(&mut self) {
+        let _ = push_keys(self.terminal.backend_mut());
+    }
+
     /// Leaves the alternate screen and raw mode so another program (an editor) can use the terminal.
     pub fn suspend(&mut self) {
         restore();

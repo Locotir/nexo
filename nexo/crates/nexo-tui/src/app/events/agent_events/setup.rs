@@ -166,3 +166,18 @@ impl App {
         self.fast = on;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::app::tests::app;
+    use nexo_core::agent::AgentEvent;
+
+    #[test]
+    fn the_catalogue_list_that_comes_after_start_joins_the_configured_one() {
+        let (mut a, _rx) = app();
+        let pair = |p: &str, m: &str| (p.to_string(), m.to_string());
+        // the interface opened with the configured pairs only; the catalogue's come in later
+        a.handle_agent(AgentEvent::ModelsListed { models: vec![pair("mock", "m"), pair("cat", "big")] });
+        assert_eq!(a.opts.models, vec![pair("mock", "m"), pair("cat", "big"), pair("mock", "n")]);
+    }
+}

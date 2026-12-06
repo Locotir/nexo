@@ -98,6 +98,8 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
     let mut pacer = frame::Pacer::new(Instant::now(), app.opts.animations);
     frame_report.draw(|| frame::draw_synced(&mut term.terminal, &mut app))?;
     app.dirty = false;
+    // the keyboard question goes out once the first frame is up, never before it
+    terminal::probe_keys_in_background();
     // what the window title was built from: the title is rebuilt only when one of these changes
     let mut title_key: Option<(bool, usize, String)> = None;
     let mut noted_session: Option<String> = None;
@@ -165,6 +167,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
             }
             _ = async { match wake { Some(t) => tokio::time::sleep_until(t).await, None => std::future::pending().await } } => { by_event = false; }
         }
+        term.apply_keys();
         // the panic hook names this session in its resume line (only update global mutex when id changes)
         let cur_resumable = app.resumable_id();
         if noted_session.as_deref() != cur_resumable {
