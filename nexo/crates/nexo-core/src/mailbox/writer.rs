@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::fsx::write_atomic;
 
@@ -42,6 +42,9 @@ struct Queue {
     /// The thread has taken ops and not finished them.
     busy: bool,
     closed: bool,
+    /// The thread ended by a panic: changes are done on the caller's thread from then on, so the file stays
+    /// right (a dropped heartbeat would leave a stale one, and a dropped removal a session that seems live).
+    dead: bool,
 }
 
 #[derive(Default)]
@@ -52,6 +55,9 @@ struct Shared {
     done: AtomicUsize,
     /// A pause before each change (ms), for tests that need a slow disk.
     delay_ms: AtomicU64,
+    /// Tests only: the next change panics, as a bug in the writing code would.
+    #[cfg(test)]
+    panic_next: std::sync::atomic::AtomicBool,
 }
 
 impl Shared {
@@ -76,6 +82,10 @@ impl Writer {
     /// Queues `op`. A waiting write of the same file is dropped: this one (or a removal) supersedes it.
     pub(super) fn put(&self, op: Op) {
         let mut q = self.shared.lock();
+        if q.dead {
+            drop(q);
+            return op.run();
+        }
         q.ops.retain(|o| !(matches!(o, Op::Write(..)) && o.path() == op.path()));
         q.ops.push(op);
         drop(q);
@@ -84,9 +94,36 @@ impl Writer {
 
     /// Waits until every queued change is on disk.
     pub(super) fn flush(&self) {
+        self.wait(None);
+    }
+
+    /// Waits at most `bound` for every queued change to be on disk; false when some still waits (a stuck disk).
+    pub(super) fn flush_within(&self, bound: Duration) -> bool {
+        self.wait(Some(Instant::now() + bound))
+    }
+
+    fn wait(&self, deadline: Option<Instant>) -> bool {
         let mut q = self.shared.lock();
-        while !q.ops.is_empty() || q.busy {
-            q = self.shared.cv.wait(q).unwrap_or_else(|e| e.into_inner());
+        loop {
+            if q.dead {
+                // what the thread left behind is done here
+                let left = std::mem::take(&mut q.ops);
+                drop(q);
+                left.into_iter().for_each(Op::run);
+                return true;
+            }
+            if q.ops.is_empty() && !q.busy {
+                return true;
+            }
+            q = match deadline {
+                None => self.shared.cv.wait(q).unwrap_or_else(|e| e.into_inner()),
+                Some(d) => {
+                    let Some(left) = d.checked_duration_since(Instant::now()).filter(|l| !l.is_zero()) else {
+                        return false;
+                    };
+                    self.shared.cv.wait_timeout(q, left).unwrap_or_else(|e| e.into_inner()).0
+                }
+            };
         }
     }
 
@@ -97,6 +134,11 @@ impl Writer {
     pub(super) fn set_delay(&self, d: Duration) {
         self.shared.delay_ms.store(d.as_millis() as u64, Ordering::SeqCst);
     }
+
+    #[cfg(test)]
+    pub(super) fn panic_next(&self) {
+        self.shared.panic_next.store(true, Ordering::SeqCst);
+    }
 }
 
 impl Drop for Writer {
@@ -106,7 +148,23 @@ impl Drop for Writer {
     }
 }
 
+/// Marks the writer dead and wakes the waiters when the thread unwinds, so no flush waits on it for ever.
+struct Mourner<'a>(&'a Shared);
+
+impl Drop for Mourner<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let mut q = self.0.lock();
+            q.busy = false;
+            q.dead = true;
+            drop(q);
+            self.0.cv.notify_all();
+        }
+    }
+}
+
 fn run(s: &Shared) {
+    let _mourner = Mourner(s);
     loop {
         let ops = {
             let mut q = s.lock();
@@ -123,6 +181,10 @@ fn run(s: &Shared) {
             let delay = s.delay_ms.load(Ordering::SeqCst);
             if delay > 0 {
                 std::thread::sleep(Duration::from_millis(delay));
+            }
+            #[cfg(test)]
+            if s.panic_next.swap(false, Ordering::SeqCst) {
+                panic!("test: the session-file write panics");
             }
             op.run();
             s.done.fetch_add(1, Ordering::SeqCst);

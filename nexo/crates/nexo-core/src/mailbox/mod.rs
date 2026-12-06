@@ -336,6 +336,11 @@ impl Mailbox {
         }
     }
 
+    /// As `flush`, waiting at most `bound`: false when a change still waits on a stuck disk.
+    pub fn flush_within(&self, bound: std::time::Duration) -> bool {
+        self.writer.get().is_none_or(|w| w.flush_within(bound))
+    }
+
     /// Session-file writes and removals the writing thread has done (0 when writes are not behind).
     #[doc(hidden)]
     pub fn writes_done(&self) -> usize {

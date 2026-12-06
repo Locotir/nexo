@@ -555,3 +555,52 @@ fn a_slow_disk_never_holds_the_caller_and_the_latest_heartbeat_lands() {
     a.close();
     assert!(!file.exists());
 }
+
+/// Runs `work` on a thread of its own; None when it has not ended within `bound` (a hang fails, never blocks the suite).
+fn ends_within<T: Send + 'static>(bound: std::time::Duration, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(work());
+    });
+    rx.recv_timeout(bound).ok()
+}
+
+#[test]
+fn a_writer_that_panics_never_holds_flush_and_the_next_heartbeat_still_lands() {
+    let rig = Rig::new();
+    let a = rig.session("aaaa1111", "api", false, Inbound::Auto);
+    a.write_behind().unwrap();
+    let file = rig.root.join("aaaa1111/session.json");
+    a.writer.get().unwrap().panic_next();
+    a.observe(&AgentEvent::TurnStart { turn: 1 });
+    let b = a.clone();
+    assert!(ends_within(std::time::Duration::from_secs(2), move || b.flush()).is_some(), "flush hung on a dead writer");
+    a.observe(&AgentEvent::ToolCall {
+        id: "c1".into(),
+        name: "Bash".into(),
+        args: serde_json::json!({ "command": "after the panic" }),
+        summary: String::new(),
+    });
+    let b = a.clone();
+    assert!(ends_within(std::time::Duration::from_secs(2), move || b.flush()).is_some(), "flush hung on a dead writer");
+    let f: SessionFile = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(f.facts.step.as_deref(), Some("Bash after the panic"));
+    a.close();
+    assert!(!file.exists(), "leaving still removes the file");
+}
+
+#[test]
+fn a_write_stuck_on_the_disk_holds_a_bounded_flush_only_for_its_bound() {
+    let rig = Rig::new();
+    let a = rig.session("aaaa1111", "api", false, Inbound::Auto);
+    a.write_behind().unwrap();
+    a.slow_writes(std::time::Duration::from_secs(5));
+    a.observe(&AgentEvent::TurnStart { turn: 1 });
+    let b = a.clone();
+    let started = std::time::Instant::now();
+    let flushed =
+        ends_within(std::time::Duration::from_secs(2), move || b.flush_within(std::time::Duration::from_millis(200)));
+    let took = started.elapsed();
+    assert_eq!(flushed, Some(false), "a stuck write is reported as not on disk, after the bound");
+    assert!(took >= std::time::Duration::from_millis(190) && took < std::time::Duration::from_millis(700), "{took:?}");
+}

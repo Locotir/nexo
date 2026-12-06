@@ -141,9 +141,10 @@ pub(super) async fn interactive(
     }
     let ui = nexo_tui::run(handle, opts).await;
     finish(&mut agent, &commands, CLOSE_WAIT).await;
-    // the session file is written by a thread of its own: what still waits reaches the disk before the process ends
+    // the session file is written by a thread of its own: what still waits reaches the disk before the process ends,
+    // but a stuck disk never holds the exit (the others drop a session whose process is gone)
     if let Some(m) = &mailbox {
-        m.flush();
+        m.flush_within(std::time::Duration::from_secs(1));
     }
     ui?;
     Ok(0)
