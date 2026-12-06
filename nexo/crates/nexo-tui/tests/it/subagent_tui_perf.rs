@@ -530,3 +530,84 @@ fn bench_tui_render_hotspots() {
         eprintln!("BENCH tui_typing_600_blocks (40 keys): key_us(p50={p50:.0}, p95={p95:.0}, max={max:.0})");
     }
 }
+
+fn screen(term: &Term) -> String {
+    let b = term.backend().buffer();
+    let w = b.area.width as usize;
+    b.content.chunks(w).map(|row| row.iter().map(|c| c.symbol()).collect::<String>() + "\n").collect()
+}
+
+fn sub_info(k: usize, state: SubState) -> SubInfo {
+    SubInfo {
+        id: format!("sub_{k}"),
+        profile: "general".into(),
+        provider: Some("mock".into()),
+        model: Some("mock".into()),
+        reasoning_effort: None,
+        title: format!("Bench spawn {k}"),
+        state,
+        started_ms: 1_800_000_000_000,
+        ended_ms: None,
+        tokens_in: 0,
+        tokens_out: 0,
+        cost_usd: 0.0,
+    }
+}
+
+/// Ten task requests sent in quick succession while the first one's turn runs: the first goes out, the
+/// other nine wait in the queue, and the screen says so (a count and a `◷` row each, newest in sight), so
+/// none is silently pending. Then all ten run as sub-agents. Each step's frame (events handled and
+/// drawn) stays under a bound: the live run of 10 spawns in a pty measured a worst gap of 20–25 ms
+/// between frames over five runs, so 50 ms is twice that, and debug builds get ten times the room.
+#[test]
+fn ten_quick_task_submits_all_show_as_queued_or_running() {
+    let cwd = tempfile::tempdir().unwrap();
+    // the receiver stays alive: with it dropped, submit takes the "agent has stopped" path
+    let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let opts = TuiOptions { cwd: cwd.path().into(), animations: false, group_tools: true, ..Default::default() };
+    let mut a = App::new(opts, tx);
+    a.unlock();
+    a.drop_banner();
+    seed_mixed_history(&mut a, 200);
+    let mut term = Term::new(TestBackend::new(120, 40)).unwrap();
+    a.follow = true;
+    draw_frame(&mut term, &mut a).unwrap();
+    let bound_ms = if cfg!(debug_assertions) { 500.0 } else { 50.0 };
+    let mut worst = 0.0f64;
+    let frame = |a: &mut App, term: &mut Term, worst: &mut f64| {
+        let t = Instant::now();
+        draw_frame(term, a).unwrap();
+        *worst = worst.max(t.elapsed().as_secs_f64() * 1000.0);
+    };
+    for k in 0..10 {
+        let t = Instant::now();
+        a.input.set_text(&format!("tool:task {{\"prompt\":\"Reply with the word ready {k}.\",\"background\":true}}"));
+        a.submit();
+        if k == 0 {
+            a.handle_agent(AgentEvent::TurnStart { turn: 1 });
+        } else {
+            a.handle_agent(AgentEvent::Queued { pending: k });
+        }
+        worst = worst.max(t.elapsed().as_secs_f64() * 1000.0);
+        frame(&mut a, &mut term, &mut worst);
+    }
+    assert_eq!(a.queued_msgs.len(), 9, "the nine sent during the turn wait in the queue");
+    let s = screen(&term);
+    assert!(s.contains("◷ 6 more · tool:task"), "the requests without a row of their own are counted:\n{s}");
+    assert!(s.contains("◷ tool:task"), "the newest waiting requests have rows of their own:\n{s}");
+    // the first one's task starts; at its next step the turn takes the nine, and they start too
+    for k in 0..10 {
+        let t = Instant::now();
+        if k == 1 {
+            a.handle_agent(AgentEvent::Queued { pending: 0 });
+        }
+        a.handle_agent(AgentEvent::SubState { info: sub_info(k, SubState::Background) });
+        worst = worst.max(t.elapsed().as_secs_f64() * 1000.0);
+        frame(&mut a, &mut term, &mut worst);
+    }
+    assert!(a.queued_msgs.is_empty(), "the queue is empty once the turn took the requests");
+    let running = a.sub_runs.iter().filter(|r| r.info.state.running()).count();
+    assert_eq!(running, 10, "all ten run as sub-agents");
+    eprintln!("ten submits: worst step {worst:.1} ms (bound {bound_ms} ms)\n{}", screen(&term));
+    assert!(worst < bound_ms, "a step took {worst:.1} ms while ten tasks started (bound {bound_ms} ms)");
+}

@@ -226,7 +226,12 @@ pub(super) fn draw_queue(f: &mut Frame, app: &mut App, area: Rect) {
         let line = text.lines().next().unwrap_or("");
         // a queued text can hold tabs and marks: the row draws it clean
         let line = crate::render::wrap::clean(line);
-        let line = truncate(&format!(" ◷ {line}"), r.width as usize);
+        // the older requests that have no row of their own are counted on the top row
+        let line = if k == first && first > 0 {
+            truncate(&format!(" ◷ {first} more · {line}"), r.width as usize)
+        } else {
+            truncate(&format!(" ◷ {line}"), r.width as usize)
+        };
         let mut row = Line::from(Span::styled(line, app.theme.dim()));
         let seen = app.fx.queue_seen.iter().find(|(t, _)| t == text).map(|(_, at)| *at);
         if on {
