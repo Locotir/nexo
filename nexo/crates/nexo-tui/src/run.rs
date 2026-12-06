@@ -75,6 +75,8 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
     // Drop the report after the terminal, including on early errors.
     let mut frame_report = crate::frame_stats::FrameReport::new(crate::frame_stats::FrameStats::enabled());
     let mouse = opts.mouse;
+    // off the UI thread, before a replay asks for its first highlighted line
+    drop(crate::render::code::warm());
     let mut term = terminal::Term::enter(mouse)?;
     let mut app = App::new(opts, handle.commands.clone());
     // the requests sent before, kept between runs (↑ and Ctrl+R reach them)

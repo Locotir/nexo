@@ -146,3 +146,13 @@ fn grouped_tool_results_remain_visible_after_replay() {
     let group = a.blocks.iter().position(|b| matches!(b, Block::Group { .. })).unwrap();
     assert_eq!(a.block_at_line(a.offsets[group]), Some(group), "the group is visible after layout");
 }
+
+/// The syntax and theme sets load once on a worker; the replay's first draw then highlights
+/// without paying that load, which took most of an 88 ms first draw in a release build.
+#[test]
+fn highlighter_warms_off_the_ui_thread() {
+    crate::render::code::warm().join().unwrap();
+    assert!(crate::render::code::warmed(), "the worker loaded both sets");
+    let lines = crate::render::code::highlight("fn main() {}\n", "rust", &crate::theme::Theme::nexo());
+    assert!(!lines.is_empty());
+}

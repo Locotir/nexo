@@ -10,20 +10,36 @@ use syntect::parsing::{SyntaxReference, SyntaxSet};
 
 use crate::theme::Theme;
 
+static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
+static THEMES: OnceLock<ThemeSet> = OnceLock::new();
+
 fn syntaxes() -> &'static SyntaxSet {
-    static S: OnceLock<SyntaxSet> = OnceLock::new();
-    S.get_or_init(two_face::syntax::extra_newlines)
+    SYNTAXES.get_or_init(two_face::syntax::extra_newlines)
 }
 
 fn themes() -> &'static ThemeSet {
-    static T: OnceLock<ThemeSet> = OnceLock::new();
     // syntect's own themes and bat's (Monokai Extended and others)
-    T.get_or_init(|| {
+    THEMES.get_or_init(|| {
         let mut set = ThemeSet::load_defaults();
         let extra: ThemeSet = two_face::theme::extra().into();
         set.themes.extend(extra.themes);
         set
     })
+}
+
+/// Loads the syntax and theme sets on a worker thread, so the first code block drawn
+/// (often while a resumed session replays) does not pay their tens of milliseconds on the UI thread.
+pub fn warm() -> std::thread::JoinHandle<()> {
+    std::thread::spawn(|| {
+        syntaxes();
+        themes();
+    })
+}
+
+/// Whether both sets are loaded, so highlighting no longer pays for them.
+#[cfg(test)]
+pub(crate) fn warmed() -> bool {
+    SYNTAXES.get().is_some() && THEMES.get().is_some()
 }
 
 /// Expands tabs to four spaces.
