@@ -581,3 +581,81 @@ async fn an_api_release_uses_its_own_comparison_count() {
         assert_eq!(m.api_calls(), 2);
     }
 }
+
+#[test]
+fn commit_subjects_fall_in_groups_by_their_first_word() {
+    let cases = [
+        ("Fix the frame drop on resize", Group::Fixes),
+        ("Keep an open project board in step with the store", Group::Fixes),
+        ("Stop the spinner from flickering", Group::Fixes),
+        ("fix(tui): wrap long lines", Group::Fixes),
+        ("Add an OSC 52 fallback", Group::New),
+        ("Let repeated Enters force a queued request", Group::New),
+        ("feat: /worktree command", Group::New),
+        ("Warm the syntax highlighter off the interface thread", Group::Faster),
+        ("Draw the first frame 40 ms sooner", Group::Faster),
+        ("perf: cache the model list", Group::Faster),
+        ("docs: light social card", Group::Skip),
+        ("ci: start the long tests first", Group::Skip),
+        ("Split the large nexo-race modules into submodules", Group::Skip),
+        ("Refactor the pager", Group::Skip),
+        ("Give the scheduled hook test room on a loaded machine", Group::Skip),
+        ("Debugger: add a watch command", Group::New),
+        ("Ask the terminal about the kitty keyboard", Group::Other),
+    ];
+    for (s, g) in cases {
+        assert_eq!(classify(s), g, "{s}");
+    }
+}
+
+#[test]
+fn the_summary_lists_groups_in_order_skips_empty_ones_and_counts_the_rest() {
+    let s: Vec<String> = ["Fix a", "docs: b", "Add c", "Ask d", "Fix e"].iter().map(|s| s.to_string()).collect();
+    let out = render(Some("nexo a → b"), &s, 5, "U", false);
+    assert_eq!(out, "nexo a → b\nFixes (2)\n - Fix a\n - Fix e\nNew (1)\n - Add c\n…and 2 more: U");
+    assert!(!out.contains("Faster"), "an empty group is left out");
+    // everything listed: only the address
+    assert_eq!(render(None, &["Fix a".to_string()], 1, "U", false), "Fixes (1)\n - Fix a\nU");
+}
+
+#[test]
+fn a_long_update_is_cut_to_a_screen() {
+    let mut s: Vec<String> = (0..20).map(|i| format!("Fix bug {i}")).collect();
+    s.extend((0..20).map(|i| format!("Add thing {i}")));
+    s.extend((0..20).map(|i| format!("Cache thing {i}")));
+    s.push(format!("Fix {}", "word ".repeat(40)));
+    let out = render(Some("h"), &s, 300, "U", false);
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(lines.len() <= 15, "{out}");
+    assert_eq!(lines.iter().filter(|l| l.starts_with(" - ")).count(), 10);
+    assert_eq!(lines[1], "Fixes (21)");
+    assert!(lines.iter().all(|l| l.chars().count() <= 100), "{out}");
+    assert_eq!(*lines.last().unwrap(), "…and 290 more: U");
+}
+
+#[tokio::test]
+async fn without_an_answer_the_summary_is_just_the_address() {
+    // a 404 from the API
+    let m = Mock::start(|_| vec![]).await;
+    let out = summary(&m.sources(), "abc1234", "build-def5678", None, false).await;
+    assert_eq!(out, format!("{}/compare/abc1234...build-def5678", m.base));
+    // a server that never answers: given up on within the bound
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", silent.local_addr().unwrap());
+    let src = Sources { web: base.clone(), api: format!("{base}/api") };
+    let t = Instant::now();
+    let out = summary(&src, "a", "b", Some("h"), false).await;
+    assert!(t.elapsed() < LOOKUP + Duration::from_secs(2), "{:?}", t.elapsed());
+    assert_eq!(out, format!("h\n{base}/compare/a...b"));
+    drop(silent);
+}
+
+#[tokio::test]
+async fn a_compare_answer_becomes_the_grouped_list() {
+    let body = r#"{"total_commits":3,"commits":[{"commit":{"message":"Fix one\n\nbody"}},{"commit":{"message":"Add two"}},{"commit":{"message":"docs: three"}}]}"#;
+    let ok = reply_with("200 OK", &[("Content-Type", "application/json".into())], body);
+    let m = Mock::start(|_| vec![("/api/compare/old1234...new5678".into(), ok)]).await;
+    let out = summary(&m.sources(), "old1234", "new5678", None, false).await;
+    let want = "Fixes (1)\n - Fix one\nNew (1)\n - Add two\n…and 1 more: ";
+    assert_eq!(out, format!("{want}{}/compare/old1234...new5678", m.base));
+}

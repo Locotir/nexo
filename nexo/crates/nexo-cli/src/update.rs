@@ -5,12 +5,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod build;
+mod changes;
 mod fetch;
 mod release;
 mod ui;
 mod verify;
 
 use build::*;
+pub use changes::changelog;
+use changes::*;
 use fetch::*;
 use nexo_core::hash::sha256_hex;
 use release::*;
@@ -178,6 +181,7 @@ pub async fn run(check_only: bool) -> anyhow::Result<i32> {
             }
             ui.end(Kind::Ok, &format!("installed {}", exe.display()));
             ui.end(Kind::Final, &update_text(tag.strip_prefix("build-"), commit()));
+            what_changed(&ui, &tag).await;
             return Ok(0);
         }
         Err(e) => {
@@ -200,6 +204,9 @@ pub async fn run(check_only: bool) -> anyhow::Result<i32> {
         (Ok((_, rev)), Some(Ok(()))) => {
             ui.end(Kind::Ok, "built the latest nexo");
             ui.end(Kind::Final, &update_text(rev.as_deref(), commit()));
+            if let Some(new) = tag.as_deref().or(rev.as_deref()) {
+                what_changed(&ui, new).await;
+            }
             Ok(0)
         }
         (_, Some(Err(e))) => {
@@ -223,6 +230,16 @@ pub async fn run(check_only: bool) -> anyhow::Result<i32> {
         }
     }
 }
+/// After an update: the short list of what changed since this build (2 s at most, never an error).
+async fn what_changed(ui: &Ui, new: &str) {
+    let old = commit();
+    if old == "unknown" || !plain_tag(new) {
+        return;
+    }
+    remember(old, new);
+    println!("{}", summary(&Sources::live(), old, new, None, ui.fancy()).await);
+}
+
 fn short(c: &str) -> &str {
     &c[..c.len().min(7)]
 }

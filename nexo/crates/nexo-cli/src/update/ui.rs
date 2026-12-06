@@ -28,13 +28,20 @@ pub(super) const FRAME: Duration = Duration::from_millis(83);
 impl Ui {
     /// Fancy when stdout and stderr are terminals that take escape codes, `NO_COLOR` is not set and `TERM` is not `dumb`.
     pub(super) fn detect() -> Self {
+        Self::new(Self::detect_fancy())
+    }
+
+    /// Whether this terminal takes colors and redraws (see [`Ui::detect`]).
+    pub(super) fn detect_fancy() -> bool {
         use std::io::IsTerminal;
         let dumb = std::env::var("TERM").is_ok_and(|t| t == "dumb");
         let tty =
             std::io::stderr().is_terminal() && std::io::stdout().is_terminal() && !nexo_core::env::no_color() && !dumb;
-        #[cfg(windows)]
-        let tty = tty && crossterm::ansi_support::supports_ansi();
-        Self::new(tty)
+        tty && (cfg!(not(windows)) || ansi())
+    }
+
+    pub(super) fn fancy(&self) -> bool {
+        self.fancy
     }
 
     pub(super) fn new(fancy: bool) -> Self {
@@ -152,6 +159,15 @@ impl Shared {
         let mut e = std::io::stderr();
         let _ = write!(e, "\r{CYAN}{text}{RESET}{CLEAR_REST}").and_then(|()| e.flush());
     }
+}
+
+#[cfg(windows)]
+fn ansi() -> bool {
+    crossterm::ansi_support::supports_ansi()
+}
+#[cfg(not(windows))]
+fn ansi() -> bool {
+    true
 }
 
 pub(super) const CYAN: &str = "\x1b[36m";

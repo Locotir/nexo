@@ -31,7 +31,8 @@ they install what a build needs (Rust, a C compiler or the Visual Studio C++ bui
 source. `NEXO_INSTALL_DIR` picks another folder.
 
 `nexo update` replaces nexo with the latest release (it builds from source when none fits);
-`nexo update --check` only says. The interface also checks in the background at start:
+`nexo update --check` only says. After an update nexo prints a short list of what changed
+(fixes, new, faster); `nexo changelog` shows it again, `nexo changelog 20` the newest 20 commits. The interface also checks in the background at start:
 `[ui] update_check = false` or `NEXO_NO_UPDATE_CHECK=1` turns that off.
 
 From a clone (Rust 1.89 or newer):

@@ -264,6 +264,11 @@ pub enum Cmd {
         #[arg(long)]
         check: bool,
     },
+    /// What changed in the last `nexo update` (fixes, new, faster), or with N the newest N commits of this build.
+    Changelog {
+        /// The newest N commits instead of the last update.
+        n: Option<usize>,
+    },
     /// Watch long-running sessions (run with no argument), answer their hooks, or print the hook settings to add.
     Supervise {
         #[command(subcommand)]

@@ -141,6 +141,7 @@ pub(super) async fn run_in(args: Args, cwd: PathBuf) -> anyhow::Result<i32> {
         Some(Cmd::Audit { what }) => return crate::audit_cmd::run(&config, what),
         Some(Cmd::Plugin { what }) => return crate::plugin_cmd::run(&cwd, &config, what),
         Some(Cmd::Update { check }) => return crate::update::run(*check).await,
+        Some(Cmd::Changelog { n }) => return crate::update::changelog(*n).await,
         Some(Cmd::Prompt { edit: false, tools: show_tools, builtin, window }) => {
             let tools = setup::prompt_tools(&config, &cwd);
             // what the session would get: `auto` is the built-in curator, told which tools there are
