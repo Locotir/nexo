@@ -141,6 +141,43 @@ fn conversation(a: &mut App) {
     }
 }
 
+/// A second turn at work: a shell command running and a sub-agent started by the `task` tool.
+fn running(a: &mut App) {
+    a.handle_agent(AgentEvent::History { index: 2, message: Message::user("now run the whole suite") });
+    a.handle_agent(AgentEvent::TurnStart { turn: 2 });
+    a.handle_agent(AgentEvent::ToolCall {
+        id: "c3".into(),
+        name: "bash".into(),
+        args: serde_json::json!({"command": "cargo test"}),
+        summary: "cargo test".into(),
+    });
+    a.handle_agent(AgentEvent::ToolStart { id: "c3".into() });
+    a.handle_agent(AgentEvent::ToolCall {
+        id: "c4".into(),
+        name: "task".into(),
+        args: serde_json::json!({"prompt": "audit the parser module"}),
+        summary: "audit the parser module".into(),
+    });
+    a.handle_agent(AgentEvent::ToolStart { id: "c4".into() });
+    a.handle_agent(AgentEvent::SubState {
+        info: nexo_core::subs::SubInfo {
+            id: "c4#1".into(),
+            profile: "general".into(),
+            provider: Some("deepseek".into()),
+            model: Some("deepseek-chat".into()),
+            reasoning_effort: None,
+            title: "audit the parser module".into(),
+            state: nexo_core::subs::SubState::Background,
+            started_ms: 1_800_000_000_000,
+            ended_ms: None,
+            tokens_in: 5000,
+            tokens_out: 300,
+            cost_usd: 0.01,
+        },
+    });
+    a.turn_started = None;
+}
+
 fn permission(a: &mut App) {
     a.handle_agent(AgentEvent::PermissionAsk {
         request: PermissionRequest {
@@ -223,12 +260,53 @@ fn scene(name: &str) -> App {
             conversation(&mut a);
             a.input.set_text("a question that goes on and on and on, longer than the narrow screen is wide, to see how the editor wraps it\nand a second line");
         }
+        "help" => {
+            conversation(&mut a);
+            a.modal = Some(nexo_tui::modal::Modal::Help { scroll: 0, query: String::new() });
+        }
+        "sessions" => {
+            // updated_ms 0 (not known): no "3h ago" that moves with the wall clock
+            a.opts.sessions = ["fix the parser", "add a retry to the fetcher", "write the release notes"]
+                .iter()
+                .enumerate()
+                .map(|(i, t)| nexo_core::agent::SessionRow {
+                    id: format!("2026102{i}-090000-cd3{i}"),
+                    title: t.to_string(),
+                    cwd: PathBuf::from("/tmp/project"),
+                    here: i != 2,
+                    messages: 4 + i * 7,
+                    updated_ms: 0,
+                })
+                .collect();
+            a.run_command(nexo_tui::commands::parse("/resume").unwrap());
+        }
+        "running" => {
+            conversation(&mut a);
+            running(&mut a);
+        }
+        "retry" => {
+            conversation(&mut a);
+            a.handle_agent(AgentEvent::History { index: 2, message: Message::user("and the other test") });
+            a.handle_agent(AgentEvent::TurnStart { turn: 2 });
+            a.handle_agent(AgentEvent::Retrying {
+                attempt: 2,
+                retries: 5,
+                wait_secs: 8,
+                rate_limit: true,
+                reason: "rate limited".into(),
+            });
+            a.turn_started = None;
+        }
         _ => unreachable!("{name}"),
     }
     a
 }
 
-const SCENES: [&str; 10] = [
+const SCENES: [&str; 14] = [
+    "help",
+    "sessions",
+    "running",
+    "retry",
     "empty",
     "conversation",
     "palette",
@@ -569,4 +647,32 @@ fn a_differing_capture_names_the_first_row_that_changed() {
     assert!(msg.contains("row 2: kept \"b\""), "{msg}");
     assert!(msg.contains("row 2: now  \"B\""), "{msg}");
     assert!(first_change("a\n", "a\nb\n").contains("kept <no row>"));
+}
+
+#[test]
+fn the_keys_row_says_neither_the_session_time_the_status_bar_ends_with_nor_the_help_filter() {
+    for (w, h) in [(80, 24), (120, 40)] {
+        for scene_name in ["conversation", "running", "retry", "sessions", "help"] {
+            let mut a = scene(scene_name);
+            let rows = capture(&mut a, w, h);
+            let all = rows.join("\n");
+            // the session began at 10:00 UTC: it is said exactly once
+            assert_eq!(all.matches("10:00").count(), 1, "{scene_name} {w}x{h}\n{all}");
+            let status = rows[h as usize - 1].trim_end().ends_with("10:00");
+            let keys = rows[h as usize - 2].trim_end().ends_with("10:00");
+            if w >= 120 {
+                // a wide status bar has room for it, so it ends with the clock
+                assert!(status, "{scene_name} {w}x{h}\n{all}");
+            } else {
+                // a narrow one may not: then the keys row ends with it instead
+                assert!(status || keys, "{scene_name} {w}x{h}\n{all}");
+            }
+        }
+        let mut a = scene("help");
+        let rows = capture(&mut a, w, h);
+        let keys = &rows[h as usize - 2];
+        // the window's own last row is the filter
+        assert!(!keys.contains("type to filter") && keys.contains("Esc close"), "{keys}");
+        assert!(rows.iter().any(|r| r.contains("filter ▏")), "{}", rows.join("\n"));
+    }
 }

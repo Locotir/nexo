@@ -1,0 +1,12 @@
+    from config                        │
+                                       │
+  ◇ compacted 2 messages               │
+                                       │
+       0ms  ↑ 6.2k  ↓  340  $0.0031    │
+                                       │
+                                       ┃
+  ▌ and the other test                 ┃
+                                       ┃
+─ • Waiting for the model: retry 2 of 5…
+›   add to this turn
+ nexo │ deepseek-chat │ ask      │ 10:00

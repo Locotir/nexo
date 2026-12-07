@@ -1,0 +1,24 @@
+                                                                               │
+  ╭ help · nexo 0.3.0 ───────────────────────────────────────────────────────╮ │
+  │ Stop                                                                     ┃ │
+  │ Esc                    stop the turn · again: clear the draft or close   ┃ │
+  │ Ctrl+C                 stop · twice in 2 s: quit                         │ ┃
+  │ Esc Esc                rewind to an earlier message (files too; empty    │ ┃
+  │                        draft, idle)                                      │ ┃
+  │                                                                          │ ┃
+  │ Write                                                                    │ ┃
+  │ Enter                  send                                              │ ┃
+  │ Ctrl+J / Alt+Enter     new line                                          │ ┃
+  │ →                      complete the word shown in grey                   │ ┃
+  │ ↑ / ↓                  go through past requests (kept between runs)      │ ┃
+  │ Ctrl+R                 search past requests                              │ ┃
+  │ Ctrl+Z / Alt+Z         undo / redo                                       │ ┃
+  │ Ctrl+A / E             go to line start / end                            │ ┃
+  │ Ctrl+K / W             delete to the end / the word before               │ ┃
+  │ filter ▏                                                                 │ ┃
+  ╰──────────────────────────────────────────────────────────────────────────╯ ┃
+                                                                               ┃
+─ ask ──────────────────────────────────────────────────────────────────────────
+›   ask anything
+ ↑↓ PgUp/PgDn scroll · Esc close                                          10:00
+ nexo │ deepseek/deepseek-chat │ ask │ ━━━━━━━━ 69%     Σ 6.5k billed · $0.0031

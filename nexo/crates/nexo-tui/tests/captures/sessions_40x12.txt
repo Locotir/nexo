@@ -1,0 +1,12 @@
+ ╭────────────────────────────────────╮
+  ╭ Sessions · 3 · Del delete ───────╮
+  │ › ▏                              ┃
+  │                                  ┃
+  │  fix the parser                  ┃
+  │  add a retry to the fetcher      │
+  ╰──────────────────────────────────╯
+
+─ ask ──────────────────────────────────
+›   ask anything
+ type to filter · ↑↓ choose · Enter pick
+ nexo │ deepseek-chat │ ask      │ 10:00

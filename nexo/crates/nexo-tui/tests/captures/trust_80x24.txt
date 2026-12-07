@@ -20,5 +20,5 @@
 
 ─ ask ──────────────────────────────────────────────────────────────────────────
 ›   ask anything
- ↑↓ choose · Enter pick · y yes · n or Esc no                             10:00
+ ↑↓ choose · Enter pick · y yes · n or Esc no
  nexo │ deepseek/deepseek-chat │ /tmp/project │ ask │ ━━━━━━━━ ~0% 0     │ 10:00

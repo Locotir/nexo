@@ -56,5 +56,5 @@
                                                                1/26                                                               15 more ↓
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 › /
- ↑↓ choose · Tab complete · Enter run · PgUp/PgDn page · Esc close                                                                                                                                10:00
+ ↑↓ choose · Tab complete · Enter run · PgUp/PgDn page · Esc close
  nexo │ deepseek/deepseek-chat │ /tmp/project │ ask │ ━━━━━━━━ 69% 6.2k/9.0k │ session ⠋ counting…                                                                      Σ 6.5k billed · $0.0031  │ 10:00

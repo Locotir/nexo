@@ -108,8 +108,9 @@ pub(super) fn hint_pieces(app: &App, status_room: usize) -> Vec<Piece> {
         // the room the bar really has, less the two spaces around it
         let text = truncate(msg, status_room.saturating_sub(2).max(1));
         out.push((5, None, vec![Span::styled(format!(" {} ", text), base.fg(colour).add_modifier(Modifier::BOLD))]));
-    } else if let Some(id) = &app.session_id {
+    } else if let Some(id) = app.session_id.as_ref().filter(|_| !title_named_session(app)) {
         // the whole title or the time the session began, or nothing: a piece of a name tells nobody anything
+        // (and not at all when the status bar, drawn first, already ends with it)
         let span = if app.session_title.is_empty() {
             Span::styled(format!(" {} ", started_clock(id)), base.fg(theme.dim).add_modifier(lit(HintHit::Session)))
         } else {
@@ -218,7 +219,8 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
             }
             Some(Modal::Picker(_)) => " type to filter · ↑↓ choose · Enter pick · Esc close".to_string(),
             Some(Modal::Setup(s)) => s.hints().to_string(),
-            Some(Modal::Help { .. }) => " type to filter · ↑↓ PgUp/PgDn scroll · Esc close".to_string(),
+            // the window's own last row is the filter
+            Some(Modal::Help { .. }) => " ↑↓ PgUp/PgDn scroll · Esc close".to_string(),
             // the work view has no keys row of its own
             Some(Modal::Work(_)) => " Esc close".to_string(),
             // every other window names its keys, Esc close among them, on its own last row
@@ -373,6 +375,11 @@ pub(super) fn fit_hints(prefix: &str, base: &str, keep_last: bool, w: usize) -> 
         }
     }
     truncate(&build(&parts), w)
+}
+
+/// The status bar's right end shows the session's name or start time (it is drawn before the keys row).
+fn title_named_session(app: &App) -> bool {
+    app.hint_hits.iter().any(|(r, h)| *h == HintHit::Session && r.y == app.status_row)
 }
 
 /// The local `HH:MM` a session began, read from its id (`20261115-205700-ab12`, UTC); the id itself when it is

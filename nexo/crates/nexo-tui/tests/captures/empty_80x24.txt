@@ -20,5 +20,5 @@
 
 ─ ask ──────────────────────────────────────────────────────────────────────────
 ›   ask anything
- ? help                                                                   10:00
+ ? help
  nexo │ deepseek/deepseek-chat │ /tmp/project │ ask │ ━━━━━━━━ ~0% 0     │ 10:00

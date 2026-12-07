@@ -1,0 +1,12 @@
+                                       │
+       0ms  ↑ 6.2k  ↓  340  $0.0031    │
+                                       │
+                                       │
+  ▌ now run the whole suite            │
+                                       │
+    ⠋ sh cargo test  0s                ┃
+    ● 0s [o_o]  general  deepseek/de… ▸┃
+                                       ┃
+─ • Waiting... 0s ──────────────────────
+›   add to this turn
+ nexo │ deepseek-chat │ ask      │ 10:00

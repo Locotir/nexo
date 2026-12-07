@@ -1,0 +1,40 @@
+  ▌ fix the failing test in the parser
+     ╭ help · nexo 0.3.0 ─────────────────────────────────────────────────────────────────────────────────────────╮
+     │ Stop                                                                                                       ┃
+     │ Esc                    stop the turn · again: clear the draft or close                                     ┃
+  ◆  │ Ctrl+C                 stop · twice in 2 s: quit                                                           ┃
+     │ Esc Esc                rewind to an earlier message (files too; empty draft, idle)                         ┃
+     │                                                                                                            ┃
+     │ Write                                                                                                      ┃
+     │ Enter                  send                                                                                ┃
+     │ Ctrl+J / Alt+Enter     new line                                                                            ┃ ──
+     │ →                      complete the word shown in grey                                                     ┃
+     │ ↑ / ↓                  go through past requests (kept between runs)                                        │
+     │ Ctrl+R                 search past requests                                                                │
+     │ Ctrl+Z / Alt+Z         undo / redo                                                                         │
+     │ Ctrl+A / E             go to line start / end                                                              │
+     │ Ctrl+K / W             delete to the end / the word before                                                 │
+     │ Ctrl+U                 cut to the start of the line                                                        │
+     │ Alt+B / F              move one word back / forward                                                        │
+  ◈  │ Ctrl+V                 paste text, or attach a copied image                                                │
+     │ Ctrl+G                 write in $VISUAL or $EDITOR                                                         │
+  ◇  │ Click / drag           place the cursor / select text (copied on release)                                  │
+     │                                                                                                            │
+     │ Open                                                                                                       │
+     │ /                      open commands                                                                       │
+     │ @                      pick a file                                                                         │
+     │ !                      run a shell command                                                                 │
+     │ Ctrl+Space / Alt+P     open commands over a draft (the draft comes back)                                   │
+     │ Ctrl+B                 show the side panel: goal, todo, changed files                                      │
+     │ F3                     list what the curator added to a model call (again: the call before)                │
+     │ F4                     open or close the side diff panel (selected edit, else the latest)                  │
+     │ ?  / F1                show this help (empty draft)                                                        │
+     │                                                                                                            │
+     │ Read                                                                                                       │
+     │ filter ▏                                                                                                   │
+     ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+›   ask anything
+ ↑↓ PgUp/PgDn scroll · Esc close
+ nexo │ deepseek/deepseek-chat │ ask │ ━━━━━━━━ 69% 6.2k/9.0k │ session ⠋ counting…     Σ 6.5k billed · $0.0031  │ 10:00
