@@ -110,7 +110,9 @@ fn joined(b: &AnyBrowser) -> String {
 fn joined_text(describe: &str) -> String {
     format!(
         "using {describe}\nIt opened a tab of its own in a \"nexo\" group. `tabs` lists only the tabs nexo opened; the \
-         person's other tabs are neither visible nor touched. This is their logged-in browser: never type their \
+         person's other tabs are neither visible nor touched. nexo's tabs work in the background; only `tab_switch` \
+         brings one to the front, so use it only when the person should see that page. This is their logged-in \
+         browser: never type their \
          passwords or payment details, stop and tell them. Cancel on Chrome's \"started debugging\" bar ends this \
          session only (`select_browser` asks again). `close` releases it and leaves the tabs open."
     )
@@ -202,9 +204,14 @@ mod tests {
     #[test]
     fn joining_the_persons_browser_says_what_the_model_must_know() {
         let text = joined_text("your own Chrome");
-        for want in
-            ["using your own Chrome", "lists only the tabs nexo opened", "passwords or payment", "Cancel", "`close`"]
-        {
+        for want in [
+            "using your own Chrome",
+            "lists only the tabs nexo opened",
+            "only `tab_switch`",
+            "passwords or payment",
+            "Cancel",
+            "`close`",
+        ] {
             assert!(text.contains(want), "{want} missing from {text}");
         }
     }

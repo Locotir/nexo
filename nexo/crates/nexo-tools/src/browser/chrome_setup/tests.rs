@@ -56,6 +56,31 @@ fn the_extension_opens_no_page_of_its_own() {
 }
 
 #[test]
+fn the_extension_brings_a_tab_to_the_front_only_when_asked() {
+    let background = EXTENSION_FILES[1].1;
+    // tabs open in the background, a window it makes is not focused, and no tab is raised to take a picture
+    assert_eq!(background.matches("active: false").count(), 2, "both ways of opening a tab");
+    assert!(background.contains("focused: false") && !background.contains("focused: true"));
+    assert!(!background.contains("tabs.highlight") && !background.contains("captureVisibleTab"));
+    assert!(!background.contains("drawAttention"));
+    // `tabs.activate` (the agent's tab_switch) is the one place a tab becomes active
+    assert_eq!(background.matches("active: true").count(), 1);
+    let at = background.find("case \"tabs.activate\":").unwrap();
+    let activate = background.find("active: true").unwrap();
+    assert!(activate > at && activate - at < 200, "active: true outside tabs.activate");
+    // a background tab is captured where it is, with a time limit and a clear word on an open dialog
+    let pic = &background[background.find("async function picture").unwrap()..];
+    let pic = &pic[..pic.find("\n}\n").unwrap()];
+    for want in ["Emulation.setFocusEmulationEnabled", "Page.setWebLifecycleState", "within(", "dialog"] {
+        assert!(pic.contains(want), "{want} missing from picture()");
+    }
+    // closing many tabs answers once they are gone, each with its own time limit
+    let close = &background[background.find("async function closeAny").unwrap()..];
+    let close = &close[..close.find("\n}\n").unwrap()];
+    assert!(close.contains("within(chrome.tabs.remove(id)"), "{close}");
+}
+
+#[test]
 fn every_tab_is_reached_only_with_the_option_on_and_never_through_the_debugger() {
     let background = EXTENSION_FILES[1].1;
     let options = EXTENSION_FILES.iter().find(|(n, _)| *n == "options.js").unwrap().1;

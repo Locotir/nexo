@@ -44,6 +44,8 @@ struct Fake {
     /// `cdp` requests that reached Chrome.
     reached: AtomicUsize,
     consents: AtomicUsize,
+    /// `tabs.activate` requests: the only thing that brings a tab to the front of the person's browser.
+    activations: AtomicUsize,
 }
 
 /// Events the real extension forwards (everything else stays in the browser).
@@ -111,6 +113,7 @@ impl Fake {
                 Ok(json!({"tab": tab}))
             }
             "tabs.activate" => {
+                self.activations.fetch_add(1, Ordering::SeqCst);
                 let (target, _) = self.ids(p["tab"].as_i64().ok_or("no tab")?)?;
                 self.cdp.call("Target.activateTarget", json!({"targetId": target}), None).await?;
                 Ok(json!({}))
@@ -257,6 +260,7 @@ async fn rig(allow: bool) -> Option<Rig> {
         allow: AtomicBool::new(allow),
         reached: AtomicUsize::new(0),
         consents: AtomicUsize::new(0),
+        activations: AtomicUsize::new(0),
     });
     let mut tasks = vec![keep, host];
     // Messages to the host, in order, chunked like the real extension does.
@@ -581,5 +585,25 @@ async fn lazy_tabs_and_reuse_of_untouched_blank() {
     assert_eq!(b.tab_new("about:blank").await.unwrap(), 1);
     assert_eq!(b.tab_new(&url).await.unwrap(), 1);
     assert_eq!(b.tabs().await.unwrap().len(), 2);
+    b.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_persons_browser_shows_a_tab_only_when_the_agent_switches_to_it() {
+    let rig = rig_or_skip!(true);
+    let b = RelayBrowser::connect(&rig.dirs, None, "agent-one").await.unwrap();
+    let url = format!("http://127.0.0.1:{}/", rig.port);
+    let activations = || rig.fake.activations.load(Ordering::SeqCst);
+    // Opening tabs (a new one, and the reuse of an untouched blank one), going places and taking pictures all
+    // happen in the background.
+    b.tab_new("about:blank").await.unwrap();
+    b.tab_new(&url).await.unwrap();
+    b.navigate(&url).await.unwrap();
+    b.tab_new(&url).await.unwrap();
+    b.screenshot(false).await.unwrap();
+    assert_eq!(b.tabs().await.unwrap().len(), 2);
+    assert_eq!(activations(), 0, "nothing was brought to the front");
+    b.tab_switch(0).await.unwrap();
+    assert_eq!(activations(), 1, "tab_switch is the one request that shows a tab");
     b.close().await.unwrap();
 }

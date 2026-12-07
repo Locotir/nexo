@@ -395,7 +395,8 @@ impl RelayBrowser {
         }
     }
 
-    /// A new tab in nexo's tab group, made the active one; returns its index.
+    /// A new tab in nexo's tab group, made nexo's current one; returns its index. It opens in the background: the
+    /// person's browser shows a tab only when the agent asks (`tab_switch`).
     async fn open_tab(&self, url: &str) -> Result<usize> {
         if url != "about:blank" {
             let listed = self.listed().await?;
@@ -404,7 +405,6 @@ impl RelayBrowser {
                 listed.iter().find(|(_, _, url, untouched)| *untouched && url == "about:blank")
             {
                 let tab = *tab;
-                self.inner.req("tabs.activate", json!({"tab": tab})).await?;
                 let index = {
                     let mut st = lock(&self.inner.state);
                     st.current = Some(tab);

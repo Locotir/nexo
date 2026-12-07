@@ -38,6 +38,9 @@ const NEEDS_TAB = new Set(["tabs.close", "tabs.activate", "window.resize", "cdp"
 // The option (set on the extension's options page, off by default) that lets nexo list and close every tab.
 const ALL_TABS_KEY = "allowAllTabs";
 const MAX_CLOSE = 100;
+// How long one tab may take to close (a page asking "leave this site?" holds it) and a background picture to come.
+const CLOSE_MS = 5000;
+const SHOT_MS = 20000;
 
 let port = null;
 let connecting = false;
@@ -54,6 +57,7 @@ const attached = new Set(); // tab ids the debugger is attached to
 const attaching = new Map(); // tab id -> promise of a running attach
 const lost = new Map(); // tab id -> why the debugger let go (never re-attached behind the person's back)
 const partial = new Map(); // cid -> { n, parts, got }: host messages arriving in slices
+const dialogs = new Set(); // tab ids with an alert, confirm or prompt open
 
 const text = (v, max) => String(v === undefined || v === null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max);
 
@@ -285,6 +289,7 @@ async function onRequest(msg) {
       case "tabs.list":
         return ok({ tabs: await listTabs(s) });
       case "tabs.activate":
+        // The only request that brings a tab to the front: the agent asked for it (tab_switch).
         await chrome.tabs.update(p.tab, { active: true });
         return ok({});
       case "tabs.close":
@@ -308,18 +313,19 @@ async function onRequest(msg) {
   }
 }
 
+// A new tab in the background: the person keeps working in the tab and window they are in.
 async function createTab(sid, s) {
   if (s.tabs.size >= MAX_TABS) throw new Error("this session already has " + MAX_TABS + " tabs open; close some first");
   let tab;
   try {
-    tab = await chrome.tabs.create({ url: "about:blank", active: true });
+    tab = await chrome.tabs.create({ url: "about:blank", active: false });
   } catch (e) {
     const windows = await chrome.windows.getAll({ windowTypes: ["normal"] });
     const win = windows.find((w) => w.focused) || windows[0];
     if (win) {
-      tab = await chrome.tabs.create({ windowId: win.id, url: "about:blank", active: true });
+      tab = await chrome.tabs.create({ windowId: win.id, url: "about:blank", active: false });
     } else {
-      const created = await chrome.windows.create({ url: "about:blank", focused: true });
+      const created = await chrome.windows.create({ url: "about:blank", focused: false });
       tab = created.tabs[0];
     }
   }
@@ -401,8 +407,28 @@ async function closeAny(sid, p) {
     left.set(t.windowId, left.get(t.windowId) - 1);
     closed.push(id);
   }
-  if (closed.length) await chrome.tabs.remove(closed);
-  return { closed, skipped };
+  // One tab at a time, each with its own time limit: a page that asks "leave this site?" holds only itself, and
+  // the answer comes once the others are gone.
+  const results = await Promise.all(
+    closed.map((id) =>
+      within(chrome.tabs.remove(id), CLOSE_MS, "still open after 5 s: the page may be asking whether to leave").then(
+        () => "",
+        (e) => text(e && e.message ? e.message : e, 200) || "could not close it",
+      ),
+    ),
+  );
+  const done = [];
+  closed.forEach((id, i) => (results[i] ? skipped.push({ tab: id, why: results[i] }) : done.push(id)));
+  return { closed: done, skipped };
+}
+
+// The promise, or an error with `why` after `ms`.
+function within(promise, ms, why) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(why)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
 async function resize(p) {
@@ -423,11 +449,30 @@ async function command(p) {
     if (lost.has(p.tab)) throw new Error("the debugger let go of this tab (" + lost.get(p.tab) + "); nexo does not attach again on its own");
     await attach(p.tab);
   }
-  // A tab in the background does not paint, and a picture of it would never come: show it first.
-  if (method === "Page.captureScreenshot" || method === "Page.startScreencast") await show(p.tab);
   const params = p.params && typeof p.params === "object" ? p.params : {};
   if (method === "Page.navigate" && params.url !== "about:blank") sessions.get(tabOwner.get(p.tab))?.blanks.delete(p.tab);
+  if (method === "Page.captureScreenshot" || method === "Page.startScreencast") return picture(p.tab, method, params);
   const result = await chrome.debugger.sendCommand({ tabId: p.tab }, method, params);
+  return result === undefined ? {} : result;
+}
+
+// A picture of the tab where it is: a tab in the background is never brought to the front (the person is working
+// in another one). It is told it has focus and is running, so it paints; if no picture comes, the error says so.
+async function picture(tab, method, params) {
+  if (dialogs.has(tab)) {
+    throw new Error("a dialog (alert, confirm or prompt) is open on this page and blocks the picture; it is being closed, try again");
+  }
+  const t = await chrome.tabs.get(tab);
+  if (!t.active) {
+    for (const [m, q] of [["Emulation.setFocusEmulationEnabled", { enabled: true }], ["Page.setWebLifecycleState", { state: "active" }]]) {
+      await chrome.debugger.sendCommand({ tabId: tab }, m, q).catch(() => {});
+    }
+  }
+  const run = chrome.debugger.sendCommand({ tabId: tab }, method, params);
+  const why = t.active
+    ? "the tab did not paint a picture within 20 s; a dialog may be open or the page stuck"
+    : "the tab is in the background and Chrome did not paint it within 20 s; tab_switch to it (that shows it to the person) and try again";
+  const result = await within(run, SHOT_MS, why);
   return result === undefined ? {} : result;
 }
 
@@ -440,15 +485,6 @@ function refuse(method, params) {
     return "nexo does not open the browser's own pages";
   }
   return "";
-}
-
-async function show(tab) {
-  try {
-    const t = await chrome.tabs.get(tab);
-    if (!t.active) await chrome.tabs.update(tab, { active: true });
-  } catch (e) {
-    /* the command will report it */
-  }
 }
 
 // ---- tabs and the debugger ----------------------------------------------------------------------------------
@@ -527,6 +563,7 @@ chrome.tabs.onRemoved.addListener((tab) => {
   const sid = tabOwner.get(tab);
   if (sid === undefined) return;
   attached.delete(tab);
+  dialogs.delete(tab);
   release(tab);
   send({ t: "ev", tab, m: "Nexo.tabClosed", p: {} });
   paint();
@@ -534,6 +571,8 @@ chrome.tabs.onRemoved.addListener((tab) => {
 
 chrome.debugger.onEvent.addListener((source, method, params) => {
   const tab = source.tabId;
+  if (method === "Page.javascriptDialogOpening") dialogs.add(tab);
+  if (method === "Page.javascriptDialogClosed" || method === "Page.frameNavigated") dialogs.delete(tab);
   if (tab === undefined || !tabOwner.has(tab) || !FORWARD.has(method)) return;
   send({ t: "ev", tab, m: method, p: scrub(method, params) });
 });
