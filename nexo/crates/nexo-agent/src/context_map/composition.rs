@@ -31,13 +31,16 @@ fn mcp_system_bytes(system: &str) -> usize {
 /// Disjoint local estimates of the fitted request, classified by part (mixed messages
 /// are not assigned wholesale to one category). MCP schemas/notes/calls/outputs and
 /// skill catalog/tool/loads are broken out separately. They are not provider token counts.
-pub(crate) fn composition(req: &nexo_core::ModelRequest) -> nexo_core::AgentEvent {
+pub(crate) fn composition(req: &nexo_core::ModelRequest, own: &[std::ops::Range<usize>]) -> nexo_core::AgentEvent {
     use nexo_core::message::{estimate_tokens, message_tokens};
     use nexo_core::{Message, Part, Role};
     let skill_sys = skill_system_bytes(&req.system);
     let mcp_sys = mcp_system_bytes(&req.system);
     let system_bytes = req.system.len().saturating_sub(skill_sys.saturating_add(mcp_sys));
-    let system = system_bytes as u64 / 4;
+    // the person's text is a part of the system text: it leaves the built-in count
+    let own_bytes = own.iter().map(|r| r.len()).sum::<usize>().min(system_bytes);
+    let system = (system_bytes - own_bytes) as u64 / 4;
+    let own = own_bytes as u64 / 4;
     let mut mcp = mcp_sys as u64 / 4;
     let mut skills = skill_sys as u64 / 4;
 
@@ -104,5 +107,5 @@ pub(crate) fn composition(req: &nexo_core::ModelRequest) -> nexo_core::AgentEven
         }
     }
     assistant += estimate_tokens(&req.messages).saturating_sub(base_total);
-    nexo_core::AgentEvent::RequestComposition { system, tools, mcp, skills, user, assistant, calls, results }
+    nexo_core::AgentEvent::RequestComposition { system, own, tools, mcp, skills, user, assistant, calls, results }
 }

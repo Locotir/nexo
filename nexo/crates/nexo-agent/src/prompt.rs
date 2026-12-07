@@ -270,12 +270,26 @@ pub fn system_prompt_with(
     window: Option<u64>,
     vol: &Volatile,
 ) -> String {
+    system_prompt_split(cwd, cfg, tools, window, vol).0
+}
+
+/// [`system_prompt_with`] and the byte ranges of it that are the person's own text (instruction files, preferences,
+/// the extra prompt, or the whole prompt when a file replaces the built-in one). Display only.
+pub fn system_prompt_split(
+    cwd: &Path,
+    cfg: &AgentConfig,
+    tools: &ToolSet,
+    window: Option<u64>,
+    vol: &Volatile,
+) -> (String, Vec<std::ops::Range<usize>>) {
     let file = source_file(cfg)
         .and_then(|f| std::fs::read_to_string(f).ok())
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     if let Some(raw) = file.as_deref().and_then(|t| t.strip_prefix(RAW_MARK)) {
-        return raw.trim().to_string();
+        let raw = raw.trim().to_string();
+        let n = raw.len();
+        return (raw, std::iter::once(0..n).collect());
     }
     let built_in = || base_for(window, cfg.close_on_verified);
     let (mut out, prefs) = match &file {
@@ -283,6 +297,12 @@ pub fn system_prompt_with(
         Some(t) => (built_in(), without_comments(t)),
         None => (built_in(), String::new()),
     };
+    let replaced = file.as_deref().is_some_and(|t| replaces(cfg, t));
+    // a prompt file that replaces the built-in text is the person's whole base, here and in `own`
+    let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+    if replaced {
+        ranges.extend(std::iter::once(0..out.len()));
+    }
     out.push_str(&format!("\n\nWorking directory: {}\nDate: {}", cwd.display(), vol.date));
     out.push_str(&vol.environment);
     out.push_str(&guidance_for(tools, window));
@@ -327,14 +347,18 @@ pub fn system_prompt_with(
     // small window together; what is cut says so (see `fit`)
     let prefs = compat::framed(&prefs);
     let extra = cfg.system_prompt_extra.as_deref().map(str::trim).unwrap_or("");
-    let own = fit::fit(window, vol, &prefs, source_file(cfg), extra);
-    out.push_str(&own.instructions);
+    let mine = fit::fit(window, vol, &prefs, source_file(cfg), extra);
+    let tail = out.len();
+    out.push_str(&mine.instructions);
     if !prefs.is_empty() {
-        out.push_str(&format!("\n\nThe person's preferences:\n{}", own.prefs));
+        out.push_str(&format!("\n\nThe person's preferences:\n{}", mine.prefs));
     }
     if !extra.is_empty() {
         out.push_str("\n\n");
-        out.push_str(&own.extra);
+        out.push_str(&mine.extra);
     }
-    out
+    if out.len() > tail {
+        ranges.push(tail..out.len());
+    }
+    (out, ranges)
 }

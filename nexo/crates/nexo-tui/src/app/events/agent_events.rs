@@ -84,8 +84,8 @@ impl App {
             AgentEvent::ContextMap { cells, zones, calls, call_tokens } => {
                 self.on_context_map(cells, zones, calls, call_tokens)
             }
-            AgentEvent::RequestComposition { system, tools, mcp, skills, user, assistant, calls, results } => {
-                self.request_composition = Some([system, tools, mcp, skills, user, assistant, calls, results]);
+            AgentEvent::RequestComposition { system, own, tools, mcp, skills, user, assistant, calls, results } => {
+                self.request_composition = Some([system, own, tools, mcp, skills, user, assistant, calls, results]);
             }
             AgentEvent::Curated { items, relation_quotes, quote_heat } => {
                 self.quote_heat = quote_heat;

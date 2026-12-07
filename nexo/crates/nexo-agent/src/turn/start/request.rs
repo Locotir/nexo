@@ -305,6 +305,7 @@ pub(in crate::turn) async fn prepare_priced(
     super::window_fit::fit(st, &mut req, notes.as_deref(), extra).await?;
     // Strip only the known request-only note for history attribution. Keep the actual
     // request for prefix comparison: cache marks must reflect what is sent.
+    let own = crate::turn::goal::own_system(st);
     crate::cpu::run(|| {
         let mut mapped = req.messages.clone();
         if let Some(note) = &notes {
@@ -330,7 +331,7 @@ pub(in crate::turn) async fn prepare_priced(
         let calls = crate::context_map::calls(&st.history, &cells, &req.messages, same);
         let call_tokens = crate::context_map::call_tokens(&st.history, &cells);
         emit(&st.events, AgentEvent::ContextMap { cells, zones, calls, call_tokens });
-        emit(&st.events, crate::context_map::composition(&req));
+        emit(&st.events, crate::context_map::composition(&req, &own));
         // The policy inventory is valid only if the final request kept its view intact.
         let meter = if unchanged { memory.as_ref().and_then(|m| m.meter.clone()) } else { None };
         let (items, relation_quotes) = if unchanged {

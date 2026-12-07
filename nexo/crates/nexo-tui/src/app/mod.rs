@@ -323,7 +323,7 @@ pub struct App {
     pub map: Vec<ContextCell>,
     /// Local estimates for the last fitted request, absent on older sessions:
     /// `[system, tools, mcp, skills, user, assistant, calls, results]`.
-    pub request_composition: Option<[u64; 8]>,
+    pub request_composition: Option<[u64; 9]>,
     /// The curator's zones the cells are in (empty without the curator).
     pub map_zones: Vec<ContextZone>,
     /// The topic line above a message of the person that opens or goes back to a topic, by block index:

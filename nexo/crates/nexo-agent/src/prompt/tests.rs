@@ -818,3 +818,49 @@ fn skill_saving_guidance_needs_the_skill_and_a_writing_tool() {
     assert!(without.contains("<skill_catalog>") && !without.contains("save it as a skill"));
     assert!(!system_prompt_with(d.path(), &cfg, &ToolSet::new(), None, &vol).contains("save it as a skill"));
 }
+
+#[test]
+fn the_persons_ranges_cover_exactly_their_own_text() {
+    let _turn = CONFIG_DIR.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    std::env::set_var("NEXO_CONFIG_DIR", home.path());
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir(d.path().join(".git")).unwrap();
+    let own = |cfg: &AgentConfig| {
+        let (text, ranges) =
+            system_prompt_split(d.path(), cfg, &ToolSet::new(), None, &Volatile::capture(d.path(), cfg));
+        assert_eq!(text, system_prompt_with(d.path(), cfg, &ToolSet::new(), None, &Volatile::capture(d.path(), cfg)));
+        ranges.iter().map(|r| text[r.clone()].to_string()).collect::<String>()
+    };
+    let none = AgentConfig::default();
+    assert_eq!(own(&none), "");
+    // preferences only
+    std::fs::write(home.path().join("prompt.md"), "Reply in Spanish.\n").unwrap();
+    let prefs = own(&none);
+    assert!(prefs.contains("The person's preferences:") && prefs.contains("Reply in Spanish."), "{prefs}");
+    assert!(!prefs.contains("You are a coding agent"), "{prefs}");
+    // the text sent is unchanged: the person's part is appended exactly as before
+    assert_eq!(prefs, "\n\nThe person's preferences:\nReply in Spanish.");
+    // an instruction file as well
+    std::fs::write(d.path().join("NEXO.md"), "Use tabs.").unwrap();
+    let both = own(&none);
+    assert!(both.contains("Use tabs.") && both.contains("Reply in Spanish."), "{both}");
+    // an instruction file only
+    std::fs::remove_file(home.path().join("prompt.md")).unwrap();
+    let file = own(&none);
+    assert!(file.contains("Use tabs.") && !file.contains("preferences"), "{file}");
+    // the extra prompt
+    let extra = AgentConfig { system_prompt_extra: Some("Answer short.".into()), ..Default::default() };
+    assert!(own(&extra).ends_with("Answer short."));
+    // a prompt file that replaces the built-in text is the person's whole base
+    let f = d.path().join("sys.txt");
+    std::fs::write(&f, "Custom.").unwrap();
+    let custom = AgentConfig { system_prompt_file: Some(f), ..Default::default() };
+    assert!(own(&custom).starts_with("Custom."));
+    // a raw prompt is all theirs
+    let raw = d.path().join("raw.txt");
+    std::fs::write(&raw, format!("{RAW_MARK}\nOnly this.")).unwrap();
+    let rawcfg = AgentConfig { system_prompt_file: Some(raw), ..Default::default() };
+    assert_eq!(own(&rawcfg), "Only this.");
+    std::env::remove_var("NEXO_CONFIG_DIR");
+}

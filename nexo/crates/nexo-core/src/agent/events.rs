@@ -155,6 +155,9 @@ pub enum AgentEvent {
     /// separated out of system, tools, calls and results.
     RequestComposition {
         system: u64,
+        /// The part of the system text that is the person's own (instruction files, preferences, extra prompt).
+        #[serde(default)]
+        own: u64,
         tools: u64,
         #[serde(default)]
         mcp: u64,

@@ -15,18 +15,26 @@ fn fitted_mixed_parts_are_disjoint_and_estimated() {
             ),
         ],
     );
-    let unpack = |r: &ModelRequest| match composition(r) {
-        nexo_core::AgentEvent::RequestComposition { system, tools, mcp, skills, user, assistant, calls, results } => {
-            [system, tools, mcp, skills, user, assistant, calls, results]
-        }
+    let unpack = |r: &ModelRequest| match composition(r, &[]) {
+        nexo_core::AgentEvent::RequestComposition {
+            system,
+            own,
+            tools,
+            mcp,
+            skills,
+            user,
+            assistant,
+            calls,
+            results,
+        } => [system, own, tools, mcp, skills, user, assistant, calls, results],
         _ => unreachable!(),
     };
     let before = unpack(&req);
-    assert!(before[0] > 0 && before[2] == 0 && before[3] == 0 && before[4..].iter().all(|n| *n > 0));
+    assert!(before[0] > 0 && before[1] == 0 && before[3] == 0 && before[4] == 0 && before[5..].iter().all(|n| *n > 0));
     req.messages[0].content.pop();
     let after = unpack(&req);
-    assert_eq!(after[7], 0);
-    assert_eq!(&before[..7], &after[..7]);
+    assert_eq!(after[8], 0);
+    assert_eq!(&before[..8], &after[..8]);
 }
 
 #[test]
@@ -62,7 +70,7 @@ fn mcp_and_skills_are_broken_out_of_system_tools_and_messages() {
         },
     ];
     let nexo_core::AgentEvent::RequestComposition { system, tools, mcp, skills, calls, results, .. } =
-        composition(&req)
+        composition(&req, &[])
     else {
         unreachable!()
     };
@@ -71,4 +79,26 @@ fn mcp_and_skills_are_broken_out_of_system_tools_and_messages() {
     assert!(skills > 0, "skill catalog + tool schema + loaded skill body should be counted");
     assert_eq!(calls, 0, "MCP and skill calls should not double-count in built-in tool calls");
     assert_eq!(results, 0, "MCP and skill outputs should not double-count in built-in tool outputs");
+}
+
+#[test]
+#[allow(clippy::single_range_in_vec_init)]
+fn the_persons_text_is_counted_apart_from_the_built_in_prompt() {
+    let sys = format!("{}\n\nInstructions from /w/AGENTS.md:\n{}", "b".repeat(400), "a".repeat(200));
+    let req = ModelRequest::new("model", sys.clone(), vec![Message::user("hi")]);
+    let split = |own: &[std::ops::Range<usize>]| match composition(&req, own) {
+        nexo_core::AgentEvent::RequestComposition { system, own, .. } => (system, own),
+        _ => unreachable!(),
+    };
+    let total = sys.len() as u64 / 4;
+    // none of the person's text: all built-in
+    assert_eq!(split(&[]), (total, 0));
+    // an instruction file only, a preferences block only, both (two ranges)
+    assert_eq!(split(&[400..sys.len()]), (100, (sys.len() as u64 - 400) / 4));
+    assert_eq!(split(&[500..560]), ((sys.len() as u64 - 60) / 4, 15));
+    assert_eq!(split(&[402..442, 500..560]), ((sys.len() as u64 - 100) / 4, 25));
+    // a raw or replacing prompt is the person's entirely
+    assert_eq!(split(&[0..sys.len()]), (0, total));
+    // a range longer than the text cannot make a negative built-in part
+    assert_eq!(split(&[0..sys.len() * 3]), (0, total));
 }

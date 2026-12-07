@@ -666,6 +666,7 @@ fn context_overlay_shows_fitted_request_estimates_without_relabeling_the_gauge()
     a.last_call_input = 42_000; // Provider usage is intentionally unlike the local estimate.
     a.handle_agent(AgentEvent::RequestComposition {
         system: 101,
+        own: 150,
         tools: 202,
         mcp: 250,
         skills: 280,
@@ -674,17 +675,18 @@ fn context_overlay_shows_fitted_request_estimates_without_relabeling_the_gauge()
         calls: 505,
         results: 606,
     });
-    assert_eq!(a.request_composition, Some([101, 202, 250, 280, 303, 404, 505, 606]));
+    assert_eq!(a.request_composition, Some([101, 150, 202, 250, 280, 303, 404, 505, 606]));
     let parts = nexo_tui::overlay::context_parts(&a, &a.theme);
-    assert_eq!(parts.len(), 8, "each kind of content (including MCP and skills) gets its own entry");
-    assert_eq!(parts[0].1, "system prompt");
-    assert_eq!(parts[2].1, "MCP");
-    assert_eq!(parts[3].1, "skills");
+    assert_eq!(parts.len(), 9, "each kind of content (including MCP and skills) gets its own entry");
+    assert_eq!(parts[0].1, "built-in prompt");
+    assert_eq!(parts[1].1, "your instructions");
+    assert_eq!(parts[3].1, "MCP");
+    assert_eq!(parts[4].1, "skills");
     // Every category has both a distinct shape glyph and a distinct colour in colour themes.
     let glyphs: std::collections::HashSet<&str> = parts.iter().map(|p| p.0).collect();
-    assert_eq!(glyphs.len(), 8, "every category uses its own icon/shape: {parts:?}");
+    assert_eq!(glyphs.len(), 9, "every category uses its own icon/shape: {parts:?}");
     let colours: std::collections::HashSet<ratatui::style::Color> = parts.iter().map(|p| p.3).collect();
-    assert_eq!(colours.len(), 8, "every category uses its own distinct colour: {parts:?}");
+    assert_eq!(colours.len(), 9, "every category uses its own distinct colour: {parts:?}");
     assert_eq!(parts.iter().map(|p| p.2).sum::<u64>(), 42_000, "the split keeps the provider total");
     assert!(parts.windows(2).all(|w| w[0].2 < w[1].2), "shares follow the estimates: {parts:?}");
     for width in [40, 100] {
@@ -693,7 +695,8 @@ fn context_overlay_shows_fitted_request_estimates_without_relabeling_the_gauge()
         assert!(text.contains("Fitted request · local estimates"), "{text}");
         assert!(!text.contains("composition unknown"), "{text}");
         for (label, count) in [
-            ("system prompt", 101),
+            ("built-in prompt", 101),
+            ("your instructions", 150),
             ("tool definitions", 202),
             ("MCP", 250),
             ("skills", 280),
@@ -722,7 +725,7 @@ fn context_overlay_shows_fitted_request_estimates_without_relabeling_the_gauge()
             }
         }
         assert!(visible.contains("Fitted request"), "{visible}");
-        assert!(visible.contains("system prompt"), "{visible}");
+        assert!(visible.contains("built-in prompt"), "{visible}");
         assert!(visible.contains("MCP"), "{visible}");
         assert!(visible.contains("skills"), "{visible}");
         assert!(visible.contains("tool outputs"), "{visible}");
@@ -735,6 +738,7 @@ fn context_request_estimates_reset_on_history_replay_and_new_session() {
     assert_eq!(a.request_composition, None);
     a.handle_agent(AgentEvent::RequestComposition {
         system: 1,
+        own: 0,
         tools: 0,
         mcp: 0,
         skills: 0,
@@ -755,6 +759,7 @@ fn context_request_estimates_reset_on_history_replay_and_new_session() {
     assert!(!text.contains("Fitted request"), "{text}");
     a.handle_agent(AgentEvent::RequestComposition {
         system: 0,
+        own: 0,
         tools: 0,
         mcp: 0,
         skills: 0,
@@ -763,14 +768,14 @@ fn context_request_estimates_reset_on_history_replay_and_new_session() {
         calls: 0,
         results: 0,
     });
-    assert_eq!(a.request_composition, Some([0; 8]), "empty requests are known, not absent");
+    assert_eq!(a.request_composition, Some([0; 9]), "empty requests are known, not absent");
     let text = nexo_tui::overlay::lines(&a, 0, 100, 1.0, nexo_agent::session_scan::Period::Week)
         .iter()
         .map(|line| line.to_string())
         .collect::<Vec<_>>()
         .join("\n");
     assert!(text.contains("Fitted request · local estimates"), "{text}");
-    assert_eq!(text.lines().filter(|line| line.contains("~0 tok")).count(), 8, "{text}");
+    assert_eq!(text.lines().filter(|line| line.contains("~0 tok")).count(), 9, "{text}");
     a.clear_transcript(); // Also used by resume/rewind/new-session history replay.
     assert_eq!(a.request_composition, None);
 }
@@ -781,6 +786,7 @@ fn context_request_composition_render_cost_is_bounded() {
     let mut a = app();
     a.handle_agent(AgentEvent::RequestComposition {
         system: 100,
+        own: 0,
         tools: 200,
         mcp: 150,
         skills: 120,

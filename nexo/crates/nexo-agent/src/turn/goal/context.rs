@@ -31,6 +31,11 @@ pub(in crate::turn) fn full_system(st: &State) -> String {
     with_goal(&base, goal_words(st), st.goal_log.brief.as_deref())
 }
 
+/// Byte ranges of the system prompt that are the person's own text (see `prompt::system_prompt_split`).
+pub(in crate::turn) fn own_system(st: &State) -> Vec<std::ops::Range<usize>> {
+    prompt::system_prompt_split(&st.cwd, &st.config.agent, &st.tools, window_of(&st.limits), &st.prefix.volatile).1
+}
+
 /// The person's own words of the goal set, as they typed them: the ones the system prompt pins and the request
 /// leaves out (`bare_goal_set`). Legacy sessions without recoverable original words fall back to their saved goal.
 pub(in crate::turn) fn goal_words(st: &State) -> Option<&str> {

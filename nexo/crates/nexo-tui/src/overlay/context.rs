@@ -4,14 +4,15 @@ use super::*;
 
 /// Distinct icon, label and forced colour for each fitted-request category so neither colours nor
 /// shapes repeat across system prompt, tool definitions, MCP, skills and conversation parts.
-pub(super) fn composition_kinds(theme: &Theme) -> [(&'static str, &'static str, Color); 8] {
+pub(super) fn composition_kinds(theme: &Theme) -> [(&'static str, &'static str, Color); 9] {
     let light = theme.is_light();
     let pick = |dark_rgb: (u8, u8, u8), light_rgb: (u8, u8, u8)| {
         let (r, g, b) = if light { light_rgb } else { dark_rgb };
         theme.adapt(Color::Rgb(r, g, b))
     };
     [
-        ("◆", "system prompt", pick((56, 189, 248), (2, 132, 199))),
+        ("◆", "built-in prompt", pick((56, 189, 248), (2, 132, 199))),
+        ("◉", "your instructions", pick((163, 230, 53), (101, 163, 13))),
         ("■", "tool definitions", pick((167, 139, 250), (124, 58, 237))),
         ("▲", "MCP", pick((244, 114, 182), (219, 39, 119))),
         ("★", "skills", pick((251, 146, 60), (234, 88, 12))),
