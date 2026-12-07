@@ -201,12 +201,10 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
     let base = theme.bar();
     let left = if app.modal.is_some() {
         match app.modal.as_ref() {
-            Some(Modal::Permission(p)) if p.rules_shown == 0 => {
-                " y/Enter allow · a always · n/Esc deny · ↑↓ scroll".to_string()
-            }
-            // too narrow for the Enter and Esc spellings: the plain keys (the buttons above say the same)
-            Some(Modal::Permission(_)) if area.width < 50 => " y allow · a always · n deny · 1-9 rule".to_string(),
-            Some(Modal::Permission(_)) => " y/Enter allow · a always · n/Esc deny · 1-9 rule · ↑↓ scroll".to_string(),
+            // y, a and n are the dialog's own buttons: here only the keys the buttons do not name
+            Some(Modal::Permission(p)) if p.rules_shown == 0 => " Enter allow · Esc deny · ↑↓ scroll".to_string(),
+            Some(Modal::Permission(_)) if area.width < 50 => " Enter allow · Esc deny · 1-9 rule".to_string(),
+            Some(Modal::Permission(_)) => " Enter allow · Esc deny · 1-9 rule · ↑↓ scroll".to_string(),
             Some(Modal::Question(a)) if a.typing => {
                 " type your answer · Enter send · Esc back to the options".to_string()
             }
@@ -221,7 +219,10 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
             Some(Modal::Picker(_)) => " type to filter · ↑↓ choose · Enter pick · Esc close".to_string(),
             Some(Modal::Setup(s)) => s.hints().to_string(),
             Some(Modal::Help { .. }) => " type to filter · ↑↓ PgUp/PgDn scroll · Esc close".to_string(),
-            _ => " Esc close".to_string(),
+            // the work view has no keys row of its own
+            Some(Modal::Work(_)) => " Esc close".to_string(),
+            // every other window names its keys, Esc close among them, on its own last row
+            _ => String::new(),
         }
     } else if let Some(p) = &app.palette {
         match p.kind {

@@ -1,12 +1,12 @@
   ◈ model deepseek/deepseek-chat · 9.0k│
   ╭ permission · bash ───────────────╮ │
-  │ bash  cargo test                 │ │
   │ $ cargo test                     │ │
   │   1  bash(cargo *)               │ │
   │ [y] allow [a] always [n] deny    │ │
-  ╰──────────────────────────────────╯ ┃
+  ╰──────────────────────────────────╯ │
+       0ms  ↑ 6.2k  ↓  340  $0.0031    ┃
                                        ┃
 ─ ask ──────────────────────────────────
 ›   ask anything
- y allow · a always · n deny · 1-9 rule
+ Enter allow · Esc deny · 1-9 rule
  nexo │ deepseek-chat │ ask      │ 10:00

@@ -21,9 +21,8 @@
   ◇ compacted 2 messages
 
        0ms   1 step   ↑ 6.2k  ↓  340  hit 81%  $0.0031  1 read 1 edit
+
                                              ╭ permission · bash ─────────────────────────────────────────────────────────────────────────────────────────╮
-                                             │ bash  cargo test                                                                                           │
-                                             │                                                                                                            │
                                              │ $ cargo test                                                                                               │
                                              │                                                                                                            │
                                              │ Allow always with a rule:                                                                                  │
@@ -54,7 +53,8 @@
 
 
 
+
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ›   ask anything
- y/Enter allow · a always · n/Esc deny · 1-9 rule · ↑↓ scroll                                                                                                               Waiting for approval  10:00
+ Enter allow · Esc deny · 1-9 rule · ↑↓ scroll                                                                                                                              Waiting for approval  10:00
  nexo │ deepseek/deepseek-chat │ /tmp/project │ ask │ ━━━━━━━━ 69% 6.2k/9.0k │ session ⠋ counting…                                                                      Σ 6.5k billed · $0.0031  │ 10:00

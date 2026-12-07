@@ -329,7 +329,8 @@ fn full_shows_the_rules_and_the_key_line_at_once() {
     a.modal = Some(Modal::permission(ask(true)));
     let rows = render(&mut a, 120, 36);
     let text = rows.join("\n");
-    assert_eq!(dialog_height(&rows), 12, "{text}");
+    // 10, not 12: the `bash  cargo test` line and its gap repeated the `$ cargo test` under it
+    assert_eq!(dialog_height(&rows), 10, "{text}");
     assert!(text.contains("Allow always with a rule") && text.contains("[y] allow"), "{text}");
     // the digit and the a key answer at once
     key(&mut a, 'a');

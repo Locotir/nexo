@@ -25,20 +25,22 @@ impl Modal {
                 lines.push(Line::default());
             }
         };
-        let mut lines = vec![Line::from(vec![
-            Span::styled(req.tool.clone(), Style::default().add_modifier(Modifier::BOLD)),
-            Span::raw("  "),
-            Span::raw(truncate(
-                &crate::render::wrap::clean(
-                    req.summary
-                        .strip_prefix(req.tool.as_str())
-                        .map(|r| r.trim_start_matches(':').trim_start())
-                        .unwrap_or(req.summary.as_str()),
-                ),
-                w.saturating_sub(req.tool.len() + 2),
-            )),
-        ])];
-        gap(&mut lines);
+        let rest = req
+            .summary
+            .strip_prefix(req.tool.as_str())
+            .map(|r| r.trim_start_matches(':').trim_start())
+            .unwrap_or(req.summary.as_str());
+        // a command shown whole below under `$` and a tool named in the title: the summary line would say both again
+        let repeats = matches!(&req.detail, ToolDisplay::Shell { command, .. } if command.lines().next() == Some(rest));
+        let mut lines = Vec::new();
+        if !repeats {
+            lines.push(Line::from(vec![
+                Span::styled(req.tool.clone(), Style::default().add_modifier(Modifier::BOLD)),
+                Span::raw("  "),
+                Span::raw(truncate(&crate::render::wrap::clean(rest), w.saturating_sub(req.tool.len() + 2))),
+            ]));
+            gap(&mut lines);
+        }
         match &req.detail {
             ToolDisplay::Diff { path, old, new, start_line } => {
                 // the diff reads a carriage return alone as a line break and would show what follows it as a new

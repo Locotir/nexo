@@ -507,3 +507,19 @@ fn the_footer_of_a_wide_window_ends_on_esc_close_not_a_bare_esc() {
     let foot = text.iter().find(|l| l.contains("z pause watch")).expect("the full key list shows at 200 columns");
     assert!(foot.contains("P policy · Esc close"), "{foot}");
 }
+
+/// The panel names its keys, Esc close among them, on its own last row: the keys row under the input
+/// stays empty instead of saying it a second time.
+#[test]
+fn the_keys_row_does_not_repeat_the_panels_own_close_key() {
+    let mut a = scene(rows());
+    for (w, h) in [(80, 24), (120, 40)] {
+        let rows = capture(&mut a, w, h);
+        let keys = &rows[rows.len() - 2];
+        assert!(
+            keys.trim_start().starts_with("10:00") || keys.trim().is_empty() || !keys.contains("Esc"),
+            "{w}x{h}: {keys}"
+        );
+        assert_eq!(rows.iter().filter(|r| r.contains("Esc close")).count(), 1, "{w}x{h}:\n{}", rows.join("\n"));
+    }
+}

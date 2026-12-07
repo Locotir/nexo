@@ -295,7 +295,14 @@ fn modals_and_palette_draw_on_top() {
     assert!(all.contains("$ cargo test"));
     assert!(all.contains("1  bash(cargo *)"));
     assert!(all.contains("[y] allow"));
-    assert!(rows[rows.len() - 2].contains("y/Enter allow · a always · n/Esc deny"));
+    // the keys row names only what the buttons above do not: Enter, Esc and the rule digits
+    let keys = &rows[rows.len() - 2];
+    assert!(keys.contains("Enter allow · Esc deny · 1-9 rule"), "{keys}");
+    assert!(!keys.contains("a always") && !keys.contains("y/Enter"), "the buttons already say y, a, n: {keys}");
+    // the command is shown whole under `$`: no `bash  cargo test` line repeats it above
+    assert!(!all.contains("bash  cargo test"), "{all}");
+    let body_row = rows.iter().position(|r| r.contains("$ cargo test")).unwrap();
+    assert!(rows[body_row - 1].contains("permission · bash"), "the command is the dialog's first row:\n{all}");
     a.modal = None;
     a.input.set_text("/mo");
     a.refresh_palette();
