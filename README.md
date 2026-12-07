@@ -1,12 +1,15 @@
 <div align="center">
 
-<img src="docs/img/logo.svg" width="220" alt="nexo">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
+  <img src="docs/img/logo.svg" width="96" alt="nexo">
+</picture>
 
 # nexo
 
 ### The coding agent that doesn't run out of context.
 
-**Fewer steps. A fraction of the tokens. Nothing summarized away.**
+**Fewer steps. A fraction of the tokens. Nothing summarized away.** Powered by [RACE](#meet-race).
 
 <img src="docs/img/hero-tui.png" width="880" alt="nexo 0.3.0 in a terminal window (Monokai theme): deepseek/deepseek-chat runs the tests of a small invoice module, fixes two bugs in src/invoice.js with word-level diff highlights, and replies with a Tip callout, inline math, a native Mermaid flowchart, and a styled summary table. The status bar shows the RACE context gauge, billed tokens, and session cost ($0.0015).">
 

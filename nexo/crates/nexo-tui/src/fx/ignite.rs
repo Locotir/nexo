@@ -1,5 +1,5 @@
 //! The ignition: how nexo opens. The mark of nexo is a constellation (four strokes curving into one centre,
-//! five nodes; `docs/img/logo.svg`), and when a session opens on its banner the mark lights up twice at
+//! five nodes; the first logo of nexo), and when a session opens on its banner the mark lights up twice at
 //! once: small in the banner (see `render::blocks::banner`) and large in the sky of the empty transcript
 //! under it. The outer nodes ignite one after another, clockwise from the top left, each with a flare that
 //! overshoots and settles. From each node a light runs down its stroke to the centre, slow at the ends and
@@ -142,7 +142,7 @@ pub fn answer(t: f32, d: f32, rmax: f32) -> f32 {
     }
 }
 
-// ---- the mark, from docs/img/logo.svg ----
+// ---- the mark, the constellation of the first logo ----
 
 /// The mark is 240 x 80 units, its outer nodes at the corners and its centre in the middle.
 const MARK_W: f32 = 240.0;
