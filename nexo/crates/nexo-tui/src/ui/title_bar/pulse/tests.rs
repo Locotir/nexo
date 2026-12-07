@@ -446,6 +446,27 @@ mod model_fade {
 }
 
 #[test]
+fn the_goal_leaves_the_todo_count_to_its_own_place() {
+    use nexo_core::tool::{TodoItem, TodoStatus};
+    let (mut a, t) = app(Theme::dark());
+    a.opts.animations = false;
+    a.opts.status_line = vec!["mode".into(), "goal".into()];
+    a.handle_agent(AgentEvent::Goal {
+        text: Some("ship release".into()),
+        round: 2,
+        max: 5,
+        state: nexo_core::agent::GoalState::Active,
+    });
+    a.todo = vec![
+        TodoItem { text: "a".into(), status: TodoStatus::Done },
+        TodoItem { text: "b".into(), status: TodoStatus::Pending },
+    ];
+    let title = text(&bar(&mut a, 120, t, 0));
+    assert!(title.contains("goal 2/5") && !title.contains("2/5 · 1/2"), "{title}");
+    assert!(title.matches("1/2").count() <= 1, "the count once: {title}");
+}
+
+#[test]
 fn status_polish_renders() {
     use crate::ui::work_chips::{fit, Chip, Mark};
     use ratatui::{text::Line, widgets::Paragraph};

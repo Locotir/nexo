@@ -62,14 +62,9 @@ fn title_core(app: &App, avail: usize, policy: Option<&str>) -> Vec<Vec<Seg>> {
         }
         _ => Seg { text: mode_name, style: base.fg(lit(2, mode_color)) },
     };
-    // the goal and, when it does not run, why: waiting for an answer, paused, met
+    // the goal and, when it does not run, why: waiting for an answer, paused, met; the to-do count has its own place
     let goal = app.goal.as_ref().map(|g| {
-        let progress = if app.todo.is_empty() {
-            format!("{}/{}", g.round, g.max)
-        } else {
-            let (done, total) = todo_counts(&app.todo);
-            format!("{}/{} · {done}/{total}", g.round, g.max)
-        };
+        let progress = format!("{}/{}", g.round, g.max);
         match &g.state {
             GoalState::Active => {
                 // a round that just advanced notches the mark: a filled ◉ in the accent, then one colour pass
