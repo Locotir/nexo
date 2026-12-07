@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # by hand, when GitHub drops the push event of a commit and its checks never start
+  workflow_dispatch:
 
 # A newer push to the same pull request makes the older run obsolete. Runs on main are never cancelled
 # because each main commit gates its own release: each main commit gets its own concurrency group so
