@@ -653,7 +653,9 @@ switches to the model.
 from the protocol and the server and confirmed by the test request: OpenAI's `reasoning_effort`, Anthropic's
 and Gemini's thinking budgets, Ollama's `off`/`on` (`low`/`medium`/`high` on gpt-oss), none for models whose
 reasoning is fixed. The choice is kept per model. Its status bar chip (`◆ high`) lights when you change it;
-at the highest level its colour moves while the model works. The draft stays clear.
+at the highest level its colour moves while the model works. The draft stays clear. For one headless run,
+`nexo -p "task" --effort high` sets it without touching the configuration (see [docs/HEADLESS.md](docs/HEADLESS.md)); `-p -`
+or `--prompt-file FILE` reads the task from stdin or a file.
 
 **Fast.** `/fast` switches to the model's fast version on the same provider and back (the same name plus
 `-fast`, `_fast`, `-highspeed`, `-ultraspeed` or `-turbo`, looked up in the configured models and the provider's

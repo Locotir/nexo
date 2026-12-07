@@ -79,6 +79,12 @@ pub struct Flags {
     /// With --print: the final answer must validate against this JSON Schema (a file, or inline JSON); exit 3 if it does not.
     #[arg(long, value_name = "FILE|JSON")]
     pub json_schema: Option<String>,
+    /// With --print: reasoning effort for this run (off, minimal, low, medium, high, xhigh, max, or a token budget); over the configuration.
+    #[arg(long, value_name = "LEVEL", value_parser = effort_arg)]
+    pub effort: Option<String>,
+    /// With --print: read the request from this file (`-p -` reads it from stdin).
+    #[arg(long, value_name = "FILE")]
+    pub prompt_file: Option<PathBuf>,
     /// Attach an image to the first request; repeat for more (`nexo -i shot.png "why is this red?"`).
     #[arg(short = 'i', long, value_name = "FILE")]
     pub image: Vec<PathBuf>,
@@ -94,7 +100,32 @@ impl Flags {
             || !self.disallowed_tools.is_empty()
             || self.append_system_prompt.is_some()
             || self.json_schema.is_some()
+            || self.effort.is_some()
+            || self.prompt_file.is_some()
     }
+}
+
+/// `--effort`: a level name or a token budget; whether the model takes it is checked where the request is built.
+fn effort_arg(s: &str) -> Result<String, String> {
+    let e = s.trim().to_ascii_lowercase();
+    let known = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"];
+    if known.contains(&e.as_str()) || e.parse::<u32>().is_ok_and(|n| n > 0) {
+        Ok(e)
+    } else {
+        Err("use off, minimal, low, medium, high, xhigh, max or a token budget".into())
+    }
+}
+
+/// The request text: `-p -` leaves it to stdin, `--prompt-file` adds a file's text before whatever `-p` said.
+fn request_text(prompt: String, file: Option<&Path>) -> Result<String, String> {
+    let prompt = if prompt.trim() == "-" { String::new() } else { prompt };
+    let Some(f) = file else { return Ok(prompt) };
+    let text = std::fs::read_to_string(f).map_err(|e| format!("--prompt-file {}: {e}", f.display()))?;
+    Ok(match (text.trim().is_empty(), prompt.trim().is_empty()) {
+        (_, true) => text,
+        (true, false) => prompt,
+        (false, false) => format!("{}\n\n{}", text.trim_end(), prompt.trim_end()),
+    })
 }
 
 /// What the run sends in the person's place when the answer did not fit `--json-schema`. It says who writes it:
@@ -221,6 +252,17 @@ pub async fn run(
     flags: Flags,
 ) -> anyhow::Result<i32> {
     use std::io::Write as _;
+    let prompt = match request_text(prompt, flags.prompt_file.as_deref()) {
+        Ok(p) => p,
+        Err(e) => return usage(&e),
+    };
+    if let Some(e) = &flags.effort {
+        // over the model's own setting too: this run asked for it
+        if let Some(c) = config.providers.get_mut(&picked.provider) {
+            c.effort.remove(&picked.model);
+        }
+        config.agent.reasoning = Some(e.clone());
+    }
     let fmt = format_asked(&flags, legacy_json);
     let stream_in = flags.input_format == Some(InputFormat::StreamJson);
     let schema = match flags.json_schema.as_deref().map(crate::schema::load).transpose() {
@@ -545,5 +587,25 @@ mod tests {
         let w = super::unmatched_tools("--allowed-tools", &["shell".to_string()], &names).unwrap();
         assert!(w.contains("no tool matches 'shell'") && w.contains("bash, exit_plan, goal_brief, read"), "{w}");
         assert!(super::unmatched_tools("--allowed-tools", &["bash".into(), "task".into()], &names).is_none());
+    }
+
+    #[test]
+    fn effort_takes_a_level_or_a_budget_and_refuses_anything_else() {
+        assert_eq!(super::effort_arg(" High ").unwrap(), "high");
+        assert_eq!(super::effort_arg("4000").unwrap(), "4000");
+        assert!(super::effort_arg("0").is_err() && super::effort_arg("loud").is_err());
+    }
+
+    #[test]
+    fn the_request_comes_from_a_file_and_dash_leaves_it_to_stdin() {
+        let dir = std::env::temp_dir().join(format!("nexo-pf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("task.md");
+        std::fs::write(&f, "do the task\n").unwrap();
+        assert_eq!(super::request_text("-".into(), None).unwrap(), "");
+        assert_eq!(super::request_text("-".into(), Some(&f)).unwrap(), "do the task\n");
+        assert_eq!(super::request_text("and this".into(), Some(&f)).unwrap(), "do the task\n\nand this");
+        assert!(super::request_text(String::new(), Some(&dir.join("none"))).unwrap_err().contains("--prompt-file"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

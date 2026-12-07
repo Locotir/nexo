@@ -4,6 +4,7 @@
 
 ```
 nexo -p "fix the failing test" --output-format json --max-turns 20
+nexo -p - --effort high < task.md                # the whole prompt from stdin; same as --prompt-file task.md
 git diff | nexo -p "review this diff"            # plain stdin is added to the prompt
 nexo -p --input-format stream-json --output-format stream-json < messages.jsonl
 ```
@@ -16,7 +17,9 @@ Headless runs are saved as sessions but marked, so they stay out of `/resume`.
 
 | Flag | Meaning |
 | --- | --- |
-| `-p [PROMPT]` | Run without the interface. The prompt may be empty with `--input-format stream-json`. |
+| `-p [PROMPT]` | Run without the interface. The prompt may be empty with `--input-format stream-json`. `-p -` takes the prompt from stdin. |
+| `--prompt-file FILE` | Read the request from a file (text before any `-p` prompt). Unreadable file: exit 2. |
+| `--effort LEVEL` | Reasoning effort for this run: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` or a token budget. Over the configuration and `/effort`; a level the model lacks is lowered or raised to the nearest it takes. Nothing is written to the configuration. |
 | `--output-format text\|json\|stream-json` | What goes to stdout (below). Default `text`. |
 | `--json` | Older flag, kept as it was: every internal agent event as a JSON line (`{"event":"ready",...}`). New scripts should use `--output-format stream-json`. Cannot be combined with `--output-format`. |
 | `--input-format text\|stream-json` | `stream-json`: user messages as JSON lines on stdin. |
@@ -32,7 +35,7 @@ Headless runs are saved as sessions but marked, so they stay out of `/resume`.
 
 Nobody can be asked in a headless run: a tool call that needs permission is refused (the model sees "Permission denied") unless the mode is `yolo` or an allow rule covers it.
 
-`--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt` and `--json-schema` are refused (exit 2) without `-p`.
+`--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt`, `--json-schema`, `--effort` and `--prompt-file` are refused (exit 2) without `-p`.
 
 ## Exit codes
 

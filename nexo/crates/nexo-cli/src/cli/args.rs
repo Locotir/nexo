@@ -420,6 +420,17 @@ mod tests {
     }
 
     #[test]
+    fn effort_and_prompt_file_are_headless_flags() {
+        use clap::Parser;
+        let a = super::Args::try_parse_from(["nexo", "-p", "-", "--effort", "HIGH", "--prompt-file", "t.md"]).unwrap();
+        assert_eq!(a.prompt.as_deref(), Some("-"));
+        assert_eq!(a.headless.effort.as_deref(), Some("high"));
+        assert_eq!(a.headless.prompt_file, Some(std::path::PathBuf::from("t.md")));
+        assert!(a.headless.any());
+        assert!(super::Args::try_parse_from(["nexo", "-p", "x", "--effort", "loud"]).is_err());
+    }
+
+    #[test]
     fn name_is_parsed_trimmed_and_an_empty_one_is_refused() {
         use clap::Parser;
         let a = super::Args::try_parse_from(["nexo"]).unwrap();
