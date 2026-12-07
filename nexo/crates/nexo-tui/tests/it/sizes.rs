@@ -338,6 +338,13 @@ fn every_scene_at_the_four_sizes_matches_its_capture() {
     let update = std::env::var("NEXO_UPDATE_GOLDEN").is_ok();
     let mut wrong = Vec::new();
     for scene_name in SCENES {
+        // the shell card says the shell that runs here (`bash` or `pwsh` on Windows) and /help lists
+        // the macOS keys there: the captures hold the Linux screens, those two are checked on Linux
+        if !update
+            && ((scene_name == "running" && cfg!(windows)) || (scene_name == "help" && cfg!(target_os = "macos")))
+        {
+            continue;
+        }
         for (w, h) in SIZES {
             let mut a = scene(scene_name);
             let rows = capture(&mut a, w, h);
