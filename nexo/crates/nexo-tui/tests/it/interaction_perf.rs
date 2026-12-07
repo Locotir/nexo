@@ -778,3 +778,94 @@ fn key_during_streaming_is_drawn_without_waiting_out_the_frame() {
     // the stream keeps its ~60 fps cap: no more frames than one per FRAME besides the keys' own
     assert!(stream_draws <= 1000 / frame::FRAME.as_millis() as usize + 1, "{stream_draws}");
 }
+
+/// Many sub-agents starting and refreshing on a long conversation: each launch (task call, its start and the
+/// run's first state), each refresh (a new call of a run and its updated state), the beat that repaints the
+/// running rows and a key typed between refreshes, measured from the event to the completed frame. Release
+/// build, 2400 blocks and 200 running runs: p95 0.34 ms a launch, 0.32 a refresh, 0.78 a beat, 0.24 a key.
+#[test]
+fn many_subagents_start_refresh_and_typing_latency() {
+    use nexo_core::subs::{SubInfo, SubItem, SubState};
+    let info = |k: usize, tokens: u64| SubInfo {
+        id: format!("spawn{k}#{}", k + 1),
+        profile: "general".into(),
+        provider: Some("local".into()),
+        model: Some("test".into()),
+        reasoning_effort: None,
+        title: format!("inspect module {k}"),
+        state: SubState::Background,
+        started_ms: 1_800_000_000_000,
+        ended_ms: None,
+        tokens_in: tokens,
+        tokens_out: tokens / 10,
+        cost_usd: 0.0,
+    };
+    for runs in [50, 200] {
+        let cwd = tempfile::tempdir().unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let opts = TuiOptions { cwd: cwd.path().into(), animations: false, group_tools: true, ..Default::default() };
+        let mut a = App::new(opts, tx);
+        a.unlock();
+        a.drop_banner();
+        for i in 0..CARDS {
+            a.push(Block::User { text: format!("history {i}"), at: None });
+            a.push(Block::Assistant {
+                text: format!("answer {i}: ").repeat(8),
+                streaming: false,
+                at: None,
+                started: None,
+                took_ms: None,
+            });
+        }
+        a.handle_agent(AgentEvent::TurnStart { turn: 1 });
+        let mut term = Term::new(TestBackend::new(100, 36)).unwrap();
+        a.follow = true;
+        draw_frame(&mut term, &mut a).unwrap();
+        let mut spawns = Vec::with_capacity(runs);
+        for k in 0..runs {
+            let id = format!("spawn{k}");
+            let call = AgentEvent::ToolCall {
+                id: id.clone(),
+                name: "task".into(),
+                args: serde_json::json!({"prompt": format!("inspect module {k}"), "background": true}),
+                summary: format!("inspect module {k}"),
+            };
+            let (start, state) = (AgentEvent::ToolStart { id }, AgentEvent::SubState { info: info(k, 0) });
+            spawns.push(frame(&mut a, &mut term, |a| {
+                a.handle_agent(call);
+                a.handle_agent(start);
+                a.handle_agent(state);
+            }));
+        }
+        assert_eq!(a.sub_runs.iter().filter(|r| r.info.state.running()).count(), runs);
+        let mut refreshes = Vec::with_capacity(N);
+        let mut keys = Vec::with_capacity(N);
+        let mut ticks = Vec::with_capacity(N);
+        for i in 0..N {
+            let k = (i * 7) % runs;
+            let item = SubItem::Call {
+                id: format!("c{i}"),
+                name: "read".into(),
+                summary: format!("src/file_{i}.rs"),
+                args: String::new(),
+            };
+            let (sub, state) = (
+                AgentEvent::Sub { id: info(k, 0).id, item },
+                AgentEvent::SubState { info: info(k, 1000 * (i as u64 + 1)) },
+            );
+            refreshes.push(frame(&mut a, &mut term, |a| {
+                a.handle_agent(sub);
+                a.handle_agent(state);
+            }));
+            ticks.push(frame(&mut a, &mut term, |a| a.tick_frame(true)));
+            let ev = Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+            keys.push(frame(&mut a, &mut term, |a| event::handle(a, ev)));
+            assert_eq!(a.input.text(), "x".repeat(i + 1));
+        }
+        let blocks = a.blocks.len();
+        report(&format!("spawn/{runs}"), blocks, &mut spawns);
+        report(&format!("refresh/{runs}"), blocks, &mut refreshes);
+        report(&format!("type/{runs}"), blocks, &mut keys);
+        report(&format!("tick/{runs}"), blocks, &mut ticks);
+    }
+}
