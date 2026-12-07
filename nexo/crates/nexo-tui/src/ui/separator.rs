@@ -67,11 +67,8 @@ pub(super) fn draw_separator(f: &mut Frame, app: &mut App, area: Rect) {
                     line
                 }
             }
-            None if mode_tint(theme, app.permission_mode).is_some()
-                || crate::motion::within(app.fx.mode_at, app.now(), crate::motion::MODE_MS) =>
-            {
-                mode_rule(app, w)
-            }
+            // a change of mode wipes first; the end of a turn glows the same in every mode
+            None if crate::motion::within(app.fx.mode_at, app.now(), crate::motion::MODE_MS) => mode_rule(app, w),
             None => match app.fx.turn_done.filter(|t| {
                 app.opts.animations && !theme.mono && crate::motion::within(Some(*t), app.now(), crate::motion::GLOW_MS)
             }) {
@@ -139,14 +136,6 @@ pub(crate) fn mode_tint(theme: &Theme, mode: PermissionMode) -> Option<(ratatui:
     }
 }
 
-/// The colour of the rule's line in `mode`: a tint of the mode's colour, the border otherwise.
-fn rule_colour(theme: &Theme, mode: PermissionMode) -> ratatui::style::Color {
-    match mode_tint(theme, mode) {
-        Some((c, _)) => crate::motion::fade(theme, theme.border, c, 0.55),
-        None => theme.border,
-    }
-}
-
 /// The rule over the draft in a sub-agent's conversation: `─ sub · title ────`, the title cut to fit, `· ended`
 /// when the run is over.
 fn sub_rule(app: &App, w: usize) -> Line<'static> {
@@ -171,7 +160,7 @@ fn sub_rule(app: &App, w: usize) -> Line<'static> {
     } else {
         truncate(&format!("{head}{title}{tail}"), room)
     };
-    let line = theme.style(rule_colour(theme, app.permission_mode));
+    let line = theme.style(theme.border);
     if room == 0 {
         return Line::from(Span::styled("─".repeat(w), line));
     }
@@ -194,9 +183,10 @@ fn sub_rule(app: &App, w: usize) -> Line<'static> {
     ])
 }
 
-/// The rule over the draft in `mode`, one styled cell per column: `─ ◇ plan ─────`.
+/// The rule over the draft in `mode`, one styled cell per column: `─ ◇ plan ─────`. Only the name wears the
+/// mode's colour; the line stays the plain border, so its lights look the same in every mode.
 fn mode_cells(theme: &Theme, mode: PermissionMode, w: usize) -> Vec<(char, Style)> {
-    let line = theme.style(rule_colour(theme, mode));
+    let line = theme.style(theme.border);
     let mut out = Vec::with_capacity(w);
     // ask has no tint, but the rule still names it (dim), so a quiet mode is told from a hidden one
     let named = mode_tint(theme, mode).or(Some((theme.dim, "ask")));
@@ -280,8 +270,7 @@ pub(crate) const DOT_BEATS: usize = 6;
 
 pub fn activity_line(app: &App, verb: &str, w: usize) -> Line<'static> {
     let theme = &app.theme;
-    // the mode keeps its colour while the agent works
-    let border = theme.style(rule_colour(theme, app.permission_mode));
+    let border = theme.style(theme.border);
     // Leave the tag untouched, even when the activity itself is longer than the available row.
     let room = rule_tag(app, w.min(u16::MAX as usize) as u16).map_or(w, |(x, _)| (x as usize).saturating_sub(1));
     let mut spans = if room >= 6 {

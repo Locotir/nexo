@@ -127,6 +127,34 @@ fn the_title_bar_names_the_mode_like_the_rule_over_the_draft() {
 }
 
 #[test]
+fn the_rule_line_stays_the_plain_border_in_every_mode() {
+    let mut a = app();
+    for (mode, word) in [
+        (PermissionMode::Ask, "ask"),
+        (PermissionMode::AcceptEdits, "✎ accept edits"),
+        (PermissionMode::ReadOnly, "◉ read-only"),
+        (PermissionMode::Auto, "▲ YOLO"),
+        (PermissionMode::Plan, "◇ plan"),
+    ] {
+        a.permission_mode = mode;
+        // while the model works, the lights on the line start from the same colour in every mode
+        let line = nexo_tui::ui::activity_line(&a, "Thinking", 80);
+        for s in line.spans.iter().filter(|s| s.content.contains('─')) {
+            assert_eq!(s.style.fg, Some(a.theme.border), "{word} working: {:?}", s.content);
+        }
+        // at rest only the mode's name wears its colour
+        let buf = draw(&mut a, 120, 24);
+        let rows = rows_of(&buf);
+        let y = rows.iter().position(|r| r.starts_with(&format!("─ {word} "))).expect("rule") as u16;
+        for x in 0..120 {
+            if buf[(x, y)].symbol() == "─" {
+                assert_eq!(buf[(x, y)].fg, a.theme.border, "{word} at rest, column {x}");
+            }
+        }
+    }
+}
+
+#[test]
 fn the_vim_normal_mark_wears_no_permission_colour() {
     let mut a = app();
     a.permission_mode = PermissionMode::AcceptEdits;
