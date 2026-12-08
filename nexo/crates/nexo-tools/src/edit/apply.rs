@@ -205,6 +205,10 @@ pub fn match_line_ends(text: &str, old: &str, new: &str) -> (String, String) {
     let lf = |s: &str| s.replace("\r\n", "\n");
     let crlf = |s: &str| lf(s).replace('\n', "\r\n");
     let file_crlf = text.contains("\r\n");
+    let all_crlf = file_crlf && text.matches('\n').count() == text.matches("\r\n").count();
+    if all_crlf && old.contains('\n') && text.contains(&crlf(old)) {
+        return (crlf(old), crlf(new));
+    }
     if !text.contains(old) {
         if file_crlf && old.contains('\n') && text.contains(&crlf(old)) {
             return (crlf(old), crlf(new));
@@ -213,7 +217,6 @@ pub fn match_line_ends(text: &str, old: &str, new: &str) -> (String, String) {
             return (lf(old), lf(new));
         }
     }
-    let all_crlf = file_crlf && text.matches('\n').count() == text.matches("\r\n").count();
     if all_crlf && !old.contains('\n') {
         (old.to_string(), crlf(new))
     } else {

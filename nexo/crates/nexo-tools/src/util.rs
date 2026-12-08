@@ -239,7 +239,8 @@ fn check_writable(target: &Path) -> std::io::Result<()> {
 
 /// Writes `data` to `path` whole or not at all: into a new file beside it, then renamed over it
 /// (`rename` replaces an existing file on Windows too). A link is followed, so the file it points
-/// to is the one replaced; an existing file keeps its permissions, and a read-only one is refused.
+/// to is the one replaced; an existing file keeps its permissions and owner (where allowed), hard
+/// links stay linked by writing in place, and a read-only file is refused.
 pub async fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::sync::atomic::{AtomicU64, Ordering};
     use tokio::io::AsyncWriteExt;
@@ -256,31 +257,56 @@ pub async fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
         }
     }
     let target = tokio::fs::canonicalize(&target).await.unwrap_or(target);
-    let perms = tokio::fs::metadata(&target).await.ok().map(|m| m.permissions());
+    let orig_meta = tokio::fs::metadata(&target).await.ok();
+    let perms = orig_meta.as_ref().map(|m| m.permissions());
     #[cfg(unix)]
-    if perms.is_some() {
+    if orig_meta.is_some() {
         check_writable(&target)?;
     }
     if perms.as_ref().is_some_and(|p| p.readonly()) {
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the file is read-only"));
     }
+    #[cfg(unix)]
+    if orig_meta.as_ref().is_some_and(|m| std::os::unix::fs::MetadataExt::nlink(m) > 1) {
+        let mut f = tokio::fs::OpenOptions::new().write(true).truncate(true).open(&target).await?;
+        f.write_all(data).await?;
+        f.sync_all().await?;
+        return Ok(());
+    }
     let dir = target.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let tmp = dir.join(format!(".{name}.nexo-{}-{n}.tmp", std::process::id()));
+    #[cfg(unix)]
+    let orig_mode = orig_meta.as_ref().map(|m| std::os::unix::fs::MetadataExt::mode(m) & 0o777);
+    #[cfg(not(unix))]
+    let orig_mode: Option<u32> = None;
     let written = async {
-        let mut f = tokio::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).await.map_err(|e| match e
-            .kind()
-        {
-            std::io::ErrorKind::PermissionDenied => std::io::Error::new(
-                e.kind(),
-                format!("the folder {} is not writable: {e}", nexo_core::shell::slashed(dir)),
-            ),
-            _ => e,
-        })?;
+        let mut f = open_atomic_tmp(&tmp, dir, orig_mode).await?;
         f.write_all(data).await?;
+        #[cfg(unix)]
+        if let Some(m) = &orig_meta {
+            use std::os::unix::fs::MetadataExt;
+            use std::os::unix::io::AsRawFd;
+            let std_file = f.into_std().await;
+            let fd = std_file.as_raw_fd();
+            // Preserve owner/group when permitted (e.g. running as root); fall back to group-only on EPERM.
+            // SAFETY: `fd` is a valid open file descriptor owned by `std_file`.
+            if unsafe { libc::fchown(fd, m.uid(), m.gid()) } != 0
+                && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+            {
+                // SAFETY: `fd` is a valid open file descriptor owned by `std_file`; `!0` leaves uid unchanged.
+                let _ = unsafe { libc::fchown(fd, !0 as libc::uid_t, m.gid()) };
+            }
+            f = tokio::fs::File::from_std(std_file);
+        }
+        #[cfg(unix)]
+        if let Some(p) = perms {
+            f.set_permissions(p).await?;
+        }
         f.sync_all().await?;
         drop(f);
+        #[cfg(not(unix))]
         if let Some(p) = perms {
             tokio::fs::set_permissions(&tmp, p).await?;
         }
@@ -291,6 +317,26 @@ pub async fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
         let _ = tokio::fs::remove_file(&tmp).await;
     }
     written
+}
+
+async fn open_atomic_tmp(tmp: &Path, dir: &Path, orig_mode: Option<u32>) -> std::io::Result<tokio::fs::File> {
+    let mut opts = tokio::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        opts.custom_flags(libc::O_NOFOLLOW);
+        if let Some(mode) = orig_mode {
+            opts.mode(mode);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = orig_mode;
+    opts.open(tmp).await.map_err(|e| match e.kind() {
+        std::io::ErrorKind::PermissionDenied => {
+            std::io::Error::new(e.kind(), format!("the folder {} is not writable: {e}", nexo_core::shell::slashed(dir)))
+        }
+        _ => e,
+    })
 }
 
 /// The first line of a command, cut for a summary.
@@ -399,6 +445,37 @@ mod tests {
         write_atomic(&d.path().join("link"), b"hi").await.unwrap();
         assert!(std::fs::symlink_metadata(d.path().join("link")).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(d.path().join("real.txt")).unwrap(), "hi");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn write_atomic_opens_temp_with_original_mode_and_preserves_hard_links() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let d = tempfile::tempdir().unwrap();
+        // Temp file for a 0600 file must be born 0600, never exposed with default umask mode.
+        let tmp = d.path().join(".secret.tmp");
+        let f = open_atomic_tmp(&tmp, d.path(), Some(0o600)).await.unwrap();
+        assert_eq!(std::fs::metadata(&tmp).unwrap().permissions().mode() & 0o777, 0o600);
+        drop(f);
+        std::fs::remove_file(&tmp).unwrap();
+
+        let env = d.path().join(".env");
+        std::fs::write(&env, "A=1\n").unwrap();
+        std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o600)).unwrap();
+        write_atomic(&env, b"A=2\n").await.unwrap();
+        assert_eq!(std::fs::read_to_string(&env).unwrap(), "A=2\n");
+        assert_eq!(std::fs::metadata(&env).unwrap().permissions().mode() & 0o777, 0o600);
+
+        // Hard-linked files stay linked (same inode, both names see the new content).
+        let a = d.path().join("a.txt");
+        let b = d.path().join("b.txt");
+        std::fs::write(&a, "old").unwrap();
+        std::fs::hard_link(&a, &b).unwrap();
+        let ino = std::fs::metadata(&a).unwrap().ino();
+        write_atomic(&a, b"new").await.unwrap();
+        assert_eq!(std::fs::metadata(&a).unwrap().ino(), ino);
+        assert_eq!(std::fs::metadata(&b).unwrap().ino(), ino);
+        assert_eq!(std::fs::read_to_string(&b).unwrap(), "new");
     }
 
     fn utf16(text: &str, le: bool, bom: bool) -> Vec<u8> {

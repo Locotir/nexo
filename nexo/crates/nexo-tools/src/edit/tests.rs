@@ -77,6 +77,19 @@ async fn edits_a_crlf_file_and_keeps_its_line_ends() {
 }
 
 #[tokio::test]
+async fn exact_crlf_match_and_leading_lf_preserve_crlf_in_replacement() {
+    let d = tempfile::tempdir().unwrap();
+    let c = ToolContext::new(d.path().to_path_buf());
+    std::fs::write(d.path().join("w.txt"), "one\r\ntwo\r\nthree\r\n").unwrap();
+    let out = Edit.run(json!({"path": "w.txt", "old_string": "one\r\ntwo", "new_string": "1\n2"}), &c).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(std::fs::read_to_string(d.path().join("w.txt")).unwrap(), "1\r\n2\r\nthree\r\n");
+    let out = Edit.run(json!({"path": "w.txt", "old_string": "\n2", "new_string": "\nchanged\nextra"}), &c).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(std::fs::read_to_string(d.path().join("w.txt")).unwrap(), "1\r\nchanged\r\nextra\r\nthree\r\n");
+}
+
+#[tokio::test]
 async fn refuses_a_file_that_is_not_utf8_and_leaves_it_alone() {
     let d = tempfile::tempdir().unwrap();
     let c = ToolContext::new(d.path().to_path_buf());
