@@ -135,6 +135,18 @@ fn badge_foreground(background: Color, preferred: Color) -> Color {
     }
 }
 
+/// The colour of a sub-agent's model: a stable hash of `provider/model` into theme hues that read on its ground,
+/// so two lines with the same colour run the same model. Mono keeps the accent.
+pub(super) fn model_hue(model: &str, theme: &Theme) -> Color {
+    if theme.mono {
+        return theme.accent;
+    }
+    let hues = [theme.accent, theme.accent2, theme.success, theme.warn2, theme.h1];
+    // FNV-1a: fixed across runs and platforms, unlike the std hasher.
+    let h = model.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    hues[(h % hues.len() as u64) as usize]
+}
+
 /// A sub-agent's line: ` general  codex/gpt · medium · task`. `spinner` makes the model shimmer while the run
 /// works (None: no motion); an ended run is all dim. The task is cut to fit one row.
 pub(super) fn agent_line(run: &AgentRun, spinner: Option<usize>, theme: &Theme, w: usize) -> Vec<Line<'static>> {
@@ -168,8 +180,10 @@ pub(super) fn agent_line(run: &AgentRun, spinner: Option<usize>, theme: &Theme, 
         Span::raw(" "),
     ];
     match spinner.filter(|_| run.running) {
-        Some(frame) => spans.extend(super::live_marks::shimmer(&run.model, frame, theme)),
-        None if run.running => spans.push(Span::styled(run.model.clone(), theme.style(theme.accent))),
+        Some(frame) => {
+            spans.extend(super::live_marks::shimmer_in(&run.model, frame, theme, model_hue(&run.model, theme)))
+        }
+        None if run.running => spans.push(Span::styled(run.model.clone(), theme.style(model_hue(&run.model, theme)))),
         None => spans.push(Span::styled(run.model.clone(), dim)),
     }
     if let Some(e) = &run.effort {
@@ -329,5 +343,25 @@ mod badge_contrast_tests {
             }
         }
         assert_eq!(badge_foreground(Color::Rgb(0, 255, 0), Color::Rgb(0, 0, 0)), Color::Rgb(0, 0, 0));
+    }
+
+    #[test]
+    fn a_model_keeps_its_colour_and_different_models_differ() {
+        let models = ["anthropic/claude-opus-4", "openai/gpt-5", "codex/gpt-5", "google/gemini-2.5-pro"];
+        for theme in [Theme::dark(), Theme::light()] {
+            let hues = [theme.accent, theme.accent2, theme.success, theme.warn2, theme.h1];
+            let picked: Vec<Color> = models.iter().map(|m| model_hue(m, &theme)).collect();
+            for (m, c) in models.iter().zip(&picked) {
+                assert_eq!(model_hue(m, &theme), *c, "{m} keeps its colour");
+                assert!(hues.contains(c), "{m} takes a theme hue");
+            }
+            for (i, a) in picked.iter().enumerate() {
+                assert!(picked[i + 1..].iter().all(|b| b != a), "{models:?} -> {picked:?}");
+            }
+            for (i, a) in hues.iter().enumerate() {
+                assert!(hues[i + 1..].iter().all(|b| b != a), "the palette has distinct hues");
+            }
+        }
+        assert_eq!(model_hue("openai/gpt-5", &Theme::mono()), Theme::mono().accent);
     }
 }

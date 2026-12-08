@@ -13,6 +13,11 @@ pub(super) fn robot(running: bool, beat: usize) -> &'static str {
 
 /// `word` with a light running across it, frame by frame.
 pub(super) fn shimmer(word: &str, frame: usize, theme: &Theme) -> Vec<Span<'static>> {
+    shimmer_in(word, frame, theme, theme.accent)
+}
+
+/// `shimmer` whose light is `lit` instead of the accent.
+pub(super) fn shimmer_in(word: &str, frame: usize, theme: &Theme, lit: Color) -> Vec<Span<'static>> {
     let n = word.chars().count() as f32;
     let pos = (frame as f32 * 0.36) % (n + 8.0) - 3.0;
     word.chars()
@@ -22,7 +27,7 @@ pub(super) fn shimmer(word: &str, frame: usize, theme: &Theme) -> Vec<Span<'stat
             Span::styled(
                 c.to_string(),
                 Style::default()
-                    .fg(crate::motion::fade(theme, theme.fg, theme.accent, near * 0.45))
+                    .fg(crate::motion::fade(theme, theme.fg, lit, near * 0.45))
                     .add_modifier(Modifier::BOLD),
             )
         })
