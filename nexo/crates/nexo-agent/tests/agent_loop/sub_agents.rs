@@ -920,3 +920,118 @@ async fn a_sub_agent_sends_the_level_set_for_the_session() {
     assert_eq!((reqs[0].reasoning, reqs[1].reasoning, reqs[2].reasoning), (high, high, high));
     r.stop().await;
 }
+
+/// One model reply that asks for `n` `task` calls of a kind that can write, `t1` to `tn`.
+fn tasks(n: usize, prompt: &str, background: bool) -> Vec<StreamEvent> {
+    let mut evs = Vec::new();
+    for i in 1..=n {
+        let id = format!("t{i}");
+        evs.push(StreamEvent::ToolCallStart { id: id.clone(), name: "task".into() });
+        let args = json!({"agent": "general", "prompt": format!("{prompt} {i}"), "background": background});
+        evs.push(StreamEvent::ToolCallEnd { id, name: "task".into(), args });
+    }
+    evs.extend([StreamEvent::Finish(FinishReason::ToolUse), StreamEvent::Done]);
+    evs
+}
+
+fn task_outputs(evs: &[AgentEvent]) -> Vec<(String, ToolOutput, u64)> {
+    evs.iter()
+        .filter_map(|e| match e {
+            AgentEvent::ToolDone { id, output, elapsed_ms } if id.starts_with('t') => {
+                Some((id.clone(), output.clone(), *elapsed_ms))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Sub-agents that can write, one launch after the other (as without `parallel_tasks`).
+fn one_at_a_time() -> Config {
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.agent.parallel_tasks = false;
+    cfg
+}
+
+#[tokio::test]
+async fn ten_background_writers_in_one_batch_are_started_without_waiting_for_their_briefings() {
+    // each briefing takes 300 ms, as one over a long session takes seconds
+    nexo_agent::brief::set_test_slow_briefing("slow-brief-batch", Duration::from_millis(300));
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![Reply::Events(tasks(10, "slow-brief-batch", true))]);
+    let mut r = start(client, one_at_a_time(), None, d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "ten jobs".into(), attachments: vec![] });
+    let evs = r.turn().await;
+    let outs = task_outputs(&evs);
+    assert_eq!(outs.len(), 10, "{outs:?}");
+    for (id, out, _) in &outs {
+        assert!(out.content.contains("Started sub-agent job"), "{id}: {}", out.content);
+    }
+    let tool_ms: u64 = outs.iter().map(|(_, _, ms)| ms).sum();
+    eprintln!("10 background launches: {tool_ms} ms of tool time");
+    assert!(tool_ms < 1000, "the batch held the turn {tool_ms} ms");
+    r.stop().await;
+}
+
+/// The jobs as the registry lists them now.
+async fn jobs_now(r: &mut Running) -> Vec<nexo_core::jobs::JobInfo> {
+    r.send(AgentCommand::ShowJobs);
+    let evs = r.until(|e| matches!(e, AgentEvent::Jobs { .. })).await;
+    match evs.last() {
+        Some(AgentEvent::Jobs { jobs }) => jobs.clone(),
+        _ => unreachable!(),
+    }
+}
+
+#[tokio::test]
+async fn a_stop_during_a_batch_keeps_the_background_jobs_already_started_and_does_not_wait_for_a_briefing() {
+    nexo_agent::brief::set_test_slow_briefing("slow-brief-stop", Duration::from_secs(3));
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![Reply::Events(tasks(3, "slow-brief-stop", true))]);
+    let mut r = start(client, one_at_a_time(), None, d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "three jobs".into(), attachments: vec![] });
+    let mut evs = r.until(|e| matches!(e, AgentEvent::ToolDone { id, .. } if id == "t1")).await;
+    let stopped = std::time::Instant::now();
+    r.send(AgentCommand::Interrupt);
+    evs.extend(r.turn().await);
+    let waited = stopped.elapsed();
+    eprintln!("stop to turn end during a batch: {} ms", waited.as_millis());
+    assert!(waited < Duration::from_secs(1), "the stop waited {waited:?}");
+    let outs = task_outputs(&evs);
+    let started: Vec<_> = outs.iter().filter(|(_, o, _)| o.content.contains("Started sub-agent job")).collect();
+    assert!(!started.is_empty(), "{outs:?}");
+    // a launch is either started or not run at all: none comes back as a bare "cancelled"
+    for (id, out, _) in &outs {
+        assert!(out.content.contains("Started sub-agent job") || out.content.contains("interrupted"), "{id}: {out:?}");
+    }
+    // and the jobs started belong to the session: the stop of the turn did not kill them
+    let jobs = jobs_now(&mut r).await;
+    assert_eq!(jobs.len(), started.len(), "{jobs:?}");
+    assert!(jobs.iter().all(|j| j.status.running()), "{jobs:?}");
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn a_stop_ends_a_waited_for_sub_agent_without_waiting_for_its_briefing() {
+    nexo_agent::brief::set_test_slow_briefing("slow-brief-front", Duration::from_secs(3));
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![Reply::Events(tasks(1, "slow-brief-front", false))]);
+    let mut r = start(client, one_at_a_time(), None, d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "one task".into(), attachments: vec![] });
+    let mut evs = r.until(|e| matches!(e, AgentEvent::ToolStart { id } if id == "t1")).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let stopped = std::time::Instant::now();
+    r.send(AgentCommand::Interrupt);
+    evs.extend(r.turn().await);
+    let waited = stopped.elapsed();
+    eprintln!("stop to turn end with a waited-for sub-agent: {} ms", waited.as_millis());
+    assert!(waited < Duration::from_secs(1), "the stop waited {waited:?}");
+    let outs = task_outputs(&evs);
+    assert!(outs[0].1.is_error && outs[0].1.content.contains("interrupted"), "{outs:?}");
+    // one the call waited for ends with the call
+    let jobs = jobs_now(&mut r).await;
+    assert!(jobs.iter().all(|j| !j.status.running()), "{jobs:?}");
+    r.stop().await;
+}

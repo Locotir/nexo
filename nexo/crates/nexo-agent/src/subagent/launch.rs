@@ -44,8 +44,12 @@ impl SubAgent {
     ) -> Result<Started, String> {
         let snapshot_check = approved.as_ref().map(|(_, _, permit, _)| permit.snapshot_check());
         let approved_check = approved.as_ref().map(|(p, mode, _, _)| (*p, *mode));
-        let check = || -> Result<(), String> {
-            if ctx.cancel.is_cancelled() {
+        // a run in the background belongs to the session once its job is registered: a stop of the turn (Esc, or
+        // Enter on a queued request) does not undo it, while one the call waits for ends with the call
+        let background = l.background;
+        let mut registered = false;
+        let check = |registered: bool| -> Result<(), String> {
+            if ctx.cancel.is_cancelled() && !(registered && background) {
                 return Err("cancelled".into());
             }
             if let Some((permissions, mode)) = approved_check {
@@ -56,7 +60,7 @@ impl SubAgent {
             }
             Ok(())
         };
-        check()?;
+        check(registered)?;
         let Launch {
             agent: name,
             prompt,
@@ -194,7 +198,8 @@ impl SubAgent {
             ids.push(job.id());
         }
         drop(workers);
-        check()?;
+        registered = true;
+        check(registered)?;
         if let Some(snapshot) = &snapshot_check {
             snapshot.check_snapshot(ctx).await?;
         }
@@ -234,23 +239,17 @@ impl SubAgent {
                 base
             }
         };
-        check()?;
+        check(registered)?;
         if let Some(snapshot) = &snapshot_check {
             snapshot.check_snapshot(ctx).await?;
         }
         // what names the run in the claims is the person's or model's own words, before the hooks add to them
         let own_words = description.unwrap_or(prompt);
         let prompt = prompt_owned.as_str();
-        let briefing = match &host {
-            Some(h) if !start_clean && self.brief.tokens > 0 => {
-                brief::build(prompt, &h.history().await, &ctx.cwd, &self.brief).await
-            }
-            _ => None,
-        };
-        check()?;
-        if let Some(snapshot) = &snapshot_check {
-            snapshot.check_snapshot(ctx).await?;
-        }
+        // the briefing is made by the started job, not by the call: on a long session it takes a while, and a
+        // batch of background starts would hold the turn (and the person's Esc or queued request) that long
+        let brief_with =
+            host.clone().filter(|_| !start_clean && self.brief.tokens > 0).map(|h| (h, self.brief.clone()));
         let mut run = Run {
             client: self.client.clone(),
             target: self.target.clone(),
@@ -285,7 +284,7 @@ impl SubAgent {
         } else {
             None
         };
-        let phase_check = match check() {
+        let phase_check = match check(registered) {
             Ok(()) => match &snapshot_check {
                 Some(snapshot) => snapshot.check_snapshot(ctx).await,
                 None => Ok(()),
@@ -387,6 +386,15 @@ impl SubAgent {
                         }
                     }
                 }
+            };
+            // a stop does not wait for the briefing: its work off the runtime cannot be cut short, only left
+            let briefing = match brief_with {
+                Some((h, cfg)) => tokio::select! {
+                    biased;
+                    _ = jctx.cancel.cancelled() => None,
+                    b = async { brief::build(&prompt, &h.history().await, &main_cwd, &cfg).await } => b,
+                },
+                None => None,
             };
             if let Some(b) = &briefing {
                 say(b.line());

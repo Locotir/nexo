@@ -174,7 +174,30 @@ fn finish_briefing(result: Result<Option<Brief>, tokio::task::JoinError>) -> Opt
     }
 }
 
+/// Tests only (feature `test-knobs`): briefings whose task holds the needle take this long, as on a long session.
+#[cfg(feature = "test-knobs")]
+static TEST_SLOW: std::sync::Mutex<Vec<(String, std::time::Duration)>> = std::sync::Mutex::new(Vec::new());
+
+/// Tests only: makes the briefing of any task that contains `needle` take `wait` more. Never built into nexo itself.
+#[cfg(feature = "test-knobs")]
+#[doc(hidden)]
+pub fn set_test_slow_briefing(needle: &str, wait: std::time::Duration) {
+    TEST_SLOW.lock().unwrap_or_else(|e| e.into_inner()).push((needle.to_owned(), wait));
+}
+
 fn build_sync(task: &str, history: &Arc<Vec<Message>>, cwd: &Path, cfg: &BriefConfig) -> Option<Brief> {
+    #[cfg(feature = "test-knobs")]
+    {
+        let wait = TEST_SLOW
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(n, _)| task.contains(n.as_str()))
+            .map(|(_, w)| *w);
+        if let Some(w) = wait {
+            std::thread::sleep(w);
+        }
+    }
     let ledger = Ledger::of(history, cwd, cfg.check_disk, task);
     let (mut head, mut facts) = ledger.render(cfg.tokens * 2 / 5);
     let graph = crate::dual_graph::DualGraph::build(history, None, None);
