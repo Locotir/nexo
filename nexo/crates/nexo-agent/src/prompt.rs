@@ -56,13 +56,16 @@ pub const RAW_MARK: &str = "<!-- nexo: raw -->";
 /// would write its answer twice.
 const CLOSE_ON_VERIFIED: &str = "- When your last calls only confirm finished work (a test run, a check), put the answer for the person in that same message: if everything passes the turn ends there; if something fails you get the result and go on.";
 
+/// What follows the full text's list on how to work: the `agent.close_on_verified` line goes right before it.
+const AFTER_WORK: &str = "\n\n## Proof and honesty";
+
 /// The built-in text for a model with context window `window`, with the line for `agent.close_on_verified`
-/// when that setting is on (the compact text does not have it).
+/// when that setting is on (the compact text does not have it): the last item of the list on how to work.
 fn base_for(window: Option<u64>, close_on_verified: bool) -> String {
     let mut out = built_in_for(window).to_string();
     if close_on_verified && !is_compact(window) {
-        out.push('\n');
-        out.push_str(CLOSE_ON_VERIFIED);
+        let at = out.find(AFTER_WORK).unwrap_or(out.len());
+        out.insert_str(at, &format!("\n{CLOSE_ON_VERIFIED}"));
     }
     out
 }

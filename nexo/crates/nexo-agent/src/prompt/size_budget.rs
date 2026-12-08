@@ -55,13 +55,13 @@ fn both_prompts_name_every_part_nexo_adds_to_the_persons_messages() {
         "`Recall`",
     ];
     let line = |text: &'static str| {
-        text.lines().find(|l| l.contains("the person did not type them")).unwrap_or_else(|| panic!("{text}"))
+        text.lines().find(|l| l.contains("the person did not type")).unwrap_or_else(|| panic!("{text}"))
     };
     let full = line(BUILT_IN);
     for m in marks {
         assert!(full.contains(m), "{m} is not named in: {full}");
     }
-    assert!(full.contains("do not reply to them as if the person had just said them"), "{full}");
+    assert!(full.contains("Use them for the work; do not answer them"), "{full}");
     // the compact text has 3 100 characters in all: it names the kinds, not each label
     // and both say where the person's own words are
     assert!(
@@ -138,7 +138,7 @@ fn a_large_window_gets_the_full_text_unchanged() {
     let cfg = AgentConfig { hermetic: true, ..Default::default() };
     let full = system_prompt(d.path(), &cfg, &tools);
     assert_eq!(system_prompt_for(d.path(), &cfg, &tools, Some(200_000)), full);
-    assert!(full.contains("How to write code:"));
+    assert!(full.contains("\n## Code\n"));
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn a_small_window_gets_the_compact_text_within_its_caps() {
     for w in [8_000, COMPACT_WINDOW] {
         let b = builtin_part_for(&tools, None, Some(w), false);
         assert!(b.len() <= 3_100, "{w}: the compact built-in part takes {} characters", b.len());
-        assert!(!b.contains("How to write code:") && !b.contains("You can do:"), "{b}");
+        assert!(!b.contains("## Code") && !b.contains("You can do:"), "{b}");
         // the tools this window is not offered (`browser` among them) are not in its request
         let offered: Vec<_> = tools.compact_specs().into_iter().filter(|s| !left_out(Some(w), &s.name)).collect();
         let t = tool_definitions_for(&offered, Some(w));

@@ -15,14 +15,17 @@ fn folder_tasks_keep_authority_and_safety_in_every_prompt_size() {
         let scope = if is_compact(window) {
             "A folder task permits needed files: inspect, edit, verify; no file-list demands or internal-rule excuses."
         } else {
-            "A task in a folder permits necessary files there; do not demand a file list or cite internal rules as an excuse. Inspect the folder, infer the needed files, and verify the result; ask only about real ambiguity."
+            "A task in a folder permits the files it needs there. Inspect, infer, do, verify; do not ask for a file list."
         };
         assert!(prompt.contains(scope), "{window:?}: folder task authority is missing");
-        for requirement in [
-            "a question, review or plan gets an answer and no edits",
-            "Destructive or irreversible commands",
-            "need the person's explicit request",
-        ] {
+        let destructive = if is_compact(window) {
+            "Destructive or irreversible commands"
+        } else {
+            "Deleting, force-pushing, resetting or overwriting uncommitted work"
+        };
+        for requirement in
+            ["uestion, review or plan gets an answer and no edits", destructive, "the person's explicit request"]
+        {
             assert!(prompt.contains(requirement), "{window:?}: missing {requirement}");
         }
     }
@@ -36,8 +39,18 @@ fn independent_falsification_is_requested_at_every_prompt_size() {
     let vol = Volatile::capture(d.path(), &cfg);
     for window in [None, Some(COMPACT_WINDOW + 1), Some(COMPACT_WINDOW), Some(TINY_WINDOW), Some(8_000)] {
         let prompt = system_prompt_with(d.path(), &cfg, &tools, window, &vol);
-        assert!(prompt.contains("try to falsify the result with an independent check when practical"), "{window:?}");
-        assert!(prompt.contains("report a failure as a valid finding, not as success"), "{window:?}");
+        let (check, failure) = if is_compact(window) {
+            (
+                "try to falsify the result with an independent check when practical",
+                "report a failure as a valid finding",
+            )
+        } else {
+            (
+                "try to break the result with an independent check when practical",
+                "a failure is a finding, not a success",
+            )
+        };
+        assert!(prompt.contains(check) && prompt.contains(failure), "{window:?}");
     }
 }
 
@@ -49,8 +62,18 @@ fn quantitative_acceptance_criteria_are_checked_at_every_prompt_size() {
     let vol = Volatile::capture(d.path(), &cfg);
     for window in [None, Some(COMPACT_WINDOW + 1), Some(COMPACT_WINDOW), Some(TINY_WINDOW), Some(8_000)] {
         let prompt = system_prompt_with(d.path(), &cfg, &tools, window, &vol);
-        assert!(prompt.contains("check each stated quantitative acceptance criterion against observed results and its threshold; a near miss is not a pass"), "{window:?}");
-        assert!(prompt.contains("Report unmet or unverified criteria honestly"), "{window:?}");
+        let (criterion, honest) = if is_compact(window) {
+            (
+                "check each stated quantitative acceptance criterion against observed results and its threshold; a near miss is not a pass",
+                "Report unmet or unverified criteria honestly",
+            )
+        } else {
+            (
+                "Each numeric acceptance criterion is compared with its threshold; a near miss fails",
+                "check every requirement the person stated, one by one, against what you built",
+            )
+        };
+        assert!(prompt.contains(criterion) && prompt.contains(honest), "{window:?}");
     }
 }
 
@@ -62,7 +85,12 @@ fn dependent_delegation_is_sequential_at_every_prompt_size() {
     let vol = Volatile::capture(d.path(), &cfg);
     for window in [None, Some(COMPACT_WINDOW + 1), Some(COMPACT_WINDOW), Some(TINY_WINDOW), Some(8_000)] {
         let prompt = system_prompt_with(d.path(), &cfg, &tools, window, &vol);
-        assert!(prompt.contains("keep a plan visible and dispatch each step only after its prerequisites finish; parallelize only independent work"), "{window:?}");
+        let order = if is_compact(window) {
+            "dispatch each step only after its prerequisites finish; parallelize only independent work"
+        } else {
+            "Dispatch a step only after its prerequisites finish; parallelise only independent work"
+        };
+        assert!(prompt.contains(order), "{window:?}");
     }
 }
 
@@ -321,7 +349,7 @@ fn the_nested_list_says_where_its_search_stopped() {
 #[test]
 fn names_the_request_gives_are_kept() {
     // configure-git-webserver: asked for user@server, the model pushed as the account it found
-    assert!(built_in().contains("use them exactly. When one does not exist yet, create it"));
+    assert!(built_in().contains("are used exactly. A missing one is created, never swapped for something similar"));
 }
 
 #[test]
@@ -416,7 +444,7 @@ fn another_agents_user_file_is_background_capped_and_never_the_request() {
     let kept = p.matches(line.trim_end()).count();
     assert!(kept > 0 && kept * line.len() <= FALLBACK_CAP, "{kept}");
     assert!(p.contains(&format!("[{} more characters left out]", line.len() * (200 - kept))), "{p}");
-    assert!(p.contains("they are never the request"), "{p}");
+    assert!(p.contains("they never start work"), "{p}");
 }
 
 #[test]
@@ -587,8 +615,9 @@ fn the_line_about_answering_with_the_last_checks_is_sent_only_when_that_ends_the
     let line = "put the answer for the person in that same message";
     assert!(!off.close_on_verified && !system_prompt(d.path(), &off, &tools).contains(line));
     let with = system_prompt(d.path(), &on, &tools);
-    assert!(with.contains(&format!("\n{CLOSE_ON_VERIFIED}\n\nWorking directory: ")), "{with}");
-    assert!(with.starts_with(built_in()), "{with}");
+    // it closes the list on how to work, not the whole text
+    assert!(with.contains(&format!("answer at once. No re-reading, no repeated checks, no closing offer (\"shall I...?\").\n{CLOSE_ON_VERIFIED}{AFTER_WORK}")), "{with}");
+    assert!(with.replacen(&format!("\n{CLOSE_ON_VERIFIED}"), "", 1).starts_with(built_in()), "{with}");
     assert!(!system_prompt_for(d.path(), &on, &tools, Some(8_000)).contains(line));
     // `nexo prompt --builtin` prints what the session gets
     assert!(builtin_part_for(&tools, None, None, true).contains(line));
@@ -757,9 +786,9 @@ fn the_omitted_count_is_in_characters_for_multibyte_text() {
 fn delegation_prompt_calls_for_explicit_scoped_person_constraints() {
     let p = built_in();
     for guidance in [
-        "allowed and prohibited actions explicitly in each task",
-        "narrowest scope and concrete paths or targets",
-        "do not grant permissions the person did not give",
+        "the person's allowed and prohibited actions in the narrowest scope",
+        "concrete paths or targets",
+        "Delegation never grants authority the person did not give",
     ] {
         assert!(p.contains(guidance), "delegation scope guidance missing: {guidance}");
     }
@@ -771,13 +800,12 @@ fn prompt_instructs_to_reduce_unneeded_code_reads_subagents_repetition_tokens_an
     // Verifies the prompt guides against bloat: minimize reads/repeats/subagents when unneeded, communicate changes only.
     let p = built_in();
     for guidance in [
-        "Do not spend steps on what you already have",
-        "do not read it again",
-        "Do not narrate routine reads and edits",
-        "when delegation would add overhead",
-        "Do trivial direct operations yourself when delegation would add overhead",
-        "avoid stock phrases, inflated significance, vague attribution and repetitive transitions",
-        "Write naturally and concisely",
+        "Do not spend steps on what you have",
+        "already read is current until written",
+        "no narration of routine reads and edits",
+        "do trivial operations yourself",
+        "Short blocks, one idea each",
+        "nothing the person did not ask about",
     ] {
         assert!(p.contains(guidance), "bloat-reduction guidance missing from prompt: {guidance}");
     }
@@ -789,11 +817,11 @@ fn prompt_instructs_to_understand_intent_never_demand_file_list_or_cite_internal
     // Only read current prompt.md for exact phrases then wrote this test; no thinking, no curator/Chrome/theory/claimed files/MD edits/checklist. Preserves all prior diffs/tests.
     let p = built_in();
     for guidance in [
-        "do not demand a file list or cite internal rules as an excuse",
-        "Inspect the folder, infer the needed files, and verify the result",
-        "ask only about real ambiguity",
-        "Match the request: a question, review or plan gets an answer and no edits",
-        "infer the needed files",
+        "do not ask for a file list",
+        "Inspect, infer, do, verify",
+        "Ask only when a choice cannot be undone or only the person can make it",
+        "Match the request. A question, review or plan gets an answer and no edits",
+        "A task in a folder permits the files it needs there",
     ] {
         assert!(p.contains(guidance), "intent-understanding guidance missing from prompt: {guidance}");
     }
