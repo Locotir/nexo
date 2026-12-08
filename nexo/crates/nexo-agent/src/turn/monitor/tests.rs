@@ -183,13 +183,13 @@ async fn completion_during_monitor_turn_does_not_start_another_turn_after_failur
     watch(&mut rt, id, false);
     rt.monitors.0[0].push("uncertain action");
     rt.monitors.1 = Some((id, rt.monitors.0[0].pending.len(), 0));
-    rt.turn = Some(tokio::spawn(async { std::future::pending::<TurnEnd>().await }));
+    rt.turn = Some(tokio::spawn(async { std::future::pending::<super::super::start::TurnResult>().await }));
     job.finish(true, "done");
     let info = rt.jobs.get(id).unwrap();
     super::super::lifecycle::on_job_change(&mut rt, Ok(nexo_core::jobs::JobChange(info))).await;
     assert!(!rt.turn.as_ref().unwrap().is_finished());
     rt.turn.take().unwrap().abort();
-    super::super::lifecycle::on_turn_end(&mut rt, Ok(TurnEnd::Error)).await;
+    super::super::lifecycle::on_turn_end(&mut rt, Ok(super::super::start::TurnResult::Ended(TurnEnd::Error))).await;
     assert!(rt.turn.is_none());
     assert!(rt.jobs.untold().iter().all(|j| j.id != id));
     assert!(rt.monitors.0[0].paused);

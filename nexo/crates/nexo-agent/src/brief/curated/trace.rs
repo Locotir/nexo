@@ -145,17 +145,17 @@ impl<'a> Trace<'a> {
                     _ => None,
                 };
                 let (chunks, words, terms) = if kind == Kind::Result {
-                    let lines: Vec<&str> = text.split('\n').collect();
-                    let chunks: Vec<Chunk> = split_paragraphs(&text)
+                    let chunks: Vec<Chunk> = split_paragraph_bytes(&text)
                         .into_iter()
-                        .map(|(a, b)| {
-                            let part = lines[a..b].join("\n");
-                            let (terms, words) = lex.analyze(&part);
-                            Chunk { lines: Some((a, b)), words, terms, error: is_error(&part) }
+                        .map(|(a, b, ba, bb)| {
+                            let part = &text[ba..bb];
+                            let (terms, words) = lex.analyze(part);
+                            Chunk { lines: Some((a, b)), words, terms, error: is_error(part) }
                         })
                         .collect();
-                    let terms = union(chunks.iter().map(|c| c.terms.clone()));
-                    (chunks, lex.words(&text), terms)
+                    let terms = union_refs(chunks.iter().map(|c| c.terms.as_slice()));
+                    let words = union_refs(chunks.iter().map(|c| c.words.as_slice()));
+                    (chunks, words, terms)
                 } else {
                     let (terms, names) = lex.analyze(&text);
                     let words = if kind == Kind::Call || said == text { names } else { lex.words(said) };
@@ -253,10 +253,18 @@ pub(super) fn one_line(text: &str, n: usize) -> String {
 /// The lines around those holding most of the task's word weight (at least
 /// half of the best line's); gaps marked with an ellipsis.
 pub(super) fn trim<'t>(lines: &[&'t str], idf: &[(u32, f64)], lex: &mut Lex) -> Vec<&'t str> {
+    trim_with(lines, idf, |line| lex.terms(line))
+}
+
+pub(super) fn trim_qlex<'t>(lines: &[&'t str], idf: &[(u32, f64)], lex: &mut QueryLex<'_>) -> Vec<&'t str> {
+    trim_with(lines, idf, |line| lex.terms(line))
+}
+
+fn trim_with<'t>(lines: &[&'t str], idf: &[(u32, f64)], mut terms_of: impl FnMut(&str) -> Set) -> Vec<&'t str> {
     let weight: Vec<f64> = lines
         .iter()
         .map(|line| {
-            let ts = lex.terms(strip_brief_lineno(line));
+            let ts = terms_of(strip_brief_lineno(line));
             idf.iter().filter(|(w, _)| has(&ts, *w)).map(|x| x.1).sum()
         })
         .collect();

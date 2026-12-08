@@ -291,6 +291,16 @@ impl crate::subagent::Host for StateHost {
         }
     }
 
+    async fn history_versioned(&self) -> (Arc<Vec<Message>>, Option<u64>) {
+        match self.state.upgrade() {
+            Some(state) => {
+                let (h, v) = state.lock().await.history.shared_versioned();
+                (h, Some(v))
+            }
+            None => (Arc::new(Vec::new()), None),
+        }
+    }
+
     /// A sub-agent's write is put back by a rewind like the main agent's.
     async fn before_write(&self, path: PathBuf) {
         if let Some(state) = self.state.upgrade() {

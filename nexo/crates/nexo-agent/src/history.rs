@@ -179,6 +179,11 @@ impl History {
     pub fn shared(&self) -> Arc<Vec<Message>> {
         Arc::clone(&self.messages)
     }
+
+    /// The shared messages together with `version`, so caches can tell append-only growth from rewrites.
+    pub fn shared_versioned(&self) -> (Arc<Vec<Message>>, u64) {
+        (Arc::clone(&self.messages), self.version)
+    }
 }
 
 #[cfg(test)]

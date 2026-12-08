@@ -1835,6 +1835,11 @@ fn an_output_the_result_holds_is_saved_once_and_read_back_whole() {
     let back = Session::open_path(s.path()).unwrap();
     assert_eq!(back.outputs()["c1"], s.outputs()["c1"]);
     assert_eq!(back.skipped_lines(), 0);
+    // Message line must precede its bare tool_output line so a crash between them never orphans bare metadata.
+    let raw: Vec<String> = std::fs::read_to_string(s.path()).unwrap().lines().map(String::from).collect();
+    let msg_pos = raw.iter().rposition(|l| l.contains("\"type\":\"message\"")).unwrap();
+    let out_pos = raw.iter().rposition(|l| l.contains("\"type\":\"tool_output\"")).unwrap();
+    assert!(msg_pos < out_pos, "expected message before bare tool_output: {raw:?}");
 }
 
 #[test]

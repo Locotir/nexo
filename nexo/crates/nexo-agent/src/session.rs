@@ -471,12 +471,23 @@ fn reopen(path: &Path) -> std::io::Result<File> {
 
 /// One line in one write, so a line from another writer never lands inside it.
 fn write_line(f: &mut File, line: &Line) -> anyhow::Result<()> {
+    write_lines_raw(f, std::slice::from_ref(line))
+}
+
+/// Serializes `lines` into one buffer and persists them with a single `write_all` + `sync_data`.
+fn write_lines_raw(f: &mut File, lines: &[Line]) -> anyhow::Result<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
     #[cfg(test)]
     if FAIL_WRITE.with(|v| v.get()) {
         return Err(std::io::Error::from_raw_os_error(28).into());
     }
-    let mut s = serde_json::to_string(line)?;
-    s.push('\n');
+    let mut s = String::new();
+    for line in lines {
+        s.push_str(&serde_json::to_string(line)?);
+        s.push('\n');
+    }
     let start = f.metadata()?.len();
     if let Err(e) = f.write_all(s.as_bytes()).and_then(|_| f.sync_data()) {
         // A short write must not become a permanent broken record on the next append.

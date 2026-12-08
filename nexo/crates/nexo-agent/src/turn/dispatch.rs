@@ -269,7 +269,8 @@ pub(super) async fn on_submit(rt: &mut Runtime, text: String, attachments: Vec<A
         if let Some(mut item) = next {
             let text = std::mem::take(&mut item.text);
             let attachments = std::mem::take(&mut item.attachments);
-            rt.turn = start_prompt_item(&rt.state, text, attachments, false, rt.cancel.child_token(), Some(item)).await;
+            rt.turn =
+                Some(start_prompt_item(&rt.state, text, attachments, false, rt.cancel.child_token(), Some(item)).await);
         }
     }
 }
@@ -329,18 +330,14 @@ pub(super) async fn start_ultracode(rt: &mut Runtime, text: String, attachments:
                 st.tools.add(Arc::new(tool));
             }
             let request = format!("{text}\n\nCreate a sequential agent plan and submit it once using ultracode_execute. Do not start agents any other way. Approval is required before execution.");
-            if let Some(handle) = start_prompt(&rt.state, request, attachments, true, rt.cancel.child_token()).await {
-                let state = rt.state.clone();
-                rt.turn = Some(tokio::spawn(async move {
-                    let end = handle.await.unwrap_or(TurnEnd::Interrupted);
-                    state.lock().await.tools.remove("ultracode_execute");
-                    drop(guard);
-                    end
-                }));
-            } else {
-                rt.state.lock().await.tools.remove("ultracode_execute");
+            let handle = start_prompt(&rt.state, request, attachments, true, rt.cancel.child_token()).await;
+            let state = rt.state.clone();
+            rt.turn = Some(tokio::spawn(async move {
+                let res = handle.await.unwrap_or(super::start::TurnResult::Ended(TurnEnd::Interrupted));
+                state.lock().await.tools.remove("ultracode_execute");
                 drop(guard);
-            }
+                res
+            }));
         } else {
             notice(&rt.events, Level::Warn, "ultracode cannot start while a sub-agent is active or launching");
         }
@@ -613,7 +610,7 @@ async fn on_mcp_prompt(rt: &mut Runtime, server: String, prompt: String, args: S
             } else {
                 person_spoke(&mut st);
                 drop(st);
-                rt.turn = start_prompt(&rt.state, text, Vec::new(), false, rt.cancel.child_token()).await;
+                rt.turn = Some(start_prompt(&rt.state, text, Vec::new(), false, rt.cancel.child_token()).await);
             }
         }
     }

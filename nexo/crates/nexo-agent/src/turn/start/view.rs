@@ -91,22 +91,25 @@ pub(in crate::turn) fn request_only_tokens(blocks: &[&String]) -> u64 {
 
 // Memory describes the policy's original view, not a repaired one.
 pub(in crate::turn) fn mend_view(view: &mut View) -> Vec<String> {
-    let original = std::mem::take(&mut view.messages);
-    let (messages, mends) = nexo_core::message::well_formed(original.clone());
-    if messages != original {
-        view.memory = None;
+    if nexo_core::message::is_well_formed(&view.messages) {
+        return Vec::new();
     }
+    let original = std::mem::take(&mut view.messages);
+    let (messages, mends) = nexo_core::message::well_formed(original);
+    view.memory = None;
     view.messages = messages;
     mends
 }
 
 // The inventory has no per-item carrier here. Do not remove goal words from a
 // possible carrier; retaining those words twice is preferable to false provenance.
-pub(in crate::turn) fn bare_goal_if_inventory_safe(view: &mut View, words: &str) {
+pub(in crate::turn) fn bare_goal_if_inventory_safe(view: &mut View, words: &str) -> bool {
     let has_inventory =
         view.memory.as_ref().is_some_and(|m| !m.curated.is_empty() || m.relation_quotes.is_some_and(|n| n > 0));
     if !has_inventory {
-        bare_goal_set(&mut view.messages, words);
+        bare_goal_set(&mut view.messages, words)
+    } else {
+        false
     }
 }
 

@@ -579,7 +579,11 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
             if stop_blocks < STOP_HOOK_CAP {
                 let fields =
                     serde_json::json!({"stop_hook_active": stop_blocks > 0, "last_assistant_message": msg.text()});
-                if let Some(why) = fire(&state, "stop", None, fields).await.blocked {
+                let o = fire_cancellable(&state, "stop", None, fields, &cancel).await;
+                if o.cancelled || cancel.is_cancelled() {
+                    return TurnEnd::Done;
+                }
+                if let Some(why) = o.blocked {
                     stop_blocks += 1;
                     notice(
                         &events,
@@ -756,7 +760,12 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
             if stop_blocks < STOP_HOOK_CAP {
                 let fields =
                     serde_json::json!({"stop_hook_active": stop_blocks > 0, "last_assistant_message": msg.text()});
-                blocked = fire(&state, "stop", None, fields).await.blocked;
+                let o = fire_cancellable(&state, "stop", None, fields, &cancel).await;
+                if o.cancelled || cancel.is_cancelled() {
+                    push_results(&state, results).await;
+                    return TurnEnd::Done;
+                }
+                blocked = o.blocked;
             }
             if let Some(why) = blocked {
                 stop_blocks += 1;

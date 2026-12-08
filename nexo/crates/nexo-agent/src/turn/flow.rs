@@ -197,8 +197,9 @@ pub(super) async fn start(state: &Shared, sub: Option<Arc<crate::subagent::SubAg
 /// a turn.
 async fn context(state: &Shared, cwd: &Path, call_id: &str) -> ToolContext {
     let st = state.lock().await;
-    let (provider, _, model) = st.target.get();
-    let vision = catalogue::cached().and_then(|c| c.lookup(&provider, &model).and_then(|e| e.vision)).unwrap_or(true);
+    let (provider, cfg, model) = st.target.get();
+    let vision = cfg.protocol != nexo_providers::openai_chat::ID
+        && catalogue::cached().and_then(|c| c.lookup(&provider, &model).and_then(|e| e.vision)).unwrap_or(true);
     let post_check =
         st.config.tools.post_write_check && nexo_tools::project::check_command_within(cwd, Some(cwd)).is_some();
     let (perm, rules_cwd) = (st.perm.clone(), cwd.to_path_buf());

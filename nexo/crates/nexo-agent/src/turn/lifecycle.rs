@@ -10,7 +10,9 @@ use super::runtime::Runtime;
 use super::*;
 
 /// The end of the running turn; the loop awaits it only while there is one.
-pub(super) async fn turn_ended(turn: &mut Option<JoinHandle<TurnEnd>>) -> Result<TurnEnd, tokio::task::JoinError> {
+pub(super) async fn turn_ended(
+    turn: &mut Option<JoinHandle<super::start::TurnResult>>,
+) -> Result<super::start::TurnResult, tokio::task::JoinError> {
     turn.as_mut().expect("a turn is running").await
 }
 
@@ -63,9 +65,27 @@ pub(super) async fn on_job_change(rt: &mut Runtime, change: Result<nexo_core::jo
 
 /// The running turn ended: the interface and the hooks are told, the goal takes the end, then what runs next
 /// starts by itself; with nothing to run the agent is idle and may check in.
-pub(super) async fn on_turn_end(rt: &mut Runtime, res: Result<TurnEnd, tokio::task::JoinError>) {
+pub(super) async fn on_turn_end(rt: &mut Runtime, res: Result<super::start::TurnResult, tokio::task::JoinError>) {
     rt.turn = None;
     rt.detach.clear();
+    let res = match res {
+        Ok(super::start::TurnResult::Blocked) => {
+            rt.cancel = CancellationToken::new();
+            rt.run_queue = false;
+            rt.stopped = None;
+            rt.stopper = None;
+            let held = rt.state.lock().await.held;
+            if !held {
+                let _ = run_queued(rt).await;
+            }
+            if rt.turn.is_none() {
+                emit(&rt.events, AgentEvent::Idle { running_jobs: rt.jobs.awaited() });
+            }
+            return;
+        }
+        Ok(super::start::TurnResult::Ended(end)) => Ok(end),
+        Err(e) => Err(e),
+    };
     let reason = end_reason(&rt.events, res);
     monitor::turn_end(rt, reason);
     // A time-limited turn can have partial effects just like an error. Unlike a
@@ -215,7 +235,7 @@ pub(super) async fn run_queued(rt: &mut Runtime) -> bool {
         "running the queued request".into()
     };
     notice(&rt.events, Level::Info, what);
-    rt.turn = start_prompt_item(&rt.state, text, attachments, false, rt.cancel.child_token(), Some(item)).await;
+    rt.turn = Some(start_prompt_item(&rt.state, text, attachments, false, rt.cancel.child_token(), Some(item)).await);
     true
 }
 

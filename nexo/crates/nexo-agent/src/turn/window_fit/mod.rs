@@ -74,9 +74,15 @@ pub(super) fn room_left(st: &State, window: u64, wanted: u32) -> bool {
 
 /// Admit the assembled request, including request-only notes, before it can reach a provider.
 /// Only the outbound copy is shortened. The newest request and tool call/result pairs stay intact.
-pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&str>, extra: u64) -> anyhow::Result<()> {
+pub(super) async fn fit(
+    st: &mut State,
+    req: &mut ModelRequest,
+    notes: Option<&str>,
+    extra: u64,
+) -> anyhow::Result<bool> {
     req.output_ceiling = st.limits.max_output;
-    let Some(window) = st.limits.context_window.map(u64::from) else { return Ok(()) };
+    let Some(window) = st.limits.context_window.map(u64::from) else { return Ok(false) };
+    let mut modified = false;
     let (_, provider, _) = st.target.get();
     let opaque = |ms: &[Message]| opaque_reserve(ms, &provider.protocol, &req.model);
     let generic_admit = |ms: &[Message]| generic_admission_tokens(ms, &provider.protocol, &req.model);
@@ -129,6 +135,7 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
             // because the raw transcript fits the physical model window.
             if recovered <= used && recovered + u64::from(floor) <= window {
                 req.messages = messages;
+                modified = true;
                 req.trailing_ephemeral = usize::from(notes.is_some());
                 st.est_sent = estimate(&req.messages);
                 st.fit_tokens = Some(nexo_core::message::estimate_tokens(&req.messages));
@@ -145,6 +152,7 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
                     changed |= remove_images(&mut message.content);
                 }
                 if changed {
+                    modified = true;
                     st.est_sent = estimate(&req.messages);
                     st.fit_tokens = Some(nexo_core::message::estimate_tokens(&req.messages));
                     used = used_for(&req.messages);
@@ -174,6 +182,7 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
         };
         st.fit_tokens = Some(tokens);
         req.messages = messages;
+        modified = true;
         req.trailing_ephemeral = trailing;
         st.est_sent = estimate(&req.messages);
         used = used_for(&req.messages);
@@ -227,6 +236,7 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
             })
             .is_some_and(|messages| {
                 req.messages = messages;
+                modified = true;
                 req.trailing_ephemeral = usize::from(notes.is_some());
                 st.est_sent = estimate(&req.messages);
                 true
@@ -243,6 +253,7 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
             let fits = |ms: &[Message]| used_for(ms) + u64::from(floor) <= window;
             if let Some((messages, at)) = newest_turns_view(st, notes, fits) {
                 req.messages = messages;
+                modified = true;
                 req.trailing_ephemeral = usize::from(notes.is_some());
                 st.est_sent = estimate(&req.messages);
                 rebuilt_at = Some(at);
@@ -307,6 +318,9 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
                     }
                     true
                 });
+                if marked {
+                    modified = true;
+                }
                 let new = admit(std::slice::from_ref(&req.messages[i]));
                 st.est_sent = st.est_sent - sizes[i] + new;
                 sizes[i] = new;
@@ -321,6 +335,7 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
             if !emergency && rebuilt_at.is_none() && !has_hist_images && used + u64::from(floor) > window {
                 if let Some(i) = cut.filter(|i| *i > 0) {
                     req.messages.drain(..i);
+                    modified = true;
                     st.est_sent = estimate(&req.messages);
                 }
             }
@@ -337,13 +352,12 @@ pub(super) async fn fit(st: &mut State, req: &mut ModelRequest, notes: Option<&s
     if st.fit_tokens.is_some() {
         st.reads.note_view(&req.messages);
         st.outputs.note_view(&req.messages);
-        st.last_sent.follow(&req.messages);
     }
     let room = (window - used) as u32;
     req.output_ceiling = Some(room.min(st.limits.max_output.unwrap_or(u32::MAX)));
     req.max_tokens = wanted.min(req.output_ceiling.unwrap());
     wire_fit(window, used, req.max_tokens, tries, shrink, None);
-    Ok(())
+    Ok(modified)
 }
 
 /// `nexo --wire`: how this request was fitted under the window, beside the request itself in the report.

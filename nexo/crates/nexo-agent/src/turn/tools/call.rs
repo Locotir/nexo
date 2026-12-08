@@ -171,11 +171,12 @@ pub(super) async fn run_call(
                 let mut st = state.lock().await;
                 let tool_names = super::state::offered_names(&st);
                 count_step(&mut st);
-                let (provider, _, model) = st.target.get();
-                // a picture is withheld only where the model catalogue says the model cannot see it
-                let vision = nexo_providers::catalogue::cached()
-                    .and_then(|c| c.lookup(&provider, &model).and_then(|e| e.vision))
-                    .unwrap_or(true);
+                let (provider, cfg, model) = st.target.get();
+                // a picture is withheld where the protocol cannot carry images in tool results, or the model catalogue says the model cannot see it
+                let vision = cfg.protocol != nexo_providers::openai_chat::ID
+                    && nexo_providers::catalogue::cached()
+                        .and_then(|c| c.lookup(&provider, &model).and_then(|e| e.vision))
+                        .unwrap_or(true);
                 let check_secs = st.config.tools.post_write_check_secs;
                 // the per-edit diagnostics give way only where the step-level check will run
                 let post_check = st.config.tools.post_write_check
@@ -382,7 +383,7 @@ pub(super) async fn run_call(
                 fields["tool_response"] = serde_json::json!(out.content);
                 fields["is_error"] = serde_json::json!(out.is_error);
                 fields["elapsed_ms"] = serde_json::json!(elapsed_ms);
-                let o = fire(state, "post_tool", Some(name), fields).await;
+                let o = fire_cancellable(state, "post_tool", Some(name), fields, cancel).await;
                 hook_notes.extend(o.context);
                 hook_notes.extend(o.blocked);
             }

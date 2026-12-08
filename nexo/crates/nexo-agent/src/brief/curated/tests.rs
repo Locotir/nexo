@@ -64,3 +64,119 @@ fn a_selection_bears_on_the_task_and_keeps_its_budget() {
     assert_eq!(r, select("Fix parse_line_7 in src/parser.rs", &msgs, 600));
     assert!(select("", &msgs, 600).spans.is_empty());
 }
+
+#[test]
+fn est_part_matches_json_est_for_all_part_variants() {
+    use nexo_core::message::{ImageSource, Part};
+
+    let parts = vec![
+        Part::text("héllo \"x\"\n\t\x07world"),
+        Part::Reasoning {
+            text: "long reasoning body".into(),
+            signature: Some("sig123".into()),
+            encrypted: Some("enc456".into()),
+            model: Some("m1".into()),
+        },
+        Part::RedactedReasoning { data: "opaque".into(), model: None },
+        Part::ToolCall {
+            id: "call_1".into(),
+            name: "edit".into(),
+            args: json!({"path": "src/a.rs", "old_string": "a\nb", "cache_control": {"type": "ephemeral"}}),
+        },
+        Part::ToolResult {
+            call_id: "call_1".into(),
+            name: None,
+            content: vec![Part::text("ok\nline 2")],
+            is_error: false,
+        },
+        Part::ToolResult {
+            call_id: "call_2".into(),
+            name: Some("bash".into()),
+            content: vec![
+                Part::text("failed"),
+                Part::Image { source: ImageSource::Base64 { media_type: "image/png".into(), data: "AAAA".into() } },
+            ],
+            is_error: true,
+        },
+        Part::Image { source: ImageSource::Base64 { media_type: "image/jpeg".into(), data: "BBBB".into() } },
+        Part::Image { source: ImageSource::Url { url: "https://example.com/a.png".into() } },
+    ];
+    for p in &parts {
+        let v = serde_json::to_value(p).unwrap();
+        assert_eq!(est_part(p), est(&v), "mismatch for {p:?}\njson={v}");
+    }
+    // Emptied read stub tool result matches serialized empty-content ToolResult.
+    let emptied =
+        Part::ToolResult { call_id: "r1".into(), name: Some("read".into()), content: vec![], is_error: false };
+    assert_eq!(est_tool_result("r1", Some("read"), &[], false), est(&serde_json::to_value(&emptied).unwrap()),);
+}
+
+#[test]
+fn curated_index_matches_select_but_across_build_and_incremental_extend() {
+    use nexo_core::message::{ImageSource, Message, Part, Role};
+
+    let lines: Vec<String> =
+        (0..40).map(|i| format!("{:>6}│ fn parse_line_{i}(s: &str) -> Token {{ lex(s, {i}) }}", i + 1)).collect();
+    let mut history = vec![
+        Message::new(
+            Role::User,
+            vec![
+                Part::Image { source: ImageSource::Url { url: "https://example.com/s.png".into() } },
+                Part::text("Fix parse_line_7 in src/parser.rs and check retry_limit"),
+            ],
+        ),
+        Message::new(
+            Role::Assistant,
+            vec![
+                Part::Reasoning {
+                    text: "inspecting parse_line_7".into(),
+                    signature: None,
+                    encrypted: None,
+                    model: None,
+                },
+                Part::tool_call("r1", "read", json!({"path": "src/parser.rs"})),
+            ],
+        ),
+        Message::tool_results(vec![Part::tool_result("r1", lines.join("\n"), false)]),
+        Message::new(Role::Assistant, vec![Part::tool_call("b1", "bash", json!({"command": "cargo test parser"}))]),
+        Message::tool_results(vec![Part::tool_result("b1", "error: parse_line_7 failed\n[exit code 101]", true)]),
+    ];
+
+    let mut idx = CuratedIndex::build(&history);
+    let check_parity = |idx: &CuratedIndex, h: &[Message], task: &str, skip: Option<usize>| {
+        let wired = crate::brief::wire(h);
+        let expected = select_but(task, &wired, 800, skip);
+        let actual = idx.select_but(task, h, 800, skip);
+        assert_eq!(actual, expected, "task={task:?} skip={skip:?} len={}", h.len());
+    };
+
+    check_parity(&idx, &history, "Fix parse_line_7 in src/parser.rs", None);
+    check_parity(&idx, &history, "Fix parse_line_7 in src/parser.rs", Some(0));
+    check_parity(&idx, &history, "Caveat: non-request task with parse_line_7", None);
+
+    // Append a new user turn and a write that makes the earlier read of src/parser.rs stale.
+    history.push(Message::user("Now edit src/parser.rs and re-read it."));
+    history.push(Message::new(
+        Role::Assistant,
+        vec![Part::tool_call(
+            "e1",
+            "edit",
+            json!({"path": "src/parser.rs", "old_string": "lex(s, 7)", "new_string": "lex_num(s, 7)"}),
+        )],
+    ));
+    history.push(Message::tool_results(vec![Part::tool_result("e1", "edited src/parser.rs", false)]));
+    assert!(idx.extend(&history));
+    check_parity(&idx, &history, "Fix parse_line_7 in src/parser.rs", None);
+    check_parity(&idx, &history, "Fix parse_line_7 in src/parser.rs", Some(5));
+
+    // Pending write call followed by a failed tool result triggers rebuild signal (`extend` returns false).
+    history.push(Message::new(
+        Role::Assistant,
+        vec![Part::tool_call("e2", "edit", json!({"path": "src/other.rs", "old_string": "a", "new_string": "b"}))],
+    ));
+    assert!(idx.extend(&history));
+    history.push(Message::tool_results(vec![Part::tool_result("e2", "old_string not found", true)]));
+    assert!(!idx.extend(&history));
+    let rebuilt = CuratedIndex::build(&history);
+    check_parity(&rebuilt, &history, "Fix parse_line_7 in src/parser.rs", None);
+}

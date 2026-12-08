@@ -11,9 +11,7 @@ pub(super) use attachments::*;
 mod request;
 #[cfg(test)]
 pub(super) use request::prepare;
-#[cfg(test)]
-use request::task_model_context;
-pub(super) use request::{offered, prepare_priced, window_of};
+pub(super) use request::{offered, prepare_priced, task_model_context, window_of};
 mod view;
 use view::{bare_goal_if_inventory_safe, check_words_of, view_with_map};
 pub(super) use view::{

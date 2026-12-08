@@ -83,8 +83,8 @@ pub(super) struct Turn {
     pub(super) start: usize,
     pub(super) request: Set,
     pub(super) names: Set,
-    pub(super) terms: HashSet<u32>,
-    pub(super) seen: HashSet<u32>,
+    pub(super) terms: FxHashSet<u32>,
+    pub(super) seen: FxHashSet<u32>,
     pub(super) tokens: usize,
     pub(super) thread: usize,
 }
@@ -95,9 +95,9 @@ pub(super) struct Threads {
     pub(super) turns: Vec<Turn>,
     /// Thread -> its latest turn.
     pub(super) last: Vec<usize>,
-    pub(super) df: HashMap<u32, usize>,
+    pub(super) df: FxHashMap<u32, usize>,
     pub(super) n: usize,
-    pub(super) names: HashSet<u32>,
+    pub(super) names: FxHashSet<u32>,
     /// IDF of the words of the latest request, as it opened its turn.
     pub(super) weights: Vec<(u32, f64)>,
 }
@@ -107,7 +107,10 @@ impl Threads {
         let mut th = Threads::default();
         for mi in 0..tr.msgs.len() {
             if tr.starts_turn(mi) {
-                th.open(tr, mi);
+                let asked: Vec<usize> = tr.requests(mi).collect();
+                let req = union_refs(asked.iter().map(|&i| tr.units[i].terms.as_slice()));
+                let names = union_refs(asked.iter().map(|&i| tr.units[i].words.as_slice()));
+                th.open_with(mi, req, names);
             }
             let (lo, hi) = tr.by_msg[mi];
             let Some(t) = th.turns.last_mut() else { continue };
@@ -125,13 +128,17 @@ impl Threads {
         th
     }
 
-    pub(super) fn open(&mut self, tr: &Trace, mi: usize) {
-        let asked: Vec<usize> = tr.requests(mi).collect();
-        let req = union(asked.iter().map(|&i| tr.units[i].terms.clone()));
-        let names = union(asked.iter().map(|&i| tr.units[i].words.clone()));
+    pub(super) fn open_with(&mut self, mi: usize, req: Set, names: Set) {
         let n = self.turns.len();
-        let mut turn =
-            Turn { start: mi, request: req, names, terms: HashSet::new(), seen: HashSet::new(), tokens: 0, thread: 0 };
+        let mut turn = Turn {
+            start: mi,
+            request: req,
+            names,
+            terms: FxHashSet::default(),
+            seen: FxHashSet::default(),
+            tokens: 0,
+            thread: 0,
+        };
         if n == 0 {
             self.turns.push(turn);
             self.last.push(0);
@@ -156,12 +163,37 @@ impl Threads {
         self.turns.push(turn);
     }
 
+    pub(super) fn ingest_unit(&mut self, terms: &[u32], words: &[u32], tokens: usize) {
+        let Some(t) = self.turns.last_mut() else { return };
+        t.terms.extend(terms.iter().copied());
+        t.seen.extend(words.iter().copied());
+        t.tokens += tokens;
+        for &w in terms {
+            *self.df.entry(w).or_default() += 1;
+        }
+        self.names.extend(words.iter().copied());
+        self.n += 1;
+    }
+
     pub(super) fn idf(&self, w: u32) -> f64 {
         (1.0 + self.n as f64 / (1 + self.df.get(&w).copied().unwrap_or(0)) as f64).ln()
     }
 
     /// What is known, when a request arrives, about whether its turn (number `n`) draws on turn `j`.
     pub(super) fn features(&self, req: &Set, names: &Set, weights: &[(u32, f64)], j: usize, n: usize) -> [f64; 13] {
+        let new = names.iter().filter(|w| !self.names.contains(w)).count();
+        self.features_with_new(req, names, weights, j, n, new)
+    }
+
+    fn features_with_new(
+        &self,
+        req: &Set,
+        names: &Set,
+        weights: &[(u32, f64)],
+        j: usize,
+        n: usize,
+        new: usize,
+    ) -> [f64; 13] {
         let t = &self.turns[j];
         let total = weights.iter().map(|x| x.1).sum::<f64>();
         let total = if total == 0.0 { 1.0 } else { total };
@@ -177,7 +209,6 @@ impl Threads {
         }
         let prev = if j + 1 == n { 1.0 } else { 0.0 };
         let seen = names.iter().filter(|w| t.seen.contains(w)).count();
-        let new = names.iter().filter(|w| !self.names.contains(w)).count();
         [
             s / total,
             s.ln_1p(),
@@ -195,11 +226,42 @@ impl Threads {
         ]
     }
 
+    /// Relevance of each base turn `0..n` when a synthetic task message is appended after `self`,
+    /// matching [`Threads::build`] + [`Threads::relevance`] without mutating or cloning `self`.
+    pub(super) fn relevance_for_task(&self, q_terms: &Set, q_names: &Set, task_is_req: bool) -> (usize, Vec<f64>) {
+        if task_is_req {
+            let n = self.turns.len();
+            if n == 0 {
+                return (0, vec![]);
+            }
+            let weights: Vec<(u32, f64)> = q_terms.iter().map(|&w| (w, self.idf(w))).collect();
+            // After the synthetic task opens turn `n`, its unit extends `self.names` with `q_names`, so `new == 0`.
+            let rel = (0..n).map(|j| link_prob(&self.features_with_new(q_terms, q_names, &weights, j, n, 0))).collect();
+            (n, rel)
+        } else {
+            let n = self.turns.len().saturating_sub(1);
+            if n == 0 {
+                return (0, vec![]);
+            }
+            let cur = &self.turns[n];
+            let new = cur.names.iter().filter(|w| !self.names.contains(w) && !has(q_names, **w)).count();
+            let rel = (0..n)
+                .map(|j| link_prob(&self.features_with_new(&cur.request, &cur.names, &self.weights, j, n, new)))
+                .collect();
+            (n, rel)
+        }
+    }
+
     /// Probability that the turn in progress (the last one) draws on turn `j`.
     pub(super) fn relevance(&self, j: usize) -> f64 {
         let n = self.turns.len() - 1;
         let cur = &self.turns[n];
         link_prob(&self.features(&cur.request, &cur.names, &self.weights, j, n))
+    }
+
+    /// Turn index of message `mi` among turns `0..n`.
+    pub(super) fn turn_of(&self, mi: usize, n: usize) -> usize {
+        self.turns[..n].partition_point(|t| t.start <= mi).saturating_sub(1)
     }
 
     /// Messages of turn `j`: `[start, end)`.

@@ -349,3 +349,43 @@ async fn a_sub_agents_tool_calls_reach_the_audit_log() {
     assert_eq!((write[0]["status"].as_str(), write[0]["decision"].as_str()), (Some("ok"), Some("allowed")));
     assert_eq!(lines("task").len(), 1, "the main agent's task call is logged too");
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn esc_during_slow_user_prompt_submit_cancels_promptly_and_requeues_message() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![Reply::Events(text("after"))]);
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.agent.check_at_start = false;
+    cfg.hooks.push(hook_cfg(
+        "user_prompt_submit",
+        None,
+        "cat > prompt.json; if [ ! -f once ]; then touch once; sleep 30; fi; exit 0",
+    ));
+    let mut r = start(client.clone(), cfg, None, d.path()).await;
+    r.until(|e| matches!(e, AgentEvent::ModelLimits { .. })).await;
+    r.send(AgentCommand::Submit { text: "first_msg".into(), attachments: vec![] });
+    loop {
+        if matches!(r.raw().await, AgentEvent::Preparing { .. }) {
+            break;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    let started = std::time::Instant::now();
+    r.send(AgentCommand::Interrupt);
+    let evs = r.turn().await;
+    assert!(started.elapsed() < Duration::from_secs(5), "Esc waited for hook: {:?}", started.elapsed());
+    assert_eq!(end_of(&evs), TurnEnd::Interrupted);
+    assert!(
+        evs.iter().any(|e| matches!(e, AgentEvent::Queued { pending: 1 })),
+        "cancelled prompt must be returned to the inbox queue: {evs:?}"
+    );
+    assert!(client.requests().is_empty(), "interrupted prompt was not sent");
+    r.send(AgentCommand::Submit { text: "second_msg".into(), attachments: vec![] });
+    r.turn().await;
+    let reqs = client.requests();
+    assert_eq!(reqs.len(), 1);
+    let sent = reqs[0].messages[0].text();
+    assert!(sent.contains("first_msg") && sent.contains("second_msg"), "{sent}");
+    r.stop().await;
+}

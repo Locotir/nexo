@@ -25,20 +25,24 @@ pub(super) fn goal_note(st: &State) -> Option<String> {
 /// them once. Only the request changes: the history, the session file, compaction and the curator keep the words. An
 /// earlier goal's request has other words and stays whole. A compaction's summary keeps the request as a part of its
 /// own (`[request] [goal set] <words>`), which becomes `[request] [goal set]` the same way.
-pub(super) fn bare_goal_set(messages: &mut [Message], words: &str) {
+pub(super) fn bare_goal_set(messages: &mut [Message], words: &str) -> bool {
     let whole = format!("{GOAL_SET_MARK} {words}");
+    let mut changed = false;
     for part in messages.iter_mut().filter(|m| m.role == Role::User).flat_map(|m| m.content.iter_mut()) {
         let Part::Text { text } = part else { continue };
         if text.strip_prefix(crate::compact::REQUEST) == Some(whole.as_str()) {
             *text = format!("{}{GOAL_SET_MARK}", crate::compact::REQUEST);
+            changed = true;
             continue;
         }
         let found = nexo_core::agent::goal_mark_at(text.as_str()).zip(nexo_core::agent::goal_request(text.as_str()));
         if let Some((at, request)) = found.filter(|(_, request)| *request == whole) {
             let end = at + request.len();
             text.replace_range(at..end, GOAL_SET_MARK);
+            changed = true;
         }
     }
+    changed
 }
 
 /// Tells the interface the goal, its round and its state.

@@ -50,13 +50,26 @@ pub(in crate::turn) fn todo_counts(args: &Value) -> Option<(u16, u16)> {
     Some((done.min(u16::MAX as usize) as u16, items.len().min(u16::MAX as usize) as u16))
 }
 
+/// Outcome of a spawned turn task: either a normal turn end or a `user_prompt_submit` hook block before start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::turn) enum TurnResult {
+    Ended(TurnEnd),
+    Blocked,
+}
+
+enum PrepOutcome {
+    Ready,
+    Cancelled,
+    Blocked,
+}
+
 /// Hands mails to the model as one message that is not the person's: the host has them as delivered (receipts go
 /// out, `MailDelivered`), and the first answer of the turn marks them read.
 pub(in crate::turn) async fn deliver_mails(
     state: &Shared,
     mails: Vec<Mail>,
     cancel: CancellationToken,
-) -> JoinHandle<TurnEnd> {
+) -> JoinHandle<TurnResult> {
     let text = nexo_core::mail::render(&mails);
     {
         let mut st = state.lock().await;
@@ -68,15 +81,15 @@ pub(in crate::turn) async fn deliver_mails(
     start_turn(state, text, Vec::new(), cancel).await
 }
 
-/// Starts a request the person wrote: the UserPromptSubmit hooks first. One may stop it (nothing is
-/// sent; the person is told why) or add text for the model.
+/// Starts a request the person wrote: the UserPromptSubmit hooks run inside the turn task so the command loop
+/// keeps taking Esc and new messages while hooks run.
 pub(in crate::turn) async fn start_prompt(
     state: &Shared,
     text: String,
     attachments: Vec<Attachment>,
     ultracode: bool,
     cancel: CancellationToken,
-) -> Option<JoinHandle<TurnEnd>> {
+) -> JoinHandle<TurnResult> {
     start_prompt_item(state, text, attachments, ultracode, cancel, None).await
 }
 
@@ -87,7 +100,7 @@ pub(in crate::turn) async fn start_prompt_item(
     ultracode: bool,
     cancel: CancellationToken,
     item: Option<InboxItem>,
-) -> Option<JoinHandle<TurnEnd>> {
+) -> JoinHandle<TurnResult> {
     start_hooked_prompt(state, text, attachments, ultracode, cancel, item, true).await
 }
 
@@ -98,7 +111,7 @@ pub(in crate::turn) async fn begin_scheduled_turn(
     person: bool,
     cancel: CancellationToken,
     hook_context: Vec<String>,
-) -> JoinHandle<TurnEnd> {
+) -> JoinHandle<TurnResult> {
     begin_turn(
         state,
         TurnInput {
@@ -109,6 +122,7 @@ pub(in crate::turn) async fn begin_scheduled_turn(
             item: None,
             untrusted: false,
             hook_context,
+            run_prompt_hook: false,
         },
         cancel,
     )
@@ -123,26 +137,22 @@ pub(in crate::turn) async fn start_hooked_prompt(
     cancel: CancellationToken,
     item: Option<InboxItem>,
     person: bool,
-) -> Option<JoinHandle<TurnEnd>> {
-    // taken: said at once, before the hooks and the start of the turn (they can take seconds)
-    let events = state.lock().await.events.clone();
-    preparing(&events, PREP_REQUEST);
-    let o = fire(state, "user_prompt_submit", None, serde_json::json!({"prompt": text})).await;
-    if let Some(why) = o.blocked {
-        let st = state.lock().await;
-        notice(&st.events, Level::Warn, format!("your message was not sent: a hook stopped it ({why})"));
-        emit(&st.events, AgentEvent::Idle { running_jobs: st.jobs.awaited() });
-        return None;
-    }
-    state.lock().await.hook_context.extend(o.context);
-    Some(
-        begin_turn(
-            state,
-            TurnInput { text, attachments, person, ultracode, item, untrusted: false, hook_context: Vec::new() },
-            cancel,
-        )
-        .await,
+) -> JoinHandle<TurnResult> {
+    begin_turn(
+        state,
+        TurnInput {
+            text,
+            attachments,
+            person,
+            ultracode,
+            item,
+            untrusted: false,
+            hook_context: Vec::new(),
+            run_prompt_hook: true,
+        },
+        cancel,
     )
+    .await
 }
 
 /// Starts a turn on a message that is not the person's own words (mail, the goal loop, a job note, the
@@ -152,7 +162,7 @@ pub(in crate::turn) async fn start_turn(
     text: String,
     attachments: Vec<Attachment>,
     cancel: CancellationToken,
-) -> JoinHandle<TurnEnd> {
+) -> JoinHandle<TurnResult> {
     begin_turn(
         state,
         TurnInput {
@@ -163,6 +173,7 @@ pub(in crate::turn) async fn start_turn(
             item: None,
             untrusted: false,
             hook_context: Vec::new(),
+            run_prompt_hook: false,
         },
         cancel,
     )
@@ -174,7 +185,7 @@ pub(in crate::turn) async fn start_monitor_turn(
     state: &Shared,
     text: String,
     cancel: CancellationToken,
-) -> JoinHandle<TurnEnd> {
+) -> JoinHandle<TurnResult> {
     begin_turn(
         state,
         TurnInput {
@@ -185,6 +196,7 @@ pub(in crate::turn) async fn start_monitor_turn(
             item: None,
             untrusted: true,
             hook_context: Vec::new(),
+            run_prompt_hook: false,
         },
         cancel,
     )
@@ -195,7 +207,7 @@ pub(in crate::turn) async fn start_monitor_turn(
 /// context, ended jobs, MCP resources, the start note, the files attached) goes first and their words come last,
 /// under `PERSON_MARK`: the request is the last thing the model reads, and nothing a file says comes after it.
 ///
-/// The work before the first model call (the mentions, the project's check, the message) runs in the turn's own
+/// The work before the first model call (hooks, mentions, the project's check, the message) runs in the turn's own
 /// task: the loop takes commands meanwhile, so a message sent then is queued (and said to be) and Esc stops it.
 pub(in crate::turn) struct TurnInput {
     text: String,
@@ -205,13 +217,14 @@ pub(in crate::turn) struct TurnInput {
     item: Option<InboxItem>,
     untrusted: bool,
     hook_context: Vec<String>,
+    run_prompt_hook: bool,
 }
 
 pub(in crate::turn) async fn begin_turn(
     state: &Shared,
     input: TurnInput,
     cancel: CancellationToken,
-) -> JoinHandle<TurnEnd> {
+) -> JoinHandle<TurnResult> {
     let TurnInput { ref text, person, .. } = input;
     let events = state.lock().await.events.clone();
     let what = if person {
@@ -227,30 +240,86 @@ pub(in crate::turn) async fn begin_turn(
     let state = state.clone();
     tokio::spawn(async move {
         let from = SystemTime::now();
-        if !prepare_turn(&state, input, &cancel).await {
-            return TurnEnd::Interrupted;
+        match prepare_turn(&state, input, &cancel).await {
+            PrepOutcome::Ready => {}
+            PrepOutcome::Cancelled => return TurnResult::Ended(TurnEnd::Interrupted),
+            PrepOutcome::Blocked => return TurnResult::Blocked,
         }
         let end = run_turn(state.clone(), cancel).await;
         orient::worked(&mut state.lock().await.worked, from, SystemTime::now());
-        end
+        TurnResult::Ended(end)
     })
 }
 
+/// Returns a cancelled person message to the front of `st.inbox` so Esc during preparation never loses it.
+async fn return_cancelled_to_inbox(
+    state: &Shared,
+    typed: String,
+    attachments: Vec<Attachment>,
+    person: bool,
+    ultracode: bool,
+    mut item: Option<InboxItem>,
+) {
+    let mut st = state.lock().await;
+    if let Some((_, reply)) = item.as_mut().and_then(|i| i.directed.take()) {
+        reply.resolve(nexo_core::agent::DirectedResult::Rejected("turn cancelled"));
+        return;
+    }
+    if person && !ultracode {
+        let restored = match item {
+            Some(mut it) => {
+                it.text = typed;
+                it.attachments = attachments;
+                it
+            }
+            None => InboxItem::sent(typed, attachments, false),
+        };
+        st.inbox.push_front(restored);
+        emit(&st.events, AgentEvent::Queued { pending: st.inbox.len() });
+    }
+}
+
 /// What `begin_turn` does before the turn's rounds: the message the model reads, in the history.
-pub(in crate::turn) async fn prepare_turn(state: &Shared, input: TurnInput, cancel: &CancellationToken) -> bool {
-    let TurnInput { text, attachments, person, ultracode, mut item, untrusted, hook_context } = input;
+async fn prepare_turn(state: &Shared, input: TurnInput, cancel: &CancellationToken) -> PrepOutcome {
+    let TurnInput { text, attachments, person, ultracode, mut item, untrusted, mut hook_context, run_prompt_hook } =
+        input;
+    let typed = text.clone();
+    if run_prompt_hook {
+        let o = fire_cancellable(state, "user_prompt_submit", None, serde_json::json!({"prompt": &text}), cancel).await;
+        if o.cancelled || cancel.is_cancelled() {
+            return_cancelled_to_inbox(state, typed, attachments, person, ultracode, item).await;
+            return PrepOutcome::Cancelled;
+        }
+        if let Some(why) = o.blocked {
+            if let Some((_, reply)) = item.as_mut().and_then(|i| i.directed.take()) {
+                reply.resolve(nexo_core::agent::DirectedResult::Rejected("blocked by hook"));
+            }
+            let st = state.lock().await;
+            notice(&st.events, Level::Warn, format!("your message was not sent: a hook stopped it ({why})"));
+            return PrepOutcome::Blocked;
+        }
+        hook_context.extend(o.context);
+    }
     // @server:uri mentions become the resources they name (read before the state is taken)
     let hub = state.lock().await.mcp.clone();
     if let Some(h) = &hub {
         // servers still connecting from the start of the session: their tools come with this request
         tokio::select! {
             _ = h.ready() => {}
-            _ = cancel.cancelled() => return false,
+            _ = cancel.cancelled() => {
+                return_cancelled_to_inbox(state, typed, attachments, person, ultracode, item).await;
+                return PrepOutcome::Cancelled;
+            }
         }
     }
-    let typed = text.clone();
     let text = match &hub {
-        Some(h) if !untrusted => h.expand_mentions(text).await,
+        Some(h) if !untrusted => tokio::select! {
+            expanded = h.expand_mentions(text) => expanded,
+            _ = cancel.cancelled() => {
+                return_cancelled_to_inbox(state, typed, attachments, person, ultracode, item).await;
+                return PrepOutcome::Cancelled;
+            }
+        },
         _ => text,
     };
     // the expansion only appends: what follows the typed words is what nexo added
@@ -275,7 +344,7 @@ pub(in crate::turn) async fn prepare_turn(state: &Shared, input: TurnInput, canc
         Default::default()
     } else {
         let (text, files) = (text.clone(), attachments.clone());
-        tokio::task::spawn_blocking(move || {
+        let search = tokio::task::spawn_blocking(move || {
             let home = nexo_core::paths::user_home();
             named::find(
                 &text,
@@ -286,28 +355,36 @@ pub(in crate::turn) async fn prepare_turn(state: &Shared, input: TurnInput, canc
                 named::Reach::Search,
                 Instant::now() + named::FIND_TIME,
             )
-        })
-        .await
-        .unwrap_or_default()
+        });
+        tokio::select! {
+            res = search => res.unwrap_or_default(),
+            _ = cancel.cancelled() => {
+                return_cancelled_to_inbox(state, typed, attachments, person, ultracode, item).await;
+                return PrepOutcome::Cancelled;
+            }
+        }
     };
     // the project's check runs once, before the request is built, so its result comes with it
     let check = if untrusted { None } else { orient::start_check(state, cancel, found.code, found.sources).await };
+    if cancel.is_cancelled() {
+        return_cancelled_to_inbox(state, typed, attachments, person, ultracode, item).await;
+        return PrepOutcome::Cancelled;
+    }
     // what the machine has for the programs and config the person names (nothing while its index is not built)
     let machine =
         if person && !marked_by_nexo(&typed) { orient::machine_found(state, &typed).await } else { Vec::new() };
     {
         let mut st = state.lock().await;
+        if cancel.is_cancelled() {
+            drop(st);
+            return_cancelled_to_inbox(state, typed, attachments, person, ultracode, item).await;
+            return PrepOutcome::Cancelled;
+        }
         if let Some(item) = &item {
-            if cancel.is_cancelled() {
-                if let Some((_, reply)) = &item.directed {
-                    reply.resolve(nexo_core::agent::DirectedResult::Rejected("turn cancelled"));
-                }
-                return false;
-            }
             if let Some((target, reply)) = &item.directed {
                 if !st.target_matches(target) {
                     reply.resolve(nexo_core::agent::DirectedResult::Rejected("observation changed"));
-                    return false;
+                    return PrepOutcome::Cancelled;
                 }
             }
         }
@@ -484,7 +561,7 @@ pub(in crate::turn) async fn prepare_turn(state: &Shared, input: TurnInput, canc
                 added,
                 item.as_ref().map(|i| (i, cancel)),
             ) {
-                return false;
+                return PrepOutcome::Cancelled;
             }
             // the next gap is measured from this message only once the model has it
             if let Some((_, at)) = clock {
@@ -500,7 +577,7 @@ pub(in crate::turn) async fn prepare_turn(state: &Shared, input: TurnInput, canc
                 added,
                 item.as_ref().map(|i| (i, cancel)),
             ) {
-                return false;
+                return PrepOutcome::Cancelled;
             }
         }
         st.request_in = true;
@@ -508,5 +585,5 @@ pub(in crate::turn) async fn prepare_turn(state: &Shared, input: TurnInput, canc
             reply.resolve(nexo_core::agent::DirectedResult::Accepted);
         }
     }
-    true
+    PrepOutcome::Ready
 }

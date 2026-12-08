@@ -19,6 +19,7 @@
 //! both the main coordinator and delegated sub-agents see coverage gaps, active frontier steps,
 //! and ruled-out approaches within a strict token budget.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use nexo_core::message::{latest_person, Message, Part, Role};
@@ -71,7 +72,7 @@ impl DualGraph {
         let root_goal = objective.map(|obj| g.exec.add_node(ExecKind::Goal, ExecState::Active, obj, 0, Vec::new()));
 
         // Map tool_use_id -> (tool_name, args, step_index, round_index, call_exec_node)
-        let mut pending_calls: HashMap<String, (String, Value, usize, usize, Option<usize>)> = HashMap::new();
+        let mut pending_calls: HashMap<&str, (&str, &Value, usize, usize, Option<usize>)> = HashMap::new();
         // Track repeated failure signatures per anchored entity to detect closed hypotheses (dead ends).
         let mut fail_counts: HashMap<(Option<EntityId>, String), (usize, usize, String)> = HashMap::new();
         let mut last_intent_node: Option<usize> = root_goal;
@@ -95,21 +96,25 @@ impl DualGraph {
                                     last_intent_node = Some(nid);
                                 }
                             }
-                            pending_calls.insert(id.clone(), (name.clone(), args.clone(), step, round, exec_node));
+                            pending_calls.insert(id.as_str(), (name.as_str(), args, step, round, exec_node));
                         }
                     }
                 }
                 Role::User => {
                     for part in &msg.content {
                         if let Part::ToolResult { call_id, content, is_error, .. } = part {
-                            let Some((name, args, call_step, call_round, call_node)) = pending_calls.remove(call_id)
+                            let Some((name, args, call_step, call_round, call_node)) =
+                                pending_calls.remove(call_id.as_str())
                             else {
                                 continue;
                             };
-                            let text = result_text(content);
+                            if call_node.is_none() && !matches!(name, "edit" | "write" | "bash" | "task") {
+                                continue;
+                            }
+                            let text = result_text_cow(content);
                             g.ingest_result(
-                                &name,
-                                &args,
+                                name,
+                                args,
                                 &text,
                                 *is_error,
                                 call_step,
@@ -537,15 +542,29 @@ fn normalize_command(cmd: &str) -> String {
     cmd.split_whitespace().take(4).collect::<Vec<_>>().join(" ").to_ascii_lowercase()
 }
 
-fn result_text(parts: &[Part]) -> String {
-    parts
-        .iter()
-        .filter_map(|p| match p {
-            Part::Text { text } => Some(text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+fn result_text_cow(parts: &[Part]) -> Cow<'_, str> {
+    let mut first: Option<&str> = None;
+    let mut owned: Option<String> = None;
+    for p in parts {
+        if let Part::Text { text } = p {
+            if let Some(out) = owned.as_mut() {
+                out.push('\n');
+                out.push_str(text);
+            } else if let Some(prev) = first {
+                let mut out = String::with_capacity(prev.len() + 1 + text.len());
+                out.push_str(prev);
+                out.push('\n');
+                out.push_str(text);
+                owned = Some(out);
+            } else {
+                first = Some(text.as_str());
+            }
+        }
+    }
+    match owned {
+        Some(out) => Cow::Owned(out),
+        None => Cow::Borrowed(first.unwrap_or("")),
+    }
 }
 
 fn exit_nonzero(text: &str) -> bool {

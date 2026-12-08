@@ -28,11 +28,12 @@ pub(in crate::turn) fn task_model_context(
     let short = |s: &str| one_line(s).chars().take(256).collect::<String>();
     let mut text =
         format!("\nCurrent session target: {}/{}. Auth and availability not checked.", short(provider), short(model));
+    let vendor = nexo_providers::modellist::Snapshot::load();
     let mut catalogue_size = 0;
     let mut truncated = false;
     for (name, cfg) in &config.providers {
         let explicit = config.explicit_providers.as_ref().and_then(|p| p.get(name));
-        let entry = format!("\n{}", catalogue_line(name, cfg, explicit));
+        let entry = format!("\n{}", catalogue_line(name, cfg, explicit, &vendor));
         if catalogue_size + entry.len() > CATALOGUE_LIMIT {
             truncated = true;
             continue;
@@ -82,7 +83,11 @@ pub(in crate::turn) fn catalogue_models(cfg: &ProviderConfig, explicit: Option<&
 /// `a=low|medium|high (default high)` for each model that has known levels, a chosen effort, or both. The levels
 /// come from [`setup::resolve_levels`], the resolver the picker and the request use: the provider's own list, the
 /// vendor table, then what the configuration lists.
-pub(in crate::turn) fn effort_field(name: &str, cfg: &ProviderConfig) -> String {
+pub(in crate::turn) fn effort_field(
+    name: &str,
+    cfg: &ProviderConfig,
+    vendor: &nexo_providers::modellist::Snapshot,
+) -> String {
     let mut names: Vec<&str> =
         cfg.efforts.keys().map(String::as_str).chain(cfg.effort.keys().map(String::as_str)).collect();
     names.extend(cfg.models.iter().map(String::as_str));
@@ -92,8 +97,12 @@ pub(in crate::turn) fn effort_field(name: &str, cfg: &ProviderConfig) -> String 
     names
         .into_iter()
         .filter_map(|model| {
-            let levels =
-                setup::resolve_levels(name, cfg, model).iter().map(|s| one_line(s)).collect::<Vec<_>>().join("|");
+            let detail = vendor.details(name, &cfg.base_url, model);
+            let levels = setup::resolve_levels_with(cfg, model, detail)
+                .iter()
+                .map(|s| one_line(s))
+                .collect::<Vec<_>>()
+                .join("|");
             let chosen = cfg.effort.get(model).map(|s| one_line(s));
             let shown = one_line(model);
             match (Some(levels).filter(|s| !s.is_empty()), chosen) {
@@ -118,7 +127,12 @@ pub(in crate::turn) fn explicit_field(e: &ProviderConfig) -> String {
     format!("explicit default {default}, effort {effort}")
 }
 
-pub(in crate::turn) fn catalogue_line(name: &str, cfg: &ProviderConfig, explicit: Option<&ProviderConfig>) -> String {
+pub(in crate::turn) fn catalogue_line(
+    name: &str,
+    cfg: &ProviderConfig,
+    explicit: Option<&ProviderConfig>,
+    vendor: &nexo_providers::modellist::Snapshot,
+) -> String {
     let models = catalogue_models(cfg, explicit);
     let mut parts = Vec::new();
     if let Some(m) = &cfg.default_model {
@@ -128,7 +142,7 @@ pub(in crate::turn) fn catalogue_line(name: &str, cfg: &ProviderConfig, explicit
         let listed = models.iter().map(|m| one_line(m)).collect::<Vec<_>>().join(", ");
         parts.push(format!("models {listed}"));
     }
-    let efforts = effort_field(name, cfg);
+    let efforts = effort_field(name, cfg, vendor);
     if !efforts.is_empty() {
         parts.push(format!("efforts {efforts}"));
     }
@@ -160,8 +174,7 @@ pub(in crate::turn) fn offered(st: &State) -> Vec<nexo_core::provider::ToolSpec>
         .into_iter()
         .map(|mut s| {
             if s.name == "task" {
-                let (provider, current, model) = st.target.get();
-                s.description.push_str(&task_model_context(&st.config, &provider, &current, &model));
+                s.description.push_str(&st.task_context);
             }
             s
         })
@@ -263,16 +276,12 @@ pub(in crate::turn) async fn prepare_priced(
             }
         }
     }
-    let previous = st.last_sent.messages().to_vec();
     st.policy.pin_tails(pin_ephemeral);
     st.policy.host_tail(pinned_coord);
     let mut view = view_with_map(st, extra, false).await;
-    let policy_messages = view.messages.clone();
     // the goal's words are in the system prompt: the goal's request carries the mark and not the words a second time
     // (the history and the session file keep them)
-    if let Some(words) = goal_words(st) {
-        bare_goal_if_inventory_safe(&mut view, words);
-    }
+    let goal_changed = goal_words(st).is_some_and(|words| bare_goal_if_inventory_safe(&mut view, words));
     // The goal guard must inspect the policy inventory before it is moved out.
     let memory = view.memory.take();
     let (_, cfg, model) = st.target.get();
@@ -302,32 +311,21 @@ pub(in crate::turn) async fn prepare_priced(
     req.no_tool_call = no_tool_call;
     req.max_tokens = reply_tokens(st);
     // the request and its reply within the window, or the person told why not
-    super::window_fit::fit(st, &mut req, notes.as_deref(), extra).await?;
+    let fit_changed = super::window_fit::fit(st, &mut req, notes.as_deref(), extra).await?;
     // Strip only the known request-only note for history attribution. Keep the actual
     // request for prefix comparison: cache marks must reflect what is sent.
     let own = crate::turn::goal::own_system(st);
     crate::cpu::run(|| {
-        let mut mapped = req.messages.clone();
-        if let Some(note) = &notes {
-            if let Some(last) = mapped.last_mut() {
-                if matches!(last.content.last(), Some(Part::Text { text }) if text == note) {
-                    last.content.pop();
-                    if last.content.is_empty() {
-                        mapped.pop();
-                    }
-                }
-            }
-        }
-        let unchanged = mapped == policy_messages;
+        let unchanged = !goal_changed && !fit_changed;
         let (cells, zones) = if unchanged {
             memory
                 .as_ref()
                 .and_then(|m| crate::context_map::from_memory(&st.history, m))
-                .unwrap_or_else(|| (crate::context_map::map(&st.history, &mapped), Vec::new()))
+                .unwrap_or_else(|| map_without_note(&st.history, &mut req.messages, notes.as_deref()))
         } else {
-            (crate::context_map::map(&st.history, &mapped), Vec::new())
+            map_without_note(&st.history, &mut req.messages, notes.as_deref())
         };
-        let same = previous.iter().zip(&req.messages).take_while(|(a, b)| a == b).count();
+        let same = st.last_sent.messages().iter().zip(&req.messages).take_while(|(a, b)| a == b).count();
         let calls = crate::context_map::calls(&st.history, &cells, &req.messages, same);
         let call_tokens = crate::context_map::call_tokens(&st.history, &cells);
         emit(&st.events, AgentEvent::ContextMap { cells, zones, calls, call_tokens });
@@ -363,4 +361,40 @@ pub(in crate::turn) async fn prepare_priced(
         st.last_request = Some(req.clone());
         Ok((req, cfg, st.client.clone(), st.config.agent.retries, prices))
     })
+}
+
+/// Computes `context_map::map` while temporarily stripping the trailing request-only note in place,
+/// avoiding cloning the full message list.
+fn map_without_note(
+    history: &crate::history::History,
+    messages: &mut Vec<Message>,
+    notes: Option<&str>,
+) -> (Vec<nexo_core::ContextCell>, Vec<nexo_core::ContextZone>) {
+    enum Popped {
+        None,
+        Part(Part),
+        Msg(Message),
+    }
+    let popped = match notes {
+        Some(note)
+            if messages
+                .last()
+                .is_some_and(|last| matches!(last.content.last(), Some(Part::Text { text }) if text == note)) =>
+        {
+            let last = messages.last_mut().unwrap();
+            if last.content.len() == 1 {
+                Popped::Msg(messages.pop().unwrap())
+            } else {
+                Popped::Part(last.content.pop().unwrap())
+            }
+        }
+        _ => Popped::None,
+    };
+    let result = (crate::context_map::map(history, messages), Vec::new());
+    match popped {
+        Popped::None => {}
+        Popped::Part(p) => messages.last_mut().unwrap().content.push(p),
+        Popped::Msg(m) => messages.push(m),
+    }
+    result
 }

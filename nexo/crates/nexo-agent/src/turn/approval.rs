@@ -310,8 +310,9 @@ pub(super) async fn authorize_internal_task(
     if cancel.is_cancelled() {
         return (Verdict::Denied("interrupted by the person".into()), Why::denied("user"));
     }
-    let outcome = fire(state, "pre_tool", Some("task"), crate::hooks::tool_fields("task", args)).await;
-    if cancel.is_cancelled() {
+    let outcome =
+        fire_cancellable(state, "pre_tool", Some("task"), crate::hooks::tool_fields("task", args), cancel).await;
+    if outcome.cancelled || cancel.is_cancelled() {
         return (Verdict::Denied("interrupted by the person".into()), Why::denied("user"));
     }
     let decision = match internal_task_hook(args, outcome) {
@@ -428,7 +429,10 @@ pub(super) async fn permit_why(
             if let Some(a) = agent {
                 fields["agent"] = Value::from(a);
             }
-            let o = fire(state, "permission_request", Some(name), fields).await;
+            let o = fire_cancellable(state, "permission_request", Some(name), fields, cancel).await;
+            if o.cancelled || cancel.is_cancelled() {
+                return (Verdict::Denied("interrupted by the person".into()), Why::denied("user"));
+            }
             if let Some(why) = o.blocked {
                 return (Verdict::Denied(why), Why::denied("hook"));
             }

@@ -353,6 +353,17 @@ impl SubAgent {
         let (main_cwd, session_id, call_id) = (ctx.cwd.clone(), ctx.session_id.clone(), ctx.call_id.clone());
         let mut jctx = ictx;
         jctx.cancel = job.cancel();
+        let (sub_provider, sub_cfg, sub_model) = match &run.provider {
+            Some((name, cfg)) => (name.clone(), cfg.clone(), run.model.clone().unwrap_or_else(|| run.target.model())),
+            None => {
+                let (p, c, m) = run.target.get();
+                (p, c, run.model.clone().unwrap_or(m))
+            }
+        };
+        jctx.vision = sub_cfg.protocol != nexo_providers::openai_chat::ID
+            && nexo_providers::catalogue::cached()
+                .and_then(|c| c.lookup(&sub_provider, &sub_model).and_then(|e| e.vision))
+                .unwrap_or(true);
         // lines go to the call's progress only while this call waits; the sender is held weakly so the
         // call's own end closes the channel
         let progress = if asked || !detachable { None } else { ctx.progress.as_ref().map(|p| p.downgrade()) };
@@ -392,7 +403,10 @@ impl SubAgent {
                 Some((h, cfg)) => tokio::select! {
                     biased;
                     _ = jctx.cancel.cancelled() => None,
-                    b = async { brief::build(&prompt, &h.history().await, &main_cwd, &cfg).await } => b,
+                    b = async {
+                        let (history, version) = h.history_versioned().await;
+                        brief::build_versioned(&prompt, &history, version, &main_cwd, &cfg).await
+                    } => b,
                 },
                 None => None,
             };

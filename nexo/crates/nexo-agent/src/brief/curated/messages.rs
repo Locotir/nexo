@@ -1,3 +1,5 @@
+use nexo_core::message::{ImageSource, Part};
+
 use super::*;
 
 // ------------------------------------------------------------ messages
@@ -88,6 +90,17 @@ pub(super) fn flat(v: Option<&Value>) -> String {
 
 /// Length of a string in canonical JSON (non-ASCII kept as is).
 pub(super) fn json_str_len(s: &str) -> usize {
+    if s.is_ascii() {
+        let mut len = 2;
+        for &b in s.as_bytes() {
+            len += match b {
+                b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+                0..=0x1f => 6,
+                _ => 1,
+            };
+        }
+        return len;
+    }
     2 + s
         .chars()
         .map(|c| match c {
@@ -169,5 +182,102 @@ pub(super) fn stripped_len(v: &Value, media: &mut usize) -> usize {
 pub(super) fn est(b: &Value) -> usize {
     let mut media = 0;
     let len = stripped_len(b, &mut media);
+    len / 4 + MEDIA_TOKENS * media
+}
+
+/// The text of a tool result's typed parts, matching [`text_of`] on serialized `Part` JSON without allocating when single-part.
+pub(super) fn text_of_parts(parts: &[Part]) -> Cow<'_, str> {
+    fn push<'a>(single: &mut Option<Cow<'a, str>>, joined: &mut Option<String>, piece: Cow<'a, str>) {
+        if let Some(out) = joined.as_mut() {
+            out.push('\n');
+            out.push_str(&piece);
+        } else if let Some(prev) = single.take() {
+            let mut out = String::with_capacity(prev.len() + 1 + piece.len());
+            out.push_str(&prev);
+            out.push('\n');
+            out.push_str(&piece);
+            *joined = Some(out);
+        } else {
+            *single = Some(piece);
+        }
+    }
+    let mut single: Option<Cow<'_, str>> = None;
+    let mut joined: Option<String> = None;
+    for p in parts {
+        match p {
+            Part::Text { text } => push(&mut single, &mut joined, Cow::Borrowed(text.as_str())),
+            Part::ToolResult { content, .. } => push(&mut single, &mut joined, text_of_parts(content)),
+            Part::Image { .. } => push(&mut single, &mut joined, Cow::Borrowed("[image]")),
+            _ => {}
+        }
+    }
+    match (joined, single) {
+        (Some(out), _) => Cow::Owned(out),
+        (None, Some(one)) => one,
+        (None, None) => Cow::Borrowed(""),
+    }
+}
+
+/// `stripped_len` of a [`Part::ToolResult`] with a given content slice (e.g. emptied for read stubs), matching [`stripped_len`].
+pub(super) fn stripped_len_tool_result(
+    call_id: &str,
+    name: Option<&str>,
+    content: &[Part],
+    is_error: bool,
+    media: &mut usize,
+) -> usize {
+    let content_len =
+        2 + content.iter().map(|p| stripped_len_part(p, media)).sum::<usize>() + content.len().saturating_sub(1);
+    let mut n = 3usize;
+    let mut len = 2 + (6 + 1 + 13) + (13 + 1 + json_str_len(call_id)) + (9 + 1 + content_len);
+    if let Some(nm) = name {
+        n += 1;
+        len += 6 + 1 + json_str_len(nm);
+    }
+    if is_error {
+        n += 1;
+        len += 10 + 1 + 4;
+    }
+    len + n - 1
+}
+
+/// `stripped_len` of a typed [`Part`], matching [`stripped_len`] on its serialized JSON without allocating a [`Value`].
+pub(super) fn stripped_len_part(p: &Part, media: &mut usize) -> usize {
+    match p {
+        Part::Text { text } => 23 + json_str_len(text),
+        Part::Reasoning { .. } => 19,
+        Part::RedactedReasoning { .. } => 28,
+        Part::ToolCall { id, name, args } => {
+            2 + (6 + 1 + 10)
+                + (4 + 1 + json_str_len(id))
+                + (6 + 1 + json_str_len(name))
+                + (7 + 1 + stripped_len(args, media))
+                + 3
+        }
+        Part::ToolResult { call_id, name, content, is_error } => {
+            stripped_len_tool_result(call_id, name.as_deref(), content, *is_error, media)
+        }
+        Part::Image { source } => {
+            *media += 1;
+            let src_len = match source {
+                ImageSource::Base64 { media_type, .. } => 31 + json_str_len(media_type),
+                ImageSource::Url { url } => 21 + json_str_len(url),
+            };
+            26 + src_len
+        }
+    }
+}
+
+/// Estimated tokens of a typed [`Part`], matching [`est`] on its serialized JSON.
+pub(super) fn est_part(p: &Part) -> usize {
+    let mut media = 0;
+    let len = stripped_len_part(p, &mut media);
+    len / 4 + MEDIA_TOKENS * media
+}
+
+/// Estimated tokens of a [`Part::ToolResult`] whose `content` may have been emptied for a read/dedup stub.
+pub(super) fn est_tool_result(call_id: &str, name: Option<&str>, content: &[Part], is_error: bool) -> usize {
+    let mut media = 0;
+    let len = stripped_len_tool_result(call_id, name, content, is_error, &mut media);
     len / 4 + MEDIA_TOKENS * media
 }

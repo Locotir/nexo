@@ -405,3 +405,36 @@ async fn panicking_briefing_worker_returns_no_brief() {
     let result = tokio::task::spawn_blocking(|| -> Option<Brief> { panic!("briefing failure") }).await;
     assert!(finish_briefing(result).is_none());
 }
+
+#[tokio::test]
+async fn concurrent_and_append_only_briefings_match_fresh_build() {
+    let d = tempfile::tempdir().unwrap();
+    let (_, _, h_vec) = session(d.path());
+    let mut history = crate::history::History::new(h_vec);
+    let cfg = BriefConfig { tokens: 1500, engine: Engine::Race, check_disk: true };
+    let task = "Fix parse_line_7 in src/parser.rs so the parser test passes";
+
+    let (snap1, ver) = history.shared_versioned();
+    let mut handles = Vec::new();
+    for _ in 0..8 {
+        let s = Arc::clone(&snap1);
+        let p = d.path().to_path_buf();
+        let c = cfg.clone();
+        handles.push(tokio::spawn(async move { build_versioned(task, &s, Some(ver), &p, &c).await }));
+    }
+    let mut results = Vec::new();
+    for h in handles {
+        results.push(h.await.unwrap().expect("brief"));
+    }
+    for r in &results[1..] {
+        assert_eq!(r, &results[0], "all concurrent siblings must receive identical briefings");
+    }
+
+    // Append a new message under the same history version and confirm incremental extend matches fresh build.
+    history.push(Message::user("Also verify retry_limit_3 in src/config.rs."));
+    let (snap2, ver2) = history.shared_versioned();
+    assert_eq!(ver2, ver);
+    let inc = build_versioned(task, &snap2, Some(ver2), d.path(), &cfg).await.expect("incremental brief");
+    let fresh = build(task, &Arc::new((*snap2).clone()), d.path(), &cfg).await.expect("fresh brief");
+    assert_eq!(inc, fresh);
+}

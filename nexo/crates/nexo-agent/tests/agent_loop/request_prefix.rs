@@ -408,3 +408,82 @@ async fn a_rewind_takes_the_task_list_back_to_the_one_the_kept_messages_left() {
     assert!(!last_user_text(&reqs[5]).contains("<todo-list>"), "{}", last_user_text(&reqs[5]));
     assert!(!saved.exists(), "no list is left saved for a session that has none");
 }
+
+#[tokio::test]
+async fn set_effort_mid_session_keeps_tool_definitions_byte_identical() {
+    let _g = config_lock().lock().await;
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![Reply::Events(text("first")), Reply::Events(text("second"))]);
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.agent.check_at_start = false;
+    cfg.providers
+        .get_mut("mock")
+        .unwrap()
+        .efforts
+        .insert("m1".into(), ["low", "medium", "high"].map(String::from).to_vec());
+    let mut r = start(client.clone(), cfg, None, d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "one".into(), attachments: vec![] });
+    r.turn().await;
+    r.send(AgentCommand::SetEffort { effort: Some("high".into()) });
+    r.until(|e| matches!(e, AgentEvent::Effort { .. })).await;
+    r.send(AgentCommand::Submit { text: "two".into(), attachments: vec![] });
+    r.turn().await;
+    r.stop().await;
+    let reqs = client.requests();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(
+        serde_json::to_string(&reqs[0].tools).unwrap(),
+        serde_json::to_string(&reqs[1].tools).unwrap(),
+        "changing /effort mid-session must not mutate tool specs and invalidate prompt cache"
+    );
+}
+
+#[tokio::test]
+async fn openai_chat_protocol_withholds_vision_from_tools() {
+    struct VisionProbe;
+    #[async_trait]
+    impl Tool for VisionProbe {
+        fn name(&self) -> &str {
+            "vision_probe"
+        }
+        fn spec(&self) -> ToolSpec {
+            ToolSpec {
+                name: "vision_probe".into(),
+                description: "reports ctx.vision".into(),
+                parameters: json!({"type": "object", "properties": {}}),
+            }
+        }
+        fn kind(&self) -> ToolKind {
+            ToolKind::Read
+        }
+        fn summary(&self, _: &Value) -> String {
+            "vision_probe".into()
+        }
+        async fn run(&self, _: Value, ctx: &ToolContext) -> ToolOutput {
+            ToolOutput::ok(format!("vision={}", ctx.vision))
+        }
+    }
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![Reply::Events(call("v1", "vision_probe", json!({}))), Reply::Events(text("ok"))]);
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.agent.check_at_start = false;
+    cfg.providers.get_mut("mock").unwrap().protocol = nexo_providers::openai_chat::ID.into();
+    let set = tools().with(Arc::new(VisionProbe));
+    let mut r = start_with(client.clone(), cfg, None, d.path(), set).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "check".into(), attachments: vec![] });
+    r.turn().await;
+    r.stop().await;
+    let reqs = client.requests();
+    let results: Vec<String> = reqs[1]
+        .messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter_map(|p| match p {
+            Part::ToolResult { content, .. } => Some(nexo_core::message::result_text(content)),
+            _ => None,
+        })
+        .collect();
+    assert!(results.iter().any(|t| t == "vision=false"), "{results:?}");
+}

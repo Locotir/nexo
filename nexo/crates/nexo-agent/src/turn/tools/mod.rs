@@ -71,7 +71,10 @@ pub(super) async fn run_tools(
             pre.push((Some("tool unavailable during ultracode planning".into()), None));
             continue;
         }
-        let o = fire(state, "pre_tool", Some(name), crate::hooks::tool_fields(name, args)).await;
+        let o = fire_cancellable(state, "pre_tool", Some(name), crate::hooks::tool_fields(name, args), cancel).await;
+        if o.cancelled || cancel.is_cancelled() {
+            return (cancelled_results(&calls, "interrupted by the person"), true);
+        }
         if let Some(u) = o.updated_input {
             *args = u;
         }

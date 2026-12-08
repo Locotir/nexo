@@ -28,11 +28,13 @@ use serde_json::{Map, Value};
 
 use super::pystr as py;
 
+mod index;
 mod messages;
 #[cfg(test)]
 mod tests;
 mod turns_and_links;
 
+pub(crate) use index::{CuratedIndex, PreparedSelection};
 use messages::*;
 use turns_and_links::*;
 mod lex;
@@ -141,13 +143,13 @@ const GENERAL: &str = nexo_race::GENERAL_WORDS;
 /// The curator's model; only its link head is used here.
 const MODEL: &str = nexo_race::MODEL_JSON;
 
-fn stop() -> &'static HashSet<&'static str> {
-    static S: OnceLock<HashSet<&'static str>> = OnceLock::new();
+fn stop() -> &'static FxHashSet<&'static str> {
+    static S: OnceLock<FxHashSet<&'static str>> = OnceLock::new();
     S.get_or_init(|| py::split_ws(STOP).collect())
 }
 
-fn general() -> &'static HashSet<&'static str> {
-    static S: OnceLock<HashSet<&'static str>> = OnceLock::new();
+fn general() -> &'static FxHashSet<&'static str> {
+    static S: OnceLock<FxHashSet<&'static str>> = OnceLock::new();
     S.get_or_init(|| py::split_ws(GENERAL).collect())
 }
 

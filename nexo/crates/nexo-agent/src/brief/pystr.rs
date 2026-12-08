@@ -156,8 +156,55 @@ pub fn fold(c: char) -> char {
 
 /// Whether `text` holds one of `needles` (lower-case ASCII), ignoring case as `re.I` does.
 pub fn contains_any_folded(text: &str, needles: &[&str]) -> bool {
-    let folded: String = text.chars().map(fold).collect();
-    needles.iter().any(|n| folded.contains(n))
+    if !needles.iter().all(|n| n.is_ascii()) {
+        let folded: String = text.chars().map(fold).collect();
+        return needles.iter().any(|n| folded.contains(n));
+    }
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let (fc, next_i) = if bytes[i] < 0x80 {
+            (bytes[i].to_ascii_lowercase() as char, i + 1)
+        } else {
+            let c = text[i..].chars().next().unwrap();
+            (fold(c), i + c.len_utf8())
+        };
+        if fc.is_ascii() {
+            let fb = fc as u8;
+            for &needle in needles {
+                let nb = needle.as_bytes();
+                if nb.is_empty() {
+                    return true;
+                }
+                if fb == nb[0] {
+                    let mut j = next_i;
+                    let mut matched = true;
+                    for &want in &nb[1..] {
+                        if j >= bytes.len() {
+                            matched = false;
+                            break;
+                        }
+                        let (c2, nj) = if bytes[j] < 0x80 {
+                            (bytes[j].to_ascii_lowercase() as char, j + 1)
+                        } else {
+                            let c = text[j..].chars().next().unwrap();
+                            (fold(c), j + c.len_utf8())
+                        };
+                        if c2 as u32 != u32::from(want) {
+                            matched = false;
+                            break;
+                        }
+                        j = nj;
+                    }
+                    if matched {
+                        return true;
+                    }
+                }
+            }
+        }
+        i = next_i;
+    }
+    false
 }
 
 /// `s.strip()`.

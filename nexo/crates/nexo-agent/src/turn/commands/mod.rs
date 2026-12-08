@@ -67,6 +67,10 @@ pub(super) fn install_session(st: &mut State, session: Session) {
     session_opened(st);
     crate::context::record(&mut st.session, st.policy.as_ref(), &st.config.context.policy);
     prefix::adopt(st);
+    {
+        let (p, c, m) = st.target.get();
+        st.task_context = super::start::task_model_context(&st.config, &p, &c, &m);
+    }
     st.checkpoints.clear();
     st.history.replace(st.session.messages().to_vec());
     orient::adopt_attached(st);

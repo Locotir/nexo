@@ -20,6 +20,7 @@ async fn switch_model(state: &Shared, provider: Option<String>, model: String) -
             false
         }
         Some(cfg) => {
+            let prev = (st.target.provider(), st.target.model());
             let was_fast = fast_on(&st);
             st.limits = limits::resolve(&provider, &cfg, &model, None);
             // another model may count with another tokenizer
@@ -30,7 +31,10 @@ async fn switch_model(state: &Shared, provider: Option<String>, model: String) -
             if provider != st.target.provider() {
                 st.fast = false;
             }
-            st.target.set(&provider, cfg, &model);
+            st.target.set(&provider, cfg.clone(), &model);
+            if prev.0 != provider || prev.1 != model {
+                st.task_context = super::start::task_model_context(&st.config, &provider, &cfg, &model);
+            }
             let _ = st.session.record_model(&provider, &model);
             emit(&st.events, AgentEvent::ModelChanged { provider: provider.clone(), model: model.clone() });
             emit(&st.events, st.limits.event(&provider, &model));
@@ -445,9 +449,10 @@ pub(super) async fn save_model(state: &Shared, name: String, cfg: ProviderConfig
             return;
         }
     }
-    st.config.providers.insert(name.clone(), merged);
+    st.config.providers.insert(name.clone(), merged.clone());
     st.config.provider = Some(name.clone());
     st.config.model = Some(model.clone());
+    st.task_context = super::start::task_model_context(&st.config, &name, &merged, &model);
     let events = st.events.clone();
     drop(st);
     // saved, but the switch itself was refused: the wizard must not wait for a change that will not come

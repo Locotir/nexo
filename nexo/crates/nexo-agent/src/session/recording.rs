@@ -83,18 +83,25 @@ impl Session {
     }
 
     fn write(&mut self, line: &Line) -> anyhow::Result<()> {
-        let done = self.write_line_now(line);
+        self.write_lines(std::slice::from_ref(line))
+    }
+
+    fn write_lines(&mut self, lines: &[Line]) -> anyhow::Result<()> {
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let done = self.write_lines_now(lines);
         self.track(&done);
         done
     }
 
-    fn write_line_now(&mut self, line: &Line) -> anyhow::Result<()> {
+    fn write_lines_now(&mut self, lines: &[Line]) -> anyhow::Result<()> {
         let _transaction = transaction::acquire(&self.path)?;
         self.ensure_open()?;
         self.claim_locked()?;
         self.check_present()?;
         if let Some(f) = &mut self.file {
-            if let Err(e) = write_line(f, line) {
+            if let Err(e) = write_lines_raw(f, lines) {
                 // a full disk can take half a line: the next one starts on a line of its own
                 self.open_tail = true;
                 self.mark();
@@ -168,15 +175,19 @@ impl Session {
         if self.stop.as_deref().is_some_and(|l| m.text().starts_with(l)) {
             self.stop = None;
         }
-        self.write_held_for(m);
-        self.write(&Line::Message { index, ts, message: m.clone() })?;
+        // Write the message line before any held bare tool_output lines referencing its text,
+        // and persist message + held outputs + initial title in one buffered write and sync.
+        let mut batch = Vec::new();
+        batch.push(Line::Message { index, ts, message: m.clone() });
+        self.collect_held_for(m, &mut batch);
         if self.meta.title.is_empty() && m.role == Role::User && !m.is_tool_results() {
             let t = title_of_message(&m.text());
             if !t.is_empty() {
-                self.set_title(&t)?;
+                self.meta.title = t.clone();
+                batch.push(Line::Title { title: t });
             }
         }
-        Ok(())
+        self.write_lines(&batch)
     }
 
     pub fn record_output(&mut self, call_id: &str, output: &ToolOutput) -> anyhow::Result<()> {
@@ -200,8 +211,8 @@ impl Session {
         }
     }
 
-    /// Writes the held outputs the tool results of `m` answer, each without its text when `m` holds it as it is.
-    pub(super) fn write_held_for(&mut self, m: &Message) {
+    /// Collects held outputs answered by `m`'s tool results, omitting text when `m` holds it verbatim.
+    fn collect_held_for(&mut self, m: &Message, out_lines: &mut Vec<Line>) {
         if self.held.is_empty() {
             return;
         }
@@ -211,20 +222,19 @@ impl Session {
                 continue;
             }
             let Some(out) = self.outputs.get(call_id) else { continue };
-            let line = output_line(call_id, out, first_text(content) == Some(out.content.as_str()));
-            // a failed write is told through `track`, as for any line; the message after it fails the same way
-            let _ = self.write(&line);
+            out_lines.push(output_line(call_id, out, first_text(content) == Some(out.content.as_str())));
         }
     }
 
     /// Writes every held output whole: the calls they belong to have no result in this history.
     pub(super) fn write_held_whole(&mut self) {
+        let mut batch = Vec::new();
         for id in std::mem::take(&mut self.held) {
             if let Some(out) = self.outputs.get(&id) {
-                let line = output_line(&id, out, false);
-                let _ = self.write(&line);
+                batch.push(output_line(&id, out, false));
             }
         }
+        let _ = self.write_lines(&batch);
     }
 
     pub fn record_usage(&mut self, usage: Usage, cost_usd: f64) -> anyhow::Result<()> {
@@ -391,12 +401,14 @@ impl Session {
         self.write(&Line::Stop { ts: now(), line: line.to_string() })
     }
 
-    /// Saves the mask and recall events of a view, one line each (no-op for none). A failure is dropped: the events
+    /// Saves the mask and recall events of a view in one write (no-op for none). A failure is dropped: the events
     /// only serve measurement, and a session that cannot be written says so through its other writes.
     pub fn record_race(&mut self, events: Vec<nexo_race::events::MaskEvent>) {
-        for e in events {
-            let _ = self.write(&Line::Race(e));
+        if events.is_empty() {
+            return;
         }
+        let batch: Vec<Line> = events.into_iter().map(Line::Race).collect();
+        let _ = self.write_lines(&batch);
     }
 
     /// Detached project slugs mounted on this session.

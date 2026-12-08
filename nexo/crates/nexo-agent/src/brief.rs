@@ -23,11 +23,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 
 use nexo_core::config::AgentConfig;
 use nexo_core::message::{Message, Part, Role};
-use serde_json::{json, Value};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
 
 mod annotate;
 pub mod curated;
@@ -155,13 +157,25 @@ pub fn tokens(text: &str) -> usize {
 /// The briefing for `task`, from `history` (the conversation that sends the
 /// sub-agent); None when off or when the conversation holds nothing for it.
 pub async fn build(task: &str, history: &Arc<Vec<Message>>, cwd: &Path, cfg: &BriefConfig) -> Option<Brief> {
+    build_versioned(task, history, None, cwd, cfg).await
+}
+
+/// Like [`build`], carrying the append-only `version` of `history` when known so later turns extend
+/// the cached briefing index incrementally instead of re-indexing the entire conversation.
+pub async fn build_versioned(
+    task: &str,
+    history: &Arc<Vec<Message>>,
+    version: Option<u64>,
+    cwd: &Path,
+    cfg: &BriefConfig,
+) -> Option<Brief> {
     if cfg.tokens == 0 || history.is_empty() || task.trim().is_empty() {
         return None;
     }
-    // Selection, the copy of the history and the disk checks are synchronous and can take seconds on
-    // long sessions. Keep all of that off Tokio's workers, including single-worker runtimes.
+    // Selection, indexing and disk checks are synchronous and can take time on long sessions.
+    // Keep all of that off Tokio's workers, including single-worker runtimes.
     let (task, history, cwd, cfg) = (task.to_owned(), Arc::clone(history), cwd.to_owned(), cfg.clone());
-    finish_briefing(tokio::task::spawn_blocking(move || build_sync(&task, &history, &cwd, &cfg)).await)
+    finish_briefing(tokio::task::spawn_blocking(move || build_sync(&task, &history, version, &cwd, &cfg)).await)
 }
 
 fn finish_briefing(result: Result<Option<Brief>, tokio::task::JoinError>) -> Option<Brief> {
@@ -185,7 +199,13 @@ pub fn set_test_slow_briefing(needle: &str, wait: std::time::Duration) {
     TEST_SLOW.lock().unwrap_or_else(|e| e.into_inner()).push((needle.to_owned(), wait));
 }
 
-fn build_sync(task: &str, history: &Arc<Vec<Message>>, cwd: &Path, cfg: &BriefConfig) -> Option<Brief> {
+fn build_sync(
+    task: &str,
+    history: &Arc<Vec<Message>>,
+    version: Option<u64>,
+    cwd: &Path,
+    cfg: &BriefConfig,
+) -> Option<Brief> {
     #[cfg(feature = "test-knobs")]
     {
         let wait = TEST_SLOW
@@ -198,11 +218,12 @@ fn build_sync(task: &str, history: &Arc<Vec<Message>>, cwd: &Path, cfg: &BriefCo
             std::thread::sleep(w);
         }
     }
-    let ledger = Ledger::of(history, cwd, cfg.check_disk, task);
+    let need_curated = matches!(cfg.engine, Engine::Auto | Engine::Race);
+    let lease = acquire_index(history, version, need_curated);
+    let ledger = lease.idx.ledger.for_task(history, cwd, cfg.check_disk, task);
     let (mut head, mut facts) = ledger.render(cfg.tokens * 2 / 5);
-    let graph = crate::dual_graph::DualGraph::build(history, None, None);
     let graph_budget = (cfg.tokens / 8).min(crate::dual_graph::WORKER_BUDGET_TOKENS);
-    if let Some(slice) = graph.render_for_worker(task, graph_budget) {
+    if let Some(slice) = lease.idx.graph.render_for_worker(task, graph_budget) {
         if !head.is_empty() {
             head.push('\n');
         }
@@ -212,14 +233,15 @@ fn build_sync(task: &str, history: &Arc<Vec<Message>>, cwd: &Path, cfg: &BriefCo
     // the latest request the ledger states whole is not an excerpt too
     let skip = ledger.request_at.filter(|_| ledger.request.as_deref().is_some_and(|r| head.contains(r)));
     let mut left = cfg.tokens.saturating_sub(tokens(&render(&head, &[])) + 10);
-    // Build the curator wire representation at most once across both budget retries and sibling sub-agents
-    // sharing the same immutable `Arc<Vec<Message>>` history snapshot.
-    let wired = matches!(cfg.engine, Engine::Auto | Engine::Race).then(|| wire_cached(history));
+    // Score and trim curated candidates once across budget retries against the shared cached index.
+    let prepared = lease.idx.curated.as_ref().filter(|_| need_curated).map(|idx| idx.prepare(task, history, skip));
     let mut tries = 0;
     let (spans, engine, text) = loop {
         let (mut spans, engine) = match cfg.engine {
             Engine::Lexical => (lexical_but(task, history, left, skip), "lexical"),
-            Engine::Auto | Engine::Race => (curator_but_wired(task, wired.as_deref().unwrap(), left, skip), "race"),
+            Engine::Auto | Engine::Race => {
+                (pick_curated_spans(prepared.as_ref().unwrap(), lease.idx.curated.as_ref().unwrap(), left), "race")
+            }
         };
         for s in &mut spans {
             annotate(s, cwd, cfg.check_disk);
@@ -341,11 +363,169 @@ fn render(head: &str, spans: &[Span]) -> String {
     out
 }
 
-// ------------------------------------------------------------ the curator's selection
+// ------------------------------------------------------------ shared briefing index
+
+struct BriefIndex {
+    ledger: LedgerBase,
+    graph: crate::dual_graph::DualGraph,
+    curated: Option<curated::CuratedIndex>,
+}
+
+#[derive(Default)]
+struct BriefCache {
+    weak: Weak<Vec<Message>>,
+    version: Option<u64>,
+    len: usize,
+    has_curated: bool,
+    index: Option<Arc<BriefIndex>>,
+    epoch: u64,
+    readers: usize,
+    building: bool,
+}
+
+struct CacheHub {
+    state: Mutex<BriefCache>,
+    cvar: Condvar,
+}
+
+fn cache_hub() -> &'static CacheHub {
+    static HUB: OnceLock<CacheHub> = OnceLock::new();
+    HUB.get_or_init(|| CacheHub { state: Mutex::new(BriefCache::default()), cvar: Condvar::new() })
+}
+
+struct BriefLease {
+    idx: Arc<BriefIndex>,
+    epoch: u64,
+}
+
+impl Drop for BriefLease {
+    fn drop(&mut self) {
+        let hub = cache_hub();
+        let mut guard = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.epoch == self.epoch {
+            guard.readers = guard.readers.saturating_sub(1);
+            if guard.readers == 0 {
+                hub.cvar.notify_all();
+            }
+        }
+    }
+}
+
+/// Clears `building` and wakes waiting sibling sub-agents if the builder panics.
+struct BuildGuard {
+    armed: bool,
+}
+
+impl Drop for BuildGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            let hub = cache_hub();
+            let mut guard = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.building = false;
+            hub.cvar.notify_all();
+        }
+    }
+}
+
+/// Single-flight acquisition of the cached [`BriefIndex`].
+///
+/// Sibling sub-agents sharing the same immutable `Arc<Vec<Message>>` wait on `Condvar` while one
+/// thread builds the index instead of duplicating indexing work concurrently. When an append-only
+/// `version` matches a prior cached prefix, the existing index is extended in-place with only the
+/// appended tail. Never holds a strong `Arc<Vec<Message>>`, so `History::push` does not clone.
+fn acquire_index(history: &Arc<Vec<Message>>, version: Option<u64>, need_curated: bool) -> BriefLease {
+    let hub = cache_hub();
+    let mut guard = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let exact_match = guard.index.is_some()
+            && (!need_curated || guard.has_curated)
+            && (guard.weak.upgrade().is_some_and(|s| Arc::ptr_eq(&s, history))
+                || (version.is_some() && guard.version == version && guard.len == history.len()));
+        if exact_match && !guard.building {
+            guard.readers += 1;
+            let idx = Arc::clone(guard.index.as_ref().unwrap());
+            return BriefLease { idx, epoch: guard.epoch };
+        }
+        if guard.building {
+            guard = hub.cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+            continue;
+        }
+        let can_extend =
+            guard.index.is_some() && version.is_some() && guard.version == version && history.len() >= guard.len;
+        if can_extend && guard.readers > 0 {
+            guard = hub.cvar.wait(guard).unwrap_or_else(|e| e.into_inner());
+            continue;
+        }
+        let prev = if can_extend { guard.index.take() } else { None };
+        let prev_len = guard.len;
+        guard.building = true;
+        drop(guard);
+
+        let mut build_guard = BuildGuard { armed: true };
+        let built = match prev.and_then(|arc| Arc::try_unwrap(arc).ok()) {
+            Some(mut idx) => {
+                if history.len() > prev_len {
+                    idx.ledger.extend(history);
+                    idx.graph = crate::dual_graph::DualGraph::build(history, None, None);
+                }
+                if need_curated {
+                    idx.curated = Some(match idx.curated.take() {
+                        Some(mut c) if c.indexed_len() == prev_len => {
+                            if c.extend(history) {
+                                c
+                            } else {
+                                curated::CuratedIndex::build(history)
+                            }
+                        }
+                        _ => curated::CuratedIndex::build(history),
+                    });
+                } else if history.len() > prev_len {
+                    idx.curated = None;
+                }
+                idx
+            }
+            None => BriefIndex {
+                ledger: LedgerBase::build(history),
+                graph: crate::dual_graph::DualGraph::build(history, None, None),
+                curated: need_curated.then(|| curated::CuratedIndex::build(history)),
+            },
+        };
+        let arc = Arc::new(built);
+
+        let mut guard = hub.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.epoch = guard.epoch.wrapping_add(1);
+        guard.weak = Arc::downgrade(history);
+        guard.version = version;
+        guard.len = history.len();
+        guard.has_curated = arc.curated.is_some();
+        guard.index = Some(Arc::clone(&arc));
+        guard.readers = 1;
+        guard.building = false;
+        build_guard.armed = false;
+        let epoch = guard.epoch;
+        hub.cvar.notify_all();
+        return BriefLease { idx: arc, epoch };
+    }
+}
+
+fn pick_curated_spans(
+    prepared: &curated::PreparedSelection,
+    index: &curated::CuratedIndex,
+    budget: usize,
+) -> Vec<Span> {
+    let mut spans = prepared.pick(index, i64::try_from(budget).unwrap_or(i64::MAX));
+    let mut total: usize = spans.iter().map(|s| tokens(&s.text)).sum();
+    while total > budget {
+        let Some(k) = (0..spans.len()).min_by(|&a, &b| spans[a].score.total_cmp(&spans[b].score)) else { break };
+        total -= tokens(&spans.remove(k).text);
+    }
+    spans.into_iter().map(|s| Span { msg: s.msg, label: s.label, tokens: tokens(&s.text), text: s.text }).collect()
+}
 
 /// The messages as the curator reads them (images left out: they only weigh; a read stub is
 /// emptied: it points at lines the sub-agent never saw).
-fn wire(history: &[Message]) -> Vec<Value> {
+#[cfg(test)]
+pub(super) fn wire(history: &[Message]) -> Vec<Value> {
     history
         .iter()
         .map(|m| {
@@ -375,37 +555,12 @@ fn wire(history: &[Message]) -> Vec<Value> {
         .collect()
 }
 
-/// Caches `wire(history)` keyed by the immutable `Arc<Vec<Message>>` allocation (`Weak` is automatically
-/// dissociated by `Arc::make_mut` before any in-place mutation, so a matching upgrade is guaranteed identical).
-fn wire_cached(history: &Arc<Vec<Message>>) -> Arc<Vec<Value>> {
-    use std::sync::{Mutex, OnceLock, Weak};
-    type WireEntry = (Weak<Vec<Message>>, Arc<Vec<Value>>);
-    static CACHE: OnceLock<Mutex<Option<WireEntry>>> = OnceLock::new();
-    let slot = CACHE.get_or_init(|| Mutex::new(None));
-    if let Some((weak, cached)) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        if weak.upgrade().is_some_and(|s| Arc::ptr_eq(&s, history)) {
-            return Arc::clone(cached);
-        }
-    }
-    let built = Arc::new(wire(history));
-    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((Arc::downgrade(history), Arc::clone(&built)));
-    built
-}
-
 /// The curator's selection, as excerpts.
 /// The selection counts a token per four characters, the briefing per four bytes: text of several bytes
 /// a letter (Cyrillic, CJK) is fitted to `budget` again, the least scored excerpts going first.
 #[cfg(test)]
 fn curator(task: &str, history: &[Message], budget: usize) -> Vec<Span> {
-    curator_but_wired(task, &wire(history), budget, None)
-}
-
-fn curator_but_wired(task: &str, wired: &[Value], budget: usize, skip: Option<usize>) -> Vec<Span> {
-    let mut spans = curated::select_but(task, wired, i64::try_from(budget).unwrap_or(i64::MAX), skip).spans;
-    let mut total: usize = spans.iter().map(|s| tokens(&s.text)).sum();
-    while total > budget {
-        let Some(k) = (0..spans.len()).min_by(|&a, &b| spans[a].score.total_cmp(&spans[b].score)) else { break };
-        total -= tokens(&spans.remove(k).text);
-    }
-    spans.into_iter().map(|s| Span { msg: s.msg, label: s.label, tokens: tokens(&s.text), text: s.text }).collect()
+    let idx = curated::CuratedIndex::build(history);
+    let prepared = idx.prepare(task, history, None);
+    pick_curated_spans(&prepared, &idx, budget)
 }

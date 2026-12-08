@@ -31,7 +31,7 @@ pub(super) struct Runtime {
     pub(super) subs_open: bool,
     /// The write of the context policy's state a resume's replay or a turn's end started (`saved_state`).
     pub(super) saving: Option<std::thread::JoinHandle<std::io::Result<()>>>,
-    pub(super) turn: Option<JoinHandle<TurnEnd>>,
+    pub(super) turn: Option<JoinHandle<super::start::TurnResult>>,
     /// A sign-in waiting for the browser, so Esc in the setup can drop it.
     pub(super) signing_in: Option<tokio::task::AbortHandle>,
     pub(super) checking: Option<tokio::task::AbortHandle>,
@@ -183,6 +183,10 @@ impl Runtime {
         let monitor_lines = jobs.lines();
         let sub_changes = jobs.subs().changes();
         let tok_ratio = session.learned_tok_ratio();
+        let task_context = {
+            let (p, c, m) = target.get();
+            super::start::task_model_context(&config, &p, &c, &m)
+        };
         let state: Shared = Arc::new(Mutex::new(State {
             config,
             cwd,
@@ -207,6 +211,7 @@ impl Runtime {
             usage,
             cost,
             system,
+            task_context,
             limits,
             fast: false,
             live: None,

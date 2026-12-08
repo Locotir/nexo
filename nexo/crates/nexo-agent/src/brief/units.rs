@@ -15,8 +15,6 @@ pub(super) struct Unit {
     pub(super) kind: Kind,
     pub(super) tool: String,
     pub(super) path: Option<String>,
-    /// The files of a `read` that names several in `paths`; `path` is then empty.
-    pub(super) files: Vec<String>,
     pub(super) command: Option<String>,
     pub(super) text: String,
     pub(super) error: bool,
@@ -27,16 +25,32 @@ pub(super) fn str_arg<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
 }
 
 pub(super) fn result_text(content: &[Part]) -> String {
-    let mut out = String::new();
+    result_text_cow(content).into_owned()
+}
+
+pub(crate) fn result_text_cow(content: &[Part]) -> std::borrow::Cow<'_, str> {
+    let mut first: Option<&str> = None;
+    let mut owned: Option<String> = None;
     for p in content {
         if let Part::Text { text } = p {
-            if !out.is_empty() {
+            if let Some(out) = owned.as_mut() {
                 out.push('\n');
+                out.push_str(text);
+            } else if let Some(prev) = first {
+                let mut out = String::with_capacity(prev.len() + 1 + text.len());
+                out.push_str(prev);
+                out.push('\n');
+                out.push_str(text);
+                owned = Some(out);
+            } else {
+                first = Some(text.as_str());
             }
-            out.push_str(text);
         }
     }
-    out
+    match owned {
+        Some(out) => std::borrow::Cow::Owned(out),
+        None => std::borrow::Cow::Borrowed(first.unwrap_or("")),
+    }
 }
 
 /// The units of `history`. A call whose result failed is marked `error` too.
@@ -61,7 +75,6 @@ pub(super) fn units(history: &[Message]) -> Vec<Unit> {
                         msg: mi,
                         kind: Kind::Person,
                         tool: String::new(),
-                        files: vec![],
                         path: None,
                         command: None,
                         text: nexo_core::agent::person_words(text).trim().to_string(),
@@ -72,7 +85,6 @@ pub(super) fn units(history: &[Message]) -> Vec<Unit> {
                     msg: mi,
                     kind: Kind::Agent,
                     tool: String::new(),
-                    files: vec![],
                     path: None,
                     command: None,
                     text: text.clone(),
@@ -89,11 +101,6 @@ pub(super) fn units(history: &[Message]) -> Vec<Unit> {
                         msg: mi,
                         kind: Kind::Call,
                         tool: name.clone(),
-                        files: if nexo_core::tool::has_paths(args) {
-                            nexo_core::tool::call_paths(args)
-                        } else {
-                            vec![]
-                        },
                         path: str_arg(args, &["path", "file_path"])
                             .filter(|_| !nexo_core::tool::has_paths(args))
                             .map(str::to_string),
@@ -104,7 +111,7 @@ pub(super) fn units(history: &[Message]) -> Vec<Unit> {
                 }
                 Part::ToolResult { call_id, name, content, is_error } => {
                     // a read stub points at lines the sub-agent never saw
-                    if crate::reads::is_unchanged_note(&result_text(content)) {
+                    if crate::reads::is_unchanged_note(&result_text_cow(content)) {
                         continue;
                     }
                     let (tool, args) = match calls.get(call_id.as_str()) {
@@ -114,10 +121,6 @@ pub(super) fn units(history: &[Message]) -> Vec<Unit> {
                     out.push(Unit {
                         msg: mi,
                         kind: Kind::Result,
-                        files: args
-                            .filter(|a| nexo_core::tool::has_paths(a))
-                            .map(nexo_core::tool::call_paths)
-                            .unwrap_or_default(),
                         path: args
                             .filter(|a| !nexo_core::tool::has_paths(a))
                             .and_then(|a| str_arg(a, &["path", "file_path"]))

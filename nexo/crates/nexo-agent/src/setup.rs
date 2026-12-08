@@ -394,8 +394,14 @@ const TABLE_FAMILIES: &[(&str, &str)] =
 /// configuration lists; empty when none is known. `[providers.X.efforts]` is written by `/model` as a cache of what it
 /// found, so it never caps a model a fresher list or the table knows more of.
 pub fn resolve_levels(name: &str, cfg: &ProviderConfig, model: &str) -> Vec<String> {
+    let detail = nexo_providers::modellist::details(name, &cfg.base_url, model);
+    resolve_levels_with(cfg, model, detail)
+}
+
+/// [`resolve_levels`] using a preloaded vendor [`nexo_core::ModelInfo`] to avoid repeated disk reads.
+pub fn resolve_levels_with(cfg: &ProviderConfig, model: &str, detail: Option<nexo_core::ModelInfo>) -> Vec<String> {
     let known = |l: &String| l == "off" || l == "on" || Effort::parse(l).is_some();
-    if let Some(d) = nexo_providers::modellist::details(name, &cfg.base_url, model) {
+    if let Some(d) = detail {
         let mut listed: Vec<String> = d.efforts.into_iter().filter(known).collect();
         // the list names the effort levels only: off is offered where it thinks less (Anthropic)
         let off = cfg.protocol == nexo_providers::anthropic::ID

@@ -116,6 +116,10 @@ pub trait Host: Send + Sync {
     async fn history(&self) -> Arc<Vec<Message>> {
         Arc::new(Vec::new())
     }
+    /// The conversation so far together with its append-only history version when known.
+    async fn history_versioned(&self) -> (Arc<Vec<Message>>, Option<u64>) {
+        (self.history().await, None)
+    }
     /// The sub-agent is about to write `path`: what it holds now, for a rewind.
     async fn before_write(&self, _path: PathBuf) {}
 }

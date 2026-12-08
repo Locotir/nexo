@@ -13,6 +13,7 @@ use std::time::Duration;
 use nexo_core::config::HookConfig;
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
+use tokio_util::sync::CancellationToken;
 
 /// Ends the shell of a running hook and all it started when it is dropped before the hook ended (a
 /// timeout, or the turn cancelled). The hook child has no `kill_on_drop`: it would be dropped first and
@@ -50,6 +51,8 @@ pub struct Outcome {
     pub updated_input: Option<Value>,
     /// Hooks that failed, one line each.
     pub failures: Vec<String>,
+    /// True when a cancellation token stopped execution before all hooks finished.
+    pub cancelled: bool,
 }
 
 /// The events whose hooks may block with exit 2 or a `deny` decision.
@@ -149,9 +152,26 @@ pub async fn run(
     cwd: &Path,
     session_id: &str,
 ) -> Outcome {
+    run_cancellable(hooks, event, subject, fields, cwd, session_id, None).await
+}
+
+/// [`run`], stopping the active hook's process tree immediately when `cancel` is triggered.
+pub async fn run_cancellable(
+    hooks: &[HookConfig],
+    event: &str,
+    subject: Option<&str>,
+    fields: &Value,
+    cwd: &Path,
+    session_id: &str,
+    cancel: Option<&CancellationToken>,
+) -> Outcome {
     let mut out = Outcome::default();
     let mut payload = payload_of(fields, event, subject, cwd, session_id);
     for h in hooks.iter().filter(|h| h.event_name() == Some(event) && matches(h.matcher.as_deref(), subject)) {
+        if cancel.is_some_and(CancellationToken::is_cancelled) {
+            out.cancelled = true;
+            return out;
+        }
         let limit = h.timeout.map(Duration::from_secs).unwrap_or(LIMIT);
         let shell = nexo_core::shell::shell();
         let mut cmd = tokio::process::Command::new(&shell.program);
@@ -184,7 +204,17 @@ pub async fn run(
         }
         // on a timeout or a cancelled turn the future is dropped and `tree` ends the shell with all it started
         let mut tree = HookTree(child.id());
-        let waited = tokio::time::timeout(limit, child.wait_with_output()).await;
+        let waited = match cancel {
+            Some(token) => tokio::select! {
+                biased;
+                _ = token.cancelled() => {
+                    out.cancelled = true;
+                    return out;
+                }
+                res = tokio::time::timeout(limit, child.wait_with_output()) => res,
+            },
+            None => tokio::time::timeout(limit, child.wait_with_output()).await,
+        };
         // the hook ended by itself: its pid may be given to another process now, so it is left alone
         if waited.is_ok() {
             tree.0 = None;
@@ -445,6 +475,23 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert!(gone(), "the sleep (pid {pid}) is still running");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelled_hook_stops_immediately() {
+        let d = tempfile::tempdir().unwrap();
+        let h = hook("user_prompt_submit", None, "sleep 30");
+        let cancel = CancellationToken::new();
+        let stopper = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            stopper.cancel();
+        });
+        let started = std::time::Instant::now();
+        let out = run_cancellable(&[h], "user_prompt_submit", None, &json!({}), d.path(), "s", Some(&cancel)).await;
+        assert!(out.cancelled);
+        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
     }
 
     #[cfg(unix)]

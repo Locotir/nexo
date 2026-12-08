@@ -35,6 +35,8 @@ pub(super) struct State {
     pub(super) usage: Usage,
     pub(super) cost: f64,
     pub(super) system: String,
+    /// Delegation catalogue appended to the `task` tool, cached for the session target (never rebuilt on `/effort`).
+    pub(super) task_context: String,
     /// What is known of the model in use (prices, window, largest reply).
     pub(super) limits: Limits,
     /// `/fast` asked for the provider's fast request option (it counts only where the provider has one).
