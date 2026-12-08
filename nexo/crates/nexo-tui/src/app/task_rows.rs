@@ -7,6 +7,10 @@ pub(super) struct TaskRows {
     pub(super) cards: std::collections::HashMap<String, usize>,
     pub(super) by_call: std::collections::HashMap<String, Vec<usize>>,
     pub(super) by_run: std::collections::HashMap<String, usize>,
+    /// Number of currently running `Block::Agent` rows per `task` call id.
+    running_by_call: std::collections::HashMap<String, usize>,
+    /// Sorted indices of `task` tool card blocks that currently have at least one running agent row.
+    running_cards: Vec<usize>,
 }
 
 impl TaskRows {
@@ -15,21 +19,71 @@ impl TaskRows {
         job.parse::<u32>().ok().map(|_| call)
     }
 
+    #[inline]
+    pub(super) fn is_running_card(&self, at: usize) -> bool {
+        !self.running_cards.is_empty() && self.running_cards.binary_search(&at).is_ok()
+    }
+
+    fn mark_running_card(&mut self, at: usize) {
+        if let Err(pos) = self.running_cards.binary_search(&at) {
+            self.running_cards.insert(pos, at);
+        }
+    }
+
+    fn unmark_running_card(&mut self, at: usize) {
+        if let Ok(pos) = self.running_cards.binary_search(&at) {
+            self.running_cards.remove(pos);
+        }
+    }
+
     pub(super) fn add(&mut self, block: &Block, at: usize) {
         match block {
             Block::Tool { name, id, .. } => {
                 self.tools.insert(id.clone(), at);
                 if name == "task" {
-                    self.cards.entry(id.clone()).or_insert(at);
+                    let is_first = !self.cards.contains_key(id);
+                    if is_first {
+                        self.cards.insert(id.clone(), at);
+                        if self.running_by_call.get(id).copied().unwrap_or(0) > 0 {
+                            self.mark_running_card(at);
+                        }
+                    }
                 }
             }
             Block::Agent(run) => {
                 self.by_run.insert(run.id.clone(), at);
                 if let Some(call) = Self::call(&run.id) {
                     self.by_call.entry(call.to_owned()).or_default().push(at);
+                    if run.running {
+                        *self.running_by_call.entry(call.to_owned()).or_default() += 1;
+                        if let Some(&card) = self.cards.get(call) {
+                            self.mark_running_card(card);
+                        }
+                    }
                 }
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn set_agent_running(&mut self, run_id: &str, was_running: bool, now_running: bool) {
+        if was_running == now_running {
+            return;
+        }
+        let Some(call) = Self::call(run_id) else { return };
+        if now_running {
+            *self.running_by_call.entry(call.to_owned()).or_default() += 1;
+            if let Some(&card) = self.cards.get(call) {
+                self.mark_running_card(card);
+            }
+        } else if let Some(count) = self.running_by_call.get_mut(call) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.running_by_call.remove(call);
+                if let Some(&card) = self.cards.get(call) {
+                    self.unmark_running_card(card);
+                }
+            }
         }
     }
 
@@ -40,6 +94,7 @@ impl TaskRows {
             .chain(self.cards.values_mut())
             .chain(self.by_run.values_mut())
             .chain(self.by_call.values_mut().flatten())
+            .chain(self.running_cards.iter_mut())
         {
             if *at >= from {
                 if up {

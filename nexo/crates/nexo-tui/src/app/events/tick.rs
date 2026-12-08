@@ -113,15 +113,14 @@ impl App {
                 }
                 // The face and model shimmer change paint, not wrapping or height. Retain
                 // the measured height so off-screen runs need not be rendered every beat.
-                if let Some((_, _, lines, meta)) = &mut self.cache[i] {
-                    *lines = None;
-                    *meta = Default::default();
+                let card = self.task_card_for_run(&run.id);
+                self.repaint_at(i);
+                if let Some(card) = card {
+                    self.repaint_at(card);
                 }
-                if let Some(card) = self.task_card_for_run(&run.id) {
-                    if let Some((_, _, lines, meta)) = &mut self.cache[card] {
-                        *lines = None;
-                        *meta = Default::default();
-                    }
+            } else if matches!(self.blocks[i], Block::Tool { .. }) {
+                if repaint {
+                    self.repaint_at(i);
                 }
             } else if repaint || (ink_alive && matches!(self.blocks[i], Block::Assistant { .. })) {
                 self.clear_cache_at(i);
@@ -176,7 +175,7 @@ impl App {
                         next_scan_from = next_scan_from.min(m);
                     }
                     if repaint {
-                        self.clear_cache_at(m);
+                        self.repaint_at(m);
                     }
                 }
             }
@@ -201,11 +200,11 @@ impl App {
                 if is_live {
                     next_scan_from = next_scan_from.min(i);
                 } else if crate::motion::within(look.done_at, now, card_settle) {
-                    self.clear_cache_at(i);
+                    self.repaint_at(i);
                     any = true;
                     next_scan_from = next_scan_from.min(i);
                 } else if look.done_at.take().is_some() {
-                    self.clear_cache_at(i);
+                    self.repaint_at(i);
                 }
             }
         }

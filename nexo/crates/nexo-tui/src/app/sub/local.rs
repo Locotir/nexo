@@ -90,6 +90,8 @@ impl App {
         }
         match self.tasks.by_run.get(&run.id).copied() {
             Some(i) => {
+                let was_running = matches!(&self.blocks[i], Block::Agent(prev) if prev.running);
+                self.tasks.set_agent_running(&run.id, was_running, run.running);
                 self.blocks[i] = Block::Agent(run);
                 self.clear_cache_at(i);
             }

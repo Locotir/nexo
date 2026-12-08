@@ -93,7 +93,7 @@ type NearKey = (usize, usize, usize);
 /// Reads the custom command files found under a project folder.
 pub(crate) type CommandLoader = Box<dyn Fn(&std::path::Path) -> Vec<crate::custom::CustomCommand> + Send>;
 
-type LayoutKey = (usize, u64, usize, Option<usize>, bool, bool, usize, u16, bool, u8);
+type LayoutKey = (usize, u64, usize, usize, Option<usize>, bool, bool, usize, u16, bool, u8);
 
 pub struct App {
     pub opts: TuiOptions,

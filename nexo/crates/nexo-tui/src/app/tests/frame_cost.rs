@@ -599,3 +599,65 @@ fn input_palette_latency_measurement() {
     samples.sort_by(f64::total_cmp);
     eprintln!("BENCH input palette: median={:.3}ms p99={:.3}ms", samples[500], samples[990]);
 }
+
+#[test]
+fn running_subagent_beats_on_lazy_history_keep_layout_stable_and_track_task_cards() {
+    use nexo_core::subs::{SubInfo, SubState};
+
+    let (mut a, _rx) = bare();
+    a.opts.animations = true;
+    a.opts.group_tools = true;
+    a.lazy_history = true;
+    for i in 0..400 {
+        a.push(Block::Tool {
+            id: format!("t{i}"),
+            name: "task".into(),
+            summary: "inspect".into(),
+            args: Default::default(),
+            status: ToolStatus::Done,
+            progress: vec![],
+            output: None,
+            started: None,
+            elapsed_ms: None,
+            folded: true,
+        });
+    }
+    let last_card = a.blocks.len() - 1;
+    assert!(a.hidden(last_card), "finished task card inside a folded group is hidden");
+
+    let mk_info = |state: SubState| SubInfo {
+        id: "t399#1".into(),
+        profile: "explore".into(),
+        provider: Some("local".into()),
+        model: Some("test".into()),
+        reasoning_effort: None,
+        title: "inspect".into(),
+        state,
+        started_ms: 1_800_000_000_000,
+        ended_ms: (!state.running()).then_some(1_800_000_005_000),
+        tokens_in: 100,
+        tokens_out: 20,
+        cost_usd: 0.0,
+    };
+    a.handle_agent(AgentEvent::SubState { info: mk_info(SubState::Background) });
+    assert!(!a.hidden(last_card), "running task card stays visible out of its folded group");
+
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    a.follow = true;
+    // Settle initial frame and arrival fade.
+    for _ in 0..3 {
+        frame(&mut t, &mut a);
+    }
+    let ver_before = a.layout_ver;
+    let runs_before = a.near_runs;
+    for _ in 0..10 {
+        a.tick_frame(true);
+        frame(&mut t, &mut a);
+    }
+    assert_eq!(a.layout_ver, ver_before, "spinner beats must not bump layout_ver when heights are unchanged");
+    assert_eq!(a.near_runs, runs_before, "spinner beats must not rerun near_view on lazy_history");
+
+    // Ending the sub-agent folds its task card back into the group.
+    a.handle_agent(AgentEvent::SubState { info: mk_info(SubState::Ok) });
+    assert!(a.hidden(last_card), "completed task card must fold back into its group");
+}

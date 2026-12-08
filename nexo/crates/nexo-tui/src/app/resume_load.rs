@@ -16,6 +16,7 @@ impl App {
             self.resume_load = Some(ResumeLoad);
             self.lazy_history = true;
             self.estimated = true;
+            self.last_layout_key = None;
             self.dirty = true;
         }
     }

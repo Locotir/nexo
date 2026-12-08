@@ -177,29 +177,41 @@ impl App {
         }
         match self.group_of(i) {
             Some(m) => {
-                let kept = match &self.blocks[i] {
-                    // the agreed plan and thinking the user opened stay in sight
-                    Block::Tool { id, name, output, .. } => {
-                        // what nexo saved for later sessions is said in sight, not folded away
-                        name == "exit_plan"
-                            || (name == "task"
-                                && self.tasks.cards.get(id) == Some(&i)
-                                && self.tasks.by_call.get(id).is_some_and(|rows| {
-                                    rows.iter().any(|&j| matches!(&self.blocks[j], Block::Agent(run) if run.running))
-                                }))
-                            || matches!(output, Some(o) if matches!(o.display, ToolDisplay::Remembered { .. }))
-                    }
-                    Block::Reasoning { folded, text, .. } => !*folded && !text.trim().is_empty(),
-                    _ => false,
-                };
+                if !matches!(self.blocks[m], Block::Group { folded: true, .. }) {
+                    return false;
+                }
                 let live_kept = match &self.blocks[i] {
                     Block::Tool { status: ToolStatus::Pending, .. } => true,
                     Block::Tool { .. } => false,
                     other => other.is_live(),
                 };
-                matches!(self.blocks[m], Block::Group { folded: true, .. }) && !live_kept && !kept
+                if live_kept {
+                    return false;
+                }
+                let kept = match &self.blocks[i] {
+                    // the agreed plan and thinking the user opened stay in sight
+                    Block::Tool { name, output, .. } => {
+                        // what nexo saved for later sessions is said in sight, not folded away
+                        name == "exit_plan"
+                            || (name == "task" && self.tasks.is_running_card(i))
+                            || matches!(output, Some(o) if matches!(o.display, ToolDisplay::Remembered { .. }))
+                    }
+                    Block::Reasoning { folded, text, .. } => !*folded && !text.trim().is_empty(),
+                    _ => false,
+                };
+                !kept
             }
             None => false,
+        }
+    }
+
+    /// Drops only the rendered lines of block `i` while keeping its measured `(width, height)` so
+    /// paint-only beats (spinners, shimmers) do not bump `layout_ver` unless height actually changes.
+    #[inline]
+    pub(crate) fn repaint_at(&mut self, i: usize) {
+        if let Some(Some((_, _, lines, meta))) = self.cache.get_mut(i) {
+            *lines = None;
+            *meta = Default::default();
         }
     }
 

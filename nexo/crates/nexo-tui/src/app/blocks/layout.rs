@@ -345,7 +345,10 @@ impl App {
             }
             self.looks[i].no_link_rows = None;
             self.wrapped = true;
-            self.layout_ver = self.layout_ver.wrapping_add(1);
+            let same_size = matches!(self.cache[i], Some((w, h, _, _)) if w == width && h == lines.len());
+            if !same_size {
+                self.layout_ver = self.layout_ver.wrapping_add(1);
+            }
             self.cache[i] = Some((width, lines.len(), Some(lines), meta));
         }
         self.cache[i].as_ref().and_then(|(_, _, l, _)| l.as_deref()).unwrap_or(&[])
@@ -359,6 +362,7 @@ impl App {
             width,
             self.layout_ver,
             self.blocks.len(),
+            self.scroll,
             self.selected,
             self.follow,
             self.busy,
@@ -367,7 +371,7 @@ impl App {
             self.opts.group_tools,
             self.opts.detail as u8,
         );
-        if !self.estimated
+        if (!self.estimated || self.near.is_some())
             && !self.has_opening
             && self.offsets.len() == self.blocks.len()
             && self.last_layout_key == Some(layout_key)
@@ -473,10 +477,11 @@ impl App {
             }
         }
         self.near = Some(((width, self.scroll, self.blocks.len()), range));
-        self.last_layout_key = (!self.estimated).then_some((
+        self.last_layout_key = Some((
             width,
             self.layout_ver,
             self.blocks.len(),
+            self.scroll,
             self.selected,
             self.follow,
             self.busy,
