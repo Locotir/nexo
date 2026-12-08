@@ -76,7 +76,7 @@ simple JSON form (`{"text": "…"}`, `{"reasoning": "…"}`, `{"tool": {"id","na
 ### nexo-tools
 
 ```rust
-pub fn builtin_with(web: &WebConfig) -> ToolSet;       // read, write, edit, bash, jobs, glob, grep, ls, note, recall, todo, diagnostics, web_search, web_fetch (one set per session)
+pub fn builtin_with(web: &WebConfig) -> ToolSet;       // read, write, edit, bash, jobs, glob, grep, ls, note, recall, todo, diagnostics, web_search, web_fetch, browser (one set per session)
 pub mod mcp { pub struct McpClient; impl McpClient { pub async fn connect(name: &str, cfg: &McpServerConfig) -> anyhow::Result<McpClient>; pub fn tools(&self) -> Vec<Arc<dyn Tool>>; pub async fn close(self); } }
 ```
 

@@ -64,7 +64,7 @@ spec asks for it (below).
    outputs, unresolved active-turn failures, the latest read of a recently edited file, and recalled outputs
    whose held turns are over. A read changed by a partial edit never starts a warm voluntary cut: it goes in a
    forced cut, a cold cut, or with a voluntary cut made for other reasons when it sits at or after `cut_from`.
-   A result is *recent* for `protect_turns` (2) turns and the last `max(3 x protect_turns, 4)` results, or
+   A result is *recent* for `protect_turns` (5) turns and the last `max(3 x protect_turns, 4)` results, or
    while part of the current turn's undigested reading burst (up to `UNDIGESTED_CAP = 16,000` tokens before
    the assistant writes prose or calls `note`). A result smaller than `MIN_MASK_SAVING = 48` tokens over its
    stub is left. Both a recalled result and its target stay whole for `protect_turns` turns; after that they
@@ -199,7 +199,7 @@ turn's own engine. Nothing in a default session sets these keys.
 | `rewrite_margin` | 1.15 | 0.1 to 20 | factor on the cost of a voluntary cut |
 | `horizon_steps` | 12 | 1 to 200 | calls ahead a saving counts for |
 | `ceiling_frac` | 0.85 | 0.50 to 0.98 | share of the window that forces a cut |
-| `protect_turns` | 2 | 0 to 50 | recent turns whose results are not cut unless forced |
+| `protect_turns` | 5 | 0 to 50 | recent turns whose results are not cut unless forced |
 | `evidence_tokens` | 1200 | 0 to 16000 | size of the tail |
 | `reread_prior` | 0.04 | 0 to 1 | chance an older output is read again |
 | `recall` | `1` | 0/1 | offer the `recall` tool |
