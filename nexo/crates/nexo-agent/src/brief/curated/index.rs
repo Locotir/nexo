@@ -25,6 +25,7 @@ struct IdxUnit {
 struct IdxCand {
     unit: usize,
     lines: Option<(usize, usize)>,
+    bytes: Option<(usize, usize)>,
     words: Set,
     error: bool,
     stale: bool,
@@ -186,7 +187,14 @@ impl CuratedIndex {
                             result_cmd: None,
                         });
                         let ci = self.push_cand(
-                            IdxCand { unit: u_idx, lines: None, words: words.clone(), error: false, stale: false },
+                            IdxCand {
+                                unit: u_idx,
+                                lines: None,
+                                bytes: None,
+                                words: words.clone(),
+                                error: false,
+                                stale: false,
+                            },
                             &terms,
                         );
                         self.user_cands_by_msg.entry(mi).or_default().push(ci);
@@ -246,6 +254,7 @@ impl CuratedIndex {
                                     IdxCand {
                                         unit: u_idx,
                                         lines: Some((a, b)),
+                                        bytes: Some((ba, bb)),
                                         words: c_words,
                                         error: err,
                                         stale: false,
@@ -280,7 +289,14 @@ impl CuratedIndex {
                             result_cmd: None,
                         });
                         self.push_cand(
-                            IdxCand { unit: u_idx, lines: None, words: words.clone(), error: false, stale: false },
+                            IdxCand {
+                                unit: u_idx,
+                                lines: None,
+                                bytes: None,
+                                words: words.clone(),
+                                error: false,
+                                stale: false,
+                            },
                             &terms,
                         );
                         msg_units.push((terms, words, tokens, false, false));
@@ -323,7 +339,14 @@ impl CuratedIndex {
                         });
                         if name != "task" && tokens >= 40 {
                             self.push_cand(
-                                IdxCand { unit: u_idx, lines: None, words: words.clone(), error: false, stale: false },
+                                IdxCand {
+                                    unit: u_idx,
+                                    lines: None,
+                                    bytes: None,
+                                    words: words.clone(),
+                                    error: false,
+                                    stale: false,
+                                },
                                 &terms,
                             );
                         }
@@ -434,61 +457,128 @@ impl CuratedIndex {
         let total = idf.iter().map(|x| x.1).sum::<f64>();
         let total = if total == 0.0 { 1.0 } else { total };
 
-        // Gather matching candidates via postings in `idf` order so each `hold` preserves exact sum order.
-        let mut touched: Vec<u32> = Vec::new();
-        let mut holds: FxHashMap<u32, Set> = FxHashMap::default();
-        for &(w, _) in &idf {
-            let Some(list) = self.postings_terms.get(w as usize) else { continue };
-            for &ci in list {
-                if self.cands[ci as usize].stale || skip_cands.contains(&ci) {
+        let mut scored = Vec::new();
+        if idf.len() <= 64 {
+            // Fast path (nearly all tasks): accumulate term hits in a flat u64 bitmask, avoiding
+            // tens of thousands of per-candidate Vec allocations under parallel sibling queries.
+            let mut masks = vec![0u64; self.cands.len()];
+            let mut touched: Vec<u32> = Vec::new();
+            let mut idf_bit: FxHashMap<u32, u8> = FxHashMap::default();
+            for (bit, &(w, _)) in idf.iter().enumerate() {
+                idf_bit.insert(w, bit as u8);
+                let Some(list) = self.postings_terms.get(w as usize) else { continue };
+                let bmask = 1u64 << bit;
+                for &ci in list {
+                    let i = ci as usize;
+                    if self.cands[i].stale || skip_cands.contains(&ci) {
+                        continue;
+                    }
+                    if masks[i] == 0 {
+                        touched.push(ci);
+                    }
+                    masks[i] |= bmask;
+                }
+            }
+            touched.sort_unstable();
+            for ci in touched {
+                let mask = masks[ci as usize];
+                let c = &self.cands[ci as usize];
+                let mut weight = 0.0;
+                let mut m = mask;
+                while m != 0 {
+                    let bit = m.trailing_zeros() as usize;
+                    weight += idf[bit].1;
+                    m &= m - 1;
+                }
+                let named = q_names.iter().any(|&w| has(&c.words, w));
+                if weight / total < MIN_SHARE && !named {
                     continue;
                 }
-                holds
-                    .entry(ci)
-                    .or_insert_with(|| {
-                        touched.push(ci);
-                        Vec::new()
-                    })
-                    .push(w);
+                let mut hold = Vec::with_capacity(mask.count_ones() as usize);
+                let mut m = mask;
+                while m != 0 {
+                    let bit = m.trailing_zeros() as usize;
+                    hold.push(idf[bit].0);
+                    m &= m - 1;
+                }
+                let u = &self.units[c.unit];
+                let unit_text = self.unit_text(u, history);
+                let (a, b, mut lines) = slice_cand_lines(&unit_text, c.lines, c.bytes);
+                if lines.len() > LONG {
+                    lines = trim_bitmask(&lines, &idf, &idf_bit, &qlex);
+                }
+                let text = lines.join("\n").trim_matches('\n').to_string();
+                if py::strip(&text).is_empty() {
+                    continue;
+                }
+                let r = if rel.is_empty() { 1.0 } else { rel[self.threads.turn_of(u.msg, n)] };
+                let factor = (0.35 + 0.65 * r) * if c.error { 1.15 } else { 1.0 };
+                let tokens = py::len(&text) / 4 + 1;
+                scored.push(Scored {
+                    unit: c.unit,
+                    msg: u.msg,
+                    block: u.block,
+                    start: a,
+                    end: b,
+                    hold,
+                    factor,
+                    text,
+                    tokens,
+                });
             }
-        }
-        touched.sort_unstable();
-
-        let mut scored = Vec::new();
-        for ci in touched {
-            let hold = holds.remove(&ci).unwrap();
-            let c = &self.cands[ci as usize];
-            let weight: f64 = hold.iter().map(|w| idf_of[w]).sum();
-            let named = q_names.iter().any(|&w| has(&c.words, w));
-            if weight / total < MIN_SHARE && !named {
-                continue;
+        } else {
+            // General path for tasks with > 64 unique query terms.
+            let mut touched: Vec<u32> = Vec::new();
+            let mut holds: FxHashMap<u32, Set> = FxHashMap::default();
+            for &(w, _) in &idf {
+                let Some(list) = self.postings_terms.get(w as usize) else { continue };
+                for &ci in list {
+                    if self.cands[ci as usize].stale || skip_cands.contains(&ci) {
+                        continue;
+                    }
+                    holds
+                        .entry(ci)
+                        .or_insert_with(|| {
+                            touched.push(ci);
+                            Vec::new()
+                        })
+                        .push(w);
+                }
             }
-            let u = &self.units[c.unit];
-            let unit_text = self.unit_text(u, history);
-            let all_lines: Vec<&str> = unit_text.split('\n').collect();
-            let (a, b) = c.lines.unwrap_or((0, all_lines.len()));
-            let mut lines = all_lines[a.min(all_lines.len())..b.min(all_lines.len())].to_vec();
-            if lines.len() > LONG {
-                lines = trim_qlex(&lines, &idf, &mut qlex);
+            touched.sort_unstable();
+            for ci in touched {
+                let hold = holds.remove(&ci).unwrap();
+                let c = &self.cands[ci as usize];
+                let weight: f64 = hold.iter().map(|w| idf_of[w]).sum();
+                let named = q_names.iter().any(|&w| has(&c.words, w));
+                if weight / total < MIN_SHARE && !named {
+                    continue;
+                }
+                let u = &self.units[c.unit];
+                let unit_text = self.unit_text(u, history);
+                let (a, b, mut lines) = slice_cand_lines(&unit_text, c.lines, c.bytes);
+                if lines.len() > LONG {
+                    lines = trim_qlex(&lines, &idf, &mut qlex);
+                }
+                let text = lines.join("\n").trim_matches('\n').to_string();
+                if py::strip(&text).is_empty() {
+                    continue;
+                }
+                let r = if rel.is_empty() { 1.0 } else { rel[self.threads.turn_of(u.msg, n)] };
+                let factor = (0.35 + 0.65 * r) * if c.error { 1.15 } else { 1.0 };
+                let tokens = py::len(&text) / 4 + 1;
+                scored.push(Scored {
+                    unit: c.unit,
+                    msg: u.msg,
+                    block: u.block,
+                    start: a,
+                    end: b,
+                    hold,
+                    factor,
+                    text,
+                    tokens,
+                });
             }
-            let text = lines.join("\n").trim_matches('\n').to_string();
-            if py::strip(&text).is_empty() {
-                continue;
-            }
-            let r = if rel.is_empty() { 1.0 } else { rel[self.threads.turn_of(u.msg, n)] };
-            let factor = (0.35 + 0.65 * r) * if c.error { 1.15 } else { 1.0 };
-            let tokens = py::len(&text) / 4 + 1;
-            scored.push(Scored {
-                unit: c.unit,
-                msg: u.msg,
-                block: u.block,
-                start: a,
-                end: b,
-                hold,
-                factor,
-                text,
-                tokens,
-            });
         }
 
         PreparedSelection {
@@ -603,4 +693,45 @@ impl PreparedSelection {
             })
             .collect()
     }
+}
+
+fn slice_cand_lines(
+    unit_text: &str,
+    lines: Option<(usize, usize)>,
+    bytes: Option<(usize, usize)>,
+) -> (usize, usize, Vec<&str>) {
+    if let (Some((a, b)), Some((ba, bb))) = (lines, bytes) {
+        let chunk = &unit_text[ba.min(unit_text.len())..bb.min(unit_text.len())];
+        return (a, b, chunk.split('\n').collect());
+    }
+    let all: Vec<&str> = unit_text.split('\n').collect();
+    let (a, b) = lines.unwrap_or((0, all.len()));
+    let sliced = all[a.min(all.len())..b.min(all.len())].to_vec();
+    (a, b, sliced)
+}
+
+fn trim_bitmask<'t>(
+    lines: &[&'t str],
+    idf: &[(u32, f64)],
+    idf_bit: &FxHashMap<u32, u8>,
+    qlex: &QueryLex<'_>,
+) -> Vec<&'t str> {
+    trim_by_weight(lines, |line| {
+        let mut mask = 0u64;
+        for_each_term_str(strip_brief_lineno(line), |tok| {
+            if let Some(id) = qlex.get(tok) {
+                if let Some(&bit) = idf_bit.get(&id) {
+                    mask |= 1u64 << bit;
+                }
+            }
+        });
+        let mut w = 0.0;
+        let mut m = mask;
+        while m != 0 {
+            let bit = m.trailing_zeros() as usize;
+            w += idf[bit].1;
+            m &= m - 1;
+        }
+        w
+    })
 }

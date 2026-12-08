@@ -135,6 +135,11 @@ impl<'a> QueryLex<'a> {
     }
 
     #[inline]
+    pub(super) fn get(&self, w: &str) -> Option<u32> {
+        self.base.ids.get(w).or_else(|| self.extra_ids.get(w)).copied()
+    }
+
+    #[inline]
     pub(super) fn str(&self, id: u32) -> &str {
         let i = id as usize;
         if i < self.base.strs.len() {
@@ -169,16 +174,9 @@ impl Interner for QueryLex<'_> {
     }
 }
 
-fn analyze_with(lex: &mut impl Interner, text: &str) -> (Set, Set) {
-    let mut ws = Vec::new();
-    words(text, &mut ws);
-    let mut names: Set = Vec::with_capacity(ws.len());
-    for &w in &ws {
-        names.push(lex.id(w));
-    }
-    names.sort_unstable();
-    names.dedup();
-    let mut out = names.clone();
+/// Calls `f` for every non-stop 5-char stem token in `text` (the topic-word half of [`analyze_with`]),
+/// without allocating for ASCII tokens.
+pub(super) fn for_each_stem(text: &str, mut f: impl FnMut(&str)) {
     let st = stop();
     let mut ascii_buf = [0u8; 64];
     for tok in text.split(|c: char| !py::is_alnum(c)).filter(|t| !t.is_empty()) {
@@ -194,12 +192,12 @@ fn analyze_with(lex: &mut impl Interner, text: &str) -> (Set, Set) {
                     }
                     let low = std::str::from_utf8(&ascii_buf[..b.len()]).unwrap();
                     if !st.contains(low) {
-                        out.push(lex.id(&low[..b.len().min(5)]));
+                        f(&low[..b.len().min(5)]);
                     }
                 } else {
                     let low = part.to_ascii_lowercase();
                     if !st.contains(low.as_str()) {
-                        out.push(lex.id(&low[..5]));
+                        f(&low[..5]);
                     }
                 }
             } else {
@@ -208,11 +206,26 @@ fn analyze_with(lex: &mut impl Interner, text: &str) -> (Set, Set) {
                 }
                 let low = py::lower(part);
                 if !st.contains(low.as_str()) {
-                    out.push(lex.id(py::prefix(&low, 5)));
+                    f(py::prefix(&low, 5));
                 }
             }
         });
     }
+}
+
+/// Calls `f` for every term (distinctive words + stems) in `text` without allocating.
+pub(super) fn for_each_term_str(text: &str, mut f: impl FnMut(&str)) {
+    for_each_word(text, &mut f);
+    for_each_stem(text, f);
+}
+
+fn analyze_with(lex: &mut impl Interner, text: &str) -> (Set, Set) {
+    let mut names: Set = Vec::new();
+    for_each_word(text, |w| names.push(lex.id(w)));
+    names.sort_unstable();
+    names.dedup();
+    let mut out = names.clone();
+    for_each_stem(text, |stem| out.push(lex.id(stem)));
     out.sort_unstable();
     out.dedup();
     (out, names)
@@ -417,6 +430,10 @@ fn for_each_word_match<'a>(text: &'a str, mut f: impl FnMut(&'a str)) {
 /// identifiers (`_`, `$`, digits, camelCase), at least 4 characters; dotted
 /// names split, names any model knows left out.
 pub(super) fn words<'a>(text: &'a str, out: &mut Vec<&'a str>) {
+    for_each_word(text, |w| out.push(w));
+}
+
+pub(super) fn for_each_word<'a>(text: &'a str, mut f: impl FnMut(&'a str)) {
     let common = general();
     let mut ext_buf = [0u8; 16];
     for_each_word_match(text, |w| {
@@ -432,7 +449,7 @@ pub(super) fn words<'a>(text: &'a str, out: &mut Vec<&'a str>) {
                 py::len(w) >= 4 && (!w.chars().all(py::is_digit) || distinctive(w))
             };
             if ok && !common.contains(w) {
-                out.push(w);
+                f(w);
             }
             return;
         }
@@ -453,17 +470,17 @@ pub(super) fn words<'a>(text: &'a str, out: &mut Vec<&'a str>) {
             };
             if matched_ext {
                 if py::len(w) >= 4 && !common.contains(w) {
-                    out.push(w); // a file name or a host name
+                    f(w); // a file name or a host name
                 }
                 return;
             }
             for part in w.split('.') {
                 if distinctive(part) && !common.contains(part) {
-                    out.push(part);
+                    f(part);
                 }
             }
         } else if distinctive(w) && !common.contains(w) {
-            out.push(w);
+            f(w);
         }
     });
 }

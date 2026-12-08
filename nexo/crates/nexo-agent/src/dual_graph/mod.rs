@@ -74,7 +74,7 @@ impl DualGraph {
         // Map tool_use_id -> (tool_name, args, step_index, round_index, call_exec_node)
         let mut pending_calls: HashMap<&str, (&str, &Value, usize, usize, Option<usize>)> = HashMap::new();
         // Track repeated failure signatures per anchored entity to detect closed hypotheses (dead ends).
-        let mut fail_counts: HashMap<(Option<EntityId>, String), (usize, usize, String)> = HashMap::new();
+        let mut fail_counts: BTreeMap<(Option<EntityId>, String), (usize, usize, String)> = BTreeMap::new();
         let mut last_intent_node: Option<usize> = root_goal;
         let mut step = 0usize;
         let mut round = 0usize;
@@ -339,7 +339,7 @@ impl DualGraph {
         round: usize,
         call_node: Option<usize>,
         root_goal: Option<usize>,
-        fail_counts: &mut HashMap<(Option<EntityId>, String), (usize, usize, String)>,
+        fail_counts: &mut BTreeMap<(Option<EntityId>, String), (usize, usize, String)>,
     ) {
         let failed = is_error || exit_nonzero(text);
 

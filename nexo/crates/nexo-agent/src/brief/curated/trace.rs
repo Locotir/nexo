@@ -253,21 +253,21 @@ pub(super) fn one_line(text: &str, n: usize) -> String {
 /// The lines around those holding most of the task's word weight (at least
 /// half of the best line's); gaps marked with an ellipsis.
 pub(super) fn trim<'t>(lines: &[&'t str], idf: &[(u32, f64)], lex: &mut Lex) -> Vec<&'t str> {
-    trim_with(lines, idf, |line| lex.terms(line))
+    trim_by_weight(lines, |line| {
+        let ts = lex.terms(strip_brief_lineno(line));
+        idf.iter().filter(|(w, _)| has(&ts, *w)).map(|x| x.1).sum()
+    })
 }
 
 pub(super) fn trim_qlex<'t>(lines: &[&'t str], idf: &[(u32, f64)], lex: &mut QueryLex<'_>) -> Vec<&'t str> {
-    trim_with(lines, idf, |line| lex.terms(line))
+    trim_by_weight(lines, |line| {
+        let ts = lex.terms(strip_brief_lineno(line));
+        idf.iter().filter(|(w, _)| has(&ts, *w)).map(|x| x.1).sum()
+    })
 }
 
-fn trim_with<'t>(lines: &[&'t str], idf: &[(u32, f64)], mut terms_of: impl FnMut(&str) -> Set) -> Vec<&'t str> {
-    let weight: Vec<f64> = lines
-        .iter()
-        .map(|line| {
-            let ts = terms_of(strip_brief_lineno(line));
-            idf.iter().filter(|(w, _)| has(&ts, *w)).map(|x| x.1).sum()
-        })
-        .collect();
+pub(super) fn trim_by_weight<'t>(lines: &[&'t str], mut weight_of: impl FnMut(&str) -> f64) -> Vec<&'t str> {
+    let weight: Vec<f64> = lines.iter().map(|line| weight_of(line)).collect();
     let top = weight.iter().copied().fold(0.0, f64::max);
     if top <= 0.0 {
         return lines[..LONG.min(lines.len())].to_vec();
