@@ -155,6 +155,10 @@ impl Feed for MessagesParser {
                 }
             }
             "error" => {
+                if !self.usage_sent && !self.usage.is_empty() {
+                    self.usage_sent = true;
+                    out.push(StreamEvent::Usage(self.usage));
+                }
                 let msg = http::pretty_error(&v.to_string());
                 let kind = stream_error_kind(v["error"]["type"].as_str().unwrap_or(""), &msg);
                 out.push(StreamEvent::Error(ProviderError::new(kind, msg)));
@@ -170,6 +174,10 @@ impl Feed for MessagesParser {
         let mut out = Vec::new();
         self.blocks.clear(); // calls cut by the transport are dropped, not closed
         if !self.prog.finished {
+            if !self.usage_sent && !self.usage.is_empty() {
+                self.usage_sent = true;
+                out.push(StreamEvent::Usage(self.usage));
+            }
             self.prog.finished = true;
             out.push(StreamEvent::Error(ProviderError::new(ErrorKind::Network, format!("stream cut: {e}"))));
         }
@@ -178,7 +186,7 @@ impl Feed for MessagesParser {
 
     fn finish(&mut self) -> Vec<StreamEvent> {
         let mut out = Vec::new();
-        if !self.prog.finished && self.prog.content && !self.usage_sent && !self.usage.is_empty() {
+        if !self.prog.finished && !self.usage_sent && !self.usage.is_empty() {
             self.usage_sent = true;
             out.push(StreamEvent::Usage(self.usage));
         }

@@ -114,8 +114,17 @@ pub fn headers(cfg: &ProviderConfig, own: &[(&str, String)]) -> HeaderMap {
         .map(|(k, v)| (k.to_string(), v.clone()))
         .chain(cfg.headers.iter().map(|(k, v)| (k.clone(), v.clone())))
     {
-        if let (Ok(name), Ok(value)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(&v)) {
-            h.insert(name, value);
+        match (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(&v)) {
+            (Ok(name), Ok(value)) => {
+                h.insert(name, value);
+            }
+            (Err(e), _) => {
+                tracing::warn!("ignoring invalid HTTP header name `{k}`: {e}");
+            }
+            (_, Err(e)) => {
+                // never log `v`: it may hold an API key or bearer token
+                tracing::warn!("ignoring invalid HTTP header value for `{k}`: {e}");
+            }
         }
     }
     h
@@ -158,7 +167,7 @@ pub async fn post_stream(
     crate::usage::record_headers(url, resp.headers());
     let status = resp.status().as_u16();
     if !(200..300).contains(&status) {
-        let retry_after = retry_after(resp.headers());
+        let header_retry = retry_after_headers(resp.headers());
         // a gateway that sends the status and then stalls the body is still told by its status, and the
         // call ends at the provider's limit like any other quiet one
         let text = match idle {
@@ -170,7 +179,7 @@ pub async fn post_stream(
             w.fail(&text);
         }
         let mut e = ProviderError::from_http(status, &pretty_error(&text));
-        e.retry_after = retry_after;
+        e.retry_after = header_retry.or_else(|| parse_body_retry_delay(&text));
         return Err(e);
     }
     let body: BodyStream = Box::pin(resp.bytes_stream().map_err(|e| e.to_string()));
@@ -204,9 +213,12 @@ fn within(body: BodyStream, idle: Duration) -> BodyStream {
 pub async fn get_json(url: &str, headers: HeaderMap) -> Result<Value, ProviderError> {
     let resp = client()?.get(url).headers(headers).send().await.map_err(net_error)?;
     let status = resp.status().as_u16();
+    let header_retry = (!(200..300).contains(&status)).then(|| retry_after_headers(resp.headers())).flatten();
     let text = resp.text().await.map_err(net_error)?;
     if !(200..300).contains(&status) {
-        return Err(ProviderError::from_http(status, &pretty_error(&text)));
+        let mut e = ProviderError::from_http(status, &pretty_error(&text));
+        e.retry_after = header_retry.or_else(|| parse_body_retry_delay(&text));
+        return Err(e);
     }
     serde_json::from_str(&text).map_err(|e| ProviderError::new(ErrorKind::Parse, format!("not JSON: {e}")))
 }
@@ -240,8 +252,45 @@ fn with_causes(e: &dyn std::error::Error) -> String {
     out
 }
 
-fn retry_after(h: &HeaderMap) -> Option<Duration> {
+fn retry_after_headers(h: &HeaderMap) -> Option<Duration> {
+    if let Some(ms) = h.get("retry-after-ms").and_then(|v| v.to_str().ok()).and_then(parse_retry_after_ms) {
+        return Some(ms);
+    }
     parse_retry_after(h.get(RETRY_AFTER)?.to_str().ok()?, time::OffsetDateTime::now_utc())
+}
+
+/// `retry-after-ms` header: milliseconds (integer or float), capped at one day.
+pub fn parse_retry_after_ms(v: &str) -> Option<Duration> {
+    let ms = v.trim().parse::<f64>().ok()?;
+    (ms.is_finite() && ms >= 0.0).then(|| Duration::from_secs_f64(ms.min(86_400_000.0) / 1000.0))
+}
+
+/// Protobuf-style duration strings such as `"12.5s"`, `"38s"`, or `"500ms"` used by Gemini `RetryInfo.retryDelay`.
+fn parse_retry_delay_str(v: &str) -> Option<Duration> {
+    let v = v.trim();
+    if let Some(ms) = v.strip_suffix("ms") {
+        return parse_retry_after_ms(ms);
+    }
+    let secs = v.strip_suffix('s')?.trim().parse::<f64>().ok()?;
+    (secs.is_finite() && secs >= 0.0).then(|| Duration::from_secs_f64(secs.min(86_400.0)))
+}
+
+/// Extracts `retryDelay` from a JSON error body (e.g. Google Gemini `error.details[].retryDelay`).
+pub fn parse_body_retry_delay(body: &str) -> Option<Duration> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    let root = match &v {
+        Value::Array(items) => items.first()?,
+        other => other,
+    };
+    let details = root["error"]["details"].as_array().or_else(|| root["details"].as_array());
+    if let Some(details) = details {
+        for item in details {
+            if let Some(d) = item["retryDelay"].as_str().and_then(parse_retry_delay_str) {
+                return Some(d);
+            }
+        }
+    }
+    root["error"]["retryDelay"].as_str().or_else(|| root["retryDelay"].as_str()).and_then(parse_retry_delay_str)
 }
 
 /// `Retry-After` as seconds, or as an HTTP date (`Wed, 21 Oct 2015 07:28:00 GMT`)
@@ -419,6 +468,23 @@ mod tests {
         assert_eq!(parse_retry_after("Mon, 26 Oct 2026 12:00:00 GMT", now), Some(Duration::ZERO), "a date in the past");
         assert_eq!(parse_retry_after("soon", now), None);
         assert_eq!(parse_retry_after("999999999", now), Some(Duration::from_secs(86_400)), "capped at a day");
+    }
+
+    #[test]
+    fn reads_retry_after_ms_and_body_retry_delay() {
+        let mut h = HeaderMap::new();
+        h.insert("retry-after-ms", HeaderValue::from_static("1500"));
+        h.insert(RETRY_AFTER, HeaderValue::from_static("9"));
+        assert_eq!(retry_after_headers(&h), Some(Duration::from_millis(1500)));
+        assert_eq!(parse_retry_after_ms("-5"), None);
+        assert_eq!(parse_retry_after_ms("999999999999"), Some(Duration::from_secs(86_400)));
+
+        let gemini_obj = r#"{"error":{"code":429,"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"12.5s"}]}}"#;
+        assert_eq!(parse_body_retry_delay(gemini_obj), Some(Duration::from_millis(12_500)));
+        let gemini_arr = r#"[{"error":{"code":429,"details":[{"retryDelay":"500ms"}]}}]"#;
+        assert_eq!(parse_body_retry_delay(gemini_arr), Some(Duration::from_millis(500)));
+        assert_eq!(parse_body_retry_delay(r#"{"error":{"retryDelay":"4s"}}"#), Some(Duration::from_secs(4)));
+        assert_eq!(parse_body_retry_delay("not json"), None);
     }
 
     #[test]

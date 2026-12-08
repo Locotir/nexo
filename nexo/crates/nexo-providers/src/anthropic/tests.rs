@@ -11,11 +11,31 @@ fn a_stream_cut_after_message_start_is_an_error_not_an_empty_reply() {
     let mut p = MessagesParser::default();
     p.feed(r#"{"type":"message_start","message":{"id":"m","usage":{"input_tokens":5}}}"#);
     let end = p.finish();
-    assert!(matches!(&end[0], StreamEvent::Error(e) if e.kind == ErrorKind::Network), "{end:?}");
+    assert!(matches!(&end[0], StreamEvent::Usage(u) if u.input == 5), "{end:?}");
+    assert!(matches!(&end[1], StreamEvent::Error(e) if e.kind == ErrorKind::Network), "{end:?}");
     let mut p = MessagesParser::default();
     let evs = p.feed(r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#);
     assert!(matches!(&evs[0], StreamEvent::Error(e) if e.kind == ErrorKind::Overloaded));
     assert!(p.finish().is_empty(), "nothing more after an error");
+}
+
+#[test]
+fn failed_and_errored_streams_emit_recorded_usage_before_the_error() {
+    let mut p = MessagesParser::default();
+    p.feed(
+        r#"{"type":"message_start","message":{"id":"m","usage":{"input_tokens":120,"cache_read_input_tokens":30}}}"#,
+    );
+    let evs = p.feed(r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#);
+    assert_eq!(evs.len(), 2, "{evs:?}");
+    assert!(matches!(&evs[0], StreamEvent::Usage(u) if u.input == 120 && u.cache_read == 30), "{evs:?}");
+    assert!(matches!(&evs[1], StreamEvent::Error(e) if e.kind == ErrorKind::Overloaded), "{evs:?}");
+
+    let mut p = MessagesParser::default();
+    p.feed(r#"{"type":"message_start","message":{"id":"m","usage":{"input_tokens":77}}}"#);
+    let evs = p.fail("connection reset".into());
+    assert_eq!(evs.len(), 2, "{evs:?}");
+    assert!(matches!(&evs[0], StreamEvent::Usage(u) if u.input == 77), "{evs:?}");
+    assert!(matches!(&evs[1], StreamEvent::Error(e) if e.kind == ErrorKind::Network), "{evs:?}");
 }
 
 #[test]
@@ -640,9 +660,10 @@ fn pin_a_transport_failure_drops_open_calls_and_reports_the_cut_once() {
     let mut p = MessagesParser::default();
     let _: Vec<StreamEvent> = CALL_OPEN.iter().flat_map(|d| p.feed(d)).collect();
     let evs = p.fail("reset".into());
-    assert_eq!(evs.len(), 1, "{evs:?}");
+    assert_eq!(evs.len(), 2, "{evs:?}");
+    assert!(matches!(&evs[0], StreamEvent::Usage(u) if u.input == 5), "{evs:?}");
     assert!(
-        matches!(&evs[0], StreamEvent::Error(e) if e.kind == ErrorKind::Network && e.message == "stream cut: reset")
+        matches!(&evs[1], StreamEvent::Error(e) if e.kind == ErrorKind::Network && e.message == "stream cut: reset")
     );
     assert!(p.fail("again".into()).is_empty(), "once");
     assert!(p.finish().is_empty(), "the open call was dropped, nothing more at the end");

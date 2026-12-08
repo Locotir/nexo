@@ -71,6 +71,12 @@ fn kill_tree(pid: u32) {
     }
 }
 
+/// Extracts the first non-empty trimmed line from a secret source (such as `pass show` output,
+/// which often appends metadata lines after the key). HTTP header values reject line breaks.
+fn first_key_line(raw: &str) -> Option<String> {
+    raw.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string)
+}
+
 /// What `cmd` prints when it succeeds within `limit`; None when it fails, prints nothing, or is still running
 /// at the limit (it and what it started are killed then). Stdin is null, so it cannot prompt on the tty. It is
 /// not cached: a command that mints short-lived tokens, or that works once the person unlocks the manager,
@@ -117,8 +123,8 @@ pub(super) fn run_key_cmd(cmd: &str, limit: std::time::Duration) -> Option<Strin
     };
     // a child the command left running can hold the pipe open: wait for the output only a moment
     let bytes = rx.recv_timeout(std::time::Duration::from_secs(1)).ok()?;
-    let k = String::from_utf8_lossy(&bytes).trim().to_string();
-    (status.success() && !k.is_empty()).then_some(k)
+    let raw = String::from_utf8_lossy(&bytes);
+    status.success().then(|| first_key_line(&raw)).flatten()
 }
 
 impl ProviderConfig {
@@ -170,16 +176,14 @@ impl ProviderConfig {
     pub fn resolve_key(&self) -> Option<String> {
         if let Some(v) = &self.api_key_env {
             if let Ok(k) = std::env::var(v) {
-                let k = k.trim().to_string();
-                if !k.is_empty() {
+                if let Some(k) = first_key_line(&k) {
                     return Some(k);
                 }
             }
         }
         if let Some(f) = &self.api_key_file {
             if let Ok(k) = std::fs::read_to_string(f) {
-                let k = k.trim().to_string();
-                if !k.is_empty() {
+                if let Some(k) = first_key_line(&k) {
                     return Some(k);
                 }
             }

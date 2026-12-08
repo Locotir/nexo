@@ -378,6 +378,10 @@ fn a_key_command_that_does_not_finish_is_stopped_and_gives_no_key() {
 fn a_key_command_that_prints_a_key_in_time_gives_it_and_one_that_fails_gives_none() {
     let limit = std::time::Duration::from_secs(5);
     assert_eq!(provider_settings::run_key_cmd("echo sk-test", limit).as_deref(), Some("sk-test"));
+    assert_eq!(
+        provider_settings::run_key_cmd("printf '\\n  sk-first  \\nurl: https://example.com\\n'", limit).as_deref(),
+        Some("sk-first")
+    );
     assert_eq!(provider_settings::run_key_cmd("echo sk-test; exit 1", limit), None);
     assert_eq!(provider_settings::run_key_cmd("true", limit), None);
 }

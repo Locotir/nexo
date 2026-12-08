@@ -34,6 +34,8 @@ struct SseState {
 pub struct SseParser {
     buf: Vec<u8>,
     pos: usize,
+    /// Offset in `buf` already scanned for line breaks (`pos <= scan <= buf.len()`).
+    scan: usize,
     state: SseState,
 }
 
@@ -46,13 +48,17 @@ impl SseParser {
     pub fn push(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
         self.buf.extend_from_slice(chunk);
         let mut out = Vec::new();
-        if self.buf.len() - self.pos > MAX_LINE && !self.buf[self.pos..].contains(&b'\n') {
+        if self.buf.len() - self.pos > MAX_LINE && !self.buf[self.scan..].contains(&b'\n') {
             // a body with no line ends at all (a page, a binary): bounded memory, one line
             self.buf.push(b'\n');
         }
-        while let Some((line_len, rest)) = next_line_bounds(&self.buf[self.pos..]) {
+        while let Some((rel_len, rel_rest)) = next_line_bounds(&self.buf[self.scan..]) {
+            let prefix = self.scan - self.pos;
+            let line_len = prefix + rel_len;
+            let rest = prefix + rel_rest;
             let line_bytes = &self.buf[self.pos..self.pos + line_len];
             self.pos += rest;
+            self.scan = self.pos;
             let ev = match std::str::from_utf8(line_bytes) {
                 Ok(s) => self.state.line(s),
                 Err(_) => {
@@ -64,11 +70,14 @@ impl SseParser {
                 out.push(ev);
             }
         }
+        self.scan = next_scan_offset(&self.buf, self.pos);
         if self.pos == self.buf.len() {
             self.buf.clear();
             self.pos = 0;
+            self.scan = 0;
         } else if self.pos > 4096 && self.pos * 2 >= self.buf.len() {
             self.buf.drain(..self.pos);
+            self.scan = self.scan.saturating_sub(self.pos);
             self.pos = 0;
         }
         out
@@ -89,12 +98,14 @@ impl SseParser {
             };
             self.buf.clear();
             self.pos = 0;
+            self.scan = 0;
             if let Some(ev) = ev {
                 return Some(ev);
             }
         } else {
             self.buf.clear();
             self.pos = 0;
+            self.scan = 0;
         }
         if !self.state.raw.is_empty() {
             self.state.data.push(std::mem::take(&mut self.state.raw).join("\n"));
@@ -172,31 +183,49 @@ fn next_line_bounds(buf: &[u8]) -> Option<(usize, usize)> {
     None
 }
 
+/// Where the next `push` starts scanning: `buf.len()`, or one byte earlier when the
+/// trailing byte is a lone `\r` waiting to see whether the next chunk begins with `\n`.
+fn next_scan_offset(buf: &[u8], pos: usize) -> usize {
+    if buf.len() > pos && buf[buf.len() - 1] == b'\r' {
+        buf.len() - 1
+    } else {
+        buf.len()
+    }
+}
+
 /// Splits a byte stream into lines (for newline-delimited JSON).
 #[derive(Debug, Default)]
 pub struct LineSplitter {
     buf: Vec<u8>,
     pos: usize,
+    scan: usize,
 }
 
 impl LineSplitter {
     pub fn push(&mut self, chunk: &[u8]) -> Vec<String> {
         self.buf.extend_from_slice(chunk);
         let mut out = Vec::new();
-        while let Some((line_len, rest)) = next_line_bounds(&self.buf[self.pos..]) {
+        while let Some((rel_len, rel_rest)) = next_line_bounds(&self.buf[self.scan..]) {
+            let prefix = self.scan - self.pos;
+            let line_len = prefix + rel_len;
+            let rest = prefix + rel_rest;
             let slice = &self.buf[self.pos..self.pos + line_len];
             self.pos += rest;
+            self.scan = self.pos;
             let s = String::from_utf8_lossy(slice);
             let trimmed = s.trim();
             if !trimmed.is_empty() {
                 out.push(trimmed.to_string());
             }
         }
+        self.scan = next_scan_offset(&self.buf, self.pos);
         if self.pos == self.buf.len() {
             self.buf.clear();
             self.pos = 0;
+            self.scan = 0;
         } else if self.pos > 4096 && self.pos * 2 >= self.buf.len() {
             self.buf.drain(..self.pos);
+            self.scan = self.scan.saturating_sub(self.pos);
             self.pos = 0;
         }
         out
@@ -206,6 +235,7 @@ impl LineSplitter {
         let s = String::from_utf8_lossy(&self.buf[self.pos..]).trim().to_string();
         self.buf.clear();
         self.pos = 0;
+        self.scan = 0;
         (!s.is_empty()).then_some(s)
     }
 }
@@ -375,6 +405,23 @@ mod tests {
         out.extend(s.push(b":2}\r\n\n{\"c\":3}"));
         out.extend(s.finish());
         assert_eq!(out, vec!["{\"a\":1}", "{\"b\":2}", "{\"c\":3}"]);
+    }
+
+    #[test]
+    fn incremental_scan_handles_split_crlf_and_long_chunked_lines() {
+        let mut p = SseParser::new();
+        assert!(p.push(b"data: part1").is_empty());
+        assert!(p.push(b"_part2\r").is_empty());
+        assert_eq!(p.scan, p.buf.len() - 1);
+        assert!(p.push(b"\n\r").is_empty());
+        let evs = p.push(b"\n");
+        assert_eq!(evs.len(), 1);
+        assert_eq!(evs[0].data, "part1_part2");
+
+        // Lone CR followed by a non-LF byte on the next chunk still ends the line.
+        let mut s = LineSplitter::default();
+        assert!(s.push(b"first\r").is_empty());
+        assert_eq!(s.push(b"second\n"), vec!["first", "second"]);
     }
 
     #[tokio::test]

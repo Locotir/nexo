@@ -61,6 +61,27 @@ fn listed(store: &Store, provider: &str, base_url: &str) -> Vec<String> {
     store.providers.get(provider).filter(|s| s.base_url == base_url).map(|s| s.models.clone()).unwrap_or_default()
 }
 
+/// One snapshot of the cached vendor model file, so callers looking up many models read it once.
+#[derive(Debug, Default, Clone)]
+pub struct Snapshot(Store);
+
+impl Snapshot {
+    pub fn load() -> Snapshot {
+        Snapshot(load(&cache_file()))
+    }
+
+    pub fn details(&self, provider: &str, base_url: &str, model: &str) -> Option<ModelInfo> {
+        self.0
+            .providers
+            .get(provider)
+            .filter(|s| s.base_url == base_url)?
+            .details
+            .iter()
+            .find(|m| m.id == model)
+            .cloned()
+    }
+}
+
 /// Cached vendor metadata, scoped to the configured endpoint. Old id-only caches remain readable.
 pub fn details(provider: &str, base_url: &str, model: &str) -> Option<ModelInfo> {
     details_from(&cache_file(), provider, base_url, model)
