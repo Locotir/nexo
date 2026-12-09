@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/logo-dark.svg">
-  <img src="docs/img/logo.svg" width="200" alt="nexo">
+  <img src="docs/img/logo.svg" width="96" alt="nexo">
 </picture>
 
 # nexo
