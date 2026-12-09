@@ -18,6 +18,8 @@ impl MaskPlanner {
         files: &FileVersionTable,
         failures: &FailureGuard,
         recalled_msgs: &crate::sorted::FxHashMap<usize, usize>,
+        pinned_paths: &FxHashSet<String>,
+        closed_turns: &FxHashSet<usize>,
     ) -> Vec<Candidate> {
         // Latest copy of each body_hash currently unmasked in view (for duplicate detection).
         let mut latest_hash: FxHashMap<u64, (usize, usize)> = FxHashMap::default();
@@ -84,6 +86,10 @@ impl MaskPlanner {
                 _ => ReadStatus::Current,
             };
             let is_dup = r.body_hash != 0 && latest_hash.get(&r.body_hash).is_some_and(|&pos| pos != (r.msg, r.block));
+            let from_closed_subtopic = closed_turns.contains(&r.turn);
+            let is_circuit_pinned = is_read
+                && matches!(read_status, ReadStatus::Current)
+                && r.path.as_deref().is_some_and(|p| pinned_paths.contains(&super::super::state::normalize_path(p)));
 
             let (tier, p_reuse, reason, rule) = match read_status {
                 ReadStatus::SupersededByEdit(em) => {
@@ -99,7 +105,7 @@ impl MaskPlanner {
                     (1u8, 0.005, "identical output appears later".to_string(), MaskRule::Dup)
                 }
                 ReadStatus::Current => {
-                    if is_recent && !forced {
+                    if is_circuit_pinned && !forced {
                         held.insert(r.msg);
                         continue;
                     }
@@ -120,7 +126,19 @@ impl MaskPlanner {
                         held.insert(r.msg);
                         continue;
                     }
-                    let tier = if !is_recent && !active_file_recent && !failure_held && !recalled_released {
+                    // Closed subtopics sealed into AssocGraph discharge cleanly without waiting for
+                    // `protect_turns`, eliminating cross-chapter hard-distractor rot.
+                    let effective_recent = is_recent && !(from_closed_subtopic && !active_file_recent);
+                    if effective_recent && !forced {
+                        held.insert(r.msg);
+                        continue;
+                    }
+                    let tier = if !effective_recent
+                        && !active_file_recent
+                        && !failure_held
+                        && !recalled_released
+                        && !is_circuit_pinned
+                    {
                         2u8
                     } else {
                         3u8
@@ -146,12 +164,21 @@ impl MaskPlanner {
                     };
                     let p = if cfg.reread_prior <= 0.0 {
                         0.0
+                    } else if is_circuit_pinned {
+                        0.30
                     } else if active_file_recent {
                         (cfg.reread_prior * 2.5).min(0.25)
+                    } else if from_closed_subtopic && !active_file_ever {
+                        0.008
                     } else {
                         (cfg.reread_prior * kind_mul * decay).clamp(0.004, 0.25)
                     };
-                    (tier, p, "older tool output".to_string(), MaskRule::Old)
+                    let why = if from_closed_subtopic {
+                        "closed subtopic output".to_string()
+                    } else {
+                        "older tool output".to_string()
+                    };
+                    (tier, p, why, MaskRule::Old)
                 }
             };
 
@@ -171,6 +198,8 @@ impl MaskPlanner {
                 tier,
                 p_reuse,
                 saving: saving.max(1),
+                raw_tokens: r.raw_tokens.max(1),
+                is_read,
                 stub,
                 stale,
                 rule,

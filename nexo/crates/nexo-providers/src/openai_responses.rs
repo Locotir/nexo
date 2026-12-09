@@ -80,8 +80,19 @@ impl OpenAiResponses {
             body["max_output_tokens"] = json!(req.max_tokens);
         }
         body["store"] = json!(cfg.extra.get("store").and_then(|v| v.as_bool()).unwrap_or(false));
-        if subscription || !req.system.is_empty() {
-            body["instructions"] = json!(req.system);
+        let salt = req.cache_salt.as_deref().filter(|s| !s.is_empty());
+        let key_allowed = cache_key_allowed(cfg);
+        let instructions = if !key_allowed {
+            match salt {
+                Some(s) if req.system.is_empty() => format!("<!-- cache-salt: {s} -->"),
+                Some(s) => format!("<!-- cache-salt: {s} -->\n{}", req.system),
+                None => req.system.clone(),
+            }
+        } else {
+            req.system.clone()
+        };
+        if subscription || !instructions.is_empty() {
+            body["instructions"] = json!(instructions);
         }
         let fixed = crate::openai_chat::default_temperature_only(cfg, &req.model);
         if let (Some(t), false, false) = (req.temperature, subscription, fixed) {
@@ -130,8 +141,16 @@ impl OpenAiResponses {
         if !include.is_empty() {
             body["include"] = json!(include);
         }
-        if let Some(id) = req.session_id.as_deref().filter(|_| cache_key_allowed(cfg)) {
-            body["prompt_cache_key"] = json!(id);
+        if key_allowed {
+            let cache_key = match (req.session_id.as_deref(), salt) {
+                (Some(id), Some(s)) => Some(format!("{id}:{s}")),
+                (Some(id), None) => Some(id.to_string()),
+                (None, Some(s)) => Some(s.to_string()),
+                (None, None) => None,
+            };
+            if let Some(k) = cache_key {
+                body["prompt_cache_key"] = json!(k);
+            }
         }
         for (k, v) in &req.extra {
             if subscription && k == "max_output_tokens" {
@@ -151,8 +170,15 @@ impl OpenAiResponses {
     /// backend routes its cache by. A header set in the provider's config wins.
     pub fn request_headers(cfg: &ProviderConfig, key: Option<&str>, req: &ModelRequest) -> reqwest::header::HeaderMap {
         let mut h = OpenAiChat::headers(cfg, key);
-        if let (Some(id), Some("codex")) = (req.session_id.as_deref(), cfg.login.as_deref()) {
-            if let Ok(v) = reqwest::header::HeaderValue::from_str(id) {
+        if let Some("codex") = cfg.login.as_deref() {
+            let salt = req.cache_salt.as_deref().filter(|s| !s.is_empty());
+            let routed = match (req.session_id.as_deref(), salt) {
+                (Some(id), Some(s)) => Some(format!("{id}:{s}")),
+                (Some(id), None) => Some(id.to_string()),
+                (None, Some(s)) => Some(s.to_string()),
+                (None, None) => None,
+            };
+            if let Some(v) = routed.as_deref().and_then(|id| reqwest::header::HeaderValue::from_str(id).ok()) {
                 for name in ["session-id", "thread-id", "x-client-request-id"] {
                     if !h.contains_key(name) {
                         h.insert(reqwest::header::HeaderName::from_static(name), v.clone());
@@ -175,6 +201,13 @@ fn reasons_by_default(cfg: &ProviderConfig, model: &str, catalogue: Option<&Cata
         "codex"
     } else if crate::openai_chat::is_openai(cfg) {
         "openai"
+    } else if cfg.login.as_deref() == Some("xai")
+        || reqwest::Url::parse(&cfg.base_url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.eq_ignore_ascii_case("api.x.ai")))
+            .unwrap_or(false)
+    {
+        "xai"
     } else {
         return false;
     };

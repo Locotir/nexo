@@ -62,7 +62,7 @@ pub async fn refresh() -> Result<Arc<Catalogue>, ProviderError> {
     if let Some(d) = file.parent() {
         let _ = std::fs::create_dir_all(d);
     }
-    let tmp = file.with_extension("json.tmp");
+    let tmp = file.with_extension(format!("json.{}.tmp", std::process::id()));
     if std::fs::write(&tmp, &text).and_then(|_| std::fs::rename(&tmp, &file)).is_err() {
         let _ = std::fs::remove_file(&tmp);
     }

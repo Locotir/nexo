@@ -250,6 +250,8 @@ pub async fn drive(bench: &Bench, plan: &Plan, arm: &Arm, rep: u32, budget_left:
     let name = transcript_name(&plan.name, arm, rep);
     let file = File::create(bench.out.join(&name)).map_err(|e| format!("{name}: {e}"))?;
     let tally = Arc::new(Mutex::new(Tally::default()));
+    let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let cache_salt = Some(format!("bench:{}:{}:{}:{:08x}", plan.name, arm.name, rep, nonce & 0xffff_ffff));
     let client: Arc<dyn ModelClient> = Arc::new(Recorder {
         inner: bench.client.clone(),
         price: bench.price,
@@ -258,6 +260,7 @@ pub async fn drive(bench: &Bench, plan: &Plan, arm: &Arm, rep: u32, budget_left:
         spent: bench.spent.clone(),
         transcript: Arc::new(Mutex::new(file)),
         secrets: std::env::var(KEY_ENV).into_iter().collect(),
+        cache_salt,
     });
     let mut config = config(bench, arm);
     config.agent.system_prompt_file = plan.system_prompt.clone();

@@ -30,6 +30,7 @@ pub mod goal_brief;
 mod hint_cmd;
 mod history;
 pub mod hooks;
+mod intake;
 pub mod limits;
 pub mod machine_map;
 mod missing;

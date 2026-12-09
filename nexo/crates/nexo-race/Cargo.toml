@@ -16,6 +16,7 @@ rustc-hash = { workspace = true }
 indexmap = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["rc"] }
 postcard = { workspace = true }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 # tests, examples and clippy --all-targets build with the simulator, so the default gate covers it; a
@@ -34,4 +35,8 @@ required-features = ["sim"]
 
 [[example]]
 name = "sim"
+required-features = ["sim"]
+
+[[example]]
+name = "coldbench"
 required-features = ["sim"]

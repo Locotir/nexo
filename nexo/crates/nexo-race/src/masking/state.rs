@@ -194,6 +194,12 @@ pub(crate) struct LedgerEntry {
     pub(crate) conflict_with: Option<(usize, Authority, String)>,
     #[serde(default)]
     pub(crate) carried: bool,
+    /// Bi-temporal validity window: turn at which this fact became active.
+    #[serde(default)]
+    pub(crate) valid_from_turn: usize,
+    /// Bi-temporal validity window: turn at which a higher/equal authority superseded this fact.
+    #[serde(default)]
+    pub(crate) valid_until_turn: Option<usize>,
 }
 
 /// Versioned ledger of constraints, overrides, decisions, and key-value state with conflict tracking.
@@ -300,6 +306,10 @@ fn extract_entity_for_line(line: &str) -> Option<String> {
 impl EntityStateLedger {
     /// Extract versioned facts/constraints/decisions from a message line-by-line.
     pub(crate) fn ingest_text(&mut self, msg: usize, authority: Authority, text: &str) {
+        self.ingest_text_at(msg, 0, authority, text);
+    }
+
+    pub(crate) fn ingest_text_at(&mut self, msg: usize, turn: usize, authority: Authority, text: &str) {
         // Cap work on giant pastes; standing facts and overrides live in concise lines.
         let max_lines = match authority {
             Authority::User => 40,
@@ -326,12 +336,16 @@ impl EntityStateLedger {
                 continue;
             }
             let Some(entity) = extract_entity_for_line(line) else { continue };
-            self.record(entity, clip_chars(line, MAX_VALUE_CHARS), msg, authority);
+            self.record_at(entity, clip_chars(line, MAX_VALUE_CHARS), msg, turn, authority);
             added_here += 1;
         }
     }
 
     pub(crate) fn record(&mut self, entity: String, value: String, msg: usize, authority: Authority) {
+        self.record_at(entity, value, msg, 0, authority);
+    }
+
+    pub(crate) fn record_at(&mut self, entity: String, value: String, msg: usize, turn: usize, authority: Authority) {
         let mut ks = Vec::new();
         keys(&value, &mut ks);
         let mut supersedes = None;
@@ -350,6 +364,7 @@ impl EntityStateLedger {
             if authority >= prev.authority {
                 let prev_msg = prev.msg;
                 self.entries[prev_idx].superseded_by = Some(msg);
+                self.entries[prev_idx].valid_until_turn = Some(turn);
                 supersedes = Some(prev_msg);
             } else {
                 // Lower-authority source contradicts a higher-authority active directive:
@@ -371,6 +386,8 @@ impl EntityStateLedger {
             supersedes,
             conflict_with,
             carried: false,
+            valid_from_turn: turn,
+            valid_until_turn: None,
         });
         self.active.insert(entity, idx);
 
@@ -553,11 +570,22 @@ pub(crate) struct FailureRecord {
     pub(crate) resolved: bool,
 }
 
-/// Active-turn failure salience tracker to stop models repeating the same broken call while the
-/// earlier error is still scrolled up in context.
+/// Active-turn failure salience and no-progress loop detector to stop models repeating the same
+/// broken or zero-delta call while earlier context is still visible.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct FailureGuard {
     records: Vec<FailureRecord>,
+    /// Consecutive identical tool call signature without an intervening file write/edit.
+    #[serde(default)]
+    last_call_sig: Option<String>,
+    #[serde(default)]
+    last_call_turn: usize,
+    #[serde(default)]
+    last_call_msg: usize,
+    #[serde(default)]
+    last_body_hash: u64,
+    #[serde(default)]
+    no_progress_streak: usize,
 }
 
 static EXIT_NONZERO: LazyLock<Regex> = LazyLock::new(|| {
@@ -607,6 +635,13 @@ fn call_signature(tool: &str, path: Option<&str>, command: Option<&str>) -> Stri
 }
 
 impl FailureGuard {
+    /// Reset no-progress loop streak when a write/edit mutates repository state.
+    pub(crate) fn note_progress(&mut self) {
+        self.no_progress_streak = 0;
+        self.last_call_sig = None;
+        self.last_body_hash = 0;
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn observe(
         &mut self,
@@ -618,30 +653,60 @@ impl FailureGuard {
         command: Option<&str>,
         is_error: bool,
         body: &str,
-    ) -> bool {
+    ) -> (bool, String, usize, String) {
         let sig = call_signature(tool, path, command);
         let failed = looks_like_failure(kind, is_error, body);
+        let body_hash = if body.is_empty() { 0 } else { crate::snapshot::text_hash(body) };
+        let specific_sig = path.is_some() || command.is_some();
+
+        // Track consecutive identical failing or zero-delta calls (same target path/command and
+        // either failing or returning identical output) with no intervening write/edit delta.
+        if kind == Kind::Write && !is_error {
+            self.note_progress();
+        } else if specific_sig
+            && self.last_call_sig.as_deref() == Some(sig.as_str())
+            && self.last_call_turn == turn
+            && (failed || (body_hash != 0 && body_hash == self.last_body_hash))
+        {
+            self.no_progress_streak += 1;
+            self.last_call_msg = msg;
+        } else if specific_sig {
+            self.last_call_sig = Some(sig.clone());
+            self.last_call_turn = turn;
+            self.last_call_msg = msg;
+            self.last_body_hash = body_hash;
+            self.no_progress_streak = 1;
+        } else {
+            self.note_progress();
+        }
+
         if !failed {
-            // A clean pass on the same signature resolves prior failures.
+            // A clean pass on the same signature resolves prior failures and counts as progress.
+            let mut resolved_any = false;
             for r in &mut self.records {
                 if !r.resolved && r.signature == sig {
                     r.resolved = true;
+                    resolved_any = true;
                 }
             }
-            return false;
+            if resolved_any {
+                self.note_progress();
+            }
+            return (false, sig, 0, String::new());
         }
         let headline = extract_error_headline(body);
-        if let Some(existing) = self.records.iter_mut().find(|r| !r.resolved && r.signature == sig) {
+        let attempts = if let Some(existing) = self.records.iter_mut().find(|r| !r.resolved && r.signature == sig) {
             existing.attempts += 1;
             existing.last_msg = msg;
             existing.turn = turn;
             if !headline.is_empty() {
-                existing.headline = headline;
+                existing.headline = headline.clone();
             }
+            existing.attempts
         } else {
             self.records.push(FailureRecord {
-                signature: sig,
-                headline,
+                signature: sig.clone(),
+                headline: headline.clone(),
                 first_msg: msg,
                 last_msg: msg,
                 turn,
@@ -652,12 +717,13 @@ impl FailureGuard {
                 let excess = self.records.len() - MAX_FAILURES;
                 self.records.drain(..excess);
             }
-        }
-        true
+            1
+        };
+        (true, sig, attempts, headline)
     }
 
-    /// Render recent unresolved failures from the active turn only (zero bleed across topic switches
-    /// and no stale tail churn long after the agent moved on).
+    /// Render recent unresolved failures (plus any >=3 no-progress repetition loop) from the active
+    /// turn only (zero bleed across topic switches and no stale tail churn long after moving on).
     pub(crate) fn render(&self, current_turn: usize, last_msg: usize, budget_tokens: i64) -> Vec<String> {
         if budget_tokens <= 20 {
             return Vec::new();
@@ -671,9 +737,6 @@ impl FailureGuard {
                     && last_msg.saturating_sub(r.last_msg) <= if r.attempts >= 2 { 8 } else { 4 }
             })
             .collect();
-        if active.is_empty() {
-            return Vec::new();
-        }
         // Repeated failures first, then most recent.
         active.sort_by(|a, b| b.attempts.cmp(&a.attempts).then(b.last_msg.cmp(&a.last_msg)));
         let mut out = Vec::new();
@@ -688,11 +751,31 @@ impl FailureGuard {
             used += cost;
             out.push(line);
         }
+        if self.no_progress_streak >= 3
+            && self.last_call_turn == current_turn
+            && last_msg.saturating_sub(self.last_call_msg) <= 2
+        {
+            if let Some(sig) = &self.last_call_sig {
+                let already = out.iter().any(|l| l.contains(sig.as_str()));
+                if !already {
+                    let line = format!(
+                        "- [loop guard ×{}] {} repeated with no intervening edit; pivot approach",
+                        self.no_progress_streak, sig
+                    );
+                    let cost = est_str(&line) + 2;
+                    if used + cost <= budget_tokens {
+                        out.push(line);
+                    }
+                }
+            }
+        }
         out
     }
 
     pub(crate) fn unresolved_count(&self, current_turn: usize) -> usize {
-        self.records.iter().filter(|r| !r.resolved && r.turn == current_turn).count()
+        let fails = self.records.iter().filter(|r| !r.resolved && r.turn == current_turn).count();
+        let loop_warn = usize::from(self.no_progress_streak >= 3 && self.last_call_turn == current_turn);
+        fails + loop_warn
     }
 
     /// Whether message `msg` holds (or is part of) an unresolved failure in `current_turn`.
@@ -707,6 +790,12 @@ pub(crate) struct WorkingState {
     pub(crate) files: FileVersionTable,
     pub(crate) ledger: EntityStateLedger,
     pub(crate) failures: FailureGuard,
+    /// Zone 0 immutable pinned rules, obligations, and negative-memory dead ends.
+    #[serde(default)]
+    pub(crate) pinned: super::frames::PinnedLedger,
+    /// Multi-task frame stack & Nemori subtopic boundary detector.
+    #[serde(default)]
+    pub(crate) frames: super::frames::TaskFrameStack,
 }
 
 #[cfg(test)]

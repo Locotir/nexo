@@ -72,7 +72,7 @@ impl OutputDedup {
     /// output is identical to an earlier call still in view; otherwise records this call and
     /// returns `None` so the full output is sent.
     pub(crate) fn check(&mut self, tool: &str, args: &Value, call_id: &str, out: &ToolOutput) -> Option<String> {
-        if !matches!(tool, "bash" | "grep" | "glob") || !out.images.is_empty() {
+        if !matches!(tool, "bash" | "grep" | "glob" | "web_fetch") || !out.images.is_empty() {
             return None;
         }
         let body = out.content.as_str();
@@ -137,7 +137,7 @@ fn args_key(tool: &str, args: &Value) -> Option<String> {
             let cmd = args.get("command").and_then(Value::as_str)?.trim();
             (!cmd.is_empty()).then(|| cmd.to_string())
         }
-        "grep" | "glob" => serde_json::to_string(args).ok(),
+        "grep" | "glob" | "web_fetch" => serde_json::to_string(args).ok(),
         _ => None,
     }
 }

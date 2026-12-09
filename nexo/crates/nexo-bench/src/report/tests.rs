@@ -357,3 +357,24 @@ fn contaminated_runs_are_left_out_of_means_and_deltas_and_listed() {
     assert!(s.contains("## Contaminated runs") && s.contains("`/home/x/inventory.rs`"), "{s}");
     assert!(s.contains("a (contaminated)"), "{s}");
 }
+
+#[test]
+fn causal_subset_separates_active_rewrites_from_silent_pairs_and_reports_pass_k() {
+    let mut recs = vec![
+        record("short", "plain", 1.0, 0.20),
+        record("short", "race", 1.0, 0.20),
+        record("long", "plain", 1.0, 1.00),
+        record("long", "race", 1.0, 0.60),
+    ];
+    recs[3].rewrites = 3;
+    let s = summary(&head(1), &recs);
+    assert!(s.contains("## Causal subset & pass^k (vs plain)"), "{s}");
+    assert!(
+        s.contains("| race | causal (rewrites > 0) | 1 | 100.0% → 100.0% | pass^1: 100.0% → 100.0% | -40.0% |"),
+        "{s}"
+    );
+    assert!(
+        s.contains("| race | non-causal (rewrites == 0) | 1 | 100.0% → 100.0% | pass^1: 100.0% → 100.0% | +0.0% |"),
+        "{s}"
+    );
+}

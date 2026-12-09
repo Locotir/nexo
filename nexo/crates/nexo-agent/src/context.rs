@@ -118,6 +118,11 @@ pub trait ContextPolicy: Send {
         Ok(None)
     }
 
+    /// Render the Zone 0 Pinned Ledger (literal user rules, obligations, unresolved dead ends)
+    /// so explicit LLM compaction can anchor it verbatim without prose drift.
+    fn pinned_ledger_block(&self, _max_tokens: i64) -> Option<String> {
+        None
+    }
     /// The history was replaced (compaction, a new session).
     fn reset(&mut self);
     /// Tokens of history above which the loop should compact (the `compact` policy).

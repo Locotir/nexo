@@ -181,6 +181,9 @@ fn main() {
     let (mut plain_miss, mut plain_hit) = (0i64, 0i64);
     // requests whose view changed a message the previous view had sent: each one pays the rest of the view again
     let mut rewrites = 0usize;
+    // prefix diffs excluding request-only ephemeral tail blocks (true history/masking rewrites)
+    let mut history_rewrites = 0usize;
+    let mut prev_tail_blocks = 0usize;
     let (mut census_view, mut census_plain) = (std::collections::BTreeMap::new(), std::collections::BTreeMap::new());
     for (i, r) in requests.iter().enumerate() {
         if let Some(t) = &r.tools {
@@ -297,7 +300,25 @@ fn main() {
         cur.cached(hit as u64, all as u64);
         rewrites +=
             usize::from(reply.view.iter().zip(&prev_view).take_while(|(a, b)| a == b).count() < prev_view.len());
+        if !prev_view.is_empty() {
+            let strip_tail = |v: &[Value], tb: usize| -> Vec<Value> {
+                let mut out = v.to_vec();
+                if tb > 0 {
+                    if let Some(last) = out.last_mut() {
+                        if let Some(arr) = last.get_mut("content").and_then(Value::as_array_mut) {
+                            arr.truncate(arr.len().saturating_sub(tb));
+                        }
+                    }
+                }
+                out
+            };
+            let prev_core = strip_tail(&prev_view, prev_tail_blocks);
+            let cur_core = strip_tail(&reply.view, reply.tail_blocks);
+            history_rewrites +=
+                usize::from(cur_core.iter().zip(&prev_core).take_while(|(a, b)| a == b).count() < prev_core.len());
+        }
         prev_view = reply.view.clone();
+        prev_tail_blocks = reply.tail_blocks;
         let hit = plain_cache.send(&r.messages, r.system_tokens as i64, at);
         plain_hit += hit;
         plain_miss += raw + r.system_tokens as i64 - hit;
@@ -353,7 +374,7 @@ fn main() {
         if sum_raw > 0 { 100.0 * sum_view as f64 / sum_raw as f64 } else { 100.0 }
     );
     println!(
-        "prefix cache: miss {sum_miss} tokens, hit {sum_hit} tokens, input cost {:.4} $ at {}/{} $ per M, {rewrites} rewrites",
+        "prefix cache: miss {sum_miss} tokens, hit {sum_hit} tokens, input cost {:.4} $ at {}/{} $ per M, {rewrites} rewrites ({history_rewrites} history)",
         dollars(sum_miss, sum_hit),
         prices().0,
         prices().1

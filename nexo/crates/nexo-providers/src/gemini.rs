@@ -102,8 +102,13 @@ impl Gemini {
 
     pub fn body(_cfg: &ProviderConfig, req: &ModelRequest) -> Value {
         let mut body = json!({"contents": Value::Array(contents(&req.messages, &req.model))});
-        if !req.system.is_empty() {
-            body["systemInstruction"] = json!({"parts": [{"text": req.system}]});
+        if !req.system.is_empty() || req.cache_salt.is_some() {
+            let text = match req.cache_salt.as_deref().filter(|s| !s.is_empty()) {
+                Some(salt) if req.system.is_empty() => format!("<!-- cache-salt: {salt} -->"),
+                Some(salt) => format!("<!-- cache-salt: {salt} -->\n{}", req.system),
+                None => req.system.clone(),
+            };
+            body["systemInstruction"] = json!({"parts": [{"text": text}]});
         }
         if !req.tools.is_empty() {
             let decls: Vec<Value> = req.tools.iter().map(declaration).collect();

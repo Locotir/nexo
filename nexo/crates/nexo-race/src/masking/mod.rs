@@ -13,6 +13,7 @@
 pub(crate) const DEFAULT_READ_RATIO: f64 = 0.10;
 
 pub(crate) mod evidence;
+pub(crate) mod frames;
 pub(crate) mod planner;
 pub(crate) mod state;
 pub(crate) mod stub;
@@ -26,7 +27,8 @@ mod trim;
 mod view;
 
 pub(crate) use config::strip_legacy_selector;
-pub use config::{is_masking_spec, uses_legacy_spec, Config, Mode};
+pub use config::{is_masking_spec, recommended_active_window, uses_legacy_spec, Config, Mode, WorkArchetype};
+pub use frames::{DeadEndEntry, PinnedLedger, PinnedRule};
 use std::sync::Arc;
 pub use trim::{TrimGoal, TrimReport};
 
@@ -45,7 +47,7 @@ use crate::tools::{self, Kind};
 
 use self::evidence::TurnEvidence;
 use self::planner::{MaskPlanner, PricingModel, ToolResultMeta};
-use self::state::{extract_error_headline, Authority, EntityStateLedger, WorkingState};
+use self::state::{Authority, EntityStateLedger, WorkingState};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct CallInfo {
@@ -176,6 +178,16 @@ pub(crate) struct MaskingEngine {
     pub(crate) state: WorkingState,
     pub(crate) evidence: TurnEvidence,
     pub(crate) planner: MaskPlanner,
+    /// Proactive bipartite episode–concept associative memory graph for sealed subtopics.
+    #[serde(default)]
+    pub(crate) assoc_graph: crate::assoc_graph::AssocGraph,
+    /// Normalized file paths permanently pinned for this session after a masked read had to be
+    /// re-read or recalled (re-read circuit breaker).
+    #[serde(default)]
+    pub(crate) pinned_paths: FxHashSet<String>,
+    /// Most recent human prompt text (for associative spreading-activation queries).
+    #[serde(default)]
+    latest_user_query: String,
     covered_hashes: Vec<u64>,
     msg_turns: Vec<usize>,
     turn_labels: Vec<String>,
@@ -218,6 +230,8 @@ pub(crate) struct MaskingEngine {
     last_view_tokens: i64,
     last_msg_tokens: Vec<i64>,
     compact_carried: Option<EntityStateLedger>,
+    #[serde(default)]
+    compact_pinned: Option<frames::PinnedLedger>,
     compact_pending: bool,
     #[serde(default)]
     compact_summary_len: usize,
@@ -269,6 +283,9 @@ impl MaskingEngine {
             state: WorkingState::default(),
             evidence: TurnEvidence::default(),
             planner: MaskPlanner::default(),
+            assoc_graph: crate::assoc_graph::AssocGraph::default(),
+            pinned_paths: FxHashSet::default(),
+            latest_user_query: String::new(),
             covered_hashes: Vec::new(),
             msg_turns: Vec::new(),
             turn_labels: Vec::new(),
@@ -295,6 +312,7 @@ impl MaskingEngine {
             last_view_tokens: 0,
             last_msg_tokens: Vec::new(),
             compact_carried: None,
+            compact_pinned: None,
             compact_pending: false,
             compact_summary_len: 0,
             carried_base: Vec::new(),
@@ -441,6 +459,7 @@ impl MaskingEngine {
 
     pub(crate) fn compacted(&mut self) {
         self.compact_carried = Some(self.state.ledger.carried());
+        self.compact_pinned = Some(self.state.pinned.carried_clone());
         self.compact_summary_len = 1;
         self.compact_pending = true;
     }
@@ -457,16 +476,91 @@ impl MaskingEngine {
         } else {
             EntityStateLedger::default()
         };
+        let mut pinned = if !self.carried_base.is_empty()
+            && old_prefix.len() >= self.carried_base.len()
+            && self.carried_base.iter().enumerate().all(|(i, &h)| message_hash(&old_prefix[i]) == h)
+        {
+            self.state.pinned.carried_clone()
+        } else {
+            let mut p = frames::PinnedLedger::default();
+            p.dead_ends = self.state.pinned.dead_ends.iter().filter(|d| !d.resolved).cloned().collect();
+            p
+        };
         for (mi, m) in old_prefix.iter().enumerate() {
             if get_str(m, "role") == "user" && is_person(m) {
                 let txt = text_of(m.get("content"));
                 let pw = person_words(&txt);
                 temp.ingest_text(mi, Authority::User, pw);
+                pinned.ingest_user_text(mi, 0, pw);
             }
         }
         self.compact_carried = Some(temp.carried());
+        self.compact_pinned = Some(pinned.carried_clone());
         self.compact_summary_len = summary_len.max(1);
         self.compact_pending = true;
+    }
+
+    /// Render the Zone 0 Pinned Ledger block (goal, literal rules, unresolved dead ends) for
+    /// compaction handoff or host inspection.
+    pub(crate) fn pinned_ledger_block(&self, max_tokens: i64) -> Option<String> {
+        self.state.pinned.render_zone0(max_tokens)
+    }
+
+    /// Seal `frame_id`'s message span (`start_msg..=last_msg`) into the associative memory graph.
+    pub(super) fn seal_frame_into_assoc(
+        &mut self,
+        msgs: &[Value],
+        frame_id: usize,
+        active_in_zone2: bool,
+    ) -> Option<usize> {
+        let frame = self.state.frames.frames.get(frame_id)?.clone();
+        if !frame.episode_ids.is_empty() {
+            return frame.episode_ids.last().copied();
+        }
+        let lo = frame.start_msg.min(msgs.len().saturating_sub(1));
+        let hi = frame.last_msg.min(msgs.len().saturating_sub(1));
+        if hi < lo || msgs.is_empty() {
+            return None;
+        }
+        let mut owned_texts: Vec<String> = Vec::new();
+        for m in &msgs[lo..=hi] {
+            let txt = text_of(m.get("content"));
+            let trimmed = txt.trim();
+            if !trimmed.is_empty() {
+                owned_texts.push(trimmed.to_string());
+            }
+        }
+        if owned_texts.is_empty() {
+            return None;
+        }
+        let refs: Vec<&str> = owned_texts.iter().map(String::as_str).collect();
+        let ep_id = self.assoc_graph.seal_episode(
+            frame.label,
+            (lo, hi),
+            (frame.opened_turn, frame.last_active_turn),
+            &refs,
+            Vec::new(),
+            frame.last_active_turn,
+            active_in_zone2,
+        );
+        self.state.frames.attach_episode(frame_id, ep_id);
+        *self.stats.entry("episodes_sealed").or_insert(0) += 1;
+        Some(ep_id)
+    }
+
+    /// Explicitly seal and discharge the active subtopic into associative memory (e.g. chapter end).
+    pub(crate) fn close_subtopic(&mut self, msgs: &[Value], next_label: Option<&str>) -> Option<usize> {
+        let last_msg = msgs.len().saturating_sub(1);
+        let current_turn = self.msg_turns.last().copied().unwrap_or(0);
+        let closed_id = self.state.frames.close_active(next_label, last_msg, current_turn)?;
+        let ep_id = self.seal_frame_into_assoc(msgs, closed_id, false)?;
+        self.assoc_graph.mark_discharged(ep_id);
+        Some(ep_id)
+    }
+
+    /// Associative graph telemetry: `(total_episodes, closed_discharged_episodes)`.
+    pub(crate) fn assoc_stats(&self) -> (usize, usize) {
+        (self.assoc_graph.episode_count(), self.assoc_graph.closed_episode_count())
     }
 
     /// Synchronize with `msgs`, trusting `msgs[..verified_prefix]` when it matches `covered()`.
@@ -490,20 +584,21 @@ impl MaskingEngine {
             }
         }
         // History was edited, rewound, or explicitly compacted: rebuild cleanly.
-        let (carried, new_carried_base) = if self.compact_pending {
+        let (carried, carried_pinned, new_carried_base) = if self.compact_pending {
             let ledger = self.compact_carried.take().unwrap_or_else(|| self.state.ledger.carried());
+            let pinned = self.compact_pinned.take().unwrap_or_else(|| self.state.pinned.carried_clone());
             let slen = self.compact_summary_len.max(1).min(msgs.len());
             let base: Vec<u64> = msgs[..slen].iter().map(message_hash).collect();
-            (Some(ledger), base)
+            (Some(ledger), Some(pinned), base)
         } else if !self.carried_base.is_empty()
             && msgs.len() >= self.carried_base.len()
             && self.carried_base.iter().enumerate().all(|(i, &h)| message_hash(&msgs[i]) == h)
         {
             // Tail was edited or rewound after compaction, but the compacted summary prefix itself is intact:
             // preserve ONLY the rules carried from before the compaction.
-            (Some(self.state.ledger.carried_only()), self.carried_base.clone())
+            (Some(self.state.ledger.carried_only()), Some(self.state.pinned.carried_clone()), self.carried_base.clone())
         } else {
-            (None, Vec::new())
+            (None, None, Vec::new())
         };
         let head = self.head;
         let budget = self.budget;
@@ -513,6 +608,9 @@ impl MaskingEngine {
         if let Some(ledger) = carried {
             self.state.ledger = ledger;
             self.carried_base = new_carried_base;
+        }
+        if let Some(pinned) = carried_pinned {
+            self.state.pinned = pinned;
         }
         for mi in 0..msgs.len() {
             self.ingest_message(msgs, mi);

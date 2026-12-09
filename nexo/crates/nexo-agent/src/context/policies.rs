@@ -432,6 +432,10 @@ impl ContextPolicy for BuiltIn {
         .map_err(|e| anyhow::anyhow!("context trim worker panicked: {e}"))?
     }
 
+    fn pinned_ledger_block(&self, max_tokens: i64) -> Option<String> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.pinned_ledger_block(max_tokens)
+    }
+
     fn reset(&mut self) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.cur.reset();

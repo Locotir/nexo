@@ -9,6 +9,7 @@ pub mod sim;
 #[macro_use]
 mod work;
 
+pub mod assoc_graph;
 mod engine;
 pub mod events;
 mod evidence;
@@ -41,7 +42,9 @@ mod tools;
 mod words;
 
 pub use engine::{keywords, label, Added, AddedKind, AddedState};
-pub use masking::{TrimGoal, TrimReport};
+pub use masking::{
+    recommended_active_window, DeadEndEntry, PinnedLedger, PinnedRule, TrimGoal, TrimReport, WorkArchetype,
+};
 pub use memory::{Cell, Memory, State, Zone};
 pub use msg::{
     goal_request, ATTACHED, GOAL_CONTINUE_MARK, GOAL_MET_HEAD, GOAL_PAUSED_HEAD, GOAL_SET_MARK, INCLUDED, PERSON_MARK,

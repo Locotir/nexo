@@ -325,7 +325,9 @@ impl TurnEvidence {
                 },
             );
             self.pinned.clear();
-            let expires_msg = last.saturating_add(4);
+            // Keep evidence alive across Step 1 and the immediate follow-up tool step (eliminating
+            // step-2 amnesia), then expire promptly so long autonomous loops pay zero tail churn.
+            let expires_msg = last.saturating_add(2);
             for p in picks.into_iter().take(MAX_PINNED_POSTS) {
                 if !self.pinned.iter().any(|pp| pp.post == p) {
                     self.pinned.push(PinnedPost { post: p, expires_msg });

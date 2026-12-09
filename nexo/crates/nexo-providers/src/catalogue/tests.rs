@@ -256,3 +256,24 @@ fn a_resellers_prefix_finds_the_window_and_nothing_else() {
     // a known id keeps what it had
     assert_eq!(c.lookup("openai", "gpt-5").unwrap().output, Some(128_000));
 }
+
+#[test]
+fn reseller_prefix_never_collides_with_model_families_or_generic_tier_suffixes() {
+    let mut c = Catalogue::parse(SAMPLE).unwrap();
+    // Simulate single-token catalogue entries that previously caused cross-vendor collisions.
+    c.providers
+        .entry("vendorx".into())
+        .or_default()
+        .insert("mini".into(), Entry { context: Some(16_000), ..Default::default() });
+    c.providers
+        .entry("vendorx".into())
+        .or_default()
+        .insert("auto".into(), Entry { context: Some(32_000), ..Default::default() });
+    assert!(c.lookup("openai", "o4-mini").is_none(), "model-family prefix o4 must not strip to vendorx/mini");
+    assert!(c.lookup("custom", "router-auto").is_none(), "generic suffix auto must not match unrelated entry");
+    // Genuine reseller prefix on a real upstream model id (with or without org/) still works for window only.
+    let e = c.lookup("acme", "acme/proxy-gpt-5").unwrap();
+    assert_eq!(e.context, Some(400_000));
+    assert_eq!(e.pricing, None);
+    assert_eq!(e.output, None);
+}

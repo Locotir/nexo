@@ -21,6 +21,133 @@ const SCAN_TAIL: usize = 100;
 
 /// The longest first or last line a stub carries, in characters.
 const PREVIEW_CHARS: usize = 80;
+/// Maximum total characters carried by the deterministic symbolic key summary of a stub.
+const SYMBOLIC_MAX_CHARS: usize = 240;
+/// Maximum distinct symbolic entries (numbers, identifiers, paths, codes) per stub.
+const SYMBOLIC_MAX_ITEMS: usize = 12;
+
+/// Deterministic symbolic inventory extracted once at ingest so masked non-superseded outputs
+/// preserve key numbers, hex offsets, error codes, code declarations, and file paths without
+/// mutating the stub once built (solving the 99.5% numeric loss measured on table/log outputs).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SymbolicFacts {
+    pub(crate) items: Vec<String>,
+}
+
+impl SymbolicFacts {
+    /// Render as `"; keys: a, b, c"` or empty when none were extracted.
+    pub(crate) fn describe(&self) -> String {
+        if self.items.is_empty() {
+            String::new()
+        } else {
+            format!("; keys: {}", self.items.join(", "))
+        }
+    }
+}
+
+static SYM_DECL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn|struct|enum|trait|type|const|static|class|def|interface|func)\s+([A-Za-z_][A-Za-z0-9_]{2,48})",
+    )
+    .unwrap()
+});
+static SYM_KV_NUM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b([A-Za-z_][A-Za-z0-9_.-]{1,28})\s*(?:=|:)\s*(-?\d+(?:[.,]\d+)?%?|0x[0-9a-fA-F]{2,16}|[A-Z][A-Z0-9_]{2,24})\b",
+    )
+    .unwrap()
+});
+static SYM_NUM_OR_CODE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?:\bE\d{4}\b|\b0x[0-9a-fA-F]{2,16}\b|\b[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,8}\b|\b-?\d{1,3}(?:,\d{3})+(?:\.\d+)?\b|\b-?\d+\.\d+\b|\b\d{3,}\b)",
+    )
+    .unwrap()
+});
+
+/// Deterministically extract key numbers, codes, declarations, and paths from `body` once at ingest.
+/// Returns `None` if nothing distinctive beyond the first/last line preview is worth carrying.
+pub(crate) fn symbolic_facts(body: &str) -> Option<SymbolicFacts> {
+    let all_lines: Vec<&str> = body.lines().filter(|l| !l.trim().is_empty() && !is_exit_marker(l)).collect();
+    if all_lines.len() <= 2 {
+        return None;
+    }
+    // Scan bounded head + tail window so huge dumps stay O(1) microseconds.
+    let mid_lines: Vec<&str> = if all_lines.len() > SCAN_HEAD + SCAN_TAIL {
+        all_lines[1..SCAN_HEAD]
+            .iter()
+            .chain(&all_lines[all_lines.len() - SCAN_TAIL..all_lines.len() - 1])
+            .copied()
+            .collect()
+    } else {
+        all_lines[1..all_lines.len() - 1].to_vec()
+    };
+
+    let mut items: Vec<String> = Vec::new();
+    let mut seen = crate::sorted::FxHashSet::default();
+    let mut used_chars = 0usize;
+    fn push_sym(
+        items: &mut Vec<String>,
+        seen: &mut crate::sorted::FxHashSet<String>,
+        used_chars: &mut usize,
+        raw: String,
+    ) -> bool {
+        let clean = raw.replace('"', "'").trim().to_string();
+        if clean.len() < 2 || clean.len() > 48 {
+            return false;
+        }
+        let low = clean.to_ascii_lowercase();
+        if !seen.insert(low) {
+            return false;
+        }
+        let extra = if items.is_empty() { clean.len() } else { clean.len() + 2 };
+        if items.len() >= SYMBOLIC_MAX_ITEMS || *used_chars + extra > SYMBOLIC_MAX_CHARS {
+            return false;
+        }
+        *used_chars += extra;
+        items.push(clean);
+        true
+    }
+
+    // Priority 1: explicit key=number/code pairs & code declarations (highest signal-to-token ratio).
+    for line in &mid_lines {
+        if let Some(cap) = SYM_DECL.captures(line) {
+            let _ = push_sym(&mut items, &mut seen, &mut used_chars, cap[1].to_string());
+        }
+        for cap in SYM_KV_NUM.captures_iter(line).take(3) {
+            let k = cap[1].trim();
+            let v = cap[2].trim();
+            if !matches!(k.to_ascii_lowercase().as_str(), "line" | "col" | "ms" | "http" | "https") {
+                let _ = push_sym(&mut items, &mut seen, &mut used_chars, format!("{k}={v}"));
+            }
+        }
+        if items.len() >= SYMBOLIC_MAX_ITEMS / 2 {
+            break;
+        }
+    }
+    // Priority 2: standalone multi-digit numbers, decimals, hex offsets, error codes, and file paths.
+    for line in &mid_lines {
+        for m in SYM_NUM_OR_CODE.find_iter(line).take(4) {
+            let tok = m.as_str();
+            // Skip plain 4-digit calendar years (1990..=2099) that flood log timestamps.
+            if tok.len() == 4 && tok.bytes().all(|b| b.is_ascii_digit()) {
+                if let Ok(yr) = tok.parse::<u32>() {
+                    if (1990..=2099).contains(&yr) {
+                        continue;
+                    }
+                }
+            }
+            let _ = push_sym(&mut items, &mut seen, &mut used_chars, tok.to_string());
+            if items.len() >= SYMBOLIC_MAX_ITEMS || used_chars >= SYMBOLIC_MAX_CHARS {
+                break;
+            }
+        }
+        if items.len() >= SYMBOLIC_MAX_ITEMS || used_chars >= SYMBOLIC_MAX_CHARS {
+            break;
+        }
+    }
+
+    (!items.is_empty()).then_some(SymbolicFacts { items })
+}
 
 /// What a stub shows of any output, so the model can often skip the recall: how many lines it had and its first
 /// and last non-empty line. Read once when the output is indexed (like [`ShellFail`]), so the stub never changes.
@@ -209,5 +336,18 @@ mod tests {
         let f = shell_fail(Kind::Exec, false, &body).unwrap();
         assert!(f.line.as_ref().unwrap().chars().count() <= HEADLINE_CHARS);
         assert_eq!(f.exit, Some(2));
+    }
+
+    #[test]
+    fn symbolic_facts_preserve_middle_numbers_codes_declarations_and_paths() {
+        let body = "header line\npub fn compute_tax() {}\nrevenue_total = 4373.25\noffset = 0x4F2A in src/billing.rs\nerror[E0277] on row 98765\nfooter line";
+        let sf = symbolic_facts(body).expect("should extract middle facts");
+        let desc = sf.describe();
+        assert!(desc.contains("compute_tax"), "{desc}");
+        assert!(desc.contains("revenue_total=4373.25"), "{desc}");
+        assert!(desc.contains("0x4F2A"), "{desc}");
+        assert!(desc.contains("src/billing.rs"), "{desc}");
+        assert!(desc.len() <= SYMBOLIC_MAX_CHARS + 16, "{desc}");
+        assert_eq!(symbolic_facts(body), Some(sf), "must be 100% deterministic");
     }
 }

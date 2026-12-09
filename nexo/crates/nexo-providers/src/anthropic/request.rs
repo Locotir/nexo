@@ -110,8 +110,13 @@ impl Anthropic {
             crate::output::bounded(req.extra.get("max_tokens"), preferred, cap)
         });
         let mut body = json!({"model": req.model, "max_tokens": limit, "stream": true});
-        if !req.system.is_empty() {
-            let mut sys = json!({"type": "text", "text": req.system});
+        if !req.system.is_empty() || req.cache_salt.is_some() {
+            let text = match req.cache_salt.as_deref().filter(|s| !s.is_empty()) {
+                Some(salt) if req.system.is_empty() => format!("<!-- cache-salt: {salt} -->"),
+                Some(salt) => format!("<!-- cache-salt: {salt} -->\n{}", req.system),
+                None => req.system.clone(),
+            };
+            let mut sys = json!({"type": "text", "text": text});
             if cache {
                 sys["cache_control"] = bp.clone();
             }
@@ -172,8 +177,8 @@ impl Anthropic {
                 // replaces them, still hits the prefix cache. Never attach cache_control to
                 // thinking blocks, which the Messages API rejects.
                 let cacheable = |b: &Value| !matches!(b["type"].as_str(), Some("thinking" | "redacted_thinking"));
-                let mut placed = false;
                 if req.trailing_ephemeral > 0 {
+                    let mut placed = false;
                     if let Some(c) = messages[last_idx]["content"].as_array_mut() {
                         if c.len() > req.trailing_ephemeral {
                             if let Some(at) = (0..c.len() - req.trailing_ephemeral).rev().find(|&i| cacheable(&c[i])) {
@@ -182,24 +187,23 @@ impl Anthropic {
                             }
                         }
                     }
-                    if !placed && last_idx > 0 {
-                        if let Some(c) = messages[last_idx - 1]["content"].as_array_mut() {
-                            if let Some(at) = (0..c.len()).rev().find(|&i| cacheable(&c[i])) {
-                                c[at]["cache_control"] = bp.clone();
-                                placed = true;
+                    if !placed {
+                        for prev in (0..last_idx).rev() {
+                            if let Some(c) = messages[prev]["content"].as_array_mut() {
+                                if let Some(at) = (0..c.len()).rev().find(|&i| cacheable(&c[i])) {
+                                    c[at]["cache_control"] = bp.clone();
+                                    break;
+                                }
                             }
                         }
                     }
-                }
-                if !placed {
-                    if let Some(c) = messages[last_idx]["content"].as_array_mut() {
-                        // Fallback for callers that did not specify `trailing_ephemeral`: one trailing
-                        // text block on a multi-block message rides on this request only.
-                        let trailing = c.len() > 1 && c.last().is_some_and(|b| b["type"] == "text");
-                        let end = if trailing { c.len() - 1 } else { c.len() };
-                        if let Some(at) = (0..end).rev().find(|&i| cacheable(&c[i])) {
-                            c[at]["cache_control"] = bp;
-                        }
+                } else if let Some(c) = messages[last_idx]["content"].as_array_mut() {
+                    // Fallback for callers that did not specify `trailing_ephemeral`: one trailing
+                    // text block on a multi-block message rides on this request only.
+                    let trailing = c.len() > 1 && c.last().is_some_and(|b| b["type"] == "text");
+                    let end = if trailing { c.len() - 1 } else { c.len() };
+                    if let Some(at) = (0..end).rev().find(|&i| cacheable(&c[i])) {
+                        c[at]["cache_control"] = bp;
                     }
                 }
             }

@@ -2,6 +2,7 @@
 
 pub mod behave;
 pub mod census;
+pub mod coldbench;
 pub mod events;
 pub mod family;
 pub mod fit;

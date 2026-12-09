@@ -193,6 +193,7 @@ pub(super) async fn compact_locked(st: &mut State, keep_from: usize, cancel: &Ca
         let sid = st.session.id().to_string();
         fire_with(&st.config.hooks, &events, &st.cwd, &sid, "pre_compact", Some("compact"), &fields).await;
     }
+    let pinned_ledger = st.policy.pinned_ledger_block(360);
     let mut work = st.history.to_vec();
     let done = tokio::select! {
         r = compact::compact(&s, &mut work, keep_from) => r,
@@ -200,6 +201,20 @@ pub(super) async fn compact_locked(st: &mut State, keep_from: usize, cancel: &Ca
     };
     match done {
         Ok(done) => {
+            // Anchor Zone 0 pinned negative rules & unresolved dead ends verbatim on the compaction
+            // summary message so multi-compaction sessions never lose literal user constraints.
+            if let Some(ref ledger_block) = pinned_ledger {
+                if let Some(first) = work.first_mut() {
+                    if first.role == Role::User {
+                        let already = first.content.iter().any(
+                            |b| matches!(b, Part::Text { text } if text.contains("Pinned session rules & dead ends")),
+                        );
+                        if !already {
+                            first.content.push(Part::text(ledger_block.clone()));
+                        }
+                    }
+                }
+            }
             // The summary was billed even when persisting its replacement fails.
             add_usage(st, &events, &done.model, done.usage, Usage::default(), UsageKind::Compact);
             // A separate recovery slot is committed first: a crash before the session rename leaves

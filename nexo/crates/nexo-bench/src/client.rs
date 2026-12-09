@@ -129,6 +129,9 @@ pub struct Recorder {
     pub transcript: Arc<Mutex<File>>,
     /// Text never written to the transcript (the API key).
     pub secrets: Vec<String>,
+    /// Per-run cache-isolation salt injected into `ModelRequest::cache_salt` so paired A/B arms
+    /// never contaminate each other's provider prompt cache.
+    pub cache_salt: Option<String>,
 }
 
 /// The size of a request in tokens when the provider gives none: its JSON chars / 4.
@@ -215,7 +218,16 @@ impl ModelClient for Recorder {
             transcript: self.transcript.clone(),
             secrets: self.secrets.clone(),
         };
-        match self.inner.stream(cfg, req, retries).await {
+        let salted_req;
+        let outbound = if self.cache_salt.is_some() && req.cache_salt.is_none() {
+            let mut cloned = req.clone();
+            cloned.cache_salt = self.cache_salt.clone();
+            salted_req = cloned;
+            &salted_req
+        } else {
+            req
+        };
+        match self.inner.stream(cfg, outbound, retries).await {
             Ok(inner) => Ok(Box::pin(Recording { inner, col: Collector::new(), rec: Some(rec) })),
             Err(e) => {
                 rec.write(json!({"error": e.to_string()}));
@@ -345,6 +357,7 @@ mod tests {
             spent: Arc::default(),
             transcript: Arc::new(Mutex::new(f.reopen().unwrap())),
             secrets: vec![],
+            cache_salt: None,
         };
         (r, f)
     }
@@ -488,5 +501,32 @@ mod tests {
         let _: Vec<_> = r.stream(&cfg, &request(), 0).await.unwrap().collect().await;
         assert!(r.stream(&cfg, &request(), 0).await.is_err());
         assert_eq!(r.tally.lock().unwrap().stop, Some(Stop::Budget));
+    }
+
+    struct CaptureSalt(Arc<Mutex<Option<String>>>);
+
+    #[async_trait]
+    impl ModelClient for CaptureSalt {
+        async fn stream(&self, _: &ProviderConfig, req: &ModelRequest, _: u32) -> Result<EventStream, ProviderError> {
+            *self.0.lock().unwrap() = req.cache_salt.clone();
+            Ok(Box::pin(futures::stream::iter(vec![
+                StreamEvent::TextDelta("ok".into()),
+                StreamEvent::Finish(nexo_core::FinishReason::Stop),
+                StreamEvent::Done,
+            ])))
+        }
+    }
+
+    #[tokio::test]
+    async fn recorder_injects_run_cache_salt_without_mutating_system_prompt() {
+        let seen = Arc::new(Mutex::new(None));
+        let (mut r, f) = recorder(5, 10.0);
+        r.inner = Arc::new(CaptureSalt(seen.clone()));
+        r.cache_salt = Some("bench:task1:race:0:deadbeef".into());
+        let _: Vec<_> = r.stream(&ProviderConfig::default(), &request(), 0).await.unwrap().collect().await;
+        assert_eq!(seen.lock().unwrap().as_deref(), Some("bench:task1:race:0:deadbeef"));
+        let line: Value =
+            serde_json::from_str(std::fs::read_to_string(f.path()).unwrap().lines().next().unwrap()).unwrap();
+        assert_eq!(line["system"], "sys", "transcript system prompt stays clean and identical across arms");
     }
 }

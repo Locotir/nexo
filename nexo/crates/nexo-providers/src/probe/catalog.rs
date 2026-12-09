@@ -125,7 +125,11 @@ fn openai_info(m: &Value) -> Option<ModelInfo> {
     let params: Vec<&str> =
         m["supported_parameters"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
     let caps = &m["capabilities"];
-    let per_token = |k: &str| m["pricing"][k].as_str().and_then(|s| s.parse::<f64>().ok()).map(|x| x * 1e6);
+    let per_token = |k: &str| {
+        let v = &m["pricing"][k];
+        let raw = v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))?;
+        (raw.is_finite() && raw >= 0.0).then_some(raw * 1e6)
+    };
     let pricing = match (per_token("prompt"), per_token("completion")) {
         (Some(input), Some(output)) => Some(Pricing {
             input,
@@ -152,7 +156,7 @@ fn openai_info(m: &Value) -> Option<ModelInfo> {
 }
 
 fn u32_of_ref(v: &Value) -> Option<u32> {
-    u32_of(v).or_else(|| v.as_str().and_then(|s| s.parse::<u32>().ok()))
+    u32_of(v).or_else(|| v.as_str().and_then(|s| s.parse::<u32>().ok()).filter(|&n| n > 0))
 }
 
 pub(super) fn lmstudio_info(m: &Value) -> ModelInfo {

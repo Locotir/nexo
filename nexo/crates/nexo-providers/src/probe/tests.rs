@@ -370,3 +370,27 @@ async fn a_configured_server_that_does_not_answer_is_not_found() {
     let found = scan_local(&own).await;
     assert!(found.iter().all(|(n, _)| n != "mine"), "{found:?}");
 }
+
+#[test]
+fn openai_models_accepts_numeric_pricing_and_rejects_negative_sentinels_and_zero_context() {
+    let ms = openai_models(&json!({"data": [
+        {
+            "id": "openrouter/auto",
+            "context_length": "0",
+            "pricing": {"prompt": "-1", "completion": "-1"}
+        },
+        {
+            "id": "vendor/numeric",
+            "context_length": "65536",
+            "pricing": {"prompt": 0.000001, "completion": 0.000004, "input_cache_read": 0.0000001}
+        }
+    ]}));
+    assert_eq!(ms.len(), 2);
+    assert_eq!(ms[0].id, "openrouter/auto");
+    assert_eq!(ms[0].context_window, None, "string '0' must not parse as Some(0)");
+    assert_eq!(ms[0].pricing, None, "OpenRouter '-1' dynamic sentinel must be rejected");
+    assert_eq!(ms[1].id, "vendor/numeric");
+    assert_eq!(ms[1].context_window, Some(65_536));
+    let p = ms[1].pricing.unwrap();
+    assert!((p.input - 1.0).abs() < 1e-9 && (p.output - 4.0).abs() < 1e-9 && (p.cache_read - 0.1).abs() < 1e-9);
+}

@@ -15,7 +15,70 @@ pub enum Mode {
     Auto,
 }
 
-/// The 8 orthogonal configuration knobs of RACE (+ host compatibility flags).
+/// Standardised work archetypes for adaptive active-window sizing (`W_cap`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkArchetype {
+    /// 1–3 files, <20 turns: hold voluntary cuts below 48k, keep warm cache intact.
+    LocalizedEdit,
+    /// Heavy compiler/test traces and logs: aggressive intake capping + symbolic stubs.
+    HeavyTraceDebug,
+    /// Sequential multi-topic work (e.g. chapters / multi-repo): subtopic closure + AssocGraph.
+    MultiTopicSequential,
+    /// Concurrent multi-task switching (A/B/C): Task Frame Stack + Pinned Ledger.
+    MultiTaskConcurrent,
+    /// Multi-file architectural refactor: dependency-aware epoch batching, `protect_turns = 5`.
+    CrossFileRefactor,
+    /// Long marathon / synthesis near 272k–1M caps: sub-agents + tariff-cliff defense.
+    MassiveMarathon,
+}
+
+/// Adaptive active context window cap:
+/// `W_cap = min(W*(archetype), 0.40 * L_nominal, 0.90 * L_tariff_cliff)`.
+pub fn recommended_active_window(
+    archetype: WorkArchetype,
+    nominal_window: u64,
+    tariff_cliff: Option<u64>,
+    small_model: bool,
+) -> u64 {
+    let base = match (archetype, small_model) {
+        (WorkArchetype::LocalizedEdit, false) => 48_000,
+        (WorkArchetype::LocalizedEdit, true) => 24_000,
+        (WorkArchetype::HeavyTraceDebug, false) => 64_000,
+        (WorkArchetype::HeavyTraceDebug, true) => 32_000,
+        (WorkArchetype::MultiTopicSequential, false) => 48_000,
+        (WorkArchetype::MultiTopicSequential, true) => 24_000,
+        (WorkArchetype::MultiTaskConcurrent, false) => 64_000,
+        (WorkArchetype::MultiTaskConcurrent, true) => 32_000,
+        (WorkArchetype::CrossFileRefactor, false) => 96_000,
+        (WorkArchetype::CrossFileRefactor, true) => 48_000,
+        (WorkArchetype::MassiveMarathon, false) => 150_000,
+        (WorkArchetype::MassiveMarathon, true) => 32_000,
+    };
+    let mut cap = base;
+    if nominal_window > 0 {
+        let eff = ((nominal_window as f64) * 0.40) as u64;
+        if eff >= 4_000 {
+            cap = cap.min(eff);
+        }
+    }
+    if let Some(cliff) = tariff_cliff.filter(|&c| c > 0) {
+        let safe_cliff = ((cliff as f64) * 0.90) as u64;
+        if safe_cliff >= 4_000 {
+            cap = cap.min(safe_cliff);
+        }
+    }
+    cap
+}
+
+fn default_voluntary_floor() -> i64 {
+    48_000
+}
+
+fn default_flat_phi_guard() -> f64 {
+    1.5
+}
+
+/// The orthogonal configuration knobs of RACE (+ host compatibility flags).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     /// 1. Operating mode (`auto` | `mask` | `off`).
@@ -34,6 +97,14 @@ pub struct Config {
     pub evidence_tokens: i64,
     /// 8. Base re-read probability prior for unmasked older tool outputs (`0.04`).
     pub reread_prior: f64,
+    /// Minimum total prompt tokens before warm voluntary epoch cuts are considered (`48000`).
+    /// Protects short localized sessions from breaking a warm prefix cache without amortization.
+    #[serde(default = "default_voluntary_floor")]
+    pub voluntary_floor: i64,
+    /// Synthetic batching penalty `phi_guard` applied under flat-rate billing (`read_ratio >= 0.99`)
+    /// so `billing="tokens"` batches cleanly instead of cutting every turn and wrecking TTFT (`1.5`).
+    #[serde(default = "default_flat_phi_guard")]
+    pub flat_phi_guard: f64,
     /// Host flag: expose `recall` tool (default `true`).
     pub recall: bool,
     /// Host flag: inject curator system directives (default `false` — clean view by default).
@@ -53,6 +124,8 @@ impl Default for Config {
             protect_turns: 5,
             evidence_tokens: 1200,
             reread_prior: 0.04,
+            voluntary_floor: default_voluntary_floor(),
+            flat_phi_guard: default_flat_phi_guard(),
             recall: true,
             directives: false,
             ratio_override: None,
@@ -196,6 +269,20 @@ impl Config {
                         return Err(format!("reread_prior must be in 0.0..=1.0, not {x}"));
                     }
                     cfg.reread_prior = x;
+                }
+                "voluntary_floor" => {
+                    let n: i64 = v.parse().map_err(|_| format!("voluntary_floor must be an integer, not {v:?}"))?;
+                    if !(0..=500_000).contains(&n) {
+                        return Err(format!("voluntary_floor must be in 0..=500000, not {n}"));
+                    }
+                    cfg.voluntary_floor = n;
+                }
+                "flat_phi_guard" => {
+                    let x: f64 = v.parse().map_err(|_| format!("flat_phi_guard must be a number, not {v:?}"))?;
+                    if !x.is_finite() || !(0.0..=10.0).contains(&x) {
+                        return Err(format!("flat_phi_guard must be in 0.0..=10.0, not {x}"));
+                    }
+                    cfg.flat_phi_guard = x;
                 }
                 "recall" => cfg.recall = parse_bool(k, v)?,
                 "directives" => cfg.directives = parse_bool(k, v)?,

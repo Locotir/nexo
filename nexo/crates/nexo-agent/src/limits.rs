@@ -119,14 +119,33 @@ pub fn resolve(provider: &str, cfg: &ProviderConfig, model: &str, vendor: Option
     if let Some(p) = preset {
         fill(&mut l, preset_price, by_model(&p.context_window, model), by_model(&p.max_output, model), "preset");
     }
+    let ctx_from_user_or_preset = l.context_window.is_some();
+    let out_from_user_or_preset = l.max_output.is_some();
     if l.incomplete() {
         if let Some((p, c, o)) = nexo_providers::catalogue::lookup(provider, model) {
             fill(&mut l, p, c, o, "catalogue");
         }
     }
-    if let (true, Some(list)) = (l.incomplete(), vendor) {
+    if let Some(list) = vendor {
         if let Some(m) = list.iter().find(|m| m.id == model) {
             fill(&mut l, m.pricing, m.context_window, m.max_output, "vendor");
+            // When the server itself advertises a smaller context window or reply cap than a
+            // generic models.dev catalogue guess (for example, a proxy enforcing a lower cap),
+            // tighten conservatively without overriding explicit user config or preset entries.
+            if !ctx_from_user_or_preset {
+                if let (Some(cat_w), Some(ven_w)) = (l.context_window, m.context_window) {
+                    if ven_w < cat_w {
+                        l.context_window = Some(ven_w);
+                    }
+                }
+            }
+            if !out_from_user_or_preset {
+                if let (Some(cat_o), Some(ven_o)) = (l.max_output, m.max_output) {
+                    if ven_o < cat_o {
+                        l.max_output = Some(ven_o);
+                    }
+                }
+            }
         }
     }
     if let Some(cap) = cfg.window_cap.or_else(|| preset.and_then(|p| p.window_cap)) {
@@ -318,6 +337,30 @@ mod tests {
         assert!(note.starts_with("api (worked out) · cache price unknown") && note.contains("[providers.p]"), "{note}");
         cfg.billing = Some(nexo_core::config::Billing::Tokens);
         assert!(billing_note("p", &cfg, Some(priced)).starts_with("tokens (set) · every token counts alike"));
+    }
+
+    #[test]
+    fn vendor_smaller_context_window_tightens_catalogue_guess_but_not_user_config() {
+        nexo_providers::catalogue::install(
+            nexo_providers::catalogue::Catalogue::parse(include_str!(
+                "../../nexo-providers/tests/fixtures/models_dev_excerpt.json"
+            ))
+            .unwrap(),
+        );
+        let mut cfg = ProviderConfig::new("openai-chat", "https://proxy.example.invalid/v1", None);
+        let vendor = vec![ModelInfo {
+            id: "gpt-5".into(),
+            context_window: Some(128_000),
+            max_output: Some(16_384),
+            ..Default::default()
+        }];
+        let l = resolve("proxy", &cfg, "gpt-5", Some(&vendor));
+        assert_eq!(l.context_window, Some(128_000), "proxy /v1/models cap must tighten loose catalogue 400k window");
+        assert_eq!(l.max_output, Some(16_384));
+        // Explicit user config still takes precedence over vendor list.
+        cfg.context_window.insert("gpt-5".into(), 200_000);
+        let l_cfg = resolve("proxy", &cfg, "gpt-5", Some(&vendor));
+        assert_eq!(l_cfg.context_window, Some(200_000));
     }
 }
 

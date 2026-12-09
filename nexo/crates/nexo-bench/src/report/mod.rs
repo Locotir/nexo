@@ -286,6 +286,7 @@ pub fn summary(h: &Header, records: &[Record]) -> String {
             ));
         }
     }
+    s.push_str(&causal_and_pass_k(&clean, &arms));
     s.push_str(&steps_table(&clean, &arms));
     s.push_str(&parts(&clean, &arms));
     s.push_str(&closed_book(&clean, &arms));

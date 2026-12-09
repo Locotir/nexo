@@ -28,9 +28,24 @@ impl OpenAiChat {
     /// The request body, exactly as the protocol wants it.
     pub fn body(cfg: &ProviderConfig, req: &ModelRequest) -> Value {
         let mut messages = Vec::new();
-        if !req.system.is_empty() {
+        let salt = req.cache_salt.as_deref().filter(|s| !s.is_empty());
+        let key_allowed = cache_key_allowed(cfg);
+        // When the endpoint does not accept `prompt_cache_key`, apply an explicit benchmark salt
+        // to the system prefix so sibling A/B arms cannot share provider KV caches.
+        let salted_system = if !key_allowed {
+            salt.map(|s| {
+                if req.system.is_empty() {
+                    format!("<!-- cache-salt: {s} -->")
+                } else {
+                    format!("<!-- cache-salt: {s} -->\n{}", req.system)
+                }
+            })
+        } else {
+            None
+        };
+        if let Some(sys) = salted_system.as_deref().or((!req.system.is_empty()).then_some(req.system.as_str())) {
             let role = cfg.extra.get("system_role").and_then(|v| v.as_str()).unwrap_or("system");
-            messages.push(json!({"role": role, "content": req.system}));
+            messages.push(json!({"role": role, "content": sys}));
         }
         // DeepSeek thinking mode answers 400 to a tool loop whose assistant turns lack `reasoning_content`
         // and ignores the field otherwise, so it replays by default there. Strict servers keep it out unless
@@ -84,9 +99,18 @@ impl OpenAiChat {
         if let Some(r) = req.reasoning {
             reasoning_fields(cfg, r, &mut body);
         }
-        // OpenAI's own endpoint routes its prompt cache by this; other vendors may reject the field
-        if let Some(id) = req.session_id.as_deref().filter(|_| is_openai(cfg)) {
-            body["prompt_cache_key"] = json!(id);
+        // OpenAI's own endpoint routes its prompt cache by this; `extra.prompt_cache_key` enables or
+        // disables it explicitly for other OpenAI-compatible hosts.
+        if key_allowed {
+            let cache_key = match (req.session_id.as_deref(), salt) {
+                (Some(id), Some(s)) => Some(format!("{id}:{s}")),
+                (Some(id), None) => Some(id.to_string()),
+                (None, Some(s)) => Some(s.to_string()),
+                (None, None) => None,
+            };
+            if let Some(k) = cache_key {
+                body["prompt_cache_key"] = json!(k);
+            }
         }
         for (k, v) in &req.extra {
             if req.output_ceiling.is_some()
@@ -183,8 +207,15 @@ pub(crate) fn default_temperature_only(cfg: &ProviderConfig, model: &str) -> boo
     is_openai(cfg) && needs_completion_key(model) && !model.to_ascii_lowercase().contains("-chat")
 }
 
-/// Newer OpenAI models reject `max_tokens` (`o*`, `gpt-5*`).
+/// On by default only on OpenAI's own endpoint; `extra.prompt_cache_key` opts any server in or out.
+fn cache_key_allowed(cfg: &ProviderConfig) -> bool {
+    cfg.extra.get("prompt_cache_key").and_then(|v| v.as_bool()).unwrap_or_else(|| is_openai(cfg))
+}
+
+/// Newer OpenAI models reject `max_tokens` (`o*`, `gpt-5*`, `gpt-6*`).
 fn needs_completion_key(model: &str) -> bool {
     let m = model.to_ascii_lowercase();
-    (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit())) || m.starts_with("gpt-5")
+    (m.starts_with('o') && m[1..].starts_with(|c: char| c.is_ascii_digit()))
+        || m.starts_with("gpt-5")
+        || m.starts_with("gpt-6")
 }

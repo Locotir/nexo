@@ -171,6 +171,10 @@ pub struct ModelRequest {
     /// is found again on the next request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// Optional per-run cache-isolation salt (used by paired A/B benchmarks so sibling arms never
+    /// share provider prefix caches across concurrent or sequential runs; `None` in normal use).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_salt: Option<String>,
     /// Free-form, forwarded by adapters that know a key (e.g. `"store"`).
     #[serde(default)]
     pub extra: BTreeMap<String, Value>,
@@ -205,6 +209,7 @@ impl ModelRequest {
             cache: true,
             cache_long: false,
             session_id: None,
+            cache_salt: None,
             extra: BTreeMap::new(),
             trailing_ephemeral: 0,
         }

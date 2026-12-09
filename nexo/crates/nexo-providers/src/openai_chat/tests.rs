@@ -347,3 +347,25 @@ async fn tool_images_are_rejected_before_network_including_nested_and_parallel_r
     let user_image = ModelRequest::new("test", "", vec![Message::new(Role::User, vec![image()])]);
     assert!(super::validate_tool_image_order(&user_image).is_ok());
 }
+
+#[test]
+fn cache_salt_routes_via_cache_key_on_openai_and_system_prefix_elsewhere_and_gpt6_uses_completion_tokens() {
+    let openai = ProviderConfig::new(ID, "https://api.openai.com/v1", None);
+    let mut req = ModelRequest::new("gpt-6-mini", "sys", vec![Message::user("hi")]);
+    req.session_id = Some("sess-1".into());
+    req.cache_salt = Some("arm-a".into());
+    let b = OpenAiChat::body(&openai, &req);
+    assert_eq!(b["prompt_cache_key"], "sess-1:arm-a");
+    assert!(b.get("max_completion_tokens").is_some() && b.get("max_tokens").is_none());
+
+    // Third-party OpenAI-compatible gateway: no prompt_cache_key, salt goes into system prompt.
+    let mut gw = ProviderConfig::new(ID, "https://gateway.example.invalid/v1", None);
+    let b_gw = OpenAiChat::body(&gw, &req);
+    assert!(b_gw.get("prompt_cache_key").is_none());
+    assert!(b_gw["messages"][0]["content"].as_str().unwrap().starts_with("<!-- cache-salt: arm-a -->"));
+
+    // Explicit opt-in via extra.prompt_cache_key = true enables prompt_cache_key on proxies.
+    gw.extra.insert("prompt_cache_key".into(), toml::Value::Boolean(true));
+    let b_opt = OpenAiChat::body(&gw, &req);
+    assert_eq!(b_opt["prompt_cache_key"], "sess-1:arm-a");
+}

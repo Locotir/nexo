@@ -999,3 +999,39 @@ fn xhigh_on_a_model_without_it_is_refused_before_the_request_and_never_lowered_i
     let ok = adaptive_req("claude-opus-5-5", Some(ReasoningConfig::Effort(Effort::Xhigh)));
     assert!(request::check_effort(&ProviderConfig::new(ID, "https://api.anthropic.com", None), &ok).is_ok());
 }
+
+#[test]
+fn cache_salt_isolates_system_prefix_and_ephemeral_breakpoint_never_lands_on_tail() {
+    let cfg = ProviderConfig::new(ID, "https://api.anthropic.com", None);
+    let mut req = ModelRequest::new(
+        "claude-sonnet-4-5",
+        "sys prompt",
+        vec![
+            Message::user("first"),
+            Message::new(
+                Role::Assistant,
+                vec![
+                    Part::Reasoning { text: "t".into(), signature: Some("sig".into()), encrypted: None, model: None },
+                    Part::text("answer"),
+                ],
+            ),
+            Message::new(
+                Role::User,
+                vec![
+                    Part::Reasoning { text: "r".into(), signature: Some("s".into()), encrypted: None, model: None },
+                    Part::text("ephemeral tail"),
+                ],
+            ),
+        ],
+    );
+    req.trailing_ephemeral = 1;
+    req.cache_salt = Some("bench:t1:armA:0".into());
+    let b = Anthropic::body(&cfg, &req);
+    assert!(b["system"][0]["text"].as_str().unwrap().starts_with("<!-- cache-salt: bench:t1:armA:0 -->"));
+    let last_msg = b["messages"][2]["content"].as_array().unwrap();
+    for blk in last_msg {
+        assert!(blk.get("cache_control").is_none(), "ephemeral or thinking block must never carry cache_control");
+    }
+    let prev_msg = b["messages"][1]["content"].as_array().unwrap();
+    assert_eq!(prev_msg[1]["cache_control"]["type"], "ephemeral", "falls back to preceding cacheable block");
+}

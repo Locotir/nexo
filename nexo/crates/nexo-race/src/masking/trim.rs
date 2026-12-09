@@ -90,8 +90,13 @@ fn format_trim_stub(meta: &ToolResultMeta, reason: &str, has_recall: bool, rule:
     let recall_hint = if has_recall { format!("; recall m{:05}", meta.msg + 1) } else { String::new() };
     let what = meta.shell.as_ref().map(super::stub::ShellFail::describe).unwrap_or_default();
     let peek = meta.preview.as_ref().map(super::stub::Preview::describe).unwrap_or_default();
+    let sym = if matches!(rule, MaskRule::Old | MaskRule::Forced | MaskRule::Cold) {
+        meta.symbolic.as_ref().map(super::stub::SymbolicFacts::describe).unwrap_or_default()
+    } else {
+        String::new()
+    };
     let text = format!(
-        "[curator] m{:05} ({target}{}, ~{}t, {reason}{what}{peek}{recall_hint})",
+        "[curator] m{:05} ({target}{}, ~{}t, {reason}{what}{peek}{sym}{recall_hint})",
         meta.msg + 1,
         meta.shell.as_ref().and_then(|f| f.exit).map(|c| format!(", exit {c}")).unwrap_or_default(),
         meta.raw_tokens
@@ -154,13 +159,22 @@ impl MaskingEngine {
         // one distinctive key and no files touched yet in `current_turn`, anchor topic extraction
         // on `current_turn - 1` as well so the active thread is not dropped.
         let mut cur_person_keys = FxHashSet::default();
+        let mut cur_person_words = 0usize;
         for (mi, m) in msgs.iter().enumerate() {
             if self.msg_turns.get(mi).copied() == Some(current_turn) && get_str(m, "role") == "user" && is_person(m) {
                 extract_msg_keys(m, &mut cur_person_keys);
+                let txt = text_of(m.get("content"));
+                cur_person_words += person_words(&txt).split_whitespace().count();
             }
         }
+        let prev_closed = current_turn > 0 && self.state.frames.closed_turns.contains(&(current_turn - 1));
         let cur_turn_has_files = self.results.iter().any(|r| r.turn == current_turn && r.path.is_some());
-        let anchor_start_turn = if !cur_turn_has_files && cur_person_keys.len() <= 1 && current_turn > 0 {
+        let anchor_start_turn = if !cur_turn_has_files
+            && !prev_closed
+            && cur_person_keys.len() <= 1
+            && cur_person_words <= 5
+            && current_turn > 0
+        {
             current_turn - 1
         } else {
             current_turn
@@ -212,7 +226,7 @@ impl MaskingEngine {
         let mut t = anchor_start_turn;
         while t > min_keep_turn {
             let cand_turn = t - 1;
-            if cand_turn == 0 {
+            if cand_turn == 0 || self.state.frames.closed_turns.contains(&cand_turn) {
                 break;
             }
             let touches_file = self.results.iter().any(|r| {

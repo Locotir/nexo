@@ -79,6 +79,8 @@ impl MaskingEngine {
             &self.state.files,
             &self.state.failures,
             &self.recalled_msgs,
+            &self.pinned_paths,
+            &self.state.frames.closed_turns,
         );
         if outcome.ran {
             *self.stats.entry("epochs").or_insert(0) += 1;
@@ -131,6 +133,7 @@ impl MaskingEngine {
         let evicted_msgs: FxHashSet<usize> = (1..self.planner.evicted_until.min(msgs.len())).collect();
         let visible_msgs: FxHashSet<usize> =
             (0..msgs.len()).filter(|&mi| mi == 0 || mi >= self.planner.evicted_until).collect();
+        self.assoc_graph.sync_zone2_visibility(self.planner.evicted_until, &masked_msgs);
 
         // Flush any failure-driven triggers against the now-updated masked/evicted sets.
         let last_is_tool_step = msgs.last().is_some_and(|m| {
@@ -250,8 +253,16 @@ impl MaskingEngine {
                 FxHashSet::default()
             };
             let allow_new_pin = !self.pin_tails || self.pinned_tails.len() < 4;
+            let has_ledger_activity = !self.carried_base.is_empty()
+                || !masked_msgs.is_empty()
+                || !evicted_msgs.is_empty()
+                || self.state.ledger.active_entries().any(|e| e.conflict_with.is_some());
+            let needs_tail_work = has_ledger_activity
+                || self.state.failures.unresolved_count(current_turn) > 0
+                || self.assoc_graph.closed_episode_count() > 0
+                || host_tail.as_ref().is_some_and(|s| !s.trim().is_empty());
 
-            if available > 40 && allow_new_pin {
+            if needs_tail_work && available > 40 && allow_new_pin {
                 let query_set: FxHashSet<u64> = self.evidence.active_query_keys.iter().copied().collect();
                 let ledger_cap = available * 30 / 100;
                 let ledger_lines: Vec<String> = self
@@ -261,12 +272,19 @@ impl MaskingEngine {
                     .into_iter()
                     .filter(|l| !self.pin_tails || !pinned_lines.contains(l.trim()))
                     .collect();
-                let used_ledger: i64 = ledger_lines.iter().map(|l| est_str(l) + 2).sum();
+                let mut used_ledger: i64 = ledger_lines.iter().map(|l| est_str(l) + 2).sum();
                 if !ledger_lines.is_empty() {
                     sections.push(format!(
                         "Active constraints, overrides & conflicts (session ledger):\n{}",
                         ledger_lines.join("\n")
                     ));
+                } else if !self.carried_base.is_empty() {
+                    if let Some(pinned_blk) = self.state.pinned.render_zone0(ledger_cap) {
+                        if !self.pin_tails || !pinned_lines.contains(pinned_blk.lines().next().unwrap_or("").trim()) {
+                            used_ledger += est_str(&pinned_blk) + 4;
+                            sections.push(pinned_blk);
+                        }
+                    }
                 }
 
                 let fail_cap = available * 20 / 100;
@@ -286,7 +304,27 @@ impl MaskingEngine {
                     ));
                 }
 
-                let ev_cap = (available - used_ledger - used_fail).max(0);
+                // Proactive associative memory cards (sealed closed episodes gated by all 4 silence gates).
+                let mut used_assoc = 0i64;
+                if !last_is_tool_step && self.assoc_graph.closed_episode_count() > 0 {
+                    let assoc_cap = (available - used_ledger - used_fail).clamp(0, 280);
+                    let hits = self.assoc_graph.query(&self.latest_user_query, current_turn, assoc_cap);
+                    let assoc_lines: Vec<String> = hits
+                        .into_iter()
+                        .map(|h| h.card_text)
+                        .filter(|l| !self.pin_tails || !pinned_lines.contains(l.trim()))
+                        .collect();
+                    if !assoc_lines.is_empty() {
+                        used_assoc = assoc_lines.iter().map(|l| est_str(l) + 2).sum();
+                        *self.stats.entry("assoc_injections").or_insert(0) += assoc_lines.len() as i64;
+                        sections.push(format!(
+                            "Associative memory (sealed earlier subtopics; use only if relevant):\n{}",
+                            assoc_lines.join("\n")
+                        ));
+                    }
+                }
+
+                let ev_cap = (available - used_ledger - used_fail - used_assoc).max(0);
                 let ev_rows: Vec<String> = self
                     .evidence
                     .render(
@@ -358,8 +396,12 @@ impl MaskingEngine {
                 if self.budget > 0 { (self.budget - view_tokens - 48).max(0) } else { self.cfg.evidence_tokens };
             let cap = (self.cfg.evidence_tokens * 30 / 100).min(headroom);
             let carried_lines = self.state.ledger.render_carried(cap);
-            if !carried_lines.is_empty() {
-                let block = format!("Active constraints carried from before compaction:\n{}", carried_lines.join("\n"));
+            let block = if !carried_lines.is_empty() {
+                Some(format!("Active constraints carried from before compaction:\n{}", carried_lines.join("\n")))
+            } else {
+                self.state.pinned.render_zone0(cap)
+            };
+            if let Some(block) = block {
                 let block_tok = est_str(&block) + 8;
                 if self.budget == 0 || view_tokens + block_tok <= self.budget {
                     if let Some(user_msg) = view.iter_mut().rev().find(|m| get_str(m, "role") == "user") {

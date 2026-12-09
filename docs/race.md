@@ -13,11 +13,15 @@ Constants are quoted with the file that holds them. Diagrams show the mechanism;
 2. **The history is never edited and nothing is rewritten by a model.** What the model sees is a view chosen by
    rules over the history. What leaves the view stays on disk under a name (`m00042`) and `recall` brings it back.
 3. **The first message is never touched.** Neither is the person's prose, nor the agent's, below the emergency
-   ceiling. Only the bodies of tool results are replaced.
+   ceiling. Only the bodies of tool results are replaced. Oversized noisy `bash`/`grep`/`glob`/`web_fetch` outputs
+   (`> 18,000` chars) are bounded once at intake (head + error/test middle lines + tail, archiving raw text atomically
+   with a `ref:sha256:` pointer) so they enter history already clean with zero cache invalidation.
 4. **The cache prefix is stable.** Between cuts nothing before the end of the view changes. What is rebuilt for
-   each call (the tail) goes at the end of the last message.
+   each call (the tail) goes at the end of the last message. When no facts, failures, associative matches, or
+   masked evidence exist, Zone 3 stays completely silent (0 tokens).
 5. **Not forgetting ranks above cost** when a failure or a rule the person gave is at stake: the person's rules
-   outlive tool facts in the ledger.
+   outlive tool facts in the ledger, and Zone 0 (`PinnedLedger`) anchors negative constraints and repeated dead ends
+   verbatim across explicit LLM compactions.
 
 ## What runs by default
 
@@ -49,15 +53,23 @@ spec asks for it (below).
      the prefix anyway (`C_rewrite = 0`), so RACE sweeps every tier 0–2 result (including stale reads) whose
      write plus rent savings outweigh its recall risk, counted in `cold_epochs`.
    - A warm cut that is not forced is *voluntary*. It is looked at only right before a model call (the history
-     ends in a user message) and only after 4,000 tokens of growth since the last landing. First, each tier 0–2
-     candidate must pass its own marginal profitability check (warm already-cached outputs save rent
+     ends in a user message), only after 4,000 tokens of growth since the last landing, and only above
+     `voluntary_floor` (48,000 tokens by default, unless closed-subtopic outputs are ready to discharge). First, each
+     tier 0–2 candidate must pass its own marginal profitability check (warm already-cached outputs save rent
      `(1 + h) r s`; cold or unsent outputs save write plus rent `(w + h r) s`) against its age- and tool-kind-
      weighted reuse risk. Then the planner scans suffix cut points `cut_from` from newest to oldest, charging
-     `C_rewrite = (w - r) x resent_old` only for previously cached messages (never unsent tail messages), using
-     an adaptive survival horizon `h` (growing with elapsed calls, capped by `calls_left` when known) and a
-     Wilson order quantity `sqrt(2 g_m C_rewrite / r)` over maskable growth `g_m` and pure rewrite overhead
-     `C_rewrite`. It picks the suffix maximizing net savings. A refused cut is counted in `epochs_refused`.
+     `C_rewrite = effective_rewrite_pen x (resent_old + stub_tokens)` only for previously cached messages (never
+     unsent tail messages), using a synthetic rewrite guard `flat_phi_guard = 1.5` when `billing = "tokens"`
+     (`r >= 0.99`) so flat-rate plans batch cleanly without per-turn TTFT thrashing, an adaptive survival horizon `h`
+     (growing with elapsed calls, capped by `calls_left` when known), tool-kind cascade risk (protecting active
+     source reads against re-read cascades), and a Wilson order quantity `sqrt(2 g_m C_rewrite / r)`. It picks the
+     suffix maximizing net savings. A refused cut is counted in `epochs_refused`.
    - `mode=mask` never makes a voluntary or cold cut: it cuts only when forced.
+   - **Re-read circuit breaker:** if the model re-reads or recalls a file whose earlier read was masked, RACE
+     permanently pins that normalized file path for the rest of the session (`circuit_breaker_pins`) so it is never
+     voluntarily masked again.
+   - **Proactive cliff margin:** when defending a provider `LongTier` cliff (`long_above`), forced cuts land with
+     a 10 % safety margin (`0.90 x tier_cliff`).
 4. **What can be masked.** Tool results only, never the last message, never the first. In order of priority
    (tier): 0 reads made out of date by a later whole-file write or re-read of the same file, and reads a later
    partial edit changed; 1 outputs identical to a later one; 2 older outputs; 3 (only when forced) recent
@@ -117,7 +129,10 @@ can tell what failed without recalling it:
 ```
 
 Every stub also carries a small preview of the output: its line count and its first and last non-empty line,
-each cut to 80 characters (quotes turned into `'`, runs of spaces into one), so the model can often skip the recall:
+each cut to 80 characters (quotes turned into `'`, runs of spaces into one), plus deterministic symbolic middle
+facts (`SymbolicFacts`: declarations, `key=num`, multi-digit numbers/decimals, hex offsets, error codes, and file
+paths, up to 240 chars) on non-stale (`Old`/`Forced`/`Cold`) stubs so the model can retain exact numeric/identifier
+facts without recalling (stale/superseded stubs omit symbolic facts to avoid leaking outdated values):
 
 ```text
 [curator] m24870 (bash, ~3200t, older tool output; 214 lines, first "running 212 tests", last "test result: ok. 212 passed"; recall m24870)
@@ -148,9 +163,22 @@ Built again for each call, never part of the cached prefix, and at most `evidenc
 
 | Section | Share of the tail | Content |
 |---|---|---|
-| Ledger | 30 % | Active constraints, overrides and conflicts (`EntityStateLedger`) |
-| Failures | 20 % | Unresolved failures of the current turn, so the model changes approach |
-| Historical evidence | the rest | Quoted lines from earlier, now masked or evicted, that the request or a failure names (`TurnEvidence`) |
+| Ledger / Zone 0 Pinned | 30 % | Active constraints, bi-temporal overrides, conflicts (`EntityStateLedger`), and carried Zone 0 rules/dead ends (`PinnedLedger`) |
+| Failures & loop guard | 20 % | Unresolved failures of the current turn and `>= 3` consecutive no-progress repetition warnings (`FailureGuard`) |
+| Associative memory | up to 280 t | Sealed earlier subtopics recalled by 3-step bipartite spreading activation (`AssocGraph`) only when all four silence gates fire |
+| Historical evidence | the rest | Quoted lines from earlier, now masked or evicted, that the request or a failure names (`TurnEvidence`, 2-step turn expiry) |
+
+**Associative memory & Task Frame Stack.** `TaskFrameStack` detects subtopic transitions (explicit switches,
+suspend/resume, and topic-overlap boundaries) and seals completed chapters atomically into `AssocGraph`
+(`nexo-race/src/assoc_graph.rs`) as compact EAV episodic cards with SHA-256 provenance and bi-temporal `supersedes`
+edges. On subsequent user turns, 3-step spreading activation (`d = 0.78`, `beta = 0.60`, bilingual EN/ES lemmas and
+paraphrase bridges, ACT-R base-level recency) surfaces up to 3 relevant closed cards in Zone 3 only when all four
+silence gates pass (Novelty, Multi-Cue Convergence, Specificity `IDF >= 0.85`, Relative Margin `>= 55%`).
+
+**Offline predictive evaluation (`RACE-ColdBench v3`).** `cargo run --release -p nexo-race --features sim --example coldbench`
+runs the deterministic 3-layer evaluation suite (6 work archetypes, 4 pricing/TTFT regimes, exact LCP cache +
+behavioral residual + convex distractor rot, 8-dimension Pareto gate, frozen Layer 2 counterfactual probe export,
+and Layer 3 `nexo-bench` causal segregation & `pass^k`).
 
 **Ledger.** It holds versioned facts (a path, a port, a decision, a correction) with the authority of their
 source: the person outranks tools, which outrank the agent. A later fact on the same subject supersedes the
@@ -202,6 +230,8 @@ turn's own engine. Nothing in a default session sets these keys.
 | `protect_turns` | 5 | 0 to 50 | recent turns whose results are not cut unless forced |
 | `evidence_tokens` | 1200 | 0 to 16000 | size of the tail |
 | `reread_prior` | 0.04 | 0 to 1 | chance an older output is read again |
+| `voluntary_floor` | 48000 | 0 to 2000000 | minimum total tokens before warm voluntary cuts run |
+| `flat_phi_guard` | 1.5 | 0 to 20 | synthetic rewrite guard multiplier when `billing = "tokens"` (`r >= 0.99`) |
 | `recall` | `1` | 0/1 | offer the `recall` tool |
 | `directives` | `0` | 0/1 | inject curator system directives |
 | `ratio` | host's | 0 to 1 | cache read price over input price, for tests |

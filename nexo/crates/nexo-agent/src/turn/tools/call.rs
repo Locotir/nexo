@@ -336,7 +336,7 @@ pub(super) async fn run_call(
                     _ => None,
                 };
                 if res.is_none() && chained.is_none() {
-                    if matches!(name, "bash" | "grep" | "glob") {
+                    if matches!(name, "bash" | "grep" | "glob" | "web_fetch") {
                         dedup_note = st.outputs.check(name, args, id, &out);
                     }
                     if name == "bash" && tool.call_kind(args) == ToolKind::Exec {
@@ -392,6 +392,7 @@ pub(super) async fn run_call(
                 Some(content) => ToolOutput { content, ..out },
                 None => out,
             };
+            let was_dedup = seen.is_some() || dedup_note.is_some();
             let mut sent = match seen {
                 Some(note) => ToolOutput::ok(note),
                 None => match dedup_note {
@@ -403,6 +404,16 @@ pub(super) async fn run_call(
                     None => out,
                 },
             };
+            // Zero-mutation intake capping: bound noisy oversized outputs once at admission with a
+            // content-addressed `ref:sha256` archive on disk (never mutating prefix history later).
+            if !was_dedup && sent.images.is_empty() {
+                let archive_dir = nexo_core::paths::cache_dir().join("intake");
+                if let Some(capped) =
+                    crate::intake::cap_at_intake(name, &sent.content, &archive_dir, crate::intake::DEFAULT_CAP_CHARS)
+                {
+                    sent.content = capped;
+                }
+            }
             if let Some(report) = todo_report {
                 sent.content = format!("{}\n\n{report}", sent.content);
             }

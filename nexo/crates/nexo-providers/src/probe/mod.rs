@@ -262,49 +262,52 @@ pub async fn server(cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerPro
         base_url: base.clone(),
         ..Default::default()
     };
-    if let Some(local) = local_kind(&root, ASK).await {
-        probe.kind = local.kind.into();
-        probe.version = local.version.clone();
-        // every one of them speaks the OpenAI protocol under /v1
-        probe.protocol = "openai-chat".into();
-        probe.base_url = format!("{root}/v1");
-        trail.push(format!(
-            "{} {}answers at {root}",
-            local.label(),
-            local.version.as_deref().map(|v| format!("{v} ")).unwrap_or_default()
-        ));
-        match local.kind {
-            "ollama" => {
-                if let Ok(a) = get(&format!("{root}/api/tags"), HeaderMap::new(), ASK).await {
-                    probe.models = a.body["models"]
-                        .as_array()
-                        .map(|ms| {
-                            ms.iter()
-                                .filter_map(|m| m["name"].as_str())
-                                .map(|id| ModelInfo { id: id.into(), ..Default::default() })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    trail.push(format!("/api/tags: {} models pulled", probe.models.len()));
+    let is_local_host = nexo_core::provider::on_this_machine(&base);
+    if is_local_host {
+        if let Some(local) = local_kind(&root, ASK).await {
+            probe.kind = local.kind.into();
+            probe.version = local.version.clone();
+            // every one of them speaks the OpenAI protocol under /v1
+            probe.protocol = "openai-chat".into();
+            probe.base_url = format!("{root}/v1");
+            trail.push(format!(
+                "{} {}answers at {root}",
+                local.label(),
+                local.version.as_deref().map(|v| format!("{v} ")).unwrap_or_default()
+            ));
+            match local.kind {
+                "ollama" => {
+                    if let Ok(a) = get(&format!("{root}/api/tags"), HeaderMap::new(), ASK).await {
+                        probe.models = a.body["models"]
+                            .as_array()
+                            .map(|ms| {
+                                ms.iter()
+                                    .filter_map(|m| m["name"].as_str())
+                                    .map(|id| ModelInfo { id: id.into(), ..Default::default() })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        trail.push(format!("/api/tags: {} models pulled", probe.models.len()));
+                    }
                 }
+                "lmstudio" => {
+                    probe.models = local.body["data"]
+                        .as_array()
+                        .map(|ms| ms.iter().filter(|m| m["type"] != "embeddings").map(lmstudio_info).collect())
+                        .unwrap_or_default();
+                    trail.push(format!("/api/v0/models: {} models", probe.models.len()));
+                }
+                "vllm" => {
+                    probe.models = openai_models(&local.body);
+                    trail.push(format!("/v1/models: {} served", probe.models.len()));
+                }
+                _ => {}
             }
-            "lmstudio" => {
-                probe.models = local.body["data"]
-                    .as_array()
-                    .map(|ms| ms.iter().filter(|m| m["type"] != "embeddings").map(lmstudio_info).collect())
-                    .unwrap_or_default();
-                trail.push(format!("/api/v0/models: {} models", probe.models.len()));
+            if !probe.models.is_empty() {
+                probe.models.sort_by(|a, b| a.id.cmp(&b.id));
+                probe.trail = trail;
+                return Ok(probe);
             }
-            "vllm" => {
-                probe.models = openai_models(&local.body);
-                trail.push(format!("/v1/models: {} served", probe.models.len()));
-            }
-            _ => {}
-        }
-        if !probe.models.is_empty() {
-            probe.models.sort_by(|a, b| a.id.cmp(&b.id));
-            probe.trail = trail;
-            return Ok(probe);
         }
     }
     let url = http::join_openai(&base, "models");
@@ -314,7 +317,9 @@ pub async fn server(cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerPro
             probe.models = openai_models(&a.body);
             if base.contains("openrouter.ai") {
                 probe.kind = "openrouter".into();
-            } else if a.body["data"].as_array().is_some_and(|d| d.iter().any(|m| m["owned_by"] == "vllm")) {
+            } else if is_local_host
+                && a.body["data"].as_array().is_some_and(|d| d.iter().any(|m| m["owned_by"] == "vllm"))
+            {
                 probe.kind = "vllm".into();
             }
             trail.push(format!("{url}: {} models", probe.models.len()));

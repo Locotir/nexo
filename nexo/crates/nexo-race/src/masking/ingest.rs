@@ -29,11 +29,12 @@ impl MaskingEngine {
 
         if role == "assistant" {
             self.planner.note_assistant_tokens(raw_tok);
+            self.state.frames.record_msg(mi, turn);
             if let Some(s) = m.get("content").and_then(Value::as_str) {
                 if !s.trim().is_empty() {
                     self.last_assistant_text_msg = Some(mi);
                 }
-                self.state.ledger.ingest_text(mi, Authority::Assistant, s);
+                self.state.ledger.ingest_text_at(mi, turn, Authority::Assistant, s);
             } else if let Some(arr) = m.get("content").and_then(Value::as_array) {
                 for b in arr {
                     match get_str(b, "type") {
@@ -42,7 +43,7 @@ impl MaskingEngine {
                                 if !t.trim().is_empty() {
                                     self.last_assistant_text_msg = Some(mi);
                                 }
-                                self.state.ledger.ingest_text(mi, Authority::Assistant, t);
+                                self.state.ledger.ingest_text_at(mi, turn, Authority::Assistant, t);
                             }
                         }
                         "tool_use" => {
@@ -84,7 +85,15 @@ impl MaskingEngine {
             if person {
                 let txt = text_of(m.get("content"));
                 let pw = person_words(&txt);
-                self.state.ledger.ingest_text(mi, Authority::User, pw);
+                self.state.ledger.ingest_text_at(mi, turn, Authority::User, pw);
+                self.state.pinned.ingest_user_text(mi, turn, pw);
+                self.latest_user_query = pw.to_string();
+                let boundary = self.state.frames.observe_user_turn(mi, turn, pw);
+                if let frames::BoundaryAction::CloseAndOpen { closed_frame, .. } = boundary {
+                    let _ = self.seal_frame_into_assoc(msgs, closed_frame, true);
+                }
+            } else {
+                self.state.frames.record_msg(mi, turn);
             }
             if let Some(arr) = m.get("content").and_then(Value::as_array) {
                 for (bi, b) in arr.iter().enumerate() {
@@ -143,17 +152,40 @@ impl MaskingEngine {
                             // and the original target message (if it had not been masked yet).
                             self.recalled_msgs.insert(mi, turn);
                             self.recalled_msgs.insert(target, turn);
-                        }
-                    }
-                    if kind == Kind::Read && !is_error && !partial {
-                        if let Some(p) = path.as_deref() {
-                            if self.masked_read_paths.contains(&state::normalize_path(p)) {
-                                *self.stats.entry("reread_masked").or_insert(0) += 1;
+                            // Re-read circuit breaker: if the model had to recall a masked source read,
+                            // pin that file path for the rest of the session so RACE never masks it again.
+                            if let Some(pin_p) = self
+                                .result_of(target, false)
+                                .filter(|r| r.kind == Some(Kind::Read))
+                                .and_then(|r| r.path.as_deref())
+                                .map(state::normalize_path)
+                            {
+                                if !pin_p.is_empty() && self.pinned_paths.insert(pin_p) {
+                                    *self.stats.entry("circuit_breaker_pins").or_insert(0) += 1;
+                                }
                             }
                         }
                     }
+                    if kind == Kind::Read && !is_error {
+                        if let Some(p) = path.as_deref() {
+                            let norm = state::normalize_path(p);
+                            if self.masked_read_paths.contains(&norm) {
+                                if !partial {
+                                    *self.stats.entry("reread_masked").or_insert(0) += 1;
+                                }
+                                // Re-read circuit breaker: a masked file was re-read -> pin it permanently.
+                                if !norm.is_empty() && self.pinned_paths.insert(norm) {
+                                    *self.stats.entry("circuit_breaker_pins").or_insert(0) += 1;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(p) = path.as_deref() {
+                        self.state.frames.record_file(p, mi, turn);
+                    }
                     let shell_fail = stub::shell_fail(kind, is_error, body);
                     let preview = stub::preview(body);
+                    let symbolic = stub::symbolic_facts(body);
 
                     // Update deterministic FileVersionTable on reads/writes/exec side-effects.
                     // A failed full write conservatively marks the file as edited (an error is not a rollback
@@ -222,8 +254,8 @@ impl MaskingEngine {
                         }
                     }
 
-                    // Active-turn FailureGuard + error-triggered historical retrieval.
-                    let failed = self.state.failures.observe(
+                    // Active-turn FailureGuard + negative-memory dead ends + error-triggered historical retrieval.
+                    let (failed, fail_sig, fail_attempts, fail_headline) = self.state.failures.observe(
                         turn,
                         mi,
                         &tool,
@@ -233,9 +265,13 @@ impl MaskingEngine {
                         is_error,
                         body,
                     );
+                    if failed && fail_attempts >= 2 {
+                        self.state.pinned.record_dead_end(&fail_sig, &fail_headline, fail_attempts, mi, turn);
+                    } else if !failed {
+                        self.state.pinned.resolve_dead_end(&fail_sig);
+                    }
                     if failed && self.cfg.mode == Mode::Auto {
-                        let head = extract_error_headline(body);
-                        let mut trig = head;
+                        let mut trig = fail_headline;
                         if let Some(p) = path.as_deref() {
                             trig.push(' ');
                             trig.push_str(p);
@@ -250,7 +286,7 @@ impl MaskingEngine {
                     }
 
                     if !is_error && !body.is_empty() {
-                        self.state.ledger.ingest_text(mi, Authority::Tool, body);
+                        self.state.ledger.ingest_text_at(mi, turn, Authority::Tool, body);
                     }
 
                     self.results_by_msg.entry(mi).or_default().push(self.results.len());
@@ -269,6 +305,7 @@ impl MaskingEngine {
                         shell: shell_fail,
                         kind: Some(kind),
                         preview,
+                        symbolic,
                     });
                 }
             }

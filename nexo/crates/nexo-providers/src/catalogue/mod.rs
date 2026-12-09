@@ -123,12 +123,93 @@ impl Catalogue {
         self.elsewhere(preset, model).or_else(|| self.after_prefix(preset, model))
     }
 
-    /// A model a reseller names with a prefix of its own (`nan-gpt-5`): the id after the first `-`, found
-    /// exactly under the preset or another vendor, gives its name and window and nothing else. The price and
-    /// the largest reply are the reseller's to say: a guess at the first would count against the spend limit,
-    /// at the second would ask for a reply the server may refuse.
+    /// A model a reseller names with a prefix of its own (`nan-gpt-5`, `acme/proxy-gpt-5`): the id
+    /// after the first `-`, found exactly under the preset or another vendor, gives its name and
+    /// window and nothing else. Model-family prefixes (`o4-mini`, `gpt-5`, `claude-sonnet`) and
+    /// generic tier suffixes (`*-mini`, `*-auto`, `*-pro`, `*-beam`) are never stripped so unrelated
+    /// models cannot collide with single-token ids in the catalogue.
     fn after_prefix(&self, preset: &str, model: &str) -> Option<Entry> {
-        let (_, rest) = model.split_once('-')?;
+        let bare = model.rsplit('/').next().unwrap_or(model);
+        let (head, rest) = bare.split_once('-')?;
+        let head_low = head.to_ascii_lowercase();
+        if matches!(
+            head_low.as_str(),
+            "o1" | "o3"
+                | "o4"
+                | "o5"
+                | "gpt"
+                | "claude"
+                | "gemini"
+                | "deepseek"
+                | "llama"
+                | "qwen"
+                | "grok"
+                | "mistral"
+                | "glm"
+                | "kimi"
+                | "minimax"
+                | "command"
+                | "nova"
+                | "sonar"
+                | "phi"
+                | "gemma"
+                | "codestral"
+                | "pixtral"
+                | "ministral"
+                | "devstral"
+                | "mixtral"
+                | "nemotron"
+                | "ernie"
+                | "yi"
+                | "step"
+                | "jamba"
+        ) {
+            return None;
+        }
+        let rest_low = rest.to_ascii_lowercase();
+        if rest.len() < 4
+            || matches!(
+                rest_low.as_str(),
+                "mini"
+                    | "nano"
+                    | "pro"
+                    | "flash"
+                    | "lite"
+                    | "fast"
+                    | "auto"
+                    | "base"
+                    | "chat"
+                    | "code"
+                    | "coder"
+                    | "max"
+                    | "plus"
+                    | "turbo"
+                    | "ultra"
+                    | "custom"
+                    | "beam"
+                    | "echo"
+                    | "sonar"
+                    | "small"
+                    | "medium"
+                    | "large"
+                    | "preview"
+                    | "latest"
+                    | "free"
+                    | "beta"
+                    | "alpha"
+                    | "reasoning"
+                    | "thinking"
+                    | "instruct"
+                    | "vision"
+                    | "audio"
+                    | "realtime"
+                    | "search"
+                    | "deep"
+                    | "research"
+            )
+        {
+            return None;
+        }
         let exact = catalogue_ids(preset).iter().find_map(|id| self.providers.get(id)?.get(rest).cloned());
         let e = exact.or_else(|| self.elsewhere(preset, rest))?;
         Some(Entry { name: e.name, context: e.context, ..Entry::default() })

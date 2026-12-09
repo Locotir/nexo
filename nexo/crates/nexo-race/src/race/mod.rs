@@ -221,6 +221,25 @@ impl Race {
         Some(report)
     }
 
+    /// Render the Zone 0 Pinned Ledger block (goal, negative rules, unresolved dead ends) within
+    /// `max_tokens` for verbatim compaction handoff or inspection.
+    pub fn pinned_ledger_block(&self, max_tokens: i64) -> Option<String> {
+        self.masking.as_ref()?.pinned_ledger_block(max_tokens)
+    }
+
+    /// Explicitly close and seal the active subtopic into the associative memory graph (`ep_id`),
+    /// discharging it from Zone 2 so spreading activation can surface it on future cue hits.
+    pub fn close_subtopic(&mut self, messages: &[Value], next_label: Option<&str>) -> Option<usize> {
+        let masking = self.masking.as_mut()?;
+        self.cal_fresh |= masking.sync_with_prefix(messages, 0);
+        masking.close_subtopic(messages, next_label)
+    }
+
+    /// Associative memory graph counters: `(total_episodes, closed_discharged_episodes)`.
+    pub fn assoc_stats(&self) -> (usize, usize) {
+        self.masking.as_ref().map_or((0, 0), |m| m.assoc_stats())
+    }
+
     /// Mark the next history as a compaction, retaining rules and standing facts that its summary omitted.
     /// Ordinary edits and rewinds must not call this method. Call it after each successful compaction,
     /// before the next view (including when the replacement happens to equal the old history).

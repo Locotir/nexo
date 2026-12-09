@@ -60,6 +60,9 @@ pub(crate) struct ToolResultMeta {
     /// Line count and first and last non-empty line of the output, read once when it is indexed, for its stub.
     #[serde(default)]
     pub(crate) preview: Option<super::stub::Preview>,
+    /// Deterministic symbolic middle facts (declarations, numbers, offsets, codes, paths) indexed once at birth.
+    #[serde(default)]
+    pub(crate) symbolic: Option<super::stub::SymbolicFacts>,
 }
 
 /// Rule that removed a tool result, for measurement (`Race::fate` and `Race::savings`).
@@ -209,6 +212,8 @@ struct Candidate {
     tier: u8,
     p_reuse: f64,
     saving: i64,
+    raw_tokens: i64,
+    is_read: bool,
     stub: MaskStub,
     /// Read of a file a later edit changed: masked along with a cut that happens anyway, never the reason for one.
     stale: bool,
@@ -220,8 +225,14 @@ fn format_stub(meta: &ToolResultMeta, reason: &str, has_recall: bool, rule: Mask
     let recall_hint = if has_recall { format!("; recall m{:05}", meta.msg + 1) } else { String::new() };
     let what = meta.shell.as_ref().map(super::stub::ShellFail::describe).unwrap_or_default();
     let peek = meta.preview.as_ref().map(super::stub::Preview::describe).unwrap_or_default();
+    // Never attach symbolic middle facts to Superseded/Stale/Dup stubs (avoids leaking outdated values).
+    let sym = if matches!(rule, MaskRule::Old | MaskRule::Forced | MaskRule::Cold) {
+        meta.symbolic.as_ref().map(super::stub::SymbolicFacts::describe).unwrap_or_default()
+    } else {
+        String::new()
+    };
     let text = format!(
-        "[curator] m{:05} ({target}{}, ~{}t, {reason}{what}{peek}{recall_hint})",
+        "[curator] m{:05} ({target}{}, ~{}t, {reason}{what}{peek}{sym}{recall_hint})",
         meta.msg + 1,
         meta.shell.as_ref().and_then(|f| f.exit).map(|c| format!(", exit {c}")).unwrap_or_default(),
         meta.raw_tokens
@@ -258,6 +269,8 @@ impl MaskPlanner {
         files: &FileVersionTable,
         failures: &FailureGuard,
         recalled_msgs: &crate::sorted::FxHashMap<usize, usize>,
+        pinned_paths: &FxHashSet<String>,
+        closed_turns: &FxHashSet<usize>,
     ) -> EpochOutcome {
         let mut outcome = EpochOutcome::default();
         if history.is_empty() {
@@ -312,11 +325,11 @@ impl MaskPlanner {
         let over_tier = tier_cliff > 0 && total > tier_cliff;
         let hard_forced = over_budget || over_hard;
         let last_msg = history.len().saturating_sub(1);
-        // Defend the LongTier pricing cliff only when masking eligible tool results can actually buy
-        // meaningful headroom below `tier_cliff` (>= 4k tokens and <= 92% of the cliff). Otherwise
-        // unmasked prose already keeps the prompt near/above LongTier, and forcing tiny or recent
-        // masks on every call destroys warm prefix cache without escaping the tier.
-        let tier_target = ((tier_cliff as f64) * 0.92) as i64;
+        // Defend the LongTier pricing cliff proactively (at 90% headroom target) only when masking
+        // eligible tool results can meaningfully escape the cliff (>= 4k tokens). Otherwise unmasked
+        // prose already keeps the prompt near/above LongTier, and forcing tiny or recent masks on
+        // every call destroys warm prefix cache without escaping the tier.
+        let tier_target = ((tier_cliff as f64) * 0.90) as i64;
         let can_escape_tier = over_tier && !hard_forced && {
             let max_maskable: i64 = results
                 .iter()
@@ -355,6 +368,8 @@ impl MaskPlanner {
             files,
             failures,
             recalled_msgs,
+            pinned_paths,
+            closed_turns,
         );
 
         // Track sticky tokens: everything in view that is not voluntarily maskable (m0, prose, protected results).
@@ -421,6 +436,7 @@ impl MaskPlanner {
                 history,
                 &cur_sizes,
                 cached_end,
+                window,
                 total,
                 calls_left,
                 (r, w, rewrite_pen, out_step, h_future),

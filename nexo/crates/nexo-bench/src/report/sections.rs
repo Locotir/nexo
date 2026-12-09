@@ -213,3 +213,108 @@ pub(super) fn steps_table(records: &[Record], arms: &[&str]) -> String {
     }
     s
 }
+
+/// Unbiased combinatorial `pass^k = C(c, k) / C(n, k)` reliability estimator.
+fn pass_hat_k(n: usize, c: usize, k: usize) -> f64 {
+    if k == 0 || n == 0 || c < k || n < k {
+        return 0.0;
+    }
+    let mut prod = 1.0f64;
+    for i in 0..k {
+        prod *= (c - i) as f64 / (n - i) as f64;
+    }
+    prod.clamp(0.0, 1.0)
+}
+
+/// Causal subset breakdown (`rewrites > 0` where the candidate modified the view vs `rewrites == 0`
+/// where it stayed silent) alongside multi-seed `pass^k` reliability per arm.
+pub(super) fn causal_and_pass_k(records: &[Record], arms: &[&str]) -> String {
+    if arms.len() < 2 {
+        return String::new();
+    }
+    let base = arms[0];
+    let unknown = records.iter().any(|r| r.estimated);
+    let mut out = String::new();
+    let mut rows = Vec::new();
+    for &arm in &arms[1..] {
+        let mut base_by: std::collections::BTreeMap<(&str, u32), &Record> = std::collections::BTreeMap::new();
+        let mut cand_by: std::collections::BTreeMap<(&str, u32), &Record> = std::collections::BTreeMap::new();
+        for r in records.iter().filter(|r| !r.contaminated && r.stop != Some(Stop::Budget)) {
+            if r.arm == base {
+                base_by.insert((r.task.as_str(), r.rep), r);
+            } else if r.arm == arm {
+                cand_by.insert((r.task.as_str(), r.rep), r);
+            }
+        }
+        let mut causal = Vec::new();
+        let mut non_causal = Vec::new();
+        for (k, b) in base_by {
+            if let Some(&c) = cand_by.get(&k) {
+                if c.rewrites > 0 {
+                    causal.push((b, c));
+                } else {
+                    non_causal.push((b, c));
+                }
+            }
+        }
+        if causal.is_empty() && non_causal.is_empty() {
+            continue;
+        }
+        for (label, subset) in [("causal (rewrites > 0)", &causal), ("non-causal (rewrites == 0)", &non_causal)] {
+            if subset.is_empty() {
+                continue;
+            }
+            let n = subset.len() as f64;
+            let b_pass = subset.iter().filter(|(b, _)| b.ok).count();
+            let c_pass = subset.iter().filter(|(_, c)| c.ok).count();
+            let b_cost: f64 = subset.iter().map(|(b, _)| b.cost).sum();
+            let c_cost: f64 = subset.iter().map(|(_, c)| c.cost).sum();
+            let b_steps: f64 = subset.iter().map(|(b, _)| b.steps as f64).sum();
+            let c_steps: f64 = subset.iter().map(|(_, c)| c.steps as f64).sum();
+            let mut by_task: std::collections::BTreeMap<&str, (usize, usize, usize)> =
+                std::collections::BTreeMap::new();
+            for &(b, c) in subset {
+                let e = by_task.entry(b.task.as_str()).or_insert((0, 0, 0));
+                e.0 += 1;
+                e.1 += usize::from(b.ok);
+                e.2 += usize::from(c.ok);
+            }
+            let min_n = by_task.values().map(|v| v.0).min().unwrap_or(1).max(1);
+            let k_eval = min_n.min(3);
+            let tasks_f = by_task.len().max(1) as f64;
+            let b_pk = 100.0 * by_task.values().map(|&(tn, bc, _)| pass_hat_k(tn, bc, k_eval)).sum::<f64>() / tasks_f;
+            let c_pk = 100.0 * by_task.values().map(|&(tn, _, cc)| pass_hat_k(tn, cc, k_eval)).sum::<f64>() / tasks_f;
+            let cost_cell = if unknown {
+                "unknown".to_string()
+            } else if b_cost > 1e-9 {
+                format!("{:+.1}%", 100.0 * (c_cost - b_cost) / b_cost)
+            } else {
+                "0.0%".to_string()
+            };
+            let step_cell = if b_steps > 1e-9 {
+                format!("{:+.1}%", 100.0 * (c_steps - b_steps) / b_steps)
+            } else {
+                "0.0%".to_string()
+            };
+            rows.push(format!(
+                "| {arm} | {label} | {} | {:.1}% → {:.1}% | pass^{k_eval}: {:.1}% → {:.1}% | {cost_cell} | {step_cell} |\n",
+                subset.len(),
+                100.0 * b_pass as f64 / n,
+                100.0 * c_pass as f64 / n,
+                b_pk,
+                c_pk,
+            ));
+        }
+    }
+    if rows.is_empty() {
+        return out;
+    }
+    out.push_str(&format!(
+        "\n## Causal subset & pass^k (vs {base})\n\nPaired non-budget runs split by whether the candidate actually modified the view (`rewrites > 0`) or stayed silent (`rewrites == 0`, noise-floor check).\n\n\
+         | arm | subset | pairs | solved ({base} → arm) | reliability | Δ cost | Δ steps |\n|---|---|---|---|---|---|---|\n"
+    ));
+    for r in rows {
+        out.push_str(&r);
+    }
+    out
+}
