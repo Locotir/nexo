@@ -1,3 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="#101419" role="img" aria-label="nexo">
-  <path d="M7 56V28C7 15 16 6 30 6H36C49 6 58 15 58 28V34C58 47 49 56 36 56H24V32C24 26 27 23 33 23H40V33H35V45H36C43 45 47 41 47 34V28C47 21 43 17 36 17H30C22 17 18 21 18 28V56Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-20 -20 280 120" width="280" height="120" role="img" aria-label="nexo">
+  <g fill="none" stroke="#57606a" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M0 0H56Q80 0 80 24Q80 40 100 40H140Q160 40 160 24Q160 0 184 0H240"/>
+    <path d="M0 80H56Q80 80 80 56Q80 40 100 40H140Q160 40 160 56Q160 80 184 80H240"/>
+  </g>
+  <g fill="#1baf7a">
+    <circle cx="0" cy="0" r="12"/><circle cx="240" cy="0" r="12"/>
+    <circle cx="0" cy="80" r="12"/><circle cx="240" cy="80" r="12"/>
+    <circle cx="120" cy="40" r="16"/>
+  </g>
 </svg>
