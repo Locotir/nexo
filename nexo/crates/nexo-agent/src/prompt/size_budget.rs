@@ -138,7 +138,7 @@ fn a_large_window_gets_the_full_text_unchanged() {
     let cfg = AgentConfig { hermetic: true, ..Default::default() };
     let full = system_prompt(d.path(), &cfg, &tools);
     assert_eq!(system_prompt_for(d.path(), &cfg, &tools, Some(200_000)), full);
-    assert!(full.contains("How to write code:"));
+    assert!(full.contains("## Code"));
 }
 
 #[test]
@@ -147,7 +147,7 @@ fn a_small_window_gets_the_compact_text_within_its_caps() {
     for w in [8_000, COMPACT_WINDOW] {
         let b = builtin_part_for(&tools, None, Some(w), false);
         assert!(b.len() <= 3_100, "{w}: the compact built-in part takes {} characters", b.len());
-        assert!(!b.contains("How to write code:") && !b.contains("You can do:"), "{b}");
+        assert!(!b.contains("## Code") && !b.contains("You can do:"), "{b}");
         // the tools this window is not offered (`browser` among them) are not in its request
         let offered: Vec<_> = tools.compact_specs().into_iter().filter(|s| !left_out(Some(w), &s.name)).collect();
         let t = tool_definitions_for(&offered, Some(w));

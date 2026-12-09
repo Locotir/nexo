@@ -15,7 +15,7 @@ fn folder_tasks_keep_authority_and_safety_in_every_prompt_size() {
         let scope = if is_compact(window) {
             "A folder task permits needed files: inspect, edit, verify; no file-list demands or internal-rule excuses."
         } else {
-            "A task in a folder permits necessary files there; do not demand a file list or cite internal rules as an excuse. Inspect the folder, infer the needed files, and verify the result; ask only about real ambiguity."
+            "A task in a folder permits the files it needs there: inspect, infer, do, verify; do not demand a file list or cite internal rules as an excuse. Ask only about real ambiguity."
         };
         assert!(prompt.contains(scope), "{window:?}: folder task authority is missing");
         for requirement in [
@@ -36,8 +36,8 @@ fn independent_falsification_is_requested_at_every_prompt_size() {
     let vol = Volatile::capture(d.path(), &cfg);
     for window in [None, Some(COMPACT_WINDOW + 1), Some(COMPACT_WINDOW), Some(TINY_WINDOW), Some(8_000)] {
         let prompt = system_prompt_with(d.path(), &cfg, &tools, window, &vol);
-        assert!(prompt.contains("try to falsify the result with an independent check when practical"), "{window:?}");
-        assert!(prompt.contains("report a failure as a valid finding, not as success"), "{window:?}");
+        assert!(prompt.contains("try to break the result with an independent check when practical"), "{window:?}");
+        assert!(prompt.contains("report a failure as a finding, not as success"), "{window:?}");
     }
 }
 
@@ -49,8 +49,11 @@ fn quantitative_acceptance_criteria_are_checked_at_every_prompt_size() {
     let vol = Volatile::capture(d.path(), &cfg);
     for window in [None, Some(COMPACT_WINDOW + 1), Some(COMPACT_WINDOW), Some(TINY_WINDOW), Some(8_000)] {
         let prompt = system_prompt_with(d.path(), &cfg, &tools, window, &vol);
-        assert!(prompt.contains("check each stated quantitative acceptance criterion against observed results and its threshold; a near miss is not a pass"), "{window:?}");
-        assert!(prompt.contains("Report unmet or unverified criteria honestly"), "{window:?}");
+        assert!(
+            prompt.contains("numeric") && prompt.contains("threshold") && prompt.contains("near miss fails"),
+            "{window:?}"
+        );
+        assert!(prompt.contains("unmet or unverified"), "{window:?}");
     }
 }
 
@@ -62,7 +65,7 @@ fn dependent_delegation_is_sequential_at_every_prompt_size() {
     let vol = Volatile::capture(d.path(), &cfg);
     for window in [None, Some(COMPACT_WINDOW + 1), Some(COMPACT_WINDOW), Some(TINY_WINDOW), Some(8_000)] {
         let prompt = system_prompt_with(d.path(), &cfg, &tools, window, &vol);
-        assert!(prompt.contains("keep a plan visible and dispatch each step only after its prerequisites finish; parallelize only independent work"), "{window:?}");
+        assert!(prompt.contains("keep a plan visible and dispatch each step only after its prerequisites finish; parallelise only independent work"), "{window:?}");
     }
 }
 
@@ -321,7 +324,7 @@ fn the_nested_list_says_where_its_search_stopped() {
 #[test]
 fn names_the_request_gives_are_kept() {
     // configure-git-webserver: asked for user@server, the model pushed as the account it found
-    assert!(built_in().contains("use them exactly. When one does not exist yet, create it"));
+    assert!(built_in().contains("used exactly. When one does not exist yet, create it"));
 }
 
 #[test]
@@ -757,9 +760,9 @@ fn the_omitted_count_is_in_characters_for_multibyte_text() {
 fn delegation_prompt_calls_for_explicit_scoped_person_constraints() {
     let p = built_in();
     for guidance in [
-        "allowed and prohibited actions explicitly in each task",
-        "narrowest scope and concrete paths or targets",
-        "do not grant permissions the person did not give",
+        "allowed and prohibited actions in the narrowest scope",
+        "concrete paths or targets",
+        "Delegation never grants permissions the person did not give",
     ] {
         assert!(p.contains(guidance), "delegation scope guidance missing: {guidance}");
     }
@@ -767,17 +770,14 @@ fn delegation_prompt_calls_for_explicit_scoped_person_constraints() {
 
 #[test]
 fn prompt_instructs_to_reduce_unneeded_code_reads_subagents_repetition_tokens_and_cost() {
-    // Completes the concrete bounded point at nexo-public/NEXO-SESSION-IDEAS.md:90 (avoiding curator, other agents' files and MD edits).
-    // Verifies the prompt guides against bloat: minimize reads/repeats/subagents when unneeded, communicate changes only.
     let p = built_in();
     for guidance in [
-        "Do not spend steps on what you already have",
+        "Do not spend steps on what you have",
         "do not read it again",
-        "Do not narrate routine reads and edits",
-        "when delegation would add overhead",
-        "Do trivial direct operations yourself when delegation would add overhead",
-        "avoid stock phrases, inflated significance, vague attribution and repetitive transitions",
-        "Write naturally and concisely",
+        "do not read it back",
+        "no narration of routine reads and edits",
+        "do trivial direct operations yourself when delegation would add overhead",
+        "no filler, stock phrases or vague attribution",
     ] {
         assert!(p.contains(guidance), "bloat-reduction guidance missing from prompt: {guidance}");
     }
@@ -785,17 +785,29 @@ fn prompt_instructs_to_reduce_unneeded_code_reads_subagents_repetition_tokens_an
 
 #[test]
 fn prompt_instructs_to_understand_intent_never_demand_file_list_or_cite_internal_rules_as_mechanical_excuse() {
-    // Completes concrete bounded [ ] at nexo-public/NEXO-SESSION-IDEAS.md:88 (avoid absurd rejections for not listing files; no internal rules as excuse; understand intent, verify results).
-    // Only read current prompt.md for exact phrases then wrote this test; no thinking, no curator/Chrome/theory/claimed files/MD edits/checklist. Preserves all prior diffs/tests.
     let p = built_in();
     for guidance in [
         "do not demand a file list or cite internal rules as an excuse",
-        "Inspect the folder, infer the needed files, and verify the result",
-        "ask only about real ambiguity",
+        "inspect, infer, do, verify",
+        "Ask only about real ambiguity",
         "Match the request: a question, review or plan gets an answer and no edits",
-        "infer the needed files",
     ] {
         assert!(p.contains(guidance), "intent-understanding guidance missing from prompt: {guidance}");
+    }
+}
+
+#[test]
+fn peer_judgment_and_requirement_check_exist_at_every_prompt_size() {
+    let d = tempfile::tempdir().unwrap();
+    let cfg = AgentConfig { hermetic: true, ..AgentConfig::default() };
+    let tools = ToolSet::new();
+    let vol = Volatile::capture(d.path(), &cfg);
+    for window in [None, Some(COMPACT_WINDOW + 1), Some(COMPACT_WINDOW), Some(TINY_WINDOW), Some(8_000)] {
+        let prompt = system_prompt_with(d.path(), &cfg, &tools, window, &vol);
+        let lower = prompt.to_lowercase();
+        assert!(lower.contains("peer"), "{window:?}: peer judgment missing");
+        assert!(lower.contains("object once"), "{window:?}: single clear objection missing");
+        assert!(lower.contains("every") && lower.contains("requirement"), "{window:?}: requirement check missing");
     }
 }
 

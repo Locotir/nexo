@@ -79,7 +79,7 @@ fn window_selects_the_compact_text_for_a_small_model() {
     let run = |args: &[&str]| out(&nexo(cfg.path(), home.path(), proj.path(), args));
     let small = run(&["prompt", "--builtin", "--window", "8000"]);
     assert!(
-        small.starts_with("You are a coding agent") && !small.contains("How to write code") && small.len() <= 3_100,
+        small.starts_with("You are a coding agent") && !small.contains("## Code") && small.len() <= 3_100,
         "{small}"
     );
     let tools = run(&["prompt", "--tools", "--window", "8000"]);
@@ -90,5 +90,5 @@ fn window_selects_the_compact_text_for_a_small_model() {
     // above 32k, or without the flag: today's text
     assert_eq!(run(&["prompt", "--builtin", "--window", "200000"]), run(&["prompt", "--builtin"]));
     assert_eq!(run(&["prompt", "--tools", "--window", "32769"]), run(&["prompt", "--tools"]));
-    assert!(run(&["prompt", "--builtin"]).contains("How to write code"));
+    assert!(run(&["prompt", "--builtin"]).contains("## Code"));
 }
