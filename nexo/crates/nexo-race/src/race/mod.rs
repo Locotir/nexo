@@ -285,12 +285,16 @@ impl Race {
     /// cost and 21 % fewer forgotten words than weighing it at 0.1. A dearer cache (0.25), or none, keeps the
     /// spec's ratio: weighed at its price it cut 2.8 % (13 % with none) of the cost but forgot 6 % (20 %)
     /// more words. No prices (a local model) keep it too.
+    ///
+    /// The default engine weighs the view at the ratio of the two prices. A cache price of 0 next to an input
+    /// price is one the catalogue left out, not a free cache: weighed as free, no cut would ever pay and the
+    /// view would grow to the window. It, and no prices, weigh the view at the default ratio again.
     pub fn prices(&mut self, input: f64, cache_read: f64) {
         if let Some(masking) = &mut self.masking {
-            if input > 0.0 && cache_read >= 0.0 {
-                let r = (cache_read / input).clamp(0.0, 1.0);
-                self.price_ratio = Some(r);
-                masking.set_ratio(r);
+            let r = (input > 0.0 && cache_read > 0.0).then(|| (cache_read / input).clamp(0.0, 1.0));
+            if self.price_ratio != r {
+                self.price_ratio = r;
+                masking.set_ratio(r.unwrap_or(crate::masking::DEFAULT_READ_RATIO));
             }
             return;
         }

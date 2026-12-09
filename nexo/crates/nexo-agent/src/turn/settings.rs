@@ -139,6 +139,10 @@ pub(super) fn status_text(st: &State) -> String {
         },
         format!("model        {provider}/{model} · effort {effort}"),
         format!("endpoint     {} ({})", cfg.base_url, cfg.protocol),
+        format!(
+            "billing      {}",
+            crate::limits::billing_note(&provider, &cfg, st.limits.pricing.or_else(|| cfg.pricing_for(&model)))
+        ),
         format!("key          {key}"),
         {
             // the long reason for the label is /context's to give

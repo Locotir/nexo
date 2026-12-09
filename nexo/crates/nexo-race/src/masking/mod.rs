@@ -9,6 +9,9 @@
 //!    dry-run economic + step-risk gating, lossless birth squeeze on exec logs, and surgical
 //!    Observation Masking that never mutates `m0` or user/assistant prose below hard ceiling).
 
+/// What a token read from the cache costs against a new one when the prices do not say.
+pub(crate) const DEFAULT_READ_RATIO: f64 = 0.10;
+
 pub(crate) mod evidence;
 pub(crate) mod planner;
 pub(crate) mod state;

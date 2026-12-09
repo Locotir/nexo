@@ -120,7 +120,18 @@ impl Catalogue {
             }
         }
         // the same model under another vendor (an OpenAI-compatible server, a gateway)
-        self.elsewhere(preset, model)
+        self.elsewhere(preset, model).or_else(|| self.after_prefix(preset, model))
+    }
+
+    /// A model a reseller names with a prefix of its own (`nan-gpt-5`): the id after the first `-`, found
+    /// exactly under the preset or another vendor, gives its name and window and nothing else. The price and
+    /// the largest reply are the reseller's to say: a guess at the first would count against the spend limit,
+    /// at the second would ask for a reply the server may refuse.
+    fn after_prefix(&self, preset: &str, model: &str) -> Option<Entry> {
+        let (_, rest) = model.split_once('-')?;
+        let exact = catalogue_ids(preset).iter().find_map(|id| self.providers.get(id)?.get(rest).cloned());
+        let e = exact.or_else(|| self.elsewhere(preset, rest))?;
+        Some(Entry { name: e.name, context: e.context, ..Entry::default() })
     }
 
     /// The model under the other providers: the preset's parent API first

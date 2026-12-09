@@ -304,6 +304,21 @@ mod tests {
         assert_eq!(big.reply_room(4_096, 2), 8_192);
         assert_eq!(Limits::default().reply_room(16_384, 2), 32_768);
     }
+
+    #[test]
+    fn the_billing_note_says_what_the_curator_assumes() {
+        let mut cfg = ProviderConfig::new("openai-chat", "https://example.invalid", None);
+        let priced = Pricing { input: 1.25, cache_read: 0.125, ..Default::default() };
+        assert_eq!(
+            billing_note("p", &cfg, Some(priced)),
+            "api (worked out) · the curator weighs a cached token at 10 % of a new one"
+        );
+        // a cache price left out is said to be unknown, and the setting that helps is named
+        let note = billing_note("p", &cfg, Some(Pricing { input: 1.25, ..Default::default() }));
+        assert!(note.starts_with("api (worked out) · cache price unknown") && note.contains("[providers.p]"), "{note}");
+        cfg.billing = Some(nexo_core::config::Billing::Tokens);
+        assert!(billing_note("p", &cfg, Some(priced)).starts_with("tokens (set) · every token counts alike"));
+    }
 }
 
 #[cfg(test)]
@@ -361,4 +376,24 @@ mod cap_late_tests {
         assert_eq!(l.source, "config, window from the catalogue");
         assert!(!l.window_is_cap_only());
     }
+}
+
+/// How the provider `provider` charges and what the context curator makes of it, in one line
+/// (`nexo pricing`, `/status`).
+pub fn billing_note(provider: &str, cfg: &ProviderConfig, prices: Option<Pricing>) -> String {
+    use nexo_core::config::Billing;
+    let b = cfg.billing();
+    let how = if cfg.billing.is_some() { "set" } else { "worked out" };
+    let what = match (b, prices) {
+        (Billing::Tokens, _) => "every token counts alike: the curator sends as few as it safely can".to_string(),
+        (_, Some(p)) if p.input > 0.0 && p.cache_read > 0.0 => {
+            format!("the curator weighs a cached token at {:.0} % of a new one", 100.0 * p.cache_read / p.input)
+        }
+        (Billing::Local, _) => "nothing to pay".to_string(),
+        _ => format!(
+            "cache price unknown: the curator weighs a cached token at 10 % of a new one \
+             (`billing = \"tokens\"` under [providers.{provider}] if the plan counts every token alike)"
+        ),
+    };
+    format!("{} ({how}) · {what}", b.as_str())
 }

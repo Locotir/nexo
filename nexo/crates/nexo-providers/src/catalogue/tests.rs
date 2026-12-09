@@ -242,3 +242,17 @@ mod fallback_tests {
         assert!(c.lookup("codex", "other").is_none());
     }
 }
+
+#[test]
+fn a_resellers_prefix_finds_the_window_and_nothing_else() {
+    let c = Catalogue::parse(SAMPLE).unwrap();
+    let e = c.lookup("nan", "nan-gpt-5").unwrap();
+    assert_eq!(e.context, Some(400_000));
+    // its price and largest reply are the reseller's, and what the model can do is not assumed either
+    assert_eq!((e.pricing, e.output, e.vision, e.reasoning), (None, None, None, None));
+    // only an exact id after the prefix: not a guess among the ids it starts
+    assert!(c.lookup("nan", "nan-gpt").is_none());
+    assert!(c.lookup("nan", "nan-nothing-known").is_none());
+    // a known id keeps what it had
+    assert_eq!(c.lookup("openai", "gpt-5").unwrap().output, Some(128_000));
+}

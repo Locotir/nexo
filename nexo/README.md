@@ -692,6 +692,27 @@ or `nexo pricing deepseek/deepseek-chat --set in=0.28 out=0.42 cache=0.028`
 writes the same block to your user file without touching the rest of it.
 `nexo pricing` with no values shows what is known and where it comes from.
 
+A model a reseller names with a prefix of its own (`nan-gpt-5`) takes its window from the id after the
+first `-` when the catalogue has that exact id; its price and largest reply stay unknown until you set them.
+
+How the provider charges decides what the context curator (RACE) saves. nexo works it out (`plan` for a
+subscription login, `local` for a server on this machine, `api` otherwise), and `nexo pricing` shows it:
+
+```toml
+[providers.myplan]
+billing = "tokens"   # api | plan | tokens | local
+```
+
+| `billing` | What costs | What RACE does |
+|---|---|---|
+| `api` | each token at its price | weighs a cached token at the cache price over the input price |
+| `plan` | a share of 5-hour or weekly use | the same, at the model's prices |
+| `tokens` | every token alike, cached or not | the cache saves nothing: sends as few tokens as it safely can |
+| `local` | nothing | keeps the prefix the server has cached, cuts when the window fills |
+
+A cache price that is missing, or 0 next to an input price, is unknown, not free: RACE then weighs a cached
+token at 10 % of a new one.
+
 The values also correct themselves from the provider's own error messages: a refusal naming the context
 window is saved as the model's `context_window` and the history is compacted; a `max_tokens` above the limit
 is saved as `max_output` and the request retried; an unknown model name gets a notice with the closest names.

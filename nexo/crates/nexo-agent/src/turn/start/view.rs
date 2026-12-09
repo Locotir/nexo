@@ -144,7 +144,7 @@ pub(in crate::turn) async fn view_with_map(st: &mut State, extra_tokens: u64, an
     // learned from the provider's counts), nor three quarters of a request refused as too long without a number
     // (0 is no limit: a model switch to one with no ceiling must not keep the last one the policy was given)
     st.policy.window(view_ceiling_with(st, view_ratio).unwrap_or(0));
-    if let Some(p) = st.limits.pricing.or_else(|| cfg.pricing_for(&model)) {
+    let prices = st.limits.pricing.or_else(|| cfg.pricing_for(&model)).map(|p| {
         let long_ttl = cfg.extra.get("cache_ttl_1h").and_then(|v| v.as_bool()).unwrap_or(true)
             && super::cache_ttl::wants_long(
                 st.pauses.seen(),
@@ -153,9 +153,10 @@ pub(in crate::turn) async fn view_with_map(st: &mut State, extra_tokens: u64, an
                 Some(&p),
             );
         let cache_write = if long_ttl { p.write_1h() } else { p.write_5m() };
-        let long_above = p.long.map(|t| view_window(t.above, st.tok_ratio));
-        st.policy.cache_pricing(p.input, p.cache_read, cache_write, long_above);
-    }
+        (p.input, p.cache_read, cache_write, p.long.map(|t| view_window(t.above, st.tok_ratio)))
+    });
+    let (input, cache_read, cache_write, long_above) = crate::context::told_prices(cfg.billing(), prices);
+    st.policy.cache_pricing(input, cache_read, cache_write, long_above);
     st.policy.history_version(st.history.version());
     let mut failed = None;
     let mut view = match st.policy.view(system_tokens, &st.history).await {

@@ -28,7 +28,7 @@ pub(super) async fn curator_view(
     cur.tools(&names);
     cur.msg_overhead(overhead);
     cur.window(target_cap.max(1));
-    if let Some(p) = prices {
+    let prices = prices.map(|p| {
         let long_ttl = cfg.extra.get("cache_ttl_1h").and_then(|v| v.as_bool()).unwrap_or(true)
             && super::cache_ttl::wants_long(
                 st.pauses.seen(),
@@ -37,9 +37,10 @@ pub(super) async fn curator_view(
                 Some(&p),
             );
         let cache_write = if long_ttl { p.write_1h() } else { p.write_5m() };
-        let long_above = p.long.map(|t| view_window(t.above, st.tok_ratio));
-        cur.cache_pricing(p.input, p.cache_read, cache_write, long_above);
-    }
+        (p.input, p.cache_read, cache_write, p.long.map(|t| view_window(t.above, st.tok_ratio)))
+    });
+    let (input, cache_read, cache_write, long_above) = context::told_prices(cfg.billing(), prices);
+    cur.cache_pricing(input, cache_read, cache_write, long_above);
     cur.history_version(st.history.version());
     let view = match cur.view(fixed_tokens(&st.system, &req.tools) + extra, &st.history).await {
         Ok(v) => v,

@@ -36,6 +36,7 @@ pub async fn pricing_cmd(
         }
         println!("  context window: {}", l.context_window.map(|n| n.to_string()).unwrap_or_else(|| "unknown".into()));
         println!("  largest reply:  {}", l.max_output.map(|n| n.to_string()).unwrap_or_else(|| "unknown".into()));
+        println!("  billing:        {}", nexo_agent::limits::billing_note(&provider, pc, l.pricing));
         return Ok(0);
     };
     let mut p = l.pricing.unwrap_or_default();

@@ -195,6 +195,21 @@ mod policies;
 pub mod saved;
 
 pub use describe::{describe, describe_since, saving};
+
+/// What a policy is told a token costs before each view, from how the provider charges and the model's
+/// prices `(input, cache read, cache write, long-tier threshold)`: one price for every token when the plan
+/// counts them alike (`billing = "tokens"`, so the cache saves nothing), else the prices, else zeros, which
+/// the curator reads as unknown (it then weighs the view at its default, not at the last model's prices).
+pub fn told_prices(
+    billing: nexo_core::config::Billing,
+    prices: Option<(f64, f64, f64, Option<u64>)>,
+) -> (f64, f64, f64, Option<u64>) {
+    match (billing, prices) {
+        (nexo_core::config::Billing::Tokens, _) => (1.0, 1.0, 1.0, None),
+        (_, Some(p)) => p,
+        (_, None) => (0.0, 0.0, 0.0, None),
+    }
+}
 pub use directives::{CURATOR_DIRECTIVES, CURATOR_DIRECTIVES_SAID};
 pub use policies::{from_config, working_set_spec, BuiltIn, Compact, Plain, POLICY_NAMES};
 

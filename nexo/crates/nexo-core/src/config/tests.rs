@@ -482,3 +482,25 @@ fn an_added_folder_is_reported_without_the_verbatim_prefix() {
     let (real, _) = cfg.add_dir(d.path(), d.path()).unwrap();
     assert!(!real.to_string_lossy().starts_with(r"\\?\"), "{real:?}");
 }
+
+#[test]
+fn billing_is_read_when_set_and_worked_out_when_not() {
+    let cfg = Config::parse(
+        "[providers.nan]\nprotocol = 'openai-chat'\nbase_url = 'https://api.example.com/v1'\nbilling = 'tokens'\n\
+         [providers.paid]\nprotocol = 'openai-chat'\nbase_url = 'https://api.example.com/v1'\n\
+         [providers.sub]\nprotocol = 'openai-responses'\nlogin = 'codex'\n\
+         [providers.ollama]\nprotocol = 'openai-chat'\nbase_url = 'http://localhost:11434/v1'\n\
+         [providers.v6]\nprotocol = 'openai-chat'\nbase_url = 'http://[::1]:8080'\n",
+    )
+    .unwrap();
+    let b = |p: &str| cfg.providers[p].billing();
+    assert_eq!(
+        [b("nan"), b("paid"), b("sub"), b("ollama"), b("v6")],
+        [Billing::Tokens, Billing::Api, Billing::Plan, Billing::Local, Billing::Local]
+    );
+    // read, so no warning about a key nexo ignores
+    let text = "[providers.nan]\nbilling = 'tokens'\n";
+    assert_eq!(unread_keys(text, &Config::parse(text).unwrap()), None);
+    // a word that is not one of them is refused, not ignored
+    assert!(Config::parse("[providers.nan]\nbilling = 'token'\n").is_err());
+}

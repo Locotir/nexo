@@ -120,6 +120,34 @@ fn a_cache_cheaper_than_the_specs_ratio_is_weighed_at_its_price() {
 }
 
 #[test]
+fn a_cache_price_left_out_is_not_a_free_cache() {
+    let read = |c: &Race| c.masking.as_ref().unwrap().pricing.read_ratio;
+    let mut c = Race::new("").unwrap();
+    // the catalogue gave an input price and no cache price: weighed as free, nothing would ever be cut
+    c.prices(1.25, 0.0);
+    assert!((read(&c) - 0.1).abs() < 1e-9, "{}", read(&c));
+    c.prices(1.25, 0.125);
+    assert!((read(&c) - 0.1).abs() < 1e-9);
+    c.prices(3.0, 0.06);
+    assert!((read(&c) - 0.02).abs() < 1e-9);
+    c.reset();
+    assert!((read(&c) - 0.02).abs() < 1e-9, "a reset keeps the prices");
+    // a switch to a model without them: the default again, not the last model's ratio
+    c.prices(1.0, 0.0);
+    assert!((read(&c) - 0.1).abs() < 1e-9);
+    c.prices(0.0, 0.0);
+    assert!((read(&c) - 0.1).abs() < 1e-9);
+    // a plan that counts every token alike: the cache saves nothing
+    c.prices(1.0, 1.0);
+    assert!((read(&c) - 1.0).abs() < 1e-9);
+    // the spec's ratio wins over every price
+    let mut c = Race::new("ratio=0.3").unwrap();
+    c.prices(1.25, 0.0);
+    c.prices(3.0, 0.06);
+    assert!((read(&c) - 0.3).abs() < 1e-9);
+}
+
+#[test]
 fn cache_pricing_models_write_surcharge_and_long_tier_cliff() {
     // 5-minute write surcharge (1.25x) and 1-hour write surcharge (2.0x) both raise the rewrite bar
     // compared to a no-surcharge provider, and LongTier caps window_span().0 at the cliff.

@@ -31,6 +31,9 @@ pub struct ProviderConfig {
     pub default_model: Option<String>,
     /// Prices per model, per million tokens.
     pub pricing: BTreeMap<String, Pricing>,
+    /// How this provider charges (see [`Billing`]); none: worked out from the login and the address
+    /// ([`ProviderConfig::billing`]).
+    pub billing: Option<Billing>,
     /// Context windows per model, when known.
     pub context_window: BTreeMap<String, u32>,
     /// The most the provider's backend takes in one request whatever the model's own window (a subscription
@@ -44,6 +47,32 @@ pub struct ProviderConfig {
     pub effort: BTreeMap<String, String>,
     /// Settings a protocol may read (`api_version`, `bearer`, `cache`, ...), the `[providers.name.extra]` table; the README lists them.
     pub extra: BTreeMap<String, toml::Value>,
+}
+
+/// How a provider charges, which decides what the context curator saves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Billing {
+    /// Per token at the model's prices: a token read from the cache costs what its price says.
+    Api,
+    /// A subscription metered as a share of its 5-hour or weekly use: weighed at the model's prices.
+    Plan,
+    /// A plan that counts every token alike, read from the cache or not: the cache saves nothing, so the
+    /// curator sends as few tokens as it safely can.
+    Tokens,
+    /// A model on this machine: nothing to pay.
+    Local,
+}
+
+impl Billing {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Billing::Api => "api",
+            Billing::Plan => "plan",
+            Billing::Tokens => "tokens",
+            Billing::Local => "local",
+        }
+    }
 }
 
 /// How long `api_key_cmd` may run unless `extra.api_key_cmd_secs` says otherwise. The lookup happens on every
@@ -195,6 +224,28 @@ impl ProviderConfig {
         }
         let entry = self.auth.as_deref()?;
         crate::auth::get(entry).map(|c| c.secret().to_string())
+    }
+
+    /// How this provider charges: `billing` when set, else `plan` for a subscription login, `local` for a
+    /// server on this machine, `api` otherwise.
+    pub fn billing(&self) -> Billing {
+        if let Some(b) = self.billing {
+            return b;
+        }
+        if self.login.is_some() {
+            return Billing::Plan;
+        }
+        let host = self.base_url.split("://").nth(1).unwrap_or(&self.base_url);
+        let host = host.split('/').next().unwrap_or_default();
+        let host = match host.strip_prefix('[') {
+            Some(v6) => v6.split(']').next().unwrap_or_default(),
+            None => host.rsplit_once(':').map_or(host, |(h, _)| h),
+        };
+        if matches!(host, "localhost" | "127.0.0.1" | "::1" | "0.0.0.0") {
+            Billing::Local
+        } else {
+            Billing::Api
+        }
     }
 
     pub fn pricing_for(&self, model: &str) -> Option<Pricing> {

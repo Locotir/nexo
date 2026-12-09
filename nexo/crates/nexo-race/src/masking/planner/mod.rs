@@ -120,7 +120,7 @@ fn default_cache_ttl() -> f64 {
 impl Default for PricingModel {
     fn default() -> Self {
         Self {
-            read_ratio: 0.10,
+            read_ratio: crate::masking::DEFAULT_READ_RATIO,
             write_ratio: 1.0,
             alpha_out: DEFAULT_ALPHA_OUT,
             long_above: 0,
