@@ -49,7 +49,7 @@ pub const COMMANDS: &[Spec] = &[
     ),
     spec("plan", "common", &["planning"], "[text|off]", "plan mode: reads only, plan to approve"),
     spec("ultracode", "common", &[], "<task>", "plan a multi-agent task for approval"),
-    spec("compact", "common", &[], "", "replace the history with a summary"),
+    spec("compact", "common", &[], "[50k|-50k|summary]", "trim context to current topic, or summary"),
     spec("clear", "common", &["new"], "", "start a new session here"),
     spec("goal", "common", &["g"], "[text|pause|resume|off]", "keep working towards a goal across turns"),
     spec("loop", "common", &[], "<interval> <prompt>|list|cancel <id>", "repeat a prompt in this session (min 60s)"),

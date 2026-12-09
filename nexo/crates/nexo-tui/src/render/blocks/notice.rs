@@ -49,6 +49,8 @@ pub const NOTE: Topic = topic("·", "", Tone::Quiet);
 pub const COMPACTING_TEXT: &str = "compacting the history…";
 /// How the agent starts the line that tells what a compaction did.
 const COMPACTED_PREFIX: &str = "history compacted: ";
+/// How the agent starts the line that tells what an on-demand RACE trim did.
+const TRIMMED_PREFIX: &str = "context trimmed: ";
 /// What the agent says when there is nothing to summarise.
 const NOTHING_TO_COMPACT: &str = "nothing to compact";
 /// What the screen puts where a compaction's line was when it ended with no result.
@@ -103,6 +105,7 @@ impl Rule {
 const RULES: &[Rule] = &[
     rule(COMPACTING_TEXT, COMPACTING, Take::Words("summarising the history")).whole(),
     rule(COMPACTED_PREFIX, COMPACTED, Take::Made(compacted)),
+    rule(TRIMMED_PREFIX, COMPACTED, Take::Made(trimmed)),
     rule(NOTHING_TO_COMPACT, COMPACT, Take::Words("nothing to do")).whole(),
     rule(COMPACTION_STOPPED, COMPACT_STOPPED, Take::Words("stopped")).whole().quiet(),
     rule("compaction ", COMPACT, Take::Rest),
@@ -212,6 +215,19 @@ fn compacted(rest: &str) -> Option<String> {
     Some(said)
 }
 
+/// `~300000 tokens → ~48000 tokens · 42 outputs masked (recallable)` as `300k → 48k tokens · 42 outputs masked (recallable)`.
+fn trimmed(rest: &str) -> Option<String> {
+    let (sizes, detail) = match rest.split_once(" · ") {
+        Some((s, d)) => (s, Some(d)),
+        None => (rest, None),
+    };
+    let mut said = compacted(sizes)?;
+    if let Some(d) = detail {
+        said.push_str(&format!(" · {d}"));
+    }
+    Some(said)
+}
+
 /// What a notice tells of a compaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -224,7 +240,7 @@ pub enum Step {
 pub fn compaction_step(text: &str) -> Option<Step> {
     if text == COMPACTING_TEXT {
         Some(Step::Started)
-    } else if text.starts_with(COMPACTED_PREFIX) {
+    } else if text.starts_with(COMPACTED_PREFIX) || text.starts_with(TRIMMED_PREFIX) {
         Some(Step::Done)
     } else if text == NOTHING_TO_COMPACT {
         Some(Step::Nothing)
@@ -249,7 +265,10 @@ pub fn compacted_stub(before_tokens: u64, after_tokens: u64) -> String {
 
 /// The stub that the agent's result line `text` takes the place of.
 pub fn stub_of(text: &str) -> Option<String> {
-    let (before, after) = text.strip_prefix(COMPACTED_PREFIX)?.split_once(" → ")?;
+    let rest = text
+        .strip_prefix(COMPACTED_PREFIX)
+        .or_else(|| text.strip_prefix(TRIMMED_PREFIX).map(|s| s.split_once(" · ").map_or(s, |(a, _)| a)))?;
+    let (before, after) = rest.split_once(" → ")?;
     Some(compacted_stub(compacted_side(before)?.1, compacted_side(after)?.1))
 }
 

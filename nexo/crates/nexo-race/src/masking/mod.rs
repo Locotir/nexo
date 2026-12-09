@@ -22,11 +22,13 @@ mod ingest;
 mod report;
 #[cfg(test)]
 mod tests;
+mod trim;
 mod view;
 
 pub(crate) use config::strip_legacy_selector;
 pub use config::{is_masking_spec, uses_legacy_spec, Config, Mode};
 use std::sync::Arc;
+pub use trim::{TrimGoal, TrimReport};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};

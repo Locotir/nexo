@@ -160,12 +160,20 @@ impl App {
                 self.modal =
                     Some(Modal::Picker(Picker::new(PickKind::PermissionMode, "Permission mode", items, Some(&cur))));
             }
-            Command::Compact if self.user_messages.is_empty() => {
+            Command::Compact(_) if self.user_messages.is_empty() => {
                 self.notice(Level::Info, "nothing to compact");
             }
-            Command::Compact => {
-                self.send(AgentCommand::Compact);
-                self.flash("compacting…");
+            Command::Compact(mode) => {
+                if matches!(mode, nexo_core::agent::CompactMode::Auto) {
+                    self.send(AgentCommand::Compact);
+                } else {
+                    self.send(AgentCommand::CompactWith { mode });
+                }
+                self.flash(if matches!(mode, nexo_core::agent::CompactMode::Summary) {
+                    "compacting…"
+                } else {
+                    "trimming context…"
+                });
             }
             Command::Clear => {
                 self.clear_transcript();

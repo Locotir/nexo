@@ -26,7 +26,7 @@
                                   │                                                                                        approve, then it writes                   ┃
                                   │ Open                                                            Status bar             click the model: switch · the gauge:      ┃
                                   │ /                      open commands                                                   /context · the cost: /usage · the         ┃
-                                  │ @                      pick a file                                                     goal: its window                          ┃
+                                  │ @                      pick a file                                                     goal: its window                          │
                                   │ !                      run a shell command                                                                                       │
                                   │ Ctrl+Space / Alt+P     open commands over a draft (the draft                                                                     │
                                   │                        comes back)                                                                                               │

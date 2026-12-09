@@ -377,6 +377,61 @@ impl ContextPolicy for BuiltIn {
         self.view_prepared(system_tokens, history, None).await
     }
 
+    async fn force_trim(
+        &mut self,
+        history: &[Message],
+        goal: nexo_race::TrimGoal,
+    ) -> anyhow::Result<Option<nexo_race::TrimReport>> {
+        let (same, tail) = {
+            let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let same = match (g.hint, g.seen_version) {
+                (Some(v), Some(s)) if v == s && history.len() >= g.seen.len() => g.seen.len(),
+                _ => g.seen.iter().zip(history).take_while(|(a, b)| a == b).count(),
+            };
+            (same, history[same..].to_vec())
+        };
+        let inner = std::sync::Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || {
+            let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+            let g = &mut *guard;
+            let hint = g.hint.take();
+            let was_compacted = g.compact_pending;
+            let replay = g.seen.is_empty() && !was_compacted;
+            let fresh = g.seen.is_empty();
+            g.compact_pending = false;
+            g.seen_version = None;
+            if same < g.seen.len() {
+                g.saved_at = 0;
+            }
+            g.seen.truncate(same);
+            g.values.truncate(same);
+            g.hashes.truncate(same);
+            for m in tail {
+                let v = serde_json::to_value(&m)?;
+                g.hashes.push(nexo_race::snapshot::message_hash(&v));
+                g.values.push(v);
+                g.seen.push(m);
+            }
+            g.seen_version = hint;
+            if replay {
+                let from = if fresh { g.take_saved() } else { 0 };
+                g.pending = None;
+                let now =
+                    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+                for p in replay_points(&g.seen, from) {
+                    let _ = g.cur.view_with_prefix(0, &g.values[..p], 0, now);
+                }
+            }
+            let report = g.cur.force_trim(&g.values, goal);
+            if report.is_some_and(|r| r.masked_outputs > 0 || r.hidden_messages > 0) {
+                g.saved_at = 0;
+            }
+            Ok(report)
+        })
+        .await
+        .map_err(|e| anyhow::anyhow!("context trim worker panicked: {e}"))?
+    }
+
     fn reset(&mut self) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.cur.reset();
@@ -476,7 +531,8 @@ impl BuiltIn {
         };
         let inner = std::sync::Arc::clone(&self.inner);
         let (moved, messages, tokens, memory, trailing_ephemeral) = tokio::task::spawn_blocking(move || {
-            let mut g = inner.lock().unwrap_or_else(|e| e.into_inner());
+            let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+            let g = &mut *guard;
             let hint = g.hint.take();
             // the time the view is sent, which tells what the provider's cache still keeps
             let now =

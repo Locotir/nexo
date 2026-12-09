@@ -39,6 +39,12 @@ fn the_table_reads_a_notice_by_how_it_starts() {
     let cases = [
         ("compacting the history…", COMPACTING, "compact", "summarising the history"),
         (self::COMPACTED, notice::COMPACTED, "compact", "412k → 38k tokens · 214 → 12 messages"),
+        (
+            "context trimmed: ~300000 tokens → ~48000 tokens · 42 outputs masked, 18 messages hidden (recallable)",
+            notice::COMPACTED,
+            "compact",
+            "300k → 48k tokens · 42 outputs masked, 18 messages hidden (recallable)",
+        ),
         ("nothing to compact", COMPACT, "compact", "nothing to do"),
         ("compaction stopped", COMPACT_STOPPED, "compact", "stopped"),
         ("compaction waits for the turn to end", COMPACT, "compact", "waits for the turn to end"),

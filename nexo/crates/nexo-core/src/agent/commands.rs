@@ -34,6 +34,21 @@ impl PartialEq for DirectedReply {
     }
 }
 
+/// How `/compact` should trim or summarise the conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CompactMode {
+    /// Under RACE (`curator`), trim the view to the current topic without calling the model or
+    /// mutating history on disk; under `plain`/`compact`, summarise the history as before.
+    Auto,
+    /// Trim the RACE view down to at most `tokens` estimated tokens (one-shot; no permanent cap).
+    Target { tokens: u64 },
+    /// Trim at least `tokens` estimated tokens off the current RACE view (one-shot).
+    Drop { tokens: u64 },
+    /// Always replace the history with a model summary (`/compact summary`).
+    Summary,
+}
+
 /// What the interface asks the agent to do.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -135,8 +150,13 @@ pub enum AgentCommand {
     /// Let the file tools read and write in one more folder (`/add-dir`) and the model know it;
     /// answered with a `Notice`.
     AddDir(std::path::PathBuf),
-    /// Replace the history with a summary of it.
+    /// Trim the context to the current topic under RACE, or replace the history with a summary under
+    /// `plain`/`compact` (same as `CompactWith { mode: CompactMode::Auto }`).
     Compact,
+    /// Explicit `/compact` request: RACE topic trim, token target/drop, or LLM summary.
+    CompactWith {
+        mode: CompactMode,
+    },
     /// Start a new session in the same directory.
     Clear,
     /// Run a shell command outside the model's view (the `!` prefix).

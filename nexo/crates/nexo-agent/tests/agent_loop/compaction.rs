@@ -338,3 +338,118 @@ fn the_curators_goal_request_matches_nexos() {
         assert_eq!(nexo_race::goal_request(&text), ours::goal_request(&text), "{text}");
     }
 }
+
+#[tokio::test]
+async fn compact_under_race_trims_to_current_topic_without_model_call_and_summary_still_summarises() {
+    let d = test_tmpdir().unwrap();
+    data_dir();
+    let big_auth = "fn check_oauth_token() { /* auth */ }\n".repeat(400);
+    let big_billing = "fn invoice_tax_rate() { /* billing */ }\n".repeat(400);
+    std::fs::write(d.path().join("auth.rs"), &big_auth).unwrap();
+    std::fs::write(d.path().join("billing.rs"), &big_billing).unwrap();
+
+    let client = Scripted::new(vec![
+        Reply::Events(call("c1", "read", json!({"path": "auth.rs"}))),
+        Reply::Events(text("Auth audit finished.")),
+        Reply::Events(call("c2", "read", json!({"path": "billing.rs"}))),
+        Reply::Events(text("Looking at invoice_tax_rate in billing.rs.")),
+        Reply::Events(text("After trim reply.")),
+        Reply::Events(text("EXPLICIT SUMMARY")),
+    ]);
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.context.policy = "curator".into();
+    let mut r = start(client.clone(), cfg, None, d.path()).await;
+    r.next().await;
+
+    r.send(AgentCommand::Submit { text: "Rule: keep public API. Audit the auth module.".into(), attachments: vec![] });
+    r.turn().await;
+    r.send(AgentCommand::Submit { text: "Now switch to the billing invoice bug.".into(), attachments: vec![] });
+    r.turn().await;
+    let calls_before = client.requests().len();
+    assert_eq!(calls_before, 4);
+
+    // Default `/compact` under RACE trims without calling the model or erasing history on disk.
+    r.send(AgentCommand::Compact);
+    let evs = r.until(|e| matches!(e, AgentEvent::Notice { text, .. } if text.starts_with("context trimmed:"))).await;
+    assert_eq!(client.requests().len(), calls_before, "RACE trim must make zero model calls");
+    let compacted = evs.iter().find_map(|e| match e {
+        AgentEvent::Compacted { before_tokens, after_tokens } => Some((*before_tokens, *after_tokens)),
+        _ => None,
+    });
+    let (before_tok, after_tok) = compacted.expect("trim emits Compacted");
+    assert!(after_tok < before_tok, "expected smaller view: {before_tok} -> {after_tok}");
+    let ctx = evs.iter().rev().find_map(|e| match e {
+        AgentEvent::Context { view_tokens, history_tokens, .. } => Some((*view_tokens, *history_tokens)),
+        _ => None,
+    });
+    let (view_tok, hist_tok) = ctx.expect("trim refreshes Context");
+    assert!(view_tok < hist_tok, "history stays whole on disk while view shrinks: view={view_tok} hist={hist_tok}");
+
+    // The next request actually sends the trimmed view (billing kept, auth dropped).
+    r.send(AgentCommand::Submit { text: "Continue billing work".into(), attachments: vec![] });
+    r.turn().await;
+    let next_req = serde_json::to_string(&client.requests()[calls_before].messages).unwrap();
+    assert!(next_req.contains("keep public API"), "m0 must remain in trimmed request");
+    assert!(next_req.contains("invoice_tax_rate"), "active topic file must remain");
+    assert!(!next_req.contains("check_oauth_token"), "off-topic file should be trimmed out");
+
+    // Explicit `/compact summary` still calls the model summariser even under RACE.
+    let before_sum = client.requests().len();
+    r.send(AgentCommand::CompactWith { mode: nexo_core::agent::CompactMode::Summary });
+    r.until(|e| matches!(e, AgentEvent::Notice { text, .. } if text.starts_with("history compacted:"))).await;
+    assert_eq!(client.requests().len(), before_sum + 1, "explicit summary must call the model");
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn compact_with_target_and_drop_tokens_trims_under_race() {
+    let d = test_tmpdir().unwrap();
+    data_dir();
+    for i in 0..4 {
+        std::fs::write(d.path().join(format!("f{i}.rs")), format!("fn work_{i}() {{}}\n").repeat(350)).unwrap();
+    }
+    let client = Scripted::new(vec![
+        Reply::Events(call("c0", "read", json!({"path": "f0.rs"}))),
+        Reply::Events(text("Read f0.")),
+        Reply::Events(call("c1", "read", json!({"path": "f1.rs"}))),
+        Reply::Events(text("Read f1.")),
+        Reply::Events(call("c2", "read", json!({"path": "f2.rs"}))),
+        Reply::Events(text("Read f2.")),
+        Reply::Events(call("c3", "read", json!({"path": "f3.rs"}))),
+        Reply::Events(text("Read f3.")),
+    ]);
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.context.policy = "curator".into();
+    let mut r = start(client.clone(), cfg, None, d.path()).await;
+    r.next().await;
+
+    for i in 0..4 {
+        r.send(AgentCommand::Submit { text: format!("Inspect f{i}.rs"), attachments: vec![] });
+        r.turn().await;
+    }
+    let calls_before = client.requests().len();
+
+    r.send(AgentCommand::CompactWith { mode: nexo_core::agent::CompactMode::Drop { tokens: 2_000 } });
+    let evs = r.until(|e| matches!(e, AgentEvent::Notice { text, .. } if text.starts_with("context trimmed:"))).await;
+    assert_eq!(client.requests().len(), calls_before);
+    let (b1, a1) = evs
+        .iter()
+        .find_map(|e| match e {
+            AgentEvent::Compacted { before_tokens, after_tokens } => Some((*before_tokens, *after_tokens)),
+            _ => None,
+        })
+        .expect("drop emits Compacted");
+    assert!(b1.saturating_sub(a1) >= 2_000, "expected >=2k dropped: {b1} -> {a1}");
+
+    r.send(AgentCommand::CompactWith { mode: nexo_core::agent::CompactMode::Target { tokens: 1_500 } });
+    let evs2 = r.until(|e| matches!(e, AgentEvent::Notice { text, .. } if text.starts_with("context trimmed:"))).await;
+    let (_, a2) = evs2
+        .iter()
+        .find_map(|e| match e {
+            AgentEvent::Compacted { before_tokens, after_tokens } => Some((*before_tokens, *after_tokens)),
+            _ => None,
+        })
+        .expect("target emits Compacted");
+    assert!(a2 < a1, "target trim should shrink further: {a1} -> {a2}");
+    r.stop().await;
+}

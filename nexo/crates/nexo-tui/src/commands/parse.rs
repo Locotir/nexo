@@ -1,5 +1,6 @@
 //! The `Command` a typed `/line` stands for, and how a line is parsed into one.
 
+use nexo_core::agent::CompactMode;
 use nexo_core::permission::PermissionMode;
 
 use super::table::{hidden, lookup, sub};
@@ -63,7 +64,7 @@ pub enum Command {
     Timestamps,
     /// `/goal text` sets, `/goal` shows, `/goal pause` and `/goal resume` hold it and go on, `/goal off` clears.
     Goal(GoalArg),
-    Compact,
+    Compact(CompactMode),
     Clear,
     Sessions,
     /// `/resume <id or title>`: that session, without the picker.
@@ -297,7 +298,10 @@ pub fn parse(line: &str) -> Option<Command> {
             // only a bare word: `/goal pause the cron jobs` is a goal; `res` is `resume`
             Some(t) => goal_word(t).unwrap_or_else(|| GoalArg::Set(t.to_string())),
         }),
-        "compact" => Command::Compact,
+        "compact" => match parse_compact_arg(arg.as_deref()) {
+            Some(mode) => Command::Compact(mode),
+            None => Command::BadArgument("compact".into(), arg.unwrap_or_default()),
+        },
         "clear" => Command::Clear,
         "resume" => match arg {
             Some(s) if s == "tree" => Command::Tree,
@@ -334,4 +338,46 @@ pub fn parse(line: &str) -> Option<Command> {
         "quit" => Command::Quit,
         other => Command::Unknown(other.to_string()),
     })
+}
+
+/// Parses an optional `/compact` argument:
+/// - empty -> `CompactMode::Auto` (topic trim under RACE, summary under plain/compact)
+/// - `summary` / `summarize` / `summarise` -> `CompactMode::Summary`
+/// - `50k` / `50000` / `0.2m` -> `CompactMode::Target { tokens }`
+/// - `-50k` / `-50000` -> `CompactMode::Drop { tokens }`
+fn parse_compact_arg(arg: Option<&str>) -> Option<CompactMode> {
+    let Some(raw) = arg.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Some(CompactMode::Auto);
+    };
+    let low = raw.to_ascii_lowercase();
+    if matches!(low.as_str(), "summary" | "summarize" | "summarise") {
+        return Some(CompactMode::Summary);
+    }
+    if let Some(rest) = low.strip_prefix('-') {
+        return parse_token_count(rest.trim()).map(|tokens| CompactMode::Drop { tokens });
+    }
+    parse_token_count(&low).map(|tokens| CompactMode::Target { tokens })
+}
+
+fn parse_token_count(s: &str) -> Option<u64> {
+    let cleaned = s.replace(['_', ','], "");
+    let (num_str, mult) = if let Some(n) = cleaned.strip_suffix('k') {
+        (n, 1_000.0)
+    } else if let Some(n) = cleaned.strip_suffix('m') {
+        (n, 1_000_000.0)
+    } else {
+        (cleaned.as_str(), 1.0)
+    };
+    if num_str.is_empty() || num_str.starts_with(['+', '-']) {
+        return None;
+    }
+    let val: f64 = num_str.parse().ok()?;
+    if !val.is_finite() || val <= 0.0 {
+        return None;
+    }
+    let scaled = (val * mult).round();
+    if scaled < 1.0 || scaled > u64::MAX as f64 {
+        return None;
+    }
+    Some(scaled as u64)
 }

@@ -229,7 +229,7 @@ fn knows_what_the_draft_wants() {
     assert_eq!(wanted("/model x", 8), Some((PaletteKind::Args("model".into()), 7, "x".into())));
     assert_eq!(wanted("/m  ds/c", 8), Some((PaletteKind::Args("model".into()), 4, "ds/c".into())));
     assert_eq!(wanted("/goal fix the tests", 19), None, "free text past the first word");
-    assert_eq!(wanted("/compact x", 10), None, "no values to list");
+    assert_eq!(wanted("/clear x", 8), None, "no values to list");
     assert_eq!(wanted("/model x", 3), None, "the cursor is in the name");
     assert_eq!(wanted("look at @src/ma", 15), Some((PaletteKind::Files, 9, "src/ma".into())));
     assert_eq!(wanted("plain text", 10), None);

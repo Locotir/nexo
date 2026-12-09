@@ -50,7 +50,7 @@
  /session      [new|fork|rewind|undo|rename…      sessions: new, fork, undo, rename, export
  /plan         [text|off]                         plan mode: reads only, plan to approve
  /ultracode    <task>                             plan a multi-agent task for approval
- /compact                                         replace the history with a summary
+ /compact      [50k|-50k|summary]                 trim context to current topic, or summary
  /clear                                           start a new session here
  /goal         [text|pause|resume|off]            keep working towards a goal across turns
                                                                1/26                                                               15 more ↓

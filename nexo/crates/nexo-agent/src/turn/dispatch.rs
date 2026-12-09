@@ -64,7 +64,21 @@ pub(super) async fn on_command(rt: &mut Runtime, cmd: AgentCommand) -> ControlFl
             if rt.turn.is_some() {
                 notice(&rt.events, Level::Warn, "compaction waits for the turn to end");
             } else {
-                compact_now(&rt.state, &rt.events, None, &CancellationToken::new()).await;
+                compact_or_trim(
+                    &rt.state,
+                    &rt.events,
+                    &mut rt.saving,
+                    nexo_core::agent::CompactMode::Auto,
+                    &CancellationToken::new(),
+                )
+                .await;
+            }
+        }
+        AgentCommand::CompactWith { mode } => {
+            if rt.turn.is_some() {
+                notice(&rt.events, Level::Warn, "compaction waits for the turn to end");
+            } else {
+                compact_or_trim(&rt.state, &rt.events, &mut rt.saving, mode, &CancellationToken::new()).await;
             }
         }
         AgentCommand::Clear => {

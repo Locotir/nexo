@@ -32,6 +32,7 @@ fn base_args(name: &str) -> &'static [(&'static str, &'static str)] {
         "fast" => &[("on", "use the fast version"), ("off", "back to the base model")],
         "plan" => &[("off", "leave plan mode")],
         "budget" => &[("off", "no limit for this session")],
+        "compact" => &[("summary", "replace the history with a model summary")],
         "jobs" => &[("kill", "stop every background job (or `kill <id>`)")],
         _ => &[],
     }

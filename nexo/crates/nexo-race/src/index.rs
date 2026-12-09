@@ -159,6 +159,11 @@ impl Index {
         self.need.is_empty() || self.lines == 0
     }
 
+    /// Number of indexed lines that contain `key` (0 when absent).
+    pub(crate) fn post_count(&self, key: u64) -> usize {
+        self.posts.get(&key).map_or(0, Vec::len)
+    }
+
     /// Whether line ``p`` holds key ``k``.
     fn holds(&self, k: u64, p: Post) -> bool {
         self.posts.get(&k).is_some_and(|v| v.binary_search(&p).is_ok())

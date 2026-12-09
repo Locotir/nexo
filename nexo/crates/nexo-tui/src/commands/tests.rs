@@ -320,7 +320,8 @@ fn knows_which_arguments_it_can_list() {
     for name in ["permissions", "prompt", "copy", "model", "effort", "theme", "goal"] {
         assert!(takes_listed_args(name), "{name}");
     }
-    assert!(takes_listed_args("rename") && takes_listed_args("export") && !takes_listed_args("compact"));
+    assert!(takes_listed_args("rename") && takes_listed_args("export") && takes_listed_args("compact"));
+    assert!(!closed_args("compact"), "/compact accepts free token counts alongside `summary`");
     for (v, _) in fixed_args("permissions") {
         assert!(PermissionMode::parse(v).is_some(), "{v}");
     }
@@ -496,4 +497,19 @@ fn every_name_and_alias_of_the_old_54_command_table_still_parses_and_resolves() 
         }
     }
     assert_eq!(parse("/context-live"), parse("/context live"));
+}
+
+#[test]
+fn compact_parses_topic_trim_targets_drops_and_summary() {
+    use nexo_core::agent::CompactMode;
+    assert_eq!(parse("/compact"), Some(Command::Compact(CompactMode::Auto)));
+    assert_eq!(parse("/compact summary"), Some(Command::Compact(CompactMode::Summary)));
+    assert_eq!(parse("/compact summarise"), Some(Command::Compact(CompactMode::Summary)));
+    assert_eq!(parse("/compact 50k"), Some(Command::Compact(CompactMode::Target { tokens: 50_000 })));
+    assert_eq!(parse("/compact 50_000"), Some(Command::Compact(CompactMode::Target { tokens: 50_000 })));
+    assert_eq!(parse("/compact 0.2m"), Some(Command::Compact(CompactMode::Target { tokens: 200_000 })));
+    assert_eq!(parse("/compact -80k"), Some(Command::Compact(CompactMode::Drop { tokens: 80_000 })));
+    assert_eq!(parse("/compact -12000"), Some(Command::Compact(CompactMode::Drop { tokens: 12_000 })));
+    assert!(matches!(parse("/compact 0"), Some(Command::BadArgument(c, _)) if c == "compact"));
+    assert!(matches!(parse("/compact nonsense"), Some(Command::BadArgument(c, _)) if c == "compact"));
 }

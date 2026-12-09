@@ -215,6 +215,22 @@ default ratio.
 
 `masking=1`, `masking=auto|mask|off` and `engine=masking` select the engine explicitly (`engine=default` and `engine=race` are accepted too).
 
+## On-demand trimming (`/compact`)
+
+When RACE (`auto`/`curator`) is active, `/compact` trims the current view immediately without calling a model
+or rewriting the history on disk (every hidden message and masked tool output stays recallable via `recall`,
+`m0` and the latest request stay intact, and no permanent small window is imposed):
+
+- `/compact`: keeps only material relevant to the current topic (contiguous topic turns, active topic-file
+  reads, latest current-turn outputs, unresolved failures, and ledger rules), masking off-topic/stale tool
+  outputs and hiding off-topic earlier turns.
+- `/compact 50k` (or `/compact 50000`): one-shot trim down to at most the requested token target, cutting
+  lowest-value outputs first and older turns only if still above target.
+- `/compact -80k`: one-shot trim removing at least the requested number of tokens from the current view.
+- `/compact summary`: forces classic LLM history summarisation even while RACE is active.
+
+Under `plain` or `compact` policies, `/compact` keeps its classic summarisation behaviour.
+
 ## Margins that stack
 
 Three margins apply to the window, one over the other: the host keeps the view at 0.95 of the window divided

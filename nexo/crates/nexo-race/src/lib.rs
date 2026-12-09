@@ -41,6 +41,7 @@ mod tools;
 mod words;
 
 pub use engine::{keywords, label, Added, AddedKind, AddedState};
+pub use masking::{TrimGoal, TrimReport};
 pub use memory::{Cell, Memory, State, Zone};
 pub use msg::{
     goal_request, ATTACHED, GOAL_CONTINUE_MARK, GOAL_MET_HEAD, GOAL_PAUSED_HEAD, GOAL_SET_MARK, INCLUDED, PERSON_MARK,

@@ -29,7 +29,7 @@ mod forced;
 mod voluntary;
 
 /// Minimum token savings to bother masking a tool result (tiny results cost as much as their stub).
-const MIN_MASK_SAVING: i64 = 48;
+pub(crate) const MIN_MASK_SAVING: i64 = 48;
 /// Share of effective ceiling to land on during a forced cut (leaves ~30% cache-hit runway).
 const FORCED_LAND_FRAC: f64 = 0.70;
 /// Default output/input price multiplier when host does not specify output price separately.

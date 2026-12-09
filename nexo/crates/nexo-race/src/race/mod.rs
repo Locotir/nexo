@@ -206,6 +206,21 @@ impl Race {
         self.masking.as_mut().map(|m| m.take_events()).unwrap_or_default()
     }
 
+    /// Perform an explicit one-shot trim on `messages` without calling a model or mutating history.
+    /// Returns `None` when running the legacy engine (which has no masking planner).
+    pub fn force_trim(
+        &mut self,
+        messages: &[Value],
+        goal: crate::masking::TrimGoal,
+    ) -> Option<crate::masking::TrimReport> {
+        let masking = self.masking.as_mut()?;
+        self.cal_fresh |= masking.sync_with_prefix(messages, 0);
+        masking.set_msg_overhead(&self.msg_overhead);
+        let report = masking.force_trim(messages, goal);
+        self.cal_seen = messages.len();
+        Some(report)
+    }
+
     /// Mark the next history as a compaction, retaining rules and standing facts that its summary omitted.
     /// Ordinary edits and rewinds must not call this method. Call it after each successful compaction,
     /// before the next view (including when the replacement happens to equal the old history).

@@ -2,6 +2,150 @@
 
 use super::*;
 
+/// Handles `/compact` according to the requested mode and active context policy:
+/// - `Summary` always runs model-based history summarisation (`compact_now`).
+/// - Under `curator` (RACE), `Auto` trims to the current topic and `Target`/`Drop` trim to a token
+///   budget without calling the model or mutating history on disk (all trimmed content stays recallable).
+/// - Under `plain` / `compact`, `Auto` runs model-based summarisation as before.
+pub(super) async fn compact_or_trim(
+    state: &Shared,
+    events: &EventTx,
+    saving: &mut Option<std::thread::JoinHandle<std::io::Result<()>>>,
+    mode: nexo_core::agent::CompactMode,
+    cancel: &CancellationToken,
+) -> bool {
+    use nexo_core::agent::CompactMode;
+    if matches!(mode, CompactMode::Summary) {
+        return compact_now(state, events, None, cancel).await;
+    }
+    let mut guard = state.lock().await;
+    let st = &mut *guard;
+    if st.history.is_empty() {
+        notice(events, Level::Info, "nothing to compact");
+        return false;
+    }
+    if st.policy.name() != "curator" {
+        return match mode {
+            CompactMode::Auto => {
+                let keep = st.history.len();
+                compact_locked(st, keep, cancel).await
+            }
+            CompactMode::Target { .. } | CompactMode::Drop { .. } => {
+                notice(
+                    events,
+                    Level::Warn,
+                    "/compact: token targets require the RACE context policy; use `/compact summary` to summarise",
+                );
+                false
+            }
+            CompactMode::Summary => unreachable!(),
+        };
+    }
+
+    let goal = match mode {
+        CompactMode::Auto => nexo_race::TrimGoal::CurrentTopic,
+        CompactMode::Target { tokens } => nexo_race::TrimGoal::TargetTokens(tokens),
+        CompactMode::Drop { tokens } => nexo_race::TrimGoal::DropTokens(tokens),
+        CompactMode::Summary => unreachable!(),
+    };
+
+    // Sync tool list, host overhead and history version before trimming so `recall` hints and token
+    // counts match what the next model call would send.
+    let specs = offered(st);
+    let names: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
+    st.policy.tools(&names);
+    let (_, cfg, model) = st.target.get();
+    st.policy.pin_tails(matches!(cfg.protocol.as_str(), "openai-responses" | "openai-chat" | "copilot"));
+    st.policy.host_tail(None);
+    let (overhead, _) = message_overheads(&st.history, &cfg.protocol, &model, st.tok_ratio);
+    st.policy.msg_overhead(overhead);
+    st.policy.history_version(st.history.version());
+
+    let report = match st.policy.force_trim(&st.history, goal).await {
+        Ok(Some(rep)) => rep,
+        Ok(None) => {
+            // Legacy curator engine has no masking trim: fall back to summary on bare `/compact`.
+            return match mode {
+                CompactMode::Auto => {
+                    let keep = st.history.len();
+                    compact_locked(st, keep, cancel).await
+                }
+                _ => {
+                    notice(
+                        events,
+                        Level::Warn,
+                        "/compact: token targets require the default RACE engine; use `/compact summary` to summarise",
+                    );
+                    false
+                }
+            };
+        }
+        Err(e) => {
+            notice_failure(events, "Could not trim the context", &e, &["Try `/compact summary` instead."]);
+            return false;
+        }
+    };
+
+    if report.masked_outputs == 0 && report.hidden_messages == 0 {
+        if report.hit_floor {
+            notice(
+                events,
+                Level::Info,
+                format!(
+                    "compact: already at safe floor (~{} tokens); use `/compact summary` to summarise prose",
+                    report.before_tokens
+                ),
+            );
+        } else {
+            notice(events, Level::Info, "nothing to compact");
+        }
+        return false;
+    }
+
+    let race_events = st.policy.race_events();
+    if !race_events.is_empty() {
+        st.session.record_race(race_events);
+    }
+    st.last_prompt = None;
+    saved_state::save_now(st, saving);
+    emit(
+        events,
+        AgentEvent::Compacted {
+            before_tokens: report.before_tokens.min(u32::MAX as u64) as u32,
+            after_tokens: report.after_tokens.min(u32::MAX as u64) as u32,
+        },
+    );
+    // Refresh the live view immediately so the TUI context gauge reflects the trimmed view while
+    // keeping the real full `history_tokens` intact.
+    view_now(st, 0).await;
+    notice(events, Level::Info, format_trim_notice(report));
+    true
+}
+
+fn format_trim_notice(report: nexo_race::TrimReport) -> String {
+    let mut parts = Vec::new();
+    if report.masked_outputs > 0 {
+        parts.push(format!(
+            "{} {}",
+            report.masked_outputs,
+            if report.masked_outputs == 1 { "output masked" } else { "outputs masked" }
+        ));
+    }
+    if report.hidden_messages > 0 {
+        parts.push(format!(
+            "{} {}",
+            report.hidden_messages,
+            if report.hidden_messages == 1 { "message hidden" } else { "messages hidden" }
+        ));
+    }
+    let detail = parts.join(", ");
+    let floor = if report.hit_floor { " · floor reached (/compact summary for prose)" } else { "" };
+    format!(
+        "context trimmed: ~{} tokens → ~{} tokens · {} (recallable){floor}",
+        report.before_tokens, report.after_tokens, detail
+    )
+}
+
 /// Compacts the history now. `in_turn` keeps the request in progress whole.
 /// Returns whether it happened.
 pub(super) async fn compact_now(
