@@ -44,7 +44,8 @@ pub(crate) async fn run(mut cmd: tokio::process::Command, limit: Duration) -> Re
     #[cfg(unix)]
     cmd.process_group(0);
     let mut child = cmd.spawn().map_err(|e| format!("cannot start the checker: {e}"))?;
-    let pid = child.id();
+    // declared after `child`: dropped before it. A cancelled check ends the whole group, not only cargo
+    let mut guard = crate::bash::GroupGuard { pid: child.id() };
     let mut out = child.stdout.take().ok_or("no stdout")?;
     let mut err = child.stderr.take().ok_or("no stderr")?;
     let work = async {
@@ -70,11 +71,12 @@ pub(crate) async fn run(mut cmd: tokio::process::Command, limit: Duration) -> Re
         (o, e, ok)
     };
     match tokio::time::timeout(limit, work).await {
-        Ok(r) => Ok(r),
-        Err(_) => {
-            crate::bash::kill_group(pid);
-            Err(format!("the checker did not finish in {} s", limit.as_secs()))
+        Ok(r) => {
+            guard.pid = None;
+            Ok(r)
         }
+        // the guard kills the group on return
+        Err(_) => Err(format!("the checker did not finish in {} s", limit.as_secs())),
     }
 }
 
@@ -192,5 +194,17 @@ mod tests {
         let r = run(c, Duration::from_millis(500)).await;
         assert!(r.is_err());
         assert!(t.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_cancelled_check_kills_the_group() {
+        let gone = crate::util::grandchild_gone_after_drop(|script| {
+            let mut c = tokio::process::Command::new("sh");
+            c.args(["-c", &script]);
+            run(c, LIMIT)
+        })
+        .await;
+        assert!(gone, "the checker's child outlived the cancelled check");
     }
 }

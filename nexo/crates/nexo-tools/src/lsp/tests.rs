@@ -247,6 +247,19 @@ fn a_huge_content_length_ends_the_connection_instead_of_allocating() {
     });
 }
 
+/// A dropped server ends what it started too: a launcher or a server that forks leaves no orphans.
+#[cfg(unix)]
+#[test]
+fn a_dropped_server_kills_its_group() {
+    crate::util::run_bounded(Duration::from_secs(30), "a_dropped_server_kills_its_group", async {
+        let gone = crate::util::grandchild_gone_after_drop(|script| async move {
+            Server::start(&["sh", "-c", &script], Path::new("/")).await
+        })
+        .await;
+        assert!(gone, "the server's child outlived the server");
+    });
+}
+
 /// A header line that never ends is cut off at its limit, so the reader cannot grow without bound.
 #[cfg(unix)]
 #[test]

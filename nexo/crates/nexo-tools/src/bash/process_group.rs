@@ -2,8 +2,8 @@ use super::*;
 
 /// Kills the command's process group when the call is dropped before the command ended (the
 /// person interrupted the turn): `kill_on_drop` alone ends the shell, not what it started.
-pub(super) struct GroupGuard {
-    pub(super) pid: Option<u32>,
+pub(crate) struct GroupGuard {
+    pub(crate) pid: Option<u32>,
 }
 
 impl Drop for GroupGuard {

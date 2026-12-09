@@ -31,13 +31,11 @@ pub(super) struct Server {
     open: Mutex<HashMap<String, i64>>,
     /// The server's output ended: it exited or died.
     pub(super) dead: Arc<AtomicBool>,
-    /// The server's process, for ending its whole tree on Windows (a launcher may stand in front).
-    #[cfg_attr(not(windows), allow(dead_code))]
+    /// The server's process, for ending its whole group or tree (a launcher may stand in front).
     pid: Option<u32>,
     _child: Child,
 }
 
-#[cfg(windows)]
 impl Drop for Server {
     fn drop(&mut self) {
         // `kill_on_drop` ends the process it started, not what that started; an orphan keeps the pipes open
@@ -81,15 +79,17 @@ impl Server {
         if let Some(env) = crate::child_env() {
             child.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
         }
-        let mut child = child
+        child
             .args(&cmd[1..])
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|e| format!("cannot start {}: {e}", cmd[0]))?;
+            .kill_on_drop(true);
+        // its own group on unix, so that dropping the server ends what it started too
+        #[cfg(unix)]
+        child.process_group(0);
+        let mut child = child.spawn().map_err(|e| format!("cannot start {}: {e}", cmd[0]))?;
         let pid = child.id();
         let stdin = child.stdin.take().ok_or("no stdin")?;
         let stdout = child.stdout.take().ok_or("no stdout")?;

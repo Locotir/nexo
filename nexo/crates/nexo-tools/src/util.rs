@@ -363,6 +363,41 @@ pub(crate) fn run_bounded<F: std::future::Future>(limit: std::time::Duration, na
     out.unwrap_or_else(|_| panic!("{name}: still running after {} s", limit.as_secs()))
 }
 
+/// For the tests that dropping a command ends what it started: `start` gets a shell script that puts a
+/// `sleep` in the background and writes its pid to a file; once that file is there the command is dropped.
+/// Whether that `sleep` is gone within a second (if not, it is killed here, so a failed test leaves nothing).
+#[cfg(all(test, unix))]
+pub(crate) async fn grandchild_gone_after_drop<F, Fut>(start: F) -> bool
+where
+    F: FnOnce(String) -> Fut,
+    Fut: std::future::Future,
+{
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("pid");
+    let mut command = Box::pin(start(format!("sleep 30 & echo $! > '{}'; wait", file.display())));
+    let pid: i32 = loop {
+        tokio::select! {
+            _ = &mut command => panic!("the command ended before it was dropped"),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(20)) => {}
+        }
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        if let Some(pid) = text.strip_suffix('\n').and_then(|p| p.parse().ok()) {
+            break pid;
+        }
+    };
+    drop(command);
+    for _ in 0..50 {
+        // SAFETY: signal 0 only asks whether the process is there
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    // SAFETY: the `sleep` this test started
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
