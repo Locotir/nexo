@@ -1,0 +1,12 @@
+    here; send a message to go on      │
+                                       │
+  ◇ 2 skills:                          │
+      /review  (project)  review the   │
+    diff                               │
+      /ship  (home)  cut a release     │
+                                       ┃
+  ⟳ compact  summarising the history  ⠋┃
+                                       ┃
+─ ask ──────────────────────────────────
+›   ask anything
+ nexo │ deepseek-chat │ ask      │ 10:00

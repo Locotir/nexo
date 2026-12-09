@@ -41,21 +41,21 @@ fn goal_pause_acknowledgements_are_dim_but_warnings_keep_their_color() {
     let theme = Theme::nexo();
     let text = "the goal is already paused · /goal resume goes on";
     for cols in [24, 80] {
+        // the icon and the label say it is the goal's; the words after them stay dim
         let b = Block::Notice { level: Level::Info, text: text.into() };
         let rows = b.render(cols, &theme, opts());
         assert!(texts(&rows).join(" ").contains("/goal resume"));
-        assert!(rows
-            .iter()
-            .flat_map(|l| &l.spans)
-            .filter(|s| !s.content.trim().is_empty())
-            .all(|s| s.style.fg == Some(theme.dim)));
+        assert!(texts(&rows)[0].starts_with("◎ goal  "), "{:?}", texts(&rows));
+        let spans: Vec<&Span> = rows.iter().flat_map(|l| &l.spans).filter(|s| !s.content.trim().is_empty()).collect();
+        assert_eq!((spans[0].style, spans[1].style), (theme.style(theme.accent), theme.bold(theme.accent)));
+        assert!(spans[2..].iter().all(|s| s.style.fg == Some(theme.dim)));
+        // a warning: its colour on the icon and the label, its words in the text colour
         let b = Block::Notice { level: Level::Warn, text: text.into() };
         let rows = b.render(cols, &theme, opts());
-        assert!(rows
-            .iter()
-            .flat_map(|l| &l.spans)
-            .filter(|s| !s.content.trim().is_empty())
-            .all(|s| s.style.fg == Some(theme.warn)));
+        assert!(texts(&rows)[0].starts_with("▲ goal  "), "{:?}", texts(&rows));
+        let spans: Vec<&Span> = rows.iter().flat_map(|l| &l.spans).filter(|s| !s.content.trim().is_empty()).collect();
+        assert_eq!((spans[0].style, spans[1].style), (theme.style(theme.warn), theme.bold(theme.warn)));
+        assert!(spans[2..].iter().all(|s| s.style.fg == Some(theme.fg) || s.content.trim() == "·"));
     }
 }
 

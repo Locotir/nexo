@@ -123,7 +123,7 @@ impl App {
         // an error is a card; one with no cause of its own (an old session) has its text as the title
         if level == Level::Error {
             self.push_problem(Box::new(nexo_core::Problem::from_text(&text)));
-        } else {
+        } else if level != Level::Info || !self.compaction_notice(&text) {
             self.push(Block::Notice { level, text });
         }
     }

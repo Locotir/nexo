@@ -141,6 +141,31 @@ fn conversation(a: &mut App) {
     }
 }
 
+/// The lines nexo writes about its own work: one of each kind the screen knows, one it does not, two
+/// warnings, a list, and a compaction that still runs.
+fn notices(a: &mut App) {
+    a.handle_agent(AgentEvent::History { index: 0, message: Message::user("tidy the history and go on") });
+    for (level, text) in [
+        (Level::Info, "history compacted: 214 messages, ~412000 tokens → 12 messages, ~38000 tokens"),
+        (Level::Info, "goal cleared"),
+        (Level::Info, "loop #3: running scheduled prompt"),
+        (Level::Info, "⟳ checkpoint 4 · $1.23 · 37 calls · continue"),
+        (Level::Info, "exported to /tmp/project/session.md"),
+        (Level::Warn, "the session is not being saved: no space left on device"),
+        (Level::Warn, "interrupted · the reply above stops here; send a message to go on"),
+        (Level::Info, "2 skills:\n  /review  (project)  review the diff\n  /ship  (home)  cut a release"),
+        (Level::Info, "compacting the history…"),
+    ] {
+        a.handle_agent(AgentEvent::Notice { level, text: text.into(), problem: None });
+    }
+    // the wall clock never reaches a capture
+    for b in a.blocks.iter_mut() {
+        if let nexo_tui::render::blocks::Block::Progress { started, .. } = b {
+            *started = None;
+        }
+    }
+}
+
 /// A second turn at work: a shell command running and a sub-agent started by the `task` tool.
 fn running(a: &mut App) {
     a.handle_agent(AgentEvent::History { index: 2, message: Message::user("now run the whole suite") });
@@ -221,6 +246,7 @@ fn scene(name: &str) -> App {
     match name {
         "empty" => {}
         "conversation" => conversation(&mut a),
+        "notices" => notices(&mut a),
         "palette" => {
             conversation(&mut a);
             a.input.set_text("/");
@@ -302,13 +328,14 @@ fn scene(name: &str) -> App {
     a
 }
 
-const SCENES: [&str; 14] = [
+const SCENES: [&str; 15] = [
     "help",
     "sessions",
     "running",
     "retry",
     "empty",
     "conversation",
+    "notices",
     "palette",
     "palette-filtered",
     "palette-recent",

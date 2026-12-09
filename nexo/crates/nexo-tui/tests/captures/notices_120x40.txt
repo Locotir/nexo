@@ -1,0 +1,40 @@
+  ▌ tidy the history and go on
+
+  ✓ compact     412k → 38k tokens · 214 → 12 messages
+
+  ◎ goal        cleared
+
+  ↻ loop #3     running scheduled prompt
+
+  ⚑ checkpoint  4 · $1.23 · 37 calls · continue
+
+  ◇ exported to /tmp/project/session.md
+
+  ▲ session     not being saved: no space left on device
+
+  ▲ interrupted · the reply above stops here; send a message to go on
+
+  ◇ 2 skills:
+      /review  (project)  review the diff
+      /ship  (home)  cut a release
+
+  ⟳ compact     summarising the history  ⠋
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+›   ask anything
+ ? help
+ nexo │ deepseek/deepseek-chat │ /tmp/project │ ask │ ━━━━━━━━ ~0% 0 │ session ⠋ counting…                       │ 10:00

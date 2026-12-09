@@ -118,7 +118,8 @@ impl App {
                 if let Some(card) = card {
                     self.repaint_at(card);
                 }
-            } else if matches!(self.blocks[i], Block::Tool { .. }) {
+            } else if matches!(self.blocks[i], Block::Tool { .. } | Block::Progress { .. }) {
+                // paint only: a card's clock and a running line's spinner keep the rows they take
                 if repaint {
                     self.repaint_at(i);
                 }
@@ -376,7 +377,13 @@ impl App {
         if matches!(self.modal, Some(Modal::Permission(_))) {
             return Some(crate::render::phase::Phase::Waiting.label().into());
         }
-        let live = self.blocks.iter().rev().take_while(|b| !b.starts_request()).find(|b| b.is_live());
+        // a line that reports work of its own (a compaction) says it itself: it never hides a running call
+        let live = self
+            .blocks
+            .iter()
+            .rev()
+            .take_while(|b| !b.starts_request())
+            .find(|b| b.is_live() && !matches!(b, Block::Progress { .. }));
         use crate::render::phase::{phase_of_tool, Phase};
         Some(
             match live {

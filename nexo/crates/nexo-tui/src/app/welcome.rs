@@ -81,7 +81,9 @@ impl App {
     /// Nothing said yet: only the banner, and maybe notices under it. The banner itself
     /// stays at the top of the transcript and scrolls away with it.
     pub fn fresh(&self) -> bool {
-        self.blocks.iter().all(|b| matches!(b, Block::Welcome { .. } | Block::Notice { .. } | Block::Problem { .. }))
+        self.blocks.iter().all(|b| {
+            matches!(b, Block::Welcome { .. } | Block::Notice { .. } | Block::Progress { .. } | Block::Problem { .. })
+        })
     }
 
     fn since_opened(&self) -> u64 {

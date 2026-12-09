@@ -36,12 +36,14 @@ use ratatui::Terminal;
 use crate::render::blocks::Block;
 
 /// How many blocks are settled: all of them while nothing runs; during a turn, every block before
-/// the request that started it (the turn in progress stays in the live zone).
+/// the request that started it (the turn in progress stays in the live zone). A line that still reports
+/// work in progress (a compaction) is not settled either, nor what follows it: its outcome takes its
+/// place, which a line already written to the scrollback could not show.
 pub fn settled_count(app: &App) -> usize {
-    if !app.busy {
-        return app.blocks.len();
-    }
-    app.blocks.iter().rposition(Block::starts_request).unwrap_or(0)
+    let settled =
+        if app.busy { app.blocks.iter().rposition(Block::starts_request).unwrap_or(0) } else { app.blocks.len() };
+    let from = app.inline_flushed.min(settled);
+    app.blocks[from..settled].iter().position(|b| matches!(b, Block::Progress { .. })).map_or(settled, |i| from + i)
 }
 
 /// The rows of the blocks that settled since the last call, wrapped for `width` columns with the

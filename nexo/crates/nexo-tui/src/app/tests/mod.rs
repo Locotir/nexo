@@ -223,6 +223,7 @@ mod bursts;
 mod clean_motion;
 mod commands_and_mcp_window;
 mod commands_sessions_and_models;
+mod compaction_line;
 mod condense;
 mod custom_commands_history_and_cost;
 mod doctor_answer;

@@ -168,34 +168,11 @@ impl Block {
                 {
                     return (Vec::new(), meta);
                 }
-                let (icon, style) = match level {
-                    Level::Info if is_status_note(text) => ("· ", theme.style(theme.dim)),
-                    Level::Info => ("◇ ", theme.style(theme.info)),
-                    Level::Warn => ("▲ ", theme.style(theme.warn)),
-                    Level::Error => ("✗ ", theme.style(theme.error)),
-                };
-                // a notice of several lines (`/status`, `/tools`): the icon on the first, the
-                // rest indented under it, in the text colour so the facts read as a list
-                let text = user_notice(text);
-                let mut parts = text.split('\n');
-                let head = parts.next().unwrap_or("");
-                // the task the main agent gave a sub-agent: its lines are drawn as written, so a `*`, a
-                // backtick or a `**` in it stays on the screen
-                let task = head == TASK_HEAD;
-                // a long first line wraps under its text, not under a second icon
-                let first = crate::render::markdown::inline_runs(head, theme, style);
-                let mut lines =
-                    crate::render::wrap::wrap_runs(&first, w, &[Span::styled(icon, style)], &[Span::raw("  ")]);
-                for rest in parts {
-                    let fg = Style::default().fg(theme.fg);
-                    let runs = if task {
-                        vec![(rest.to_string(), fg)]
-                    } else {
-                        crate::render::markdown::inline_runs(rest, theme, fg)
-                    };
-                    lines.extend(crate::render::wrap::wrap_runs(&runs, w, &[Span::raw("  ")], &[Span::raw("  ")]));
-                }
-                lines
+                notice::lines(*level, text, None, w, theme)
+            }
+            Block::Progress { text, started } => {
+                let live = notice::Live { frame: o.spinner, started: *started };
+                notice::lines(Level::Info, text, Some(live), w, theme)
             }
             Block::Problem { problem, count, folded } => {
                 let (lines, conts) = crate::render::problem::card(problem, *count, !*folded, w, theme);

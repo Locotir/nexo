@@ -71,7 +71,7 @@ pub fn fold_char(c: char) -> Option<char> {
         '◉' => 'O',
         '╸' => '-',
         '●' | '◆' | '◇' | '◈' | '✦' | '⏱' | '★' => '*',
-        '▣' | '⌸' => '#',
+        '▣' | '⌸' | '■' => '#',
         '⎇' => '@',
         'Σ' => 'S',
         '▸' | '▶' | '›' | '❯' | '→' | '⇒' => '>',
@@ -84,7 +84,8 @@ pub fn fold_char(c: char) -> Option<char> {
         '▴' | '▲' | '↑' => '^',
         '✓' | '✔' | '☑' => '+',
         '✗' | '✘' | '×' => 'x',
-        '⚠' => '!',
+        '⚠' | '⚑' => '!',
+        '⟳' | '↻' => '~',
         '\u{2800}'..='\u{28ff}' => ['|', '/', '-', '\\'][(c as u32 % 4) as usize],
         _ => return None,
     })
@@ -145,7 +146,7 @@ mod tests {
 
     #[test]
     fn every_symbol_of_the_table_becomes_one_plain_ascii_character() {
-        for c in "█▏▎▍▌▋▊▉│─═┌┐└┘├┤╭╮╰╯·…◎◉╸⎇Σ◆⏱●○▸▾✓✗⠋⠙⠹".chars()
+        for c in "█▏▎▍▌▋▊▉│─═┌┐└┘├┤╭╮╰╯·…◎◉╸⎇Σ◆⏱●○▸▾✓✗⠋⠙⠹⟳↻⚑■▣⚙◈◇▲".chars()
         {
             let a = fold_char(c).unwrap_or_else(|| panic!("{c} has no stand-in"));
             assert!(a.is_ascii() && !a.is_control(), "{c} -> {a:?}");

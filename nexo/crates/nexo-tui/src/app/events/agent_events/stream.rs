@@ -50,10 +50,12 @@ impl App {
     /// streamed (a `/goal` set during the turn, a warning). Those sit under it, and the reply or the
     /// thinking stays one block.
     fn stream_tail(&self) -> Option<usize> {
-        self.blocks.iter().rposition(|b| !matches!(b, Block::Notice { .. }))
+        self.blocks.iter().rposition(|b| !matches!(b, Block::Notice { .. } | Block::Progress { .. }))
     }
 
     pub(super) fn on_assistant_start(&mut self) {
+        // a compaction runs before the request goes: one still said to be running has ended untold
+        self.stop_compacting();
         self.close_streaming();
         self.reply_started = Some(self.now());
     }
@@ -262,6 +264,7 @@ impl App {
 
     pub(super) fn on_turn_end(&mut self, reason: TurnEnd) {
         self.todo_done_live = false;
+        self.stop_compacting();
         self.close_streaming();
         self.busy = false;
         self.prep = None;

@@ -251,7 +251,8 @@ fn cells_of(piece: &str) -> String {
 }
 
 /// The glyphs the transcript puts in front of a block's first line.
-const RAILS: &[char] = &['▌', '▎', '◆', '▸', '▾', '✓', '✗', '○', '⊘', '▲', '●', '◇'];
+const RAILS: &[char] =
+    &['▌', '▎', '◆', '▸', '▾', '✓', '✗', '○', '⊘', '▲', '●', '◇', '⟳', '◎', '↻', '⚑', '■', '▣', '⚙', '◉', '◈'];
 
 /// `line` without its two-column rail (a glyph and a space, or two spaces).
 pub fn strip_rail(line: &str) -> String {

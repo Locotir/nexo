@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod compacting;
 mod mail;
 mod session;
 mod setup;
@@ -96,7 +97,13 @@ impl App {
                 self.curator_meter = Some(meter);
                 self.dirty = true;
             }
-            AgentEvent::Notice { problem: Some(problem), .. } => self.push_problem(problem),
+            AgentEvent::Notice { problem: Some(problem), .. } => {
+                // the card says why a compaction ended with nothing done: its line stops turning
+                if crate::render::blocks::notice::compaction_failed(&problem.title) {
+                    self.stop_compacting();
+                }
+                self.push_problem(problem)
+            }
             AgentEvent::Notice { level, text, .. } => self.notice(level, text),
             AgentEvent::UpdateAvailable { behind } => self.update_ready(behind),
             AgentEvent::ModelChanged { provider, model } => self.on_model_changed(provider, model),
@@ -154,7 +161,8 @@ impl App {
             }
             // the history is now the summary: the last call's size no longer describes it, so the gauge falls back
             // to the view, which is set to the compacted size until the curator counts again
-            AgentEvent::Compacted { after_tokens, .. } => {
+            AgentEvent::Compacted { before_tokens, after_tokens } => {
+                self.compaction_done(before_tokens, after_tokens);
                 self.last_call_input = 0;
                 self.last_call_cached = 0;
                 self.cache_watch.note(crate::app::cache_break::CacheCause::History);

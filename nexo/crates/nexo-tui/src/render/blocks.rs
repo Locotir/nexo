@@ -18,14 +18,6 @@ use super::markdown;
 use super::wrap::{truncate, width, wrap_plain, wrap_plain_ex};
 use crate::regions::{Kind, Meta, Region};
 
-/// Info notes that only say where the run stands (a goal's state, a queued request starting): drawn dim,
-/// so the blue ones stay for what the person should read.
-const STATUS_NOTES: &[&str] = &["goal ", "goal:", "the goal is already paused", "running the "];
-
-pub fn is_status_note(text: &str) -> bool {
-    STATUS_NOTES.iter().any(|p| text.starts_with(p))
-}
-
 /// A reply without its closing `GOAL DONE` / `GOAL WAIT` line, and which one it was. While the reply
 /// streams in, a last line that is still on its way to one of them (`GOAL`, `GOAL W`) is held back too,
 /// so the bare words never flash on screen.
@@ -134,6 +126,12 @@ pub enum Block {
     Notice {
         level: Level,
         text: String,
+    },
+    /// Work the agent reports with a line of its own while it runs (a compaction): the line turns and counts
+    /// the seconds, and a notice with the outcome takes its place when the work ends.
+    Progress {
+        text: String,
+        started: Option<Instant>,
     },
     /// A failure as a card of three rows: what failed, the likely cause, what to do first. The rest
     /// (other steps, the provider's own text) opens on demand; `count` is how often it came in a turn.
@@ -289,6 +287,7 @@ impl Block {
             Block::Tool { status, .. } => matches!(status, ToolStatus::Running | ToolStatus::Pending),
             Block::Reasoning { streaming, .. } | Block::Assistant { streaming, .. } => *streaming,
             Block::Agent(r) => r.running,
+            Block::Progress { .. } => true,
             _ => false,
         }
     }
@@ -366,6 +365,7 @@ pub fn fmt_k(n: u64) -> String {
 mod banner;
 mod jobs;
 mod live_marks;
+pub mod notice;
 mod notice_cards;
 mod output;
 mod render;

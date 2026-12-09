@@ -204,11 +204,15 @@ async fn main() -> anyhow::Result<()> {
                     });
                 }
                 Some(AgentCommand::Compact) => {
-                    let _ = events.send(AgentEvent::Notice {
-                        level: Level::Info,
-                        text: "compacted: 4 messages became a summary".into(),
-                        problem: None,
-                    });
+                    // the agent's own lines: the one that says it runs, then the event and the result
+                    let say = |text: &str| {
+                        let _ =
+                            events.send(AgentEvent::Notice { level: Level::Info, text: text.into(), problem: None });
+                    };
+                    say("compacting the history…");
+                    tokio::time::sleep(Duration::from_millis(2500)).await;
+                    let _ = events.send(AgentEvent::Compacted { before_tokens: 14_900, after_tokens: 3_200 });
+                    say("history compacted: 14 messages, ~14900 tokens → 3 messages, ~3200 tokens");
                 }
                 Some(AgentCommand::SubTranscript { id, request }) => {
                     let transcript = sub.as_ref().map(|s| nexo_core::subs::SubTranscript {

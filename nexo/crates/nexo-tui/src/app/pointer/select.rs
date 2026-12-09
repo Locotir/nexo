@@ -144,7 +144,11 @@ impl App {
         let Some(block) = self.block_at_line(pos.line) else { return };
         let prose = matches!(
             self.blocks[block],
-            Block::User { .. } | Block::Assistant { .. } | Block::Notice { .. } | Block::Problem { .. }
+            Block::User { .. }
+                | Block::Assistant { .. }
+                | Block::Notice { .. }
+                | Block::Progress { .. }
+                | Block::Problem { .. }
         );
         if region.is_none() && !prose {
             return;
