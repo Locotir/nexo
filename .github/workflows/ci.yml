@@ -96,7 +96,7 @@ jobs:
           if [ -n "${{ matrix.partition }}" ]; then
             PART=(--partition "${{ matrix.partition }}")
           fi
-          cargo nextest run --workspace --bins --lib --tests --locked --no-fail-fast --status-level fail --final-status-level slow "${PART[@]}"
+          cargo nextest run --workspace --bins --lib --tests --locked --no-fail-fast --status-level leak --final-status-level slow "${PART[@]}"
       - name: run tests (nextest, windows)
         if: runner.os == 'Windows'
         shell: pwsh

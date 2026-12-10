@@ -164,6 +164,9 @@ pub fn run_on_change_within(cmd: &str, alert: &Value, picked: &Picked, limit: Du
         .stdin(Stdio::piped())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit());
+    // its own process group, so a timeout ends whatever the shell started too (not only the shell)
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut c, 0);
     let mut child = match c.spawn() {
         Ok(ch) => ch,
         Err(e) => return format!("on-change: could not run the command: {e}"),
@@ -186,6 +189,11 @@ pub fn run_on_change_within(cmd: &str, alert: &Value, picked: &Picked, limit: Du
             }
             Ok(None) => {
                 if started.elapsed() >= limit {
+                    #[cfg(unix)]
+                    // SAFETY: plain syscall on the group this function created with `process_group(0)`
+                    unsafe {
+                        libc::kill(-(child.id() as i32), libc::SIGKILL);
+                    }
                     let _ = child.kill();
                     let _ = child.wait();
                     return format!("on-change: killed after {}s (timeout)", limit.as_secs());
