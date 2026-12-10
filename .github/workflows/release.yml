@@ -13,6 +13,8 @@ permissions:
   contents: write
   actions: read
   pull-requests: write
+  id-token: write
+  attestations: write
 
 env:
   SHA: ${{ github.sha }}
@@ -96,12 +98,20 @@ jobs:
           python3 -m venv "$HOME/zig" && "$HOME/zig/bin/pip" install --quiet ziglang cargo-zigbuild
           echo "$HOME/zig/bin" >> "$GITHUB_PATH"
           echo "BUILD=zigbuild" >> "$GITHUB_ENV"
+      - name: install cargo-auditable
+        continue-on-error: true
+        uses: taiki-e/install-action@cargo-auditable
       - name: build
         env:
           RUSTFLAGS: ${{ contains(matrix.target, 'windows') && '-C target-feature=+crt-static' || '' }}
           # rustc and the C code of the TLS libraries agree on one oldest macOS (11.0 is the oldest an arm64 Mac has)
           MACOSX_DEPLOYMENT_TARGET: ${{ contains(matrix.target, 'apple') && '11.0' || '' }}
-        run: cargo "${BUILD:-build}" --release --locked -p nexo-cli --target ${{ matrix.target }}
+        run: |
+          if [ -z "${BUILD:-}" ] && command -v cargo-auditable >/dev/null 2>&1; then
+            cargo auditable build --release --locked -p nexo-cli --target ${{ matrix.target }}
+          else
+            cargo "${BUILD:-build}" --release --locked -p nexo-cli --target ${{ matrix.target }}
+          fi
       - name: collect
         run: |
           src="target/${{ matrix.target }}/release/nexo"
@@ -330,12 +340,21 @@ jobs:
         run: |
           cp LICENSE out/LICENSE
           nexo/tools/notices.sh out/THIRD-PARTY-NOTICES.txt
-      - name: publish
+      - name: checksums
         working-directory: out
         run: |
           ls nexo-* >/dev/null 2>&1 || { echo "no build succeeded"; exit 1; }
           sha256sum nexo-* > SHA256SUMS
           cat SHA256SUMS
+      - name: attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            out/nexo-*
+            out/SHA256SUMS
+      - name: publish
+        working-directory: out
+        run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             tag="$GITHUB_REF_NAME"
             # safe to run again: an existing release gets its files replaced

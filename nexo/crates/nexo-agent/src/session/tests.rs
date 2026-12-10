@@ -190,11 +190,18 @@ fn a_session_run_by_a_program_says_so_and_old_ones_read_as_the_persons() {
     m.headless = true;
     let back: SessionMeta = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
     assert!(back.headless);
+    assert_eq!(back.schema_version, SESSION_SCHEMA_VERSION);
+
+    // Existing session files on disk without `schema_version` default to 1.
+    let legacy = r#"{"id":"old","cwd":"/p","created":"2026-01-01","provider":"mock","model":"m1"}"#;
+    let parsed: SessionMeta = serde_json::from_str(legacy).unwrap();
+    assert_eq!(parsed.schema_version, SESSION_SCHEMA_VERSION);
 }
 
 #[test]
 fn the_tree_puts_children_under_their_parent() {
     let mk = |id: &str, parent: Option<&str>, updated: &str| SessionMeta {
+        schema_version: SESSION_SCHEMA_VERSION,
         id: id.into(),
         cwd: "/p".into(),
         created: String::new(),
@@ -2080,6 +2087,7 @@ fn the_latest_conversation_of_a_folder_skips_the_ones_programs_ran() {
 #[test]
 fn the_resume_rows_put_this_folder_first_and_leave_out_empty_and_program_sessions() {
     let mk = |id: &str, cwd: &str, messages: usize, headless: bool, updated: &str| SessionMeta {
+        schema_version: SESSION_SCHEMA_VERSION,
         id: id.into(),
         cwd: cwd.into(),
         created: String::new(),

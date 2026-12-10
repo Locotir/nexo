@@ -44,7 +44,7 @@ and visual checks, not authorship detection.
 From the `nexo/` directory:
 
 ```sh
-python3 tools/inspect-unicode.py docs/example.md
+python3 tools/inspect-unicode.py docs/HEADLESS.md
 nice -n 10 python3 -B tools/test_inspect_unicode.py
 ```
 

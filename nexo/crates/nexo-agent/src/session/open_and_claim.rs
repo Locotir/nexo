@@ -31,6 +31,7 @@ impl Session {
             }
         };
         let meta = SessionMeta {
+            schema_version: SESSION_SCHEMA_VERSION,
             id: id.clone(),
             cwd: cwd.to_path_buf(),
             created: now(),
@@ -89,6 +90,7 @@ impl Session {
     /// A session that is not written anywhere (tests, one-off runs).
     pub fn ephemeral(cwd: &Path, provider: &str, model: &str) -> Session {
         let meta = SessionMeta {
+            schema_version: SESSION_SCHEMA_VERSION,
             id: new_id(),
             cwd: cwd.to_path_buf(),
             created: now(),

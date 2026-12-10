@@ -13,9 +13,15 @@ use crate::paths;
 use crate::permission::PermissionMode;
 use crate::pricing::Pricing;
 
+/// Current configuration schema version supported by this release.
+pub const CONFIG_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    /// Optional schema version for forward-compatible 1.x upgrades (defaults to [`CONFIG_SCHEMA_VERSION`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<u32>,
     /// The provider used when none is asked for (a key of `providers`).
     pub provider: Option<String>,
     /// The model used when none is asked for.
@@ -70,6 +76,11 @@ pub struct AuditConfig {
 }
 
 impl Config {
+    /// Effective configuration schema version (`1` when omitted).
+    pub fn schema_version(&self) -> u32 {
+        self.schema_version.unwrap_or(CONFIG_SCHEMA_VERSION)
+    }
+
     /// [`Config::refresh_models_on_start`] with its default (on).
     pub fn refreshes_models_on_start(&self) -> bool {
         self.refresh_models_on_start.unwrap_or(true)
@@ -145,6 +156,12 @@ impl Config {
             let parse = |e: toml::de::Error| ConfigError::Parse(f.to_path_buf(), one_line(&text, &e));
             let cfg = Config::parse(&text).map_err(parse)?;
             let said: toml::Table = toml::from_str(&text).map_err(parse)?;
+            if let Some(v) = cfg.schema_version.filter(|&v| v > CONFIG_SCHEMA_VERSION) {
+                unread.push(format!(
+                    "{}: schema_version = {v} is newer than this nexo supports ({CONFIG_SCHEMA_VERSION}); some settings may be ignored",
+                    f.display()
+                ));
+            }
             if let Some(n) = unread_keys(&text, &cfg) {
                 unread.push(format!("{}: {n}", f.display()));
             }

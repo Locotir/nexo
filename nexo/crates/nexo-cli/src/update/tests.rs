@@ -39,6 +39,24 @@ fn store_install_requires_a_windowsapps_component() {
 }
 
 #[test]
+fn managed_install_recognises_homebrew_scoop_and_winget_paths() {
+    assert_eq!(
+        managed_install(Path::new("/opt/homebrew/Cellar/nexo/0.3.0/bin/nexo")),
+        Some(("Homebrew", "brew upgrade nexo"))
+    );
+    assert_eq!(managed_install(Path::new("/opt/homebrew/bin/nexo")), Some(("Homebrew", "brew upgrade nexo")));
+    assert_eq!(
+        managed_install(Path::new(r"C:\Users\alice\scoop\apps\nexo\current\nexo.exe")),
+        Some(("Scoop", "scoop update nexo"))
+    );
+    assert_eq!(
+        managed_install(Path::new(r"C:\Users\alice\AppData\Local\Microsoft\WinGet\Packages\Locotir.nexo\nexo.exe")),
+        Some(("WinGet", "winget upgrade Locotir.nexo"))
+    );
+    assert_eq!(managed_install(Path::new("/usr/local/bin/nexo")), None);
+}
+
+#[test]
 fn store_start_folder_changes_only_inside_its_package_or_system32() {
     let exe = Path::new(r"C:\Program Files\WindowsApps\nexo_1\nexo.exe");
     let root = Some(Path::new(r"C:\Windows"));

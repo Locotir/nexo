@@ -250,6 +250,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let made: Vec<SessionMeta> = (0..5)
             .map(|n| SessionMeta {
+                schema_version: SESSION_SCHEMA_VERSION,
                 id: format!("20261101-00000{n}-abcd"),
                 cwd: "/p".into(),
                 created: now(),

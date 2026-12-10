@@ -48,10 +48,11 @@ spec asks for it (below).
      of runway is left before the next cut. Within tiers 2 and 3 it orders message batches by reuse risk per
      saved token, and below the landing target it only sweeps extra tier-2 results that sit behind the prefix
      break already being paid and pass their marginal risk test.
-   - A cut after a pause longer than the cache TTL (`cache_ttl`, auto-inferred as 300 s for standard caches and
-     3600 s when `write_ratio >= 1.5`, or set via `Race::cache_ttl`) is a *cold* cut: the provider is rewriting
-     the prefix anyway (`C_rewrite = 0`), so RACE sweeps every tier 0–2 result (including stale reads) whose
-     write plus rent savings outweigh its recall risk, counted in `cold_epochs`.
+   - A cut after a pause longer than the cache TTL (`cache_ttl`, wired by the host per provider — 300 s or 3600 s
+     for Anthropic, 1800 s for OpenAI/Codex and Copilot non-Messages routes, 300 s for Gemini/others — or set via
+     `Race::cache_ttl`) is a *cold* cut: the provider is rewriting the prefix anyway (`C_rewrite = 0`), so RACE
+     sweeps every tier 0–2 result (including stale reads) whose write plus rent savings outweigh its recall risk,
+     counted in `cold_epochs`.
    - A warm cut that is not forced is *voluntary*. It is looked at only right before a model call (the history
      ends in a user message), only after 4,000 tokens of growth since the last landing, and only above
      `voluntary_floor` (48,000 tokens by default, unless closed-subtopic outputs are ready to discharge). First, each
@@ -230,8 +231,8 @@ turn's own engine. Nothing in a default session sets these keys.
 | `protect_turns` | 5 | 0 to 50 | recent turns whose results are not cut unless forced |
 | `evidence_tokens` | 1200 | 0 to 16000 | size of the tail |
 | `reread_prior` | 0.04 | 0 to 1 | chance an older output is read again |
-| `voluntary_floor` | 48000 | 0 to 2000000 | minimum total tokens before warm voluntary cuts run |
-| `flat_phi_guard` | 1.5 | 0 to 20 | synthetic rewrite guard multiplier when `billing = "tokens"` (`r >= 0.99`) |
+| `voluntary_floor` | 48000 | 0 to 500000 | minimum total tokens before warm voluntary cuts run |
+| `flat_phi_guard` | 1.5 | 0.0 to 10.0 | synthetic rewrite guard multiplier when `billing = "tokens"` (`r >= 0.99`) |
 | `recall` | `1` | 0/1 | offer the `recall` tool |
 | `directives` | `0` | 0/1 | inject curator system directives |
 | `ratio` | host's | 0 to 1 | cache read price over input price, for tests |

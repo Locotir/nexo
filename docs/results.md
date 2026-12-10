@@ -1,5 +1,7 @@
 # Results
 
+> **Historical snapshot (2026-11-09, commit `cdeb98a`).** The tables below preserve the original baseline measurements. For current live paired benchmarks against Codex CLI see [`bench/CODEX.md`](bench/CODEX.md), and for the current deterministic 3-layer RACE evaluation suite (`RACE-ColdBench v3`) see [`race.md`](race.md).
+
 Status of every number: it names its date (2026-11-09 unless said) and the nexo commit it was measured at.
 A number with no commit was measured before the commit log of this page began and is marked as such.
 The numbers of 2026-11-09 were measured on `next` at the commits named in each table; the head of `next` when

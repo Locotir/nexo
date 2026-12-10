@@ -101,6 +101,7 @@ mod tests {
 
     fn meta(id: &str, cwd: &str, messages: usize, headless: bool) -> SessionMeta {
         SessionMeta {
+            schema_version: nexo_agent::session::SESSION_SCHEMA_VERSION,
             id: id.into(),
             cwd: cwd.into(),
             created: String::new(),

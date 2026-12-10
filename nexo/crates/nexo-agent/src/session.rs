@@ -42,8 +42,17 @@ pub use sweep::{sweep_orphans, sweep_orphans_in_background};
 pub use trash::*;
 pub use tree_and_titles::*;
 
+/// Current session JSONL metadata schema version.
+pub const SESSION_SCHEMA_VERSION: u32 = 1;
+
+fn default_session_schema_version() -> u32 {
+    SESSION_SCHEMA_VERSION
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionMeta {
+    #[serde(default = "default_session_schema_version")]
+    pub schema_version: u32,
     pub id: String,
     pub cwd: PathBuf,
     pub created: String,

@@ -126,6 +126,7 @@ fn probe(timeout: u64) -> Option<reqwest::Client> {
 
 /// `nexo update`: `--check` only says; otherwise builds the latest `main` and puts it where this nexo is.
 pub async fn run(check_only: bool) -> anyhow::Result<i32> {
+    nexo_core::managed::load()?;
     if running_from_store() {
         println!("This copy of nexo came from the Microsoft Store, which keeps it up to date.");
         return Ok(0);
@@ -142,6 +143,14 @@ pub async fn run(check_only: bool) -> anyhow::Result<i32> {
             }
         }
         return Ok(0);
+    }
+    if let Ok(raw_exe) = std::env::current_exe() {
+        let managed = managed_install(&raw_exe)
+            .or_else(|| std::fs::canonicalize(&raw_exe).ok().and_then(|c| managed_install(&c)));
+        if let Some((manager, cmd)) = managed {
+            println!("This copy of nexo is managed by {manager}. Update it with: {cmd}");
+            return Ok(0);
+        }
     }
     let exe = std::env::current_exe().ok().filter(|e| !needs_installer(e));
     // From cargo's folder or a build folder, the installer moves nexo to its own place and fixes PATH.

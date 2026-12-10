@@ -54,6 +54,24 @@ pub(super) fn running_from_store() -> bool {
     std::env::current_exe().ok().is_some_and(|exe| store_install(&exe))
 }
 
+/// Detects binaries managed by Homebrew, Scoop, or WinGet so `nexo update` directs the user to
+/// the package manager instead of overwriting managed files in place.
+pub(super) fn managed_install(exe: &Path) -> Option<(&'static str, &'static str)> {
+    let parts = path_parts(exe);
+    if parts.iter().any(|p| p == "cellar" || p == ".linuxbrew")
+        || parts.windows(2).any(|w| w[0] == "homebrew" && matches!(w[1].as_str(), "bin" | "opt"))
+    {
+        return Some(("Homebrew", "brew upgrade nexo"));
+    }
+    if parts.windows(2).any(|w| w[0] == "scoop" && matches!(w[1].as_str(), "apps" | "shims")) {
+        return Some(("Scoop", "scoop update nexo"));
+    }
+    if parts.iter().any(|p| p == "winget") {
+        return Some(("WinGet", "winget upgrade Locotir.nexo"));
+    }
+    None
+}
+
 /// An install from before nexo had its own folder (cargo's `bin`), or a build in a checkout's
 /// `target`: the installer puts nexo in its own place instead of writing over these.
 pub(super) fn needs_installer(exe: &Path) -> bool {

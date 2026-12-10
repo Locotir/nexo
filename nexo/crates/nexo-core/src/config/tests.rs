@@ -504,3 +504,19 @@ fn billing_is_read_when_set_and_worked_out_when_not() {
     // a word that is not one of them is refused, not ignored
     assert!(Config::parse("[providers.nan]\nbilling = 'token'\n").is_err());
 }
+
+#[test]
+fn config_schema_version_defaults_to_one_and_warns_on_newer_versions() {
+    assert_eq!(Config::default().schema_version(), CONFIG_SCHEMA_VERSION);
+    assert_eq!(Config::parse("").unwrap(), Config::default());
+    let text = "schema_version = 1\n";
+    let parsed = Config::parse(text).unwrap();
+    assert_eq!(parsed.schema_version(), 1);
+    assert_eq!(unread_keys(text, &parsed), None);
+
+    let d = tempfile::tempdir().unwrap();
+    let user = d.path().join("config.toml");
+    std::fs::write(&user, "schema_version = 99\n").unwrap();
+    let loaded = Config::load_files(&user, None, &d.path().join("trust")).unwrap();
+    assert!(loaded.notices.iter().any(|n| n.contains("schema_version = 99")), "{:?}", loaded.notices);
+}
