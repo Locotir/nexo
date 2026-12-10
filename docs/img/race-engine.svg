@@ -128,7 +128,7 @@
       <text x="906" y="318">[m00012 read server.rs ~9.2k]</text>
       <text x="906" y="338">[m00013 cargo test ~14k]</text>
       <text x="906" y="358">your prose, kept word for word</text>
-      <text x="906" y="378">cache hit 92%</text>
+      <text x="906" y="378">cache hit 94%</text>
     </g>
 
     <rect x="890" y="400" width="250" height="132" rx="10" fill="#2a0f1f" stroke="#db2777"/>
@@ -145,15 +145,15 @@
   <g class="sans">
     <rect x="60" y="586" width="1080" height="1" fill="#1f2937"/>
     <text x="150" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#cyan)">11</text>
-    <text x="150" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">steps, vs 26 to 28</text>
+    <text x="150" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">steps, vs 25 to 28</text>
 
-    <text x="366" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#violet)">6x</text>
+    <text x="366" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#violet)">4x</text>
     <text x="366" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">smaller peak context</text>
 
-    <text x="600" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#pink)">3.2x</text>
+    <text x="600" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#pink)">2.6x</text>
     <text x="600" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">more Claude per dollar</text>
 
-    <text x="834" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#green)">4.6x</text>
+    <text x="834" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="url(#green)">3.4x</text>
     <text x="834" y="654" text-anchor="middle" font-size="12" fill="#94a3b8">more Gemini per dollar</text>
 
     <text x="1050" y="630" text-anchor="middle" font-size="30" font-weight="800" fill="#f8fafc">0</text>

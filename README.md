@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/Locotir/nexo/main/install.sh | sh  
 nexo is a terminal coding agent written in Rust, for any model provider. At its core is **RACE, the Relation Algorithm Context Engine**.
 Most agents drag their whole history into each call until the window fills, then squash it into a summary.
 RACE keeps the whole history on disk and sends the model a small, cache-friendly view with exactly what the next step needs.
-The result: work gets done in fewer steps, and your subscription or API credit goes 1.3x to 4.6x further.
+The result: work gets done in fewer steps, and your subscription or API credit goes 1.2x to 3.4x further.
 It runs as a full-screen TUI, headless for scripts and CI, or inside editors over the Agent Client Protocol (ACP).
 
 | | An agent that compacts | nexo |
@@ -42,11 +42,11 @@ It runs as a full-screen TUI, headless for scripts and CI, or inside editors ove
 | The exact error line from early in the session | gone with the summary | comes back by itself when a step names it |
 | The provider's prompt cache | restarts after each compaction | keeps hitting: the view is rewritten only when it pays |
 | Something you said an hour ago | buried, or contradicted by a tool | pinned, and any conflict is flagged |
-| Your quota | burns through it | 2.7x to 4.6x more work per dollar on Claude and Gemini |
+| Your quota | burns through it | 2.3x to 3.4x more work per dollar on Claude and Gemini |
 
 ## Meet RACE
 
-<p align="center"><img src="docs/img/race-engine.svg" width="900" alt="How RACE works: the full history stays on disk; the engine squeezes logs, masks old tool output into stubs that can be recalled by id, remembers files, facts, conflicts and open failures, and rewrites the cached prefix only when it pays. The model sees a locked first message, a byte-stable cached prefix and one fresh tail with the evidence for this step. 11 steps against 26 to 28, 6x smaller peak context, 3.2x more Claude and 4.7x more Gemini per dollar, zero summaries."></p>
+<p align="center"><img src="docs/img/race-engine.svg" width="900" alt="How RACE works: the full history stays on disk; the engine squeezes logs, masks old tool output into stubs that can be recalled by id, remembers files, facts, conflicts and open failures, and rewrites the cached prefix only when it pays. The model sees a locked first message, a byte-stable cached prefix and one fresh tail with the evidence for this step. 11 steps against 25 to 28, 4x smaller peak context, 2.6x more Claude and 3.4x more Gemini per dollar, zero summaries."></p>
 
 1. **Squeeze.** Build logs and test output are folded the moment they arrive. Repeated lines collapse, nothing is guessed or paraphrased.
 2. **Mask.** Once a tool result is old, the model sees a one-line stub with its id, size and path. One `recall` brings back every byte.
@@ -112,15 +112,15 @@ Pick a policy in `~/.nexo/config.toml`: `[context] policy = "race"` (`auto | pla
 
 ## Proof
 
-<p align="center"><a href="#proof"><img src="docs/img/hero.svg" width="900" alt="Proof summary: RACE engine replay (2026-12-02, fce21406) achieves 3.20x Claude 5m quota, 4.72x Gemini quota, 11 steps against 26 to 28 on a 20k window, and 43k peak context against 249k plain. Live runs on the same model: 40% fewer tokens and 100% completion against Claude Code (2026-11-10, bf57ed4); 44.6% fewer input tokens on long sessions and 15 of 15 solved on same5 against Codex CLI (2026-12-04, 5afb02dc, gpt-6.1-terra medium)."></a></p>
+<p align="center"><a href="#proof"><img src="docs/img/hero.svg" width="900" alt="Proof summary: RACE engine replay (2026-12-10, bb51ec05) achieves 2.63x Claude 5m quota, 3.43x Gemini quota, 11 steps against 25 to 28 on a 20k window, and 62k peak context against 249k plain with 94.0% cache hit. Live runs on the same model: 40% fewer tokens and 100% completion against Claude Code (2026-11-10, bf57ed4); 42.1% fewer input tokens and 8.6% lower list cost on long sessions with 6 of 6 complete RELEASE.json against 0 of 6 for Codex CLI (2026-12-10, bb51ec05, gpt-6.1-terra medium)."></a></p>
 
-Engine benchmarks on current main (2026-12-02) and live head-to-head runs on the same model (Codex CLI updated 2026-12-04; Claude Code and four-harness race 2026-11-09 to 2026-11-10). Every chart carries its date and commit, and the setup and limits sit one click under it.
+Engine benchmarks on current main (2026-12-10) and live head-to-head runs on the same model (Codex CLI updated 2026-12-10; Claude Code and four-harness race 2026-11-09 to 2026-11-10). Every chart carries its date and commit, and the setup and limits sit one click under it.
 
 ### The engine, head to head
 
-**Same 122-call session, five context strategies. RACE never rereads a file, never touches your first message, and costs a third of plain on Claude.**
+**Same 122-call session, five context strategies. RACE never rereads a file, never touches your first message, hits 94%+ cache, and cuts Claude and Gemini bills by 62% to 71%.**
 
-<p align="center"><img src="docs/img/race-bench.svg" width="900" alt="Same 122-call session at list prices. Claude 5 minute cache: 7.97 dollars plain, 2.49 with RACE, 3.20x. Claude 1 hour cache: 8.55 against 3.09, 2.76x. Gemini: 7.34 against 1.55, 4.72x. Codex and DeepSeek: 1.08 against 0.83, 1.31x. Peak context: plain 249k, masking 199k, autocompact 169k, RACE 43k."></p>
+<p align="center"><img src="docs/img/race-bench.svg" width="900" alt="Same 122-call session at list prices on bb51ec05. Claude 5 minute cache: 7.97 dollars plain, 3.03 with RACE, 2.63x (94.0% cache hit). Claude 1 hour cache: 8.55 against 3.69, 2.32x. Gemini: 7.34 against 2.14, 3.43x. Codex and DeepSeek: 1.08 against 0.88, 1.23x. Peak context: plain 249k, masking 199k, autocompact 169k, RACE 62k."></p>
 
 On a tight 20k window, with tasks that need a detail buried in hidden history:
 
@@ -128,7 +128,7 @@ On a tight 20k window, with tasks that need a detail buried in hidden history:
 | --- | --- | --- | --- |
 | Plain | 0 of 8 (37 overflows) | 36 | 0 of 2 |
 | Autocompact | 6 of 8 | 28 | 0 of 2 |
-| Simple observation masking | 8 of 8 | 26 | 0 of 2 |
+| Simple observation masking | 8 of 8 | 25 | 0 of 2 |
 | **RACE** | **8 of 8** | **11** | **2 of 2** |
 
 <details>
@@ -156,17 +156,17 @@ On a tight 20k window, with tasks that need a detail buried in hidden history:
 
 ### vs Codex CLI
 
-**21 paired runs on `gpt-6.1-terra` (`medium`): 44.6% fewer input tokens on long sessions, 38.3% fewer overall, and 15 of 15 solved on `same5` (against 14 of 15).**
+**21 paired runs on `gpt-6.1-terra` (`medium`): 42.1% fewer input tokens and 8.6% lower list cost on long sessions, 33.4% fewer tokens overall ($5.44 vs $5.57), and 6 of 6 complete `RELEASE.json` (against 0 of 6).**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-codex-dark.svg">
-  <img alt="21 paired runs on gpt-6.1-terra medium, nexo against Codex CLI: 18.69M against 33.73M input tokens on 6 long-session pairs ($4.78 against $4.87 list price), 24.38M against 39.52M input tokens overall ($5.79 against $5.71), and 15 of 15 solved on same5 against 14 of 15." src="docs/img/bench-codex.svg" width="860">
+  <img alt="21 paired runs on gpt-6.1-terra medium, nexo bb51ec05 against Codex CLI 0.175.0: 18.61M against 32.14M input tokens on 6 long-session pairs ($4.31 against $4.72 list price, 8.6% cheaper), 25.18M against 37.81M input tokens overall ($5.44 against $5.57), and 6 of 6 complete RELEASE.json against 0 of 6." src="docs/img/bench-codex.svg" width="860">
 </picture>
 
 <details>
 <summary>Setup and limits</summary>
 
-2026-12-04, `gpt-6.1-terra` (`medium` reasoning effort), nexo `5afb02dc` against Codex CLI `0.174.0`, alternating arm order per pair: 3 pairs each of `marathon-pasted` and `marathon-noisy` (10 turns each) plus 3 pairs each of `same5` (`V1`, `V2`, `V3`, `L1`, `L2`). Across all 6 long pairs, nexo sent 44.6 % fewer input tokens (18.69 M against 33.73 M) and cost slightly less at list price ($4.78 against $4.87; 21.3 % cheaper on `marathon-noisy`), though both harnesses failed the strict hidden Rust checks on the same `gpt-6.1-terra` (`medium`) code errors. On `same5`, nexo solved 15 of 15 against 14 of 15 with fewer tokens, while Codex CLI had lower list price ($0.84 against $1.01), making `same5` a tie by the `claude-bench` rule. [Results](docs/bench/CODEX.md).
+2026-12-10, `gpt-6.1-terra` (`medium` reasoning effort), nexo `bb51ec05` against Codex CLI `0.175.0`, alternating arm order per pair: 3 pairs each of `marathon-pasted` and `marathon-noisy` (10 turns each) plus 3 pairs each of `same5` (`V1`, `V2`, `V3`, `L1`, `L2`). Across all 6 long pairs, nexo sent 42.1 % fewer input tokens (18.61 M against 32.14 M), cost 8.6 % less at list price ($4.31 against $4.72, cheaper in 4 of 6 pairs; 7.9 % cheaper on `marathon-pasted` and 12.2 % cheaper on `marathon-noisy`), stayed under 206 k peak prompt (against 417 k for Codex CLI), and produced a complete `RELEASE.json` in 6 of 6 runs against 0 of 6, though both harnesses still failed the strict hidden Rust checks on `gpt-6.1-terra` (`medium`) code errors. On `same5`, Codex CLI solved 15 of 15 against 13 of 15 (`L1` 3/3 against 1/3; RACE was idle at 16 k and the two `L1` misses came from the Dec 9 system prompt), while nexo led on the four tasks both solved (`V1–V3`, `L2`: index 1.042 against 1.187; 22 % fewer calls and 34 % fewer tokens on `L2`), making `same5` a tie by the `claude-bench` rule. Across all 21 pairs combined, nexo sent 33.4 % fewer input tokens at lower total list price ($5.44 against $5.57). [Results](docs/bench/CODEX.md).
 
 </details>
 

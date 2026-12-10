@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" width="1200" height="520" role="img" aria-labelledby="t d">
   <title id="t">RACE benchmark: cost and peak context</title>
-  <desc id="d">Same 122-call coding session, list prices. Claude with 5 minute cache: 7.97 dollars plain, 2.49 with RACE, 3.20 times more work per dollar. Claude with 1 hour cache: 8.55 against 3.09, 2.76 times. Gemini: 7.34 against 1.55, 4.72 times. Codex and DeepSeek: 1.08 against 0.83, 1.31 times. Peak context: plain 249k tokens, simple masking 199k, autocompact 169k, RACE 43k.</desc>
+  <desc id="d">Same 122-call coding session on nexo bb51ec05, list prices. Claude with 5 minute cache: 7.97 dollars plain, 3.03 with RACE, 2.63 times more work per dollar (94.0% cache hit). Claude with 1 hour cache: 8.55 against 3.69, 2.32 times. Gemini: 7.34 against 2.14, 3.43 times. Codex and DeepSeek: 1.08 against 0.88, 1.23 times (96.6% cache hit). Peak context: plain 249k tokens, simple masking 199k, autocompact 169k, RACE 62k.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0a0e1a"/>
@@ -23,7 +23,7 @@
   <!-- Left panel: cost -->
   <g class="sans">
     <text x="60" y="66" font-size="22" font-weight="800" fill="#f8fafc">Same session, a fraction of the bill</text>
-    <text x="60" y="92" font-size="13" fill="#94a3b8">122 model calls, ~245k raw tokens, list prices</text>
+    <text x="60" y="92" font-size="13" fill="#94a3b8">122 model calls, ~245k raw tokens, list prices (bb51ec05)</text>
     <rect x="60" y="112" width="12" height="12" rx="3" fill="#334155"/>
     <text x="80" y="123" font-size="12" fill="#94a3b8">Plain agent</text>
     <rect x="170" y="112" width="12" height="12" rx="3" fill="url(#race)"/>
@@ -33,32 +33,32 @@
     <text x="60" y="190" font-size="11" fill="#64748b">5 min cache</text>
     <rect x="200" y="158" width="354" height="20" rx="5" fill="#334155" class="grow"/>
     <text x="562" y="173" class="mono" font-size="12" fill="#94a3b8">$7.97</text>
-    <rect x="200" y="184" width="111" height="20" rx="5" fill="url(#race)" class="grow"/>
-    <text x="319" y="199" class="mono" font-size="12" fill="#f8fafc">$2.49</text>
-    <text x="660" y="200" text-anchor="end" font-size="22" font-weight="800" fill="#f0abfc">3.20x</text>
+    <rect x="200" y="184" width="135" height="20" rx="5" fill="url(#race)" class="grow"/>
+    <text x="343" y="199" class="mono" font-size="12" fill="#f8fafc">$3.03</text>
+    <text x="660" y="200" text-anchor="end" font-size="22" font-weight="800" fill="#f0abfc">2.63x</text>
 
     <text x="60" y="252" font-size="14" font-weight="600" fill="#e2e8f0">Claude</text>
     <text x="60" y="270" font-size="11" fill="#64748b">1 h cache</text>
     <rect x="200" y="238" width="380" height="20" rx="5" fill="#334155" class="grow"/>
     <text x="588" y="253" class="mono" font-size="12" fill="#94a3b8">$8.55</text>
-    <rect x="200" y="264" width="137" height="20" rx="5" fill="url(#race)" class="grow"/>
-    <text x="345" y="279" class="mono" font-size="12" fill="#f8fafc">$3.09</text>
-    <text x="660" y="280" text-anchor="end" font-size="22" font-weight="800" fill="#f0abfc">2.76x</text>
+    <rect x="200" y="264" width="164" height="20" rx="5" fill="url(#race)" class="grow"/>
+    <text x="372" y="279" class="mono" font-size="12" fill="#f8fafc">$3.69</text>
+    <text x="660" y="280" text-anchor="end" font-size="22" font-weight="800" fill="#f0abfc">2.32x</text>
 
     <text x="60" y="332" font-size="14" font-weight="600" fill="#e2e8f0">Gemini</text>
     <rect x="200" y="318" width="326" height="20" rx="5" fill="#334155" class="grow"/>
     <text x="534" y="333" class="mono" font-size="12" fill="#94a3b8">$7.34</text>
-    <rect x="200" y="344" width="69" height="20" rx="5" fill="url(#race)" class="grow"/>
-    <text x="277" y="359" class="mono" font-size="12" fill="#f8fafc">$1.55</text>
-    <text x="660" y="360" text-anchor="end" font-size="22" font-weight="800" fill="#f0abfc">4.72x</text>
+    <rect x="200" y="344" width="95" height="20" rx="5" fill="url(#race)" class="grow"/>
+    <text x="303" y="359" class="mono" font-size="12" fill="#f8fafc">$2.14</text>
+    <text x="660" y="360" text-anchor="end" font-size="22" font-weight="800" fill="#f0abfc">3.43x</text>
 
     <text x="60" y="412" font-size="14" font-weight="600" fill="#e2e8f0">Codex</text>
     <text x="60" y="430" font-size="11" fill="#64748b">DeepSeek</text>
     <rect x="200" y="398" width="48" height="20" rx="5" fill="#334155" class="grow"/>
     <text x="256" y="413" class="mono" font-size="12" fill="#94a3b8">$1.08</text>
-    <rect x="200" y="424" width="37" height="20" rx="5" fill="url(#race)" class="grow"/>
-    <text x="245" y="439" class="mono" font-size="12" fill="#f8fafc">$0.83</text>
-    <text x="660" y="440" text-anchor="end" font-size="22" font-weight="800" fill="#f0abfc">1.31x</text>
+    <rect x="200" y="424" width="39" height="20" rx="5" fill="url(#race)" class="grow"/>
+    <text x="247" y="439" class="mono" font-size="12" fill="#f8fafc">$0.88</text>
+    <text x="660" y="440" text-anchor="end" font-size="22" font-weight="800" fill="#f0abfc">1.23x</text>
   </g>
 
   <rect x="695" y="60" width="1" height="400" fill="#1f2937"/>
@@ -81,12 +81,12 @@
     <text x="1020" y="299" text-anchor="end" class="mono" font-size="13" fill="#e2e8f0">169k</text>
 
     <text x="730" y="359" font-size="14" font-weight="700" fill="#f8fafc">RACE</text>
-    <rect x="860" y="340" width="43" height="28" rx="6" fill="url(#race)" class="grow"/>
-    <text x="913" y="359" class="mono" font-size="13" font-weight="700" fill="#f0abfc">43k</text>
+    <rect x="860" y="340" width="62" height="28" rx="6" fill="url(#race)" class="grow"/>
+    <text x="932" y="359" class="mono" font-size="13" font-weight="700" fill="#f0abfc">62k</text>
 
-    <text x="730" y="420" font-size="13" fill="#94a3b8">Plain crosses the 200k long-context</text>
-    <text x="730" y="440" font-size="13" fill="#94a3b8">price tier. RACE never gets close.</text>
+    <text x="730" y="420" font-size="13" fill="#94a3b8">94.0%–96.6% cache hit, 0 rereads.</text>
+    <text x="730" y="440" font-size="13" fill="#94a3b8">Plain crosses 200k; RACE stays 4x under.</text>
   </g>
 
-  <text x="60" y="494" class="sans" font-size="11" fill="#475569">race_bench, deterministic replay with each provider's published cache read and write prices. Reproduce: cargo run -p nexo-race --example race_bench</text>
+  <text x="60" y="494" class="sans" font-size="11" fill="#475569">race_bench (2026-12-10, bb51ec05), deterministic replay with each provider's published cache prices. Reproduce: cargo run -p nexo-race --example race_bench</text>
 </svg>
