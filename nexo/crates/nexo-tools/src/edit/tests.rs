@@ -87,6 +87,11 @@ async fn exact_crlf_match_and_leading_lf_preserve_crlf_in_replacement() {
     let out = Edit.run(json!({"path": "w.txt", "old_string": "\n2", "new_string": "\nchanged\nextra"}), &c).await;
     assert!(!out.is_error, "{}", out.content);
     assert_eq!(std::fs::read_to_string(d.path().join("w.txt")).unwrap(), "1\r\nchanged\r\nextra\r\nthree\r\n");
+    // mixed line-ending file: leading `\n` inside a CRLF section must not split `\r\n`
+    std::fs::write(d.path().join("mix.txt"), "lf_top\none\r\ntwo\r\nthree\r\n").unwrap();
+    let out = Edit.run(json!({"path": "mix.txt", "old_string": "\ntwo", "new_string": "\n2\n2b"}), &c).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert_eq!(std::fs::read_to_string(d.path().join("mix.txt")).unwrap(), "lf_top\none\r\n2\r\n2b\r\nthree\r\n");
 }
 
 #[tokio::test]

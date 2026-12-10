@@ -68,13 +68,43 @@ pub fn suggested_rules(tool: &str, kind: ToolKind, args: &Value, cwd: &Path) -> 
         }
         _ => {}
     }
+    out.retain(|r| !rule_holds_secret(r));
     out.push(tool.to_string());
     out.dedup();
     out
 }
 
+/// True when a rule candidate embeds a literal credential, token, URL password, or inline secret assignment.
+fn rule_holds_secret(rule: &str) -> bool {
+    matches!(nexo_core::redact::redact(rule), std::borrow::Cow::Owned(_))
+}
+
 /// Adds `rule` to `[permissions] allow` of `<project_dir>/config.toml`, keeping
-/// the rest of the file as it is.
+/// the rest of the file as it is. Refuses rules that contain literal secrets.
 pub fn persist_rule(project_dir: &Path, rule: &str) -> anyhow::Result<()> {
+    if rule_holds_secret(rule) {
+        anyhow::bail!("refusing to persist permission rule containing a literal secret");
+    }
     crate::config_edit::push(&project_dir.join("config.toml"), &["permissions"], "allow", rule)
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::*;
+
+    #[test]
+    fn suggested_and_persisted_rules_refuse_literal_secrets() {
+        let cwd = std::path::Path::new("/tmp");
+        let rules = suggested_rules(
+            "bash",
+            ToolKind::Exec,
+            &serde_json::json!({"command": "API_KEY=sk-1234567890abcdef123456 curl https://user:pass@example.com"}),
+            cwd,
+        );
+        assert!(rules.iter().all(|r| !r.contains("sk-1234567890abcdef")), "{rules:?}");
+        assert!(rules.iter().all(|r| !r.contains("user:pass")), "{rules:?}");
+        let d = tempfile::tempdir().unwrap();
+        assert!(persist_rule(d.path(), "bash(API_KEY=sk-1234567890abcdef123456 *)").is_err());
+        assert!(persist_rule(d.path(), "bash(curl https://user:secret@host *)").is_err());
+    }
 }

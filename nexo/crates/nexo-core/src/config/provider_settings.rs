@@ -206,7 +206,7 @@ impl ProviderConfig {
     /// under `auth` (or `name`); None when none gives one.
     pub fn resolve_key_for(&self, name: &str) -> Option<String> {
         self.resolve_key()
-            .or_else(|| crate::auth::get(self.auth.as_deref().unwrap_or(name)).map(|c| c.secret().to_string()))
+            .or_else(|| crate::auth::get(self.auth.as_deref().unwrap_or(name)).and_then(|c| first_key_line(c.secret())))
     }
 
     /// The key from the variable, the file, the command, then (when `auth`
@@ -232,7 +232,7 @@ impl ProviderConfig {
             }
         }
         let entry = self.auth.as_deref()?;
-        crate::auth::get(entry).map(|c| c.secret().to_string())
+        crate::auth::get(entry).and_then(|c| first_key_line(c.secret()))
     }
 
     /// How this provider charges: `billing` when set, else `plan` for a subscription login, `local` for a

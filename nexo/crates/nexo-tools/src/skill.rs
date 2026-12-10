@@ -12,6 +12,8 @@ pub struct SkillTool {
     skills: Arc<Vec<Skill>>,
     /// Whether the person's own skill folders are read when looking again.
     user: bool,
+    /// When set, project skills discovered after startup require trust in this file.
+    trust_file: Option<std::path::PathBuf>,
     /// Where misses are logged; None means the default state folder.
     log_dir: Option<std::path::PathBuf>,
     description: String,
@@ -26,12 +28,21 @@ pub fn tool(skills: Vec<Skill>) -> Option<Arc<dyn Tool>> {
 
 /// [`tool`], with `user` false when the person's skill folders must not be read (hermetic).
 pub fn tool_with(skills: Vec<Skill>, user: bool) -> Option<Arc<dyn Tool>> {
+    tool_inner(skills, user, None)
+}
+
+/// [`tool_with`], enforcing project trust against `trust_file` during late rediscovery.
+pub fn tool_with_trust(skills: Vec<Skill>, user: bool, trust_file: std::path::PathBuf) -> Option<Arc<dyn Tool>> {
+    tool_inner(skills, user, Some(trust_file))
+}
+
+fn tool_inner(skills: Vec<Skill>, user: bool, trust_file: Option<std::path::PathBuf>) -> Option<Arc<dyn Tool>> {
     if skills.is_empty() {
         return None;
     }
     let description = "Load a skill by name from the system prompt catalogue. Follow its instructions as applicable; files it mentions are relative to its folder (read them with `read`).".to_string();
     let compact = "Load a skill by name from the system prompt catalogue.".to_string();
-    Some(Arc::new(SkillTool { skills: Arc::new(skills), user, log_dir: None, description, compact }))
+    Some(Arc::new(SkillTool { skills: Arc::new(skills), user, trust_file, log_dir: None, description, compact }))
 }
 
 #[async_trait]
@@ -90,7 +101,10 @@ impl Tool for SkillTool {
         let fresh;
         let skill = match skills::find(&self.skills, name) {
             Some(s) => s,
-            None => match skills::rediscover_find(&ctx.cwd, self.user, name) {
+            None => match match &self.trust_file {
+                Some(tf) => skills::rediscover_find_for(&ctx.cwd, self.user, name, tf),
+                None => skills::rediscover_find(&ctx.cwd, self.user, name),
+            } {
                 Some(s) => {
                     fresh = s;
                     &fresh
@@ -326,6 +340,7 @@ mod tests {
         let mut t = SkillTool {
             skills: Arc::new(make(d.path())),
             user: false,
+            trust_file: None,
             log_dir: Some(d.path().join("state")),
             description: String::new(),
             compact: String::new(),

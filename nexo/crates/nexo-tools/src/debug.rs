@@ -386,12 +386,20 @@ impl Debug {
             Err(e) => return ToolOutput::error(format!("{e}; `help` lists the commands")),
         };
         let dir = self.dir.clone();
-        let _turn = gate().lock().await;
-        let done = tokio::task::spawn_blocking(move || nexo_dbg::execute(&call, &dir, &Host::Thread, "debug")).await;
-        match done {
-            Ok(Ok(text)) => ToolOutput::ok(text),
-            Ok(Err(e)) => ToolOutput::error(e.to_string()),
-            Err(e) => ToolOutput::error(format!("the debugger stopped working: {e}")),
+        let work = async {
+            let _turn = gate().lock().await;
+            let done =
+                tokio::task::spawn_blocking(move || nexo_dbg::execute(&call, &dir, &Host::Thread, "debug")).await;
+            match done {
+                Ok(Ok(text)) => ToolOutput::ok(text),
+                Ok(Err(e)) => ToolOutput::error(e.to_string()),
+                Err(e) => ToolOutput::error(format!("the debugger stopped working: {e}")),
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = ctx.cancel.cancelled() => ToolOutput::error("debug: cancelled"),
+            out = work => out,
         }
     }
 }

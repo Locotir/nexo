@@ -156,7 +156,8 @@ fn elf(d: &[u8]) -> Option<Elf> {
         _ => return None,
     };
     let int = |o: usize, n: usize| -> Option<u64> {
-        let b = d.get(o..o + n)?;
+        let end = o.checked_add(n)?;
+        let b = d.get(o..end)?;
         let mut v = 0u64;
         for i in 0..n {
             let byte = if le { b[n - 1 - i] } else { b[i] };
@@ -178,11 +179,15 @@ fn elf(d: &[u8]) -> Option<Elf> {
     };
     // the program loader a dynamic program names (`PT_INTERP`), when its bytes are at hand
     let interp = (0..phnum.min(64)).find_map(|i| {
-        let at = usize::try_from(phoff + i * phent).ok()?;
+        let at = usize::try_from(phoff.checked_add(i.checked_mul(phent)?)?).ok()?;
         if int(at, 4)? != 3 {
             return None;
         }
-        let (off, len) = if wide { (int(at + 8, 8)?, int(at + 32, 8)?) } else { (int(at + 4, 4)?, int(at + 16, 4)?) };
+        let (off, len) = if wide {
+            (int(at.checked_add(8)?, 8)?, int(at.checked_add(32)?, 8)?)
+        } else {
+            (int(at.checked_add(4)?, 4)?, int(at.checked_add(16)?, 4)?)
+        };
         let (off, len) = (usize::try_from(off).ok()?, usize::try_from(len).ok()?);
         d.get(off..off.checked_add(len)?).map(|b| String::from_utf8_lossy(b).into_owned())
     });
@@ -217,8 +222,11 @@ fn elf(d: &[u8]) -> Option<Elf> {
         // no section at all: the headers were cut off with the symbols
         _ if shoff == 0 && shnum == 0 => (Some(true), None),
         Some(entry) if shnum > 0 => {
-            let len = shnum * shent;
-            let inside = usize::try_from(shoff).ok().and_then(|a| d.get(a..a.checked_add(len as usize)?));
+            let len = shnum.checked_mul(shent)?;
+            let inside = usize::try_from(shoff)
+                .ok()
+                .zip(usize::try_from(len).ok())
+                .and_then(|(a, l)| d.get(a..a.checked_add(l)?));
             match inside {
                 Some(t) => (Some(!has_symtab(t, entry, le)), None),
                 None => (None, Some(Table { at: shoff, len, entry, le })),
@@ -238,14 +246,15 @@ fn has_symtab(table: &[u8], entry: usize, le: bool) -> bool {
 }
 
 fn pe(d: &[u8]) -> Option<Compiled> {
-    let u16_at = |o: usize| d.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]));
-    let u32_at = |o: usize| d.get(o..o + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let u16_at = |o: usize| d.get(o..o.checked_add(2)?).map(|b| u16::from_le_bytes([b[0], b[1]]));
+    let u32_at = |o: usize| d.get(o..o.checked_add(4)?).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let at = usize::try_from(u32_at(0x3c)?).ok()?;
     if d.get(at..at.checked_add(4)?) != Some(b"PE\0\0") {
         return None;
     }
-    let (machine, symbols, chars) = (u16_at(at + 4)?, u32_at(at + 16)?, u16_at(at + 22)?);
-    let opt = at + 24;
+    let (machine, symbols, chars) =
+        (u16_at(at.checked_add(4)?)?, u32_at(at.checked_add(16)?)?, u16_at(at.checked_add(22)?)?);
+    let opt = at.checked_add(24)?;
     let wide = match u16_at(opt)? {
         0x10b => false,
         0x20b => true,
@@ -254,8 +263,13 @@ fn pe(d: &[u8]) -> Option<Compiled> {
     let bits = if wide { "PE32+" } else { "PE32" };
     let role = if chars & 0x2000 != 0 { "DLL" } else { "executable" };
     // the CLI header's directory (the 15th) says the file holds .NET code
-    let (count, dirs) = if wide { (opt + 108, opt + 112) } else { (opt + 92, opt + 96) };
-    let clr = u32_at(count).is_some_and(|n| n > 14) && u32_at(dirs + 14 * 8).is_some_and(|rva| rva != 0);
+    let (count, dirs) = if wide {
+        (opt.checked_add(108)?, opt.checked_add(112)?)
+    } else {
+        (opt.checked_add(92)?, opt.checked_add(96)?)
+    };
+    let clr =
+        u32_at(count).is_some_and(|n| n > 14) && dirs.checked_add(14 * 8).and_then(u32_at).is_some_and(|rva| rva != 0);
     let head = &d[..d.len().min(crate::MANAGED_HEAD)];
     if clr && !crate::is_mixed_mode(head) {
         return Some(Compiled::new(format!(".NET {role} ({bits})"), "managed", None));
@@ -363,5 +377,29 @@ mod tests {
         assert_eq!(kind_of(&e), None);
         assert_eq!(size_words(1536), "1.5 KiB");
         assert_eq!(size_words(3 << 20), "3.0 MiB");
+    }
+
+    #[test]
+    fn hostile_overflowing_elf_and_pe_offsets_never_panic() {
+        let mut e = vec![0u8; 64];
+        e[..4].copy_from_slice(b"\x7fELF");
+        (e[4], e[5], e[6], e[7]) = (2, 1, 1, 3);
+        e[16..18].copy_from_slice(&3u16.to_le_bytes());
+        e[18..20].copy_from_slice(&62u16.to_le_bytes());
+        // phoff near u64::MAX, phent=0xffff, phnum=64 -> would overflow `phoff + i * phent`
+        e[32..40].copy_from_slice(&(u64::MAX - 4).to_le_bytes());
+        e[54..56].copy_from_slice(&u16::MAX.to_le_bytes());
+        e[56..58].copy_from_slice(&64u16.to_le_bytes());
+        // shoff near u64::MAX, shent=0xffff, shnum=0xffff
+        e[40..48].copy_from_slice(&(u64::MAX - 2).to_le_bytes());
+        e[58..60].copy_from_slice(&u16::MAX.to_le_bytes());
+        e[60..62].copy_from_slice(&u16::MAX.to_le_bytes());
+        let _ = kind_of(&e);
+
+        let mut pe_bad = vec![0u8; 64];
+        pe_bad[..2].copy_from_slice(b"MZ");
+        pe_bad[0x3c..0x40].copy_from_slice(&(u32::MAX - 2).to_le_bytes());
+        assert_eq!(kind_of(&pe_bad), None);
+        assert!(crate::managed::pe_cli(&pe_bad).is_err());
     }
 }

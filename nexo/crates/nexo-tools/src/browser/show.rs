@@ -4,7 +4,8 @@ use super::*;
 
 /// The snapshot as the model reads it, cut at [`MAX_ELEMENTS`] lines.
 pub(super) fn show_snapshot(snap: &Snapshot) -> String {
-    let text = snap.render();
+    let raw = snap.render();
+    let text = nexo_core::strip_invisible_unicode(&raw).into_owned();
     if text.is_empty() {
         return "(no actionable elements on the page; try read_text, or wait and snapshot again)".into();
     }
@@ -25,7 +26,7 @@ pub(super) fn show_tree(text: &str) -> String {
     if text.is_empty() {
         "(nothing on the page; it may still be loading: wait, then read_page again)".into()
     } else {
-        text.to_string()
+        nexo_core::strip_invisible_unicode(text).into_owned()
     }
 }
 
@@ -34,7 +35,8 @@ pub(super) fn show_text(t: &PageText) -> String {
     if t.text.trim().is_empty() {
         return "(no text)".into();
     }
-    let text = cap_text(&t.text, MAX_TEXT);
+    let clean = nexo_core::strip_invisible_unicode(&t.text);
+    let text = cap_text(&clean, MAX_TEXT);
     match t.source.as_str() {
         "selector" | "body" => text,
         main => format!("{text}\n\n[main content only ({main}); selector \"body\" reads the whole page]"),

@@ -47,6 +47,12 @@ pub struct Thresholds {
     pub answer_secs: u64,
     /// Phrases (any case) that make the end of a reply a question without a question mark.
     pub ask_patterns: Vec<String>,
+    /// Optional per-session hard cost ceiling in USD: alerts instead of nudging past it.
+    pub max_session_cost_usd: Option<f64>,
+    /// Optional per-session hard turn ceiling: alerts instead of nudging past it.
+    pub max_session_turns: Option<u32>,
+    /// Optional per-session wall-clock ceiling in minutes: alerts instead of nudging past it.
+    pub max_session_minutes: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -153,6 +159,9 @@ impl Default for Thresholds {
             ]
             .map(String::from)
             .to_vec(),
+            max_session_cost_usd: None,
+            max_session_turns: None,
+            max_session_minutes: None,
         }
     }
 }

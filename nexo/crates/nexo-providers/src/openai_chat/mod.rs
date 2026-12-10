@@ -55,6 +55,7 @@ impl Protocol for OpenAiChat {
         key: Option<&str>,
         req: &ModelRequest,
     ) -> Result<EventStream, ProviderError> {
+        http::check_auth_headers(cfg, key)?;
         validate_tool_image_order(req)?;
         let json = Self::body(cfg, req);
         crate::efforts::check_field(cfg, &req.model, json.get("reasoning_effort"))?;
@@ -64,6 +65,7 @@ impl Protocol for OpenAiChat {
     }
 
     async fn list_models(&self, cfg: &ProviderConfig, key: Option<&str>) -> Result<Vec<ModelInfo>, ProviderError> {
+        http::check_auth_headers(cfg, key)?;
         if crate::efforts::xai(cfg) {
             let v = http::get_json(&http::openai_url(cfg, "language-models"), Self::headers(cfg, key)).await?;
             return Ok(crate::probe::xai_models(&v));

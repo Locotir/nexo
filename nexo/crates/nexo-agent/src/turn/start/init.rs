@@ -246,9 +246,21 @@ pub(in crate::turn) async fn begin_turn(
             PrepOutcome::Blocked => return TurnResult::Blocked,
         }
         let end = run_turn(state.clone(), cancel).await;
+        sync_session(&state).await;
         orient::worked(&mut state.lock().await.worked, from, SystemTime::now());
         TurnResult::Ended(end)
     })
+}
+
+/// Persists buffered session log data to disk off the state mutex.
+pub(in crate::turn) async fn sync_session(state: &Shared) {
+    let handle = state.lock().await.session.sync_handle();
+    if let Some(file) = handle {
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = file.sync_data();
+        })
+        .await;
+    }
 }
 
 /// Returns a cancelled person message to the front of `st.inbox` so Esc during preparation never loses it.
@@ -561,6 +573,8 @@ async fn prepare_turn(state: &Shared, input: TurnInput, cancel: &CancellationTok
                 added,
                 item.as_ref().map(|i| (i, cancel)),
             ) {
+                drop(st);
+                return_cancelled_to_inbox(state, typed, attachments, person, ultracode, item).await;
                 return PrepOutcome::Cancelled;
             }
             // the next gap is measured from this message only once the model has it

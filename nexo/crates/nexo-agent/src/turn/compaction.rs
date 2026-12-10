@@ -191,7 +191,17 @@ pub(super) async fn compact_locked(st: &mut State, keep_from: usize, cancel: &Ca
     if crate::hooks::listens(&st.config.hooks, "pre_compact") {
         let fields = serde_json::json!({"trigger": "compact", "messages": before, "tokens": tokens_before});
         let sid = st.session.id().to_string();
-        fire_with(&st.config.hooks, &events, &st.cwd, &sid, "pre_compact", Some("compact"), &fields).await;
+        fire_with_cancellable(
+            &st.config.hooks,
+            &events,
+            &st.cwd,
+            &sid,
+            "pre_compact",
+            Some("compact"),
+            &fields,
+            cancel,
+        )
+        .await;
     }
     let pinned_ledger = st.policy.pinned_ledger_block(360);
     let mut work = st.history.to_vec();

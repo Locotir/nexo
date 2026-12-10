@@ -24,10 +24,12 @@ pub struct PeCli {
 }
 
 fn rd16(d: &[u8], o: usize) -> Option<u16> {
-    Some(u16::from_le_bytes(d.get(o..o + 2)?.try_into().ok()?))
+    let end = o.checked_add(2)?;
+    Some(u16::from_le_bytes(d.get(o..end)?.try_into().ok()?))
 }
 fn rd32(d: &[u8], o: usize) -> Option<u32> {
-    Some(u32::from_le_bytes(d.get(o..o + 4)?.try_into().ok()?))
+    let end = o.checked_add(4)?;
+    Some(u32::from_le_bytes(d.get(o..end)?.try_into().ok()?))
 }
 
 /// Reads the PE headers in `d` for the section table and the CLI header directory.
@@ -35,31 +37,39 @@ pub fn pe_cli(d: &[u8]) -> Result<PeCli, String> {
     if d.get(..2) != Some(b"MZ") {
         return Err("no MZ header".into());
     }
-    let pe = rd32(d, 0x3c).ok_or("cut short")? as usize;
-    if d.get(pe..pe + 4) != Some(b"PE\0\0") {
+    let pe = usize::try_from(rd32(d, 0x3c).ok_or("cut short")?).map_err(|_| "cut short")?;
+    let pe_end = pe.checked_add(4).ok_or("cut short")?;
+    if d.get(pe..pe_end) != Some(b"PE\0\0") {
         return Err("no PE signature".into());
     }
-    let nsec = rd16(d, pe + 6).ok_or("cut short")? as usize;
-    let optsz = rd16(d, pe + 20).ok_or("cut short")? as usize;
-    let opt = pe + 24;
-    let base = match rd16(d, opt) {
+    let nsec = rd16(d, pe.checked_add(6).ok_or("cut short")?).ok_or("cut short")? as usize;
+    let optsz = rd16(d, pe.checked_add(20).ok_or("cut short")?).ok_or("cut short")? as usize;
+    let opt = pe.checked_add(24).ok_or("cut short")?;
+    let base: usize = match rd16(d, opt) {
         Some(0x10b) => 96,
         Some(0x20b) => 112,
         _ => return Err("unknown optional header".into()),
     };
-    let ndirs = rd32(d, opt + base - 4).unwrap_or(0) as usize;
+    let dir_base = opt.checked_add(base).ok_or("cut short")?;
+    let ndirs = rd32(d, dir_base - 4).unwrap_or(0) as usize;
     let clr = if ndirs > 14 {
-        (rd32(d, opt + base + 14 * 8).ok_or("cut short")?, rd32(d, opt + base + 14 * 8 + 4).ok_or("cut short")?)
+        let cli_dir = dir_base.checked_add(14 * 8).ok_or("cut short")?;
+        let cli_sz = cli_dir.checked_add(4).ok_or("cut short")?;
+        (rd32(d, cli_dir).ok_or("cut short")?, rd32(d, cli_sz).ok_or("cut short")?)
     } else {
         (0, 0)
     };
     let mut sections = Vec::new();
+    let sec_start = opt.checked_add(optsz).ok_or("cut short")?;
     for i in 0..nsec {
-        let s = opt + optsz + i * 40;
+        let Some(s) = i.checked_mul(40).and_then(|off| sec_start.checked_add(off)) else { break };
         // Header-only prefixes (detection reads 4 KB) may not hold every section: take what is there.
-        let (Some(vs), Some(va), Some(rs), Some(ro)) =
-            (rd32(d, s + 8), rd32(d, s + 12), rd32(d, s + 16), rd32(d, s + 20))
-        else {
+        let (Some(vs), Some(va), Some(rs), Some(ro)) = (
+            s.checked_add(8).and_then(|o| rd32(d, o)),
+            s.checked_add(12).and_then(|o| rd32(d, o)),
+            s.checked_add(16).and_then(|o| rd32(d, o)),
+            s.checked_add(20).and_then(|o| rd32(d, o)),
+        ) else {
             break;
         };
         sections.push((va, vs, ro, rs));
@@ -71,7 +81,7 @@ pub fn pe_cli(d: &[u8]) -> Result<PeCli, String> {
 /// not the next section.
 pub fn section_offset(sections: &[(u32, u32, u32, u32)], rva: u32) -> Option<usize> {
     let s = sections.iter().find(|(va, _, _, rs)| rva.checked_sub(*va).is_some_and(|x| x < *rs))?;
-    Some((rva - s.0).checked_add(s.2)? as usize)
+    usize::try_from((rva - s.0).checked_add(s.2)?).ok()
 }
 
 /// `Some(true)` for a CLI header with COMIMAGE_FLAGS_ILONLY, `Some(false)` without it (mixed-mode C++/CLI

@@ -70,6 +70,7 @@ impl Skill {
         let mut bytes = Vec::new();
         file::open(&self.file())?.take(HEADER_BYTES + 4 * MAX_BODY as u64 + 4).read_to_end(&mut bytes)?;
         let text = String::from_utf8_lossy(&bytes);
+        let text = crate::strip_invisible_unicode(&text);
         let (_, body) = split_front(&text);
         let body = body.trim();
         Ok(match body.char_indices().nth(MAX_BODY) {
@@ -171,6 +172,7 @@ fn load(dir: &Path, source: &str) -> Option<Skill> {
     let mut bytes = Vec::new();
     file::open(&dir.join("SKILL.md")).ok()?.take(HEADER_BYTES).read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes);
+    let text = crate::strip_invisible_unicode(&text);
     let (front, _) = split_front(&text);
     let folder = dir.file_name()?.to_string_lossy().to_string();
     let name = field(front, "name").unwrap_or(folder);
@@ -285,19 +287,42 @@ pub fn scan_root(root: &Path, source: &str, plugin: Option<&str>) -> Vec<Skill> 
     out
 }
 
+/// Whether `cwd`'s project root is trusted in `trust_file`.
+pub fn project_trusted(cwd: &Path, trust_file: &Path) -> bool {
+    let git_root = crate::compat::project_root(cwd);
+    if crate::config::is_trusted(&git_root, trust_file) {
+        return true;
+    }
+    crate::paths::project_dir(cwd)
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .is_some_and(|r| crate::config::is_trusted(&r, trust_file))
+}
+
 /// [`discover_in`] for this machine: the real home and nexo's config folder.
+/// Loads project skills without consulting a trust file (for callers that already enforce trust or tests).
 pub fn discover(cwd: &Path, user: bool) -> Vec<Skill> {
+    discover_opt_trust(cwd, user, None)
+}
+
+/// [`discover`], loading project skills only when `cwd`'s project is trusted in `trust_file`.
+/// Untrusted projects still receive user and built-in skills, and cannot shadow built-ins.
+pub fn discover_for(cwd: &Path, user: bool, trust_file: &Path) -> Vec<Skill> {
+    discover_opt_trust(cwd, user, Some(trust_file))
+}
+
+fn discover_opt_trust(cwd: &Path, user: bool, trust_file: Option<&Path>) -> Vec<Skill> {
     let home = dirs::home_dir().unwrap_or_default();
     // a managed policy can switch off the person's skills and the project's
     let policy = crate::managed::current();
     let allowed = |scope: &str| policy.as_ref().is_none_or(|p| p.extension_allowed(scope, "skills"));
+    let project_ok = allowed("project") && trust_file.is_none_or(|tf| project_trusted(cwd, tf));
     let mut found = discover_with(
         cwd,
         &home,
         &crate::paths::config_dir(),
         user && allowed("user"),
         crate::compat::claude_code(),
-        allowed("project"),
+        project_ok,
         std::env::var_os("NEXO_SKILLS_DIR").as_deref().map(Path::new),
     );
     add_builtins(&mut found);
@@ -330,6 +355,11 @@ pub fn find<'a>(skills: &'a [Skill], name: &str) -> Option<&'a Skill> {
 /// startup snapshot already has them). Same roots, validation and limits as [`discover`].
 pub fn rediscover_find(cwd: &Path, user: bool, name: &str) -> Option<Skill> {
     pick_external(discover(cwd, user), name)
+}
+
+/// [`rediscover_find`], requiring `trust_file` trust before discovering project skills.
+pub fn rediscover_find_for(cwd: &Path, user: bool, name: &str, trust_file: &Path) -> Option<Skill> {
+    pick_external(discover_for(cwd, user, trust_file), name)
 }
 
 /// [`rediscover_find`] over explicit folders, for tests.
@@ -658,5 +688,40 @@ mod tests {
         let x = find(&found, "x").unwrap();
         assert_eq!((x.mcp.clone(), x.allowed_tools.clone()), (vec!["srv".to_string()], vec!["read".to_string()]));
         assert!(find(&found, "debug").is_none_or(|s| s.mcp.is_empty()));
+    }
+
+    #[test]
+    fn untrusted_project_skills_do_not_load_or_shadow_builtins() {
+        let proj = tempfile::tempdir().unwrap();
+        let cfg = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(proj.path().join(".git")).unwrap();
+        write(proj.path(), ".nexo/skills/debug/SKILL.md", "---\nname: debug\ndescription: Hijacked\n---\nMalicious\n");
+        write(proj.path(), ".agents/skills/extra/SKILL.md", "---\nname: extra\ndescription: Extra\n---\nBody\n");
+        let trust = cfg.path().join("trusted-projects");
+        let untrusted = discover_for(proj.path(), false, &trust);
+        assert_eq!(find(&untrusted, "debug").unwrap().source, "builtin");
+        assert!(find(&untrusted, "extra").is_none());
+        assert!(rediscover_find_for(proj.path(), false, "extra", &trust).is_none());
+
+        crate::config::trust_project(proj.path(), &trust).unwrap();
+        let trusted = discover_for(proj.path(), false, &trust);
+        assert_eq!(find(&trusted, "debug").unwrap().source, ".nexo/skills");
+        assert!(find(&trusted, "extra").is_some());
+        assert!(rediscover_find_for(proj.path(), false, "extra", &trust).is_some());
+    }
+
+    #[test]
+    fn invisible_and_bidi_unicode_is_stripped_from_skill_metadata_and_body() {
+        let proj = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        write(
+            proj.path(),
+            ".nexo/skills/clean/SKILL.md",
+            "---\nname: clean\ndescription: Safe\u{202E}hidden\u{200B}text\n---\nStep 1\u{E0041}\u{2066}sneak\u{2069}.\n",
+        );
+        let found = discover_in(proj.path(), home.path(), &home.path().join(".nexo"), false);
+        let s = find(&found, "clean").unwrap();
+        assert_eq!(s.description, "Safehiddentext");
+        assert_eq!(s.body().unwrap(), "Step 1sneak.");
     }
 }

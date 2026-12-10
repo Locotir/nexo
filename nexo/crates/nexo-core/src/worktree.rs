@@ -55,7 +55,13 @@ pub enum Finished {
 }
 
 fn git_in(dir: &Path, args: &[&str]) -> Result<Output, String> {
-    Command::new("git").arg("-C").arg(dir).args(args).output().map_err(|e| format!("could not run git: {e}"))
+    Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .output()
+        .map_err(|e| format!("could not run git: {e}"))
 }
 
 /// Runs git and returns its trimmed stdout, or its stderr as the error.

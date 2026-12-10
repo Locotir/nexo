@@ -127,18 +127,23 @@ pub fn serve(start: &Start) -> i32 {
     code
 }
 
+/// Maximum request line accepted on the local debugger TCP socket.
+const MAX_LINE: u64 = 4 * 1024 * 1024;
+
 /// Answer one call for the session whose token it carries. `Some(index)`: that session must end now.
 pub(super) fn handle(dir: &Path, port: u16, slots: &mut Vec<Slot>, stream: TcpStream) -> Option<usize> {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut line = String::new();
-    let mut rd = BufReader::new(&stream);
-    if rd.read_line(&mut line).is_err() {
-        return None;
+    let mut rd = BufReader::new((&stream).take(MAX_LINE));
+    match rd.read_line(&mut line) {
+        Ok(0) | Err(_) => return None,
+        Ok(n) if n as u64 >= MAX_LINE && !line.ends_with('\n') => return None,
+        Ok(_) => {}
     }
     let req: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
     let mut quit = None;
-    let at = slots.iter().position(|s| req["token"].as_str() == Some(s.token.as_str()));
+    let at = slots.iter().position(|s| req["token"].as_str().is_some_and(|t| token_eq(t, &s.token)));
     let reply = if let Some(i) = at {
         let Slot { sess, pending, .. } = &mut slots[i];
         let words: Vec<String> = req["words"]

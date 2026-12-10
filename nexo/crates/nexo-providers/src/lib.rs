@@ -41,6 +41,18 @@ pub use client::{registry, Client, Registry};
 pub use nexo_http::build_client;
 pub use presets::presets;
 
+/// Whether the wire protocol for `(cfg, model)` can carry images inside tool results.
+/// `openai-chat` (and Copilot models routed through it) only accept text in `role: "tool"` messages.
+pub fn supports_tool_images(cfg: &nexo_core::ProviderConfig, model: &str) -> bool {
+    if cfg.protocol == openai_chat::ID {
+        return false;
+    }
+    if cfg.protocol == copilot::ID && copilot::route(model) == copilot::Route::Chat {
+        return false;
+    }
+    true
+}
+
 /// Flatten nested tool-result payloads without cloning image data. Nested results are
 /// payload, not independent protocol calls, so only their leaves go on the wire.
 fn result_parts(parts: &[nexo_core::Part]) -> Vec<&nexo_core::Part> {
@@ -81,4 +93,44 @@ fn nested_image_result() -> nexo_core::Message {
             Part::text("after"),
         ],
     }])
+}
+
+#[cfg(test)]
+mod block1_tests {
+    use super::*;
+    use crate::parse::Feed;
+    use nexo_core::{ProviderConfig, StreamEvent};
+
+    #[test]
+    fn copilot_chat_models_disable_tool_images_while_responses_and_claude_allow_them() {
+        let copilot_cfg = ProviderConfig::new(copilot::ID, copilot::BASE_URL, None);
+        assert!(!supports_tool_images(&copilot_cfg, "gpt-5-mini"));
+        assert!(!supports_tool_images(&copilot_cfg, "gpt-4.1"));
+        assert!(supports_tool_images(&copilot_cfg, "claude-sonnet-5.5"));
+        assert!(supports_tool_images(&copilot_cfg, "gpt-6"));
+        let chat_cfg = ProviderConfig::new(openai_chat::ID, "https://api.openai.com/v1", None);
+        assert!(!supports_tool_images(&chat_cfg, "gpt-5"));
+    }
+
+    #[test]
+    fn auth_header_validation_rejects_multiline_keys() {
+        let cfg = ProviderConfig::new(openai_chat::ID, "https://api.openai.com/v1", None);
+        assert!(http::check_auth_headers(&cfg, Some("sk-good-token")).is_ok());
+        assert!(http::check_auth_headers(&cfg, Some("sk-line1\nline2")).is_err());
+    }
+
+    #[test]
+    fn chat_and_gemini_parsers_emit_usage_before_error_on_failure() {
+        let mut chat = openai_chat::ChatParser::default();
+        chat.feed(r#"{"id":"c1","model":"m","choices":[],"usage":{"prompt_tokens":100,"completion_tokens":20}}"#);
+        let events = chat.fail("reset".into());
+        assert!(matches!(events.first(), Some(StreamEvent::Usage(_))), "{events:?}");
+        assert!(matches!(events.last(), Some(StreamEvent::Error(_))), "{events:?}");
+
+        let mut gem = gemini::GeminiParser::default();
+        gem.feed(r#"{"candidates":[{"content":{"parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":10,"totalCachedTokenCount":25}}"#);
+        let events = gem.fail("eof".into());
+        assert!(matches!(events.first(), Some(StreamEvent::Usage(u)) if u.cache_read == 25), "{events:?}");
+        assert!(matches!(events.last(), Some(StreamEvent::Error(_))), "{events:?}");
+    }
 }

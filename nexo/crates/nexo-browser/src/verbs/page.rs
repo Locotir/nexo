@@ -9,7 +9,9 @@ use crate::*;
 impl Browser {
     /// Loads a URL. A local path (`C:\Users\me\page.html`, `/tmp/page.html`) is opened as a `file://` URL.
     pub async fn navigate(&self, url: &str) -> Result<()> {
-        self.page().goto(platform::navigable(url).as_ref()).await?;
+        let target = platform::navigable(url);
+        platform::check_scheme(target.as_ref())?;
+        self.page().goto(target.as_ref()).await?;
         Ok(())
     }
 

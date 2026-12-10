@@ -142,16 +142,32 @@ impl Browser {
         let (profile, dir) = profile::open(opts.profile)?;
         let (width, height) = opts.window.unwrap_or(DEFAULT_WINDOW);
         // No viewport emulation: the page fills the window, so a visible window and a headless one look alike.
-        let mut cfg = BrowserConfig::builder()
-            .chrome_executable(exe)
-            .user_data_dir(&dir)
-            .no_sandbox()
-            .window_size(width, height)
-            .viewport(None)
-            .launch_timeout(platform::LAUNCH_TIMEOUT);
-        cfg = if opts.headless { cfg.new_headless_mode() } else { cfg.with_head() };
-        let cfg = cfg.build().map_err(Error::Config)?;
-        let (mut chrome, mut events) = Chrome::launch(cfg).await?;
+        let build_cfg = |no_sandbox: bool| -> Result<BrowserConfig> {
+            let mut cfg = BrowserConfig::builder()
+                .chrome_executable(&exe)
+                .user_data_dir(&dir)
+                .window_size(width, height)
+                .viewport(None)
+                .launch_timeout(platform::LAUNCH_TIMEOUT);
+            if no_sandbox {
+                cfg = cfg.no_sandbox();
+            }
+            cfg = if opts.headless { cfg.new_headless_mode() } else { cfg.with_head() };
+            cfg.build().map_err(Error::Config)
+        };
+        let force_no_sandbox = std::env::var_os("NEXO_BROWSER_NO_SANDBOX")
+            .and_then(|v| v.into_string().ok())
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+        let launched = Chrome::launch(build_cfg(force_no_sandbox)?).await;
+        let (mut chrome, mut events) = match launched {
+            Ok(pair) => pair,
+            Err(_) if !force_no_sandbox && cfg!(target_os = "linux") => {
+                // Restricted userns containers / AppArmor profiles can block Chromium's own sandbox;
+                // retry once with --no-sandbox only when sandboxed launch fails.
+                Chrome::launch(build_cfg(true)?).await?
+            }
+            Err(e) => return Err(e.into()),
+        };
         let guard = platform::ProcessGuard::adopt(chrome.get_mut_child().and_then(|c| c.as_mut_inner().id()));
         // The event stream must be polled before the first command or every command hangs.
         let handler = tokio::spawn(async move { while events.next().await.is_some() {} });
@@ -207,7 +223,9 @@ impl Browser {
         self.handler.abort();
         // Helper processes can outlive the main one and keep profile files open; end them, then delete the
         // profile, waiting out any lock that is still held.
-        self.guard = None;
+        if let Some(mut g) = self.guard.take() {
+            g.disarm();
+        }
         // A kept profile is reused by the next launch, and a Chrome started while the last one's helpers still hold
         // the folder can die at once (seen on macOS); wait until no process of this browser is left on it.
         let dir = self.dir.clone();
@@ -218,7 +236,17 @@ impl Browser {
         }
         closed
     }
+}
 
+impl Drop for Browser {
+    fn drop(&mut self) {
+        lock(&self.tabs).tasks.iter().for_each(JoinHandle::abort);
+        drop(lock(&self.recorder).take());
+        self.handler.abort();
+    }
+}
+
+impl Browser {
     /// Moves `delta` entries along the history of the active tab and waits until that page has loaded.
     async fn step_history(&self, what: &str, delta: i64) -> Result<()> {
         let page = self.page();

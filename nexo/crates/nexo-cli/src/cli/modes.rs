@@ -101,7 +101,11 @@ pub(super) async fn interactive(
         prompt: first,
         session_id: resume,
         sessions,
-        skills: nexo_core::skills::discover(&cwd, !config.agent.hermetic),
+        skills: nexo_core::skills::discover_for(
+            &cwd,
+            !config.agent.hermetic,
+            &nexo_core::paths::trusted_projects_file(),
+        ),
     };
     if !crate::update::off(&config) {
         let events = ends.events.clone();

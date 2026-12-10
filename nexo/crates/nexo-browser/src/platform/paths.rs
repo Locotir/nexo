@@ -157,6 +157,29 @@ pub fn navigable(target: &str) -> Cow<'_, str> {
     Cow::Borrowed(target)
 }
 
+/// Validates that a navigated URL uses a safe scheme (`http`, `https`, `file`, `about:blank`, or
+/// `data:text/html,` / `data:image/`), blocking `javascript:`, `chrome:`, `devtools:`, etc.
+pub fn check_scheme(target: &str) -> crate::Result<()> {
+    let t = target.trim();
+    let lower = t.to_ascii_lowercase();
+    let allowed = lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("file://")
+        || lower == "about:blank"
+        || lower.starts_with("data:text/html,")
+        || lower.starts_with("data:text/html;")
+        || lower.starts_with("data:image/");
+    if allowed {
+        Ok(())
+    } else {
+        let scheme = t.split(':').next().unwrap_or(t);
+        Err(crate::Error::Unusable {
+            target: target.to_string(),
+            reason: format!("scheme `{scheme}:` is not allowed; use http, https, file, or about:blank"),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,5 +276,29 @@ mod tests {
         assert!(err.to_string().contains("nope.pdf"), "{err}");
         let err = existing_file(dir.path()).unwrap_err();
         assert!(err.to_string().contains("is not a file"), "{err}");
+    }
+
+    #[test]
+    fn check_scheme_allows_safe_schemes_and_blocks_dangerous_ones() {
+        for ok in [
+            "https://example.com",
+            "http://127.0.0.1:8080/app",
+            "file:///tmp/test.html",
+            "about:blank",
+            "data:text/html,<h1>hi</h1>",
+            "data:image/png;base64,AAAA",
+        ] {
+            assert!(check_scheme(ok).is_ok(), "should allow {ok}");
+        }
+        for bad in [
+            "javascript:alert(1)",
+            "chrome://settings",
+            "chrome-extension://abc/popup.html",
+            "devtools://devtools/bundled/inspector.html",
+            "view-source:https://example.com",
+            "ftp://example.com/file",
+        ] {
+            assert!(check_scheme(bad).is_err(), "should block {bad}");
+        }
     }
 }

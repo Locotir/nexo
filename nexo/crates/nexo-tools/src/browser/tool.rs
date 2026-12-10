@@ -118,29 +118,36 @@ impl Tool for BrowserTool {
             Ok(a) => a,
             Err(e) => return ToolOutput::error(e),
         };
-        let mut guard = self.browser.lock().await;
-        match action {
-            Action::Close => return self.close(&mut guard).await,
-            Action::Open(url, want) => return self.open(&mut guard, want, url).await,
-            _ => {}
-        }
-        if let Some(out) = real::run(&action, &mut guard, &ctx.cwd).await {
-            return out;
-        }
-        if let Some(out) = real::lost(&mut guard).await {
-            return out;
-        }
-        let note = match self.ensure(&mut guard, Want::default()).await {
-            Ok(note) => note,
-            Err(e) => return ToolOutput::error(e),
+        let work = async {
+            let mut guard = self.browser.lock().await;
+            match action {
+                Action::Close => return self.close(&mut guard).await,
+                Action::Open(url, want) => return self.open(&mut guard, want, url).await,
+                _ => {}
+            }
+            if let Some(out) = real::run(&action, &mut guard, &ctx.cwd).await {
+                return out;
+            }
+            if let Some(out) = real::lost(&mut guard).await {
+                return out;
+            }
+            let note = match self.ensure(&mut guard, Want::default()).await {
+                Ok(note) => note,
+                Err(e) => return ToolOutput::error(e),
+            };
+            let out = match guard.as_ref() {
+                Some(b) => self.act(b, action, ctx.vision, &ctx.cwd).await,
+                None => ToolOutput::error("browser: could not start"),
+            };
+            match note {
+                Some(note) => ToolOutput { content: format!("{note}\n\n{}", out.content), ..out },
+                None => out,
+            }
         };
-        let out = match guard.as_ref() {
-            Some(b) => self.act(b, action, ctx.vision, &ctx.cwd).await,
-            None => ToolOutput::error("browser: could not start"),
-        };
-        match note {
-            Some(note) => ToolOutput { content: format!("{note}\n\n{}", out.content), ..out },
-            None => out,
+        tokio::select! {
+            biased;
+            _ = ctx.cancel.cancelled() => ToolOutput::error("browser: cancelled"),
+            out = work => out,
         }
     }
 }

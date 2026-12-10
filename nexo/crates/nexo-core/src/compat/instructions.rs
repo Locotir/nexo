@@ -34,6 +34,7 @@ pub struct Instruction {
 
 pub(super) fn read(p: &Path) -> Option<String> {
     let t = std::fs::read_to_string(p).ok()?;
+    let t = crate::strip_invisible_unicode(&t);
     let t = t.trim();
     (!t.is_empty()).then(|| t.to_string())
 }
@@ -178,17 +179,25 @@ pub(super) fn push(out: &mut Vec<Instruction>, path: PathBuf, origin: &'static s
     if !path.is_file() {
         return;
     }
-    let mut stack = vec![path.canonicalize().unwrap_or_else(|_| path.clone())];
-    if let Some(text) = read(&path).map(|t| expand_imports(&t, path.parent().unwrap_or(Path::new(".")), 0, &mut stack))
-    {
+    let real = path.canonicalize().unwrap_or_else(|_| path.clone());
+    let dir = real.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let boundary = if origin.starts_with("project") {
+        let root = super::project_root(&dir);
+        root.canonicalize().unwrap_or(root)
+    } else {
+        dir.clone()
+    };
+    let mut stack = vec![real];
+    if let Some(text) = read(&path).map(|t| expand_imports_bounded(&t, &dir, &boundary, 0, &mut stack)) {
         out.push(Instruction { path, text, origin });
     }
 }
 
 /// `text` with the files named by `@relative/path` words placed after the line that names them.
-/// Fenced code and words that are not an existing file stay as they are. Depth is limited and a
-/// file already being expanded is not entered again. Files that hold keys are never imported.
-pub(super) fn expand_imports(text: &str, dir: &Path, depth: usize, stack: &mut Vec<PathBuf>) -> String {
+/// Fenced code and words that are not an existing file stay as they are. Depth is limited, imports
+/// may not escape `boundary`, and a file already being expanded is not entered again. Files that
+/// hold keys are never imported.
+fn expand_imports_bounded(text: &str, dir: &Path, boundary: &Path, depth: usize, stack: &mut Vec<PathBuf>) -> String {
     let mut out = String::new();
     let mut fenced = false;
     for line in text.lines() {
@@ -227,6 +236,7 @@ pub(super) fn expand_imports(text: &str, dir: &Path, depth: usize, stack: &mut V
             let file = dir.join(rel);
             let Ok(real) = file.canonicalize() else { continue };
             if !real.is_file()
+                || !real.starts_with(boundary)
                 || stack.contains(&real)
                 || crate::paths::holds_keys(&file)
                 || crate::paths::holds_keys(&real)
@@ -235,7 +245,7 @@ pub(super) fn expand_imports(text: &str, dir: &Path, depth: usize, stack: &mut V
             }
             let Some(body) = read(&real) else { continue };
             stack.push(real.clone());
-            let inner = expand_imports(&body, real.parent().unwrap_or(dir), depth + 1, stack);
+            let inner = expand_imports_bounded(&body, real.parent().unwrap_or(dir), boundary, depth + 1, stack);
             stack.pop();
             out.push_str(&format!("\n[imported from {rel}]\n{}\n[end of {rel}]\n\n", inner.trim()));
         }

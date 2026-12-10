@@ -106,6 +106,31 @@ pub fn openai_url(cfg: &ProviderConfig, path: &str) -> String {
     }
 }
 
+/// Rejects an auth key or auth header containing control characters / newlines instead of silently
+/// dropping the header and letting the request fail with a cryptic 401.
+pub fn check_auth_headers(cfg: &ProviderConfig, key: Option<&str>) -> Result<(), ProviderError> {
+    if let Some(k) = key {
+        if HeaderValue::from_str(k).is_err() {
+            return Err(ProviderError::new(
+                ErrorKind::Auth,
+                "API key or auth token contains invalid HTTP header characters (such as newlines or control bytes)",
+            ));
+        }
+    }
+    for (k, v) in &cfg.headers {
+        let lower = k.to_ascii_lowercase();
+        if matches!(lower.as_str(), "authorization" | "x-api-key" | "x-goog-api-key")
+            && HeaderValue::from_str(v).is_err()
+        {
+            return Err(ProviderError::new(
+                ErrorKind::Auth,
+                format!("configured `{k}` header contains invalid HTTP header characters"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Headers from the config's extra table plus the protocol's own.
 pub fn headers(cfg: &ProviderConfig, own: &[(&str, String)]) -> HeaderMap {
     let mut h = HeaderMap::new();

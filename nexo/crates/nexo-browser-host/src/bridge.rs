@@ -246,10 +246,10 @@ async fn serve_agent(s: Arc<Shared>, mut stream: BoxStream) {
     let (mut rd, mut wr) = tokio::io::split(stream);
     let (to_agent, mut agent_box) = mpsc::unbounded_channel::<Value>();
     let sid = format!("s{}", s.next_session.fetch_add(1, Ordering::SeqCst));
-    {
+    let full = {
         let mut st = lock(&s.state);
         if st.sessions.len() >= MAX_SESSIONS {
-            let _ = to_agent.send(json!({"t": "gone", "why": "too many nexo sessions are connected to this browser"}));
+            true
         } else {
             st.sessions.insert(
                 sid.clone(),
@@ -261,7 +261,17 @@ async fn serve_agent(s: Arc<Shared>, mut stream: BoxStream) {
                     inflight: HashMap::new(),
                 },
             );
+            false
         }
+    };
+    if full {
+        let _ = frame::write_json(
+            &mut wr,
+            &json!({"t": "gone", "why": "too many nexo sessions are connected to this browser"}),
+            MAX_SOCKET,
+        )
+        .await;
+        return;
     }
     let _ = s.to_ext.send(json!({"t": "session", "sid": sid, "name": client_name, "open": true}));
     let writer = tokio::spawn(async move {

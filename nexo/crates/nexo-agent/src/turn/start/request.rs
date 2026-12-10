@@ -245,19 +245,22 @@ pub(in crate::turn) async fn prepare_priced(
 ) -> anyhow::Result<(ModelRequest, ProviderConfig, Arc<dyn ModelClient>, u32, Option<Pricing>)> {
     let mut guard = state.lock().await;
     let st = &mut *guard;
-    let mut specs = offered(st);
+    let specs = offered(st);
     let (_, cfg, model) = st.target.get();
     let explicit = cfg.requested_effort.get(&model).or(st.config.agent.requested_effort.as_ref());
     let saved = setup::effort_of(&cfg, &model, &st.config.agent.reasoning);
     let selected = explicit.or(saved.as_ref()).map(String::as_str);
+    let mut multi_agent_note: Option<String> = None;
     let effort = if selected == Some(setup::MULTI_AGENT) {
         let wire = setup::multi_agent_level(&cfg, &model, super::super::settings::preset_available(st, &specs));
         match wire {
             Ok(wire) => {
-                // Implement the *local* part of the preset with Nexo's existing, policy-gated task
-                // tool. No implicit tool call and no change of permissions, model or worker count.
-                if let Some(t) = specs.iter_mut().find(|t| t.name == "task") {
-                    t.description.push_str(" Ultra multi-agent mode is selected. Consider independent work for delegation when useful, following the user's constraints; handle simple work yourself.");
+                // Implement the *local* part of the preset via a request-only ephemeral note instead of
+                // mutating the `task` tool spec so toggling `/effort ultra-multi-agent` keeps the KV cache intact.
+                if specs.iter().any(|t| t.name == "task") {
+                    multi_agent_note = Some(
+                        "[effort: ultra-multi-agent] Consider independent work for delegation via `task` when useful, following the user's constraints; handle simple work yourself.".into(),
+                    );
                 }
                 Some(wire.to_string())
             }
@@ -296,6 +299,7 @@ pub(in crate::turn) async fn prepare_priced(
     let extra = request_only_tokens(
         &hidden
             .iter()
+            .chain(&multi_agent_note)
             .chain(&goal_facts)
             .chain(&todo)
             .chain(&projects)
@@ -343,8 +347,14 @@ pub(in crate::turn) async fn prepare_priced(
     // the notes of this request only go as one text part, and `req.trailing_ephemeral` counts both
     // any trailing block RACE appended and this note so explicit-cache providers place their
     // breakpoint strictly before all request-only blocks
-    let notes: Vec<String> =
-        hidden.into_iter().chain(ephemeral_coord).chain(goal_facts).chain(todo).chain(projects).collect();
+    let notes: Vec<String> = hidden
+        .into_iter()
+        .chain(multi_agent_note)
+        .chain(ephemeral_coord)
+        .chain(goal_facts)
+        .chain(todo)
+        .chain(projects)
+        .collect();
     let notes = (!notes.is_empty()).then(|| notes.join("\n\n"));
     if let Some(n) = &notes {
         attach_hidden(&mut req.messages, n.clone());

@@ -3,8 +3,7 @@
 //! `127.0.0.1:<port>` with a token, and one JSON line back. The server ends the program when the
 //! session's owner is gone, when its state file is removed, or after 30 idle minutes.
 
-use std::hash::{BuildHasher, Hasher};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

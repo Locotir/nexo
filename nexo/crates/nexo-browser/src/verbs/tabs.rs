@@ -21,6 +21,8 @@ impl Browser {
 
     /// Opens a tab on this URL, makes it the active one and returns its index.
     pub async fn tab_new(&self, url: &str) -> Result<usize> {
+        let target = platform::navigable(url);
+        platform::check_scheme(target.as_ref())?;
         self.sync_tabs().await?;
         let page = self.chrome.new_page("about:blank").await?;
         let tasks = self.buffers.watch(&page).await?;
@@ -31,7 +33,6 @@ impl Browser {
             t.current = t.pages.len() - 1;
             t.current
         };
-        let target = platform::navigable(url);
         if target != "about:blank" {
             page.goto(target.as_ref()).await?;
         }

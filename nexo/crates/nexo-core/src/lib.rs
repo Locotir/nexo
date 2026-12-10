@@ -79,6 +79,31 @@ pub fn count(n: usize, word: &str) -> String {
     }
 }
 
+/// True for invisible format, bidirectional override/isolate, and Unicode tag characters commonly
+/// abused to hide prompt instructions inside files, skills, or web text. Preserves ZWJ (`U+200D`)
+/// so compound emoji remain intact.
+pub fn is_invisible_or_bidi(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}'
+            | '\u{200B}'..='\u{200C}'
+            | '\u{200E}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{FEFF}'
+            | '\u{E0000}'..='\u{E007F}'
+    )
+}
+
+/// Removes invisible format, bidirectional override/isolate, and Unicode tag characters from `text`.
+/// Returns `Cow::Borrowed` without allocating when none are present.
+pub fn strip_invisible_unicode(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.chars().any(is_invisible_or_bidi) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(text.chars().filter(|&c| !is_invisible_or_bidi(c)).collect())
+}
+
 pub use agent::{
     AgentCommand, AgentEvent, CallMark, CellKind, CellState, CommandRx, CommandTx, ContextCell, ContextZone,
     CuratedItem, CuratedKind, CuratedState, CuratorMeter, EventRx, EventTx, GoalState, Level, TurnEnd,

@@ -156,6 +156,28 @@ pub fn decide(c: &Ctx) -> Action {
     if c.track.dead {
         return Action::Nothing;
     }
+    if let (Some(cap), Some(cost)) = (p.thresholds.max_session_cost_usd, c.track.cost_usd) {
+        if cost >= cap {
+            return Action::Alert { why: format!("session cost ${cost:.2} reached cap ${cap:.2}"), rule: "budget" };
+        }
+    }
+    if let Some(cap) = p.thresholds.max_session_turns {
+        if c.track.turns >= cap {
+            return Action::Alert {
+                why: format!("session reached {}/{} turns", c.track.turns, cap),
+                rule: "max-turns",
+            };
+        }
+    }
+    if let (Some(cap_min), Some(first)) = (p.thresholds.max_session_minutes, c.track.first_activity) {
+        let elapsed = (c.now - first).max(0) as u64;
+        if elapsed >= cap_min.saturating_mul(60) {
+            return Action::Alert {
+                why: format!("session wall-clock {} reached cap {} min", human(elapsed), cap_min),
+                rule: "wall-clock",
+            };
+        }
+    }
     if c.ledger.fruitless >= p.nudge.nudges_per_hour.max(1) {
         return Action::Alert { why: format!("{} nudges without effect", c.ledger.fruitless), rule: "no-effect" };
     }
@@ -372,5 +394,58 @@ mod tests {
             now,
         };
         assert_eq!(decide(&all), Action::Nothing);
+    }
+
+    #[test]
+    fn session_budget_turn_and_wallclock_caps_alert_instead_of_nudging() {
+        let now = 100_000;
+        let mut p = Policy::default();
+        p.thresholds.max_session_cost_usd = Some(5.0);
+        let mut t = track(now);
+        t.cost_usd = Some(5.25);
+        assert!(matches!(
+            decide(&Ctx {
+                track: &t,
+                state: State::Stalled,
+                in_state: 100,
+                policy: &p,
+                ledger: &Ledger::default(),
+                paused_all: false,
+                now
+            }),
+            Action::Alert { rule: "budget", .. }
+        ));
+
+        p.thresholds.max_session_cost_usd = None;
+        p.thresholds.max_session_turns = Some(20);
+        t.turns = 20;
+        assert!(matches!(
+            decide(&Ctx {
+                track: &t,
+                state: State::Stalled,
+                in_state: 100,
+                policy: &p,
+                ledger: &Ledger::default(),
+                paused_all: false,
+                now
+            }),
+            Action::Alert { rule: "max-turns", .. }
+        ));
+
+        p.thresholds.max_session_turns = None;
+        p.thresholds.max_session_minutes = Some(60);
+        t.first_activity = Some(now - 61 * 60);
+        assert!(matches!(
+            decide(&Ctx {
+                track: &t,
+                state: State::Stalled,
+                in_state: 100,
+                policy: &p,
+                ledger: &Ledger::default(),
+                paused_all: false,
+                now
+            }),
+            Action::Alert { rule: "wall-clock", .. }
+        ));
     }
 }

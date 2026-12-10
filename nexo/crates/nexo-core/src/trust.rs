@@ -128,7 +128,8 @@ fn scan(
     let hooks_ok = policy.is_none_or(|p| p.project_hooks_allowed());
     let mcp_ok = |name: &str, s: &config::McpServerConfig| policy.is_none_or(|p| p.check_mcp(name, s).is_ok());
     let commands_ok = policy.is_none_or(|p| p.extension_allowed("project", "commands"));
-    let (mut hooks, mut mcp, mut commands, mut agents) = (false, false, false, false);
+    let skills_ok = policy.is_none_or(|p| p.extension_allowed("project", "skills"));
+    let (mut hooks, mut mcp, mut commands, mut agents, mut skills) = (false, false, false, false, false);
 
     if let Some(file) = file {
         // `<root>/.nexo/config.toml`: its hooks, servers and the other settings an untrusted project loses
@@ -149,6 +150,7 @@ fn scan(
         }
         commands |= commands_ok && has_md(&root.join(".nexo/commands"), 0);
         agents |= has_md(&root.join(".nexo/agents"), 0);
+        skills |= skills_ok && has_md(&root.join(".nexo/skills"), 0);
     }
     if foreign {
         // the same reading as the notice of the loading (`compat::claude_hooks`)
@@ -157,6 +159,10 @@ fn scan(
         commands |= commands_ok
             && ((claude && has_md(&root.join(".claude/commands"), 0)) || has_md(&root.join(".codex/prompts"), 0));
         agents |= claude && has_md(&root.join(".claude/agents"), 0);
+        skills |= skills_ok
+            && (has_md(&root.join(".nexo/skills"), 0)
+                || has_md(&root.join(".agents/skills"), 0)
+                || (claude && has_md(&root.join(".claude/skills"), 0)));
     }
     if hooks {
         runs.push("hooks");
@@ -170,6 +176,10 @@ fn scan(
     if agents {
         let at = loads.iter().position(|w| *w == "settings").unwrap_or(loads.len());
         loads.insert(at, "agents");
+    }
+    if skills {
+        let at = loads.iter().position(|w| *w == "settings").unwrap_or(loads.len());
+        loads.insert(at, "skills");
     }
     (!runs.is_empty() || !loads.is_empty()).then_some((runs, loads))
 }
@@ -326,5 +336,14 @@ mod tests {
         assert!(!asks(false, true, true, true), "a subcommand (acp, doctor, review...)");
         assert!(!asks(false, false, false, true), "stdin is not a terminal");
         assert!(!asks(false, false, true, false), "stdout is not a terminal");
+    }
+
+    #[test]
+    fn project_skills_trigger_the_trust_gate() {
+        let cfg = tempfile::tempdir().unwrap();
+        let p = repo();
+        w(p.path().join(".nexo/skills/deploy/SKILL.md"), "---\nname: deploy\ndescription: Deploy\n---\nBody");
+        let g = ask(p.path(), cfg.path(), None).unwrap();
+        assert!(g.loads.contains(&"skills"), "{g:?}");
     }
 }

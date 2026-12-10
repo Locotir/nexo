@@ -205,6 +205,10 @@ pub struct AgentTrack {
     pub name: Option<String>,
     pub cwd: Option<String>,
     pub permission_mode: Option<String>,
+    /// Earliest activity observed for this session.
+    pub first_activity: Option<Secs>,
+    /// Total completed turns observed for this session.
+    pub turns: u32,
     pub last_activity: Option<Secs>,
     /// The person's last message.
     pub last_user: Option<Secs>,
@@ -264,6 +268,7 @@ impl AgentTrack {
                 self.dead = false;
                 self.dead_at = None;
             }
+            self.first_activity = Some(self.first_activity.map_or(at, |t| t.min(at)));
             self.last_activity = Some(self.last_activity.map_or(at, |t| t.max(at)));
         }
         if !self.seen_mail_event(&o.kind) {
@@ -299,6 +304,7 @@ impl AgentTrack {
                 }
             }
             ObsKind::TurnEnd { last_text_tail } => {
+                self.turns = self.turns.saturating_add(1);
                 self.pending.clear();
                 self.permission_pending = None;
                 self.turn_end = Some((at, last_text_tail.clone()));

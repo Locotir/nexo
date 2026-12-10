@@ -6,7 +6,17 @@ use std::process::Command;
 /// Runs `git` in `cwd`; the output on success, the error text on failure.
 pub(super) fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
-        .args(["--no-pager", "-c", "core.quotepath=off", "-c", "color.ui=never"])
+        .args([
+            "--no-pager",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.quotepath=off",
+            "-c",
+            "color.ui=never",
+        ])
         .args(args)
         .current_dir(cwd)
         .env("GIT_OPTIONAL_LOCKS", "0")

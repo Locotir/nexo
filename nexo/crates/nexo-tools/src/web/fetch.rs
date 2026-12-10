@@ -295,6 +295,9 @@ impl Tool for WebFetch {
             let mut chain: Vec<Url> = Vec::new();
             let mut at = url.clone();
             let mut resp = loop {
+                if is_cloud_metadata_host(&at) {
+                    return Err(format!("{at} is a link-local or cloud metadata address, which web_fetch refuses"));
+                }
                 let resp = self
                     .http()?
                     .get(at.clone())
@@ -305,9 +308,13 @@ impl Tool for WebFetch {
                     .send()
                     .await
                     .map_err(|e| net_error(&e))?;
-                // a public name that led, by a redirect, to a local address (its DNS answer) is not read either
-                if !chain.is_empty() && !private_host(&url) && resp.remote_addr().is_some_and(|a| private_ip(a.ip())) {
-                    return Err(format!("{at} is a local or private address, reached by a redirect from {url}"));
+                // a public name that led (on the initial hop or by a redirect) to a local/private address is not read
+                if !private_host(&url) && resp.remote_addr().is_some_and(|a| private_ip(a.ip())) {
+                    return Err(if chain.is_empty() {
+                        format!("{at} resolved to a local or private address")
+                    } else {
+                        format!("{at} is a local or private address, reached by a redirect from {url}")
+                    });
                 }
                 let Some(next) = redirect_target(&resp) else { break resp };
                 chain.push(at);

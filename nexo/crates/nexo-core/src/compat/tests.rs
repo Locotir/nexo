@@ -346,3 +346,19 @@ fn the_nested_search_stops_at_its_most_files_with_a_list_that_other_files_leave_
     }
     assert_eq!(nested_scan_with(p.path(), true, None, NESTED_WALK), scan);
 }
+
+#[test]
+fn instruction_imports_cannot_escape_project_root_and_strip_bidi_unicode() {
+    let outer = tempfile::tempdir().unwrap();
+    w(outer.path().join("outside.md"), "SECRET OUTSIDE FILE");
+    let proj = outer.path().join("repo");
+    std::fs::create_dir_all(proj.join(".git")).unwrap();
+    w(proj.join("AGENTS.md"), "Rule\u{202E}hidden\u{200B}1\n@../outside.md\n@docs/inside.md");
+    w(proj.join("docs/inside.md"), "Inside\u{E0041}ok");
+    let cfg = tempfile::tempdir().unwrap();
+    let got = instructions(&proj, cfg.path(), None);
+    assert_eq!(got.len(), 1);
+    assert!(got[0].text.contains("Rulehidden1"), "{}", got[0].text);
+    assert!(got[0].text.contains("Insideok"), "{}", got[0].text);
+    assert!(!got[0].text.contains("SECRET OUTSIDE FILE"), "escaped project root: {}", got[0].text);
+}

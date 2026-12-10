@@ -14,7 +14,7 @@ use std::time::Duration;
 pub use discover::{find_browser, installed_browsers, override_problem, tried_names, InstalledBrowser, OVERRIDE_VAR};
 #[cfg(test)]
 pub(crate) use paths::file_url;
-pub(crate) use paths::{existing_file, navigable};
+pub(crate) use paths::{check_scheme, existing_file, navigable};
 pub(crate) use process::{wait_profile_released, ProcessGuard};
 pub(crate) use profile::TempProfile;
 

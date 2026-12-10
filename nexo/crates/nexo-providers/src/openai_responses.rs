@@ -226,6 +226,7 @@ impl Protocol for OpenAiResponses {
         key: Option<&str>,
         req: &ModelRequest,
     ) -> Result<EventStream, ProviderError> {
+        http::check_auth_headers(cfg, key)?;
         let json = Self::postable(cfg, req)?;
         let body =
             http::post_stream(&Self::url(cfg), Self::request_headers(cfg, key, req), &json, cfg.idle_timeout()).await?;
@@ -233,6 +234,7 @@ impl Protocol for OpenAiResponses {
     }
 
     async fn list_models(&self, cfg: &ProviderConfig, key: Option<&str>) -> Result<Vec<ModelInfo>, ProviderError> {
+        http::check_auth_headers(cfg, key)?;
         if crate::efforts::codex(cfg) {
             // Codex uses a different envelope and requires a client version, not /v1/models.
             let url = crate::probe::codex_catalog_url(&cfg.base_url);

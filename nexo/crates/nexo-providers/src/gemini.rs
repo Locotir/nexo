@@ -163,6 +163,7 @@ impl Protocol for Gemini {
         key: Option<&str>,
         req: &ModelRequest,
     ) -> Result<EventStream, ProviderError> {
+        http::check_auth_headers(cfg, key)?;
         if let Some(ReasoningConfig::Effort(e)) = req.reasoning {
             crate::efforts::check_wire(cfg, &req.model, e.as_str())?;
         }
@@ -177,6 +178,7 @@ impl Protocol for Gemini {
     }
 
     async fn list_models(&self, cfg: &ProviderConfig, key: Option<&str>) -> Result<Vec<ModelInfo>, ProviderError> {
+        http::check_auth_headers(cfg, key)?;
         let url = http::join_versioned(&cfg.base_url, "v1beta", "models?pageSize=200");
         let v = http::get_json(&url, Self::headers(cfg, key)).await?;
         Ok(v["models"]
@@ -192,8 +194,8 @@ impl Protocol for Gemini {
                         Some(ModelInfo {
                             id: name.trim_start_matches("models/").to_string(),
                             display: m["displayName"].as_str().map(String::from),
-                            context_window: m["inputTokenLimit"].as_u64().map(|n| n as u32),
-                            max_output: m["outputTokenLimit"].as_u64().map(|n| n as u32),
+                            context_window: m["inputTokenLimit"].as_u64().filter(|&n| n > 0).map(|n| n as u32),
+                            max_output: m["outputTokenLimit"].as_u64().filter(|&n| n > 0).map(|n| n as u32),
                             ..Default::default()
                         })
                     })

@@ -105,7 +105,13 @@ impl BrowserTool {
             Action::Back => changed(b.back().await.map(|_| "went back".to_string())),
             Action::Forward => changed(b.forward().await.map(|_| "went forward".to_string())),
             Action::Reload => changed(b.reload().await.map(|_| "reloaded".to_string())),
-            Action::Eval(js) => read("eval", b.eval(js).await.map(|r| cap_text(&r, MAX_EVAL))),
+            Action::Eval(js) => read(
+                "eval",
+                b.eval(js).await.map(|r| {
+                    let clean = nexo_core::strip_invisible_unicode(&r);
+                    cap_text(&clean, MAX_EVAL)
+                }),
+            ),
             Action::Console(filter) => read("console", b.console(filter).await.map(|l| show_console(&l))),
             Action::Network(_, Some(n)) => read("network", b.network_detail(n).await.map(|d| show_request(&d))),
             Action::Network(filter, None) => read("network", b.network(filter).await.map(|l| show_network(&l))),

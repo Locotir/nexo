@@ -209,6 +209,16 @@ pub fn match_line_ends(text: &str, old: &str, new: &str) -> (String, String) {
     if all_crlf && old.contains('\n') && text.contains(&crlf(old)) {
         return (crlf(old), crlf(new));
     }
+    // Mixed-ending files: if `old` contains LF only and every match splits a `\r\n` pair,
+    // upgrade both `old` and `new` to CRLF so we never leave a stray LF or dangling CR.
+    if file_crlf && !all_crlf && old.contains('\n') && !old.contains("\r\n") && text.contains(&crlf(old)) {
+        let has_standalone_lf = text
+            .match_indices(old)
+            .any(|(at, _)| !(old.starts_with('\n') && at > 0 && text.as_bytes()[at - 1] == b'\r'));
+        if !has_standalone_lf {
+            return (crlf(old), crlf(new));
+        }
+    }
     if !text.contains(old) {
         if file_crlf && old.contains('\n') && text.contains(&crlf(old)) {
             return (crlf(old), crlf(new));

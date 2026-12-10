@@ -16,6 +16,9 @@ pub struct ProcessGuard {
     #[cfg(windows)]
     /// Held for its Drop: closing the handle ends the browser.
     _job: Option<windows_job::Job>,
+    #[cfg(unix)]
+    /// Browser main PID; sent SIGTERM if dropped without a clean `Browser::close`.
+    pid: Option<i32>,
 }
 
 impl ProcessGuard {
@@ -26,10 +29,22 @@ impl ProcessGuard {
         {
             ProcessGuard { _job: pid.and_then(windows_job::Job::containing) }
         }
-        #[cfg(not(windows))]
+        #[cfg(unix)]
+        {
+            ProcessGuard { pid: pid.and_then(|p| i32::try_from(p).ok()).filter(|&p| p > 1) }
+        }
+        #[cfg(not(any(windows, unix)))]
         {
             let _ = pid;
             ProcessGuard {}
+        }
+    }
+
+    /// Marks the browser as already cleanly closed so Unix `Drop` does not signal a reused PID.
+    pub fn disarm(&mut self) {
+        #[cfg(unix)]
+        {
+            self.pid = None;
         }
     }
 
@@ -43,6 +58,18 @@ impl ProcessGuard {
         #[cfg(not(windows))]
         {
             false
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for ProcessGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid.take() {
+            // SAFETY: sends SIGTERM to the launched Chromium child pid when Browser is dropped unclosed.
+            unsafe {
+                libc::kill(pid, libc::SIGTERM);
+            }
         }
     }
 }

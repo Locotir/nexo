@@ -172,7 +172,7 @@ pub(super) async fn start(state: &Shared, sub: Option<Arc<crate::subagent::SubAg
         fields["tool_response"] = serde_json::json!(out.content);
         fields["is_error"] = serde_json::json!(out.is_error);
         fields["elapsed_ms"] = serde_json::json!(t0.elapsed().as_millis() as u64);
-        let after = fire(&state, "post_tool", Some("workflow"), fields).await;
+        let after = fire_cancellable(&state, "post_tool", Some("workflow"), fields, &job.cancel()).await;
         let hook_notes: Vec<String> = after.context.into_iter().chain(after.blocked).collect();
         let mut report = format!(
             "nexo ran the saved workflow `{name}` because the person typed /workflow {name}; this note is from nexo, \
@@ -198,8 +198,12 @@ pub(super) async fn start(state: &Shared, sub: Option<Arc<crate::subagent::SubAg
 async fn context(state: &Shared, cwd: &Path, call_id: &str) -> ToolContext {
     let st = state.lock().await;
     let (provider, cfg, model) = st.target.get();
-    let vision = cfg.protocol != nexo_providers::openai_chat::ID
-        && catalogue::cached().and_then(|c| c.lookup(&provider, &model).and_then(|e| e.vision)).unwrap_or(true);
+    let vendor_vision =
+        nexo_providers::modellist::Snapshot::load().detail(&provider, &cfg, &model).filter(|d| d.vision).map(|_| true);
+    let vision = nexo_providers::supports_tool_images(&cfg, &model)
+        && vendor_vision
+            .or_else(|| catalogue::cached().and_then(|c| c.lookup(&provider, &model).and_then(|e| e.vision)))
+            .unwrap_or(true);
     let post_check =
         st.config.tools.post_write_check && nexo_tools::project::check_command_within(cwd, Some(cwd)).is_some();
     let (perm, rules_cwd) = (st.perm.clone(), cwd.to_path_buf());

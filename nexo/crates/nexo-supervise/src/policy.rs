@@ -119,6 +119,30 @@ impl Policy {
         if has(&["nudge", "nudge_cooldown_min"]) {
             self.nudge.nudge_cooldown_min = self.nudge.nudge_cooldown_min.max(project.nudge.nudge_cooldown_min);
         }
+        if has(&["thresholds", "max_session_cost_usd"]) {
+            if let Some(cap) = project.thresholds.max_session_cost_usd {
+                self.thresholds.max_session_cost_usd = Some(match self.thresholds.max_session_cost_usd {
+                    Some(cur) => cur.min(cap),
+                    None => cap,
+                });
+            }
+        }
+        if has(&["thresholds", "max_session_turns"]) {
+            if let Some(cap) = project.thresholds.max_session_turns {
+                self.thresholds.max_session_turns = Some(match self.thresholds.max_session_turns {
+                    Some(cur) => cur.min(cap),
+                    None => cap,
+                });
+            }
+        }
+        if has(&["thresholds", "max_session_minutes"]) {
+            if let Some(cap) = project.thresholds.max_session_minutes {
+                self.thresholds.max_session_minutes = Some(match self.thresholds.max_session_minutes {
+                    Some(cur) => cur.min(cap),
+                    None => cap,
+                });
+            }
+        }
         // Approvals narrow: only what both files list survives.
         for (mine, theirs, key) in [
             (&mut self.approve.tools, &project.approve.tools, "tools"),

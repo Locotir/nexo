@@ -25,8 +25,9 @@ pub(super) fn git(args: &[&str], dir: Option<&Path>) -> anyhow::Result<String> {
     if let Some(d) = dir {
         c.current_dir(d);
     }
-    // never ask for a password, and only the usual transports (no `ext::` command URLs)
+    // never ask for a password, neutralize repo hooks/fsmonitor, and only allow standard transports (no `ext::`)
     let out = c
+        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_ALLOW_PROTOCOL", "file:git:http:https:ssh")

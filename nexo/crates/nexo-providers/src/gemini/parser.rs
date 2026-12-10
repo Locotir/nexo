@@ -43,6 +43,12 @@ impl Feed for GeminiParser {
         if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
             let msg = e["message"].as_str().unwrap_or("error").to_string();
             let kind = stream_error_kind(e["status"].as_str().or_else(|| e["code"].as_str()).unwrap_or(""), &msg);
+            if !self.usage_sent {
+                if let Some(u) = self.usage.take() {
+                    self.usage_sent = true;
+                    out.push(StreamEvent::Usage(u));
+                }
+            }
             out.push(StreamEvent::Error(ProviderError::new(kind, msg)));
             self.prog.finished = true;
             self.prog.started = true;
@@ -56,6 +62,12 @@ impl Feed for GeminiParser {
             });
         }
         if let Some(reason) = v["promptFeedback"]["blockReason"].as_str() {
+            if !self.usage_sent {
+                if let Some(u) = self.usage.take() {
+                    self.usage_sent = true;
+                    out.push(StreamEvent::Usage(u));
+                }
+            }
             out.push(StreamEvent::Error(ProviderError::new(
                 ErrorKind::BadRequest,
                 format!("prompt blocked: {reason}"),
@@ -93,7 +105,11 @@ impl Feed for GeminiParser {
         }
         if let Some(u) = v.get("usageMetadata").filter(|u| u.is_object()) {
             let prompt = u["promptTokenCount"].as_u64().unwrap_or(0);
-            let cached = u["cachedContentTokenCount"].as_u64().unwrap_or(0);
+            let cached = u["cachedContentTokenCount"]
+                .as_u64()
+                .or_else(|| u["totalCachedTokenCount"].as_u64())
+                .or_else(|| u["total_cached_tokens"].as_u64())
+                .unwrap_or(0);
             let thoughts = u["thoughtsTokenCount"].as_u64().unwrap_or(0);
             self.usage = Some(Usage {
                 input: prompt.saturating_sub(cached),
@@ -141,14 +157,22 @@ impl Feed for GeminiParser {
             return Vec::new();
         }
         self.prog.finished = true;
-        vec![StreamEvent::Error(ProviderError::new(ErrorKind::Network, format!("stream cut: {e}")))]
+        let mut out = Vec::new();
+        if !self.usage_sent {
+            if let Some(u) = self.usage.take() {
+                self.usage_sent = true;
+                out.push(StreamEvent::Usage(u));
+            }
+        }
+        out.push(StreamEvent::Error(ProviderError::new(ErrorKind::Network, format!("stream cut: {e}"))));
+        out
     }
 
     /// Some responses end without a `finishReason`; what is pending is flushed.
     fn finish(&mut self) -> Vec<StreamEvent> {
         let mut out = Vec::new();
-        // usage can come in a chunk after the one with finishReason
-        if !self.usage_sent && (self.stopped || (!self.prog.finished && self.prog.content)) {
+        // usage can come in a chunk after the one with finishReason, or before an unexpected EOF
+        if !self.usage_sent {
             if let Some(u) = self.usage.take() {
                 self.usage_sent = true;
                 out.push(StreamEvent::Usage(u));

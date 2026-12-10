@@ -10,6 +10,26 @@ pub(super) fn redirect_ok(previous: &[Url], next: &Url) -> bool {
     previous.first().is_some_and(private_host) || !private_host(next)
 }
 
+/// Cloud metadata hosts / link-local ranges that are never legitimate local dev servers.
+pub(super) fn is_cloud_metadata_host(url: &Url) -> bool {
+    let Some(h) = url.host_str() else { return false };
+    let h = h.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.').to_ascii_lowercase();
+    if matches!(h.as_str(), "metadata.google.internal" | "metadata.goog" | "metadata.azure.internal") {
+        return true;
+    }
+    match h.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v)) => v.is_link_local(),
+        Ok(std::net::IpAddr::V6(v)) => {
+            let g = v.segments();
+            let s = g[0];
+            (s & 0xffc0) == 0xfe80
+                || v == std::net::Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254)
+                || v.to_ipv4_mapped().is_some_and(|m| m.is_link_local())
+        }
+        Err(_) => false,
+    }
+}
+
 /// `localhost`, or an address of loopback, private, link-local, shared or unique-local ranges.
 pub(super) fn private_host(url: &Url) -> bool {
     let Some(h) = url.host_str() else { return false };

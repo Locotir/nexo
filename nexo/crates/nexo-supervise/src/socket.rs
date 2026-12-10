@@ -96,11 +96,62 @@ const MAX_LINE: u64 = 1 << 20;
 mod imp {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
+    use std::os::fd::AsRawFd;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::{UnixListener, UnixStream};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Instant;
+
+    const MAX_CONCURRENT_CLIENTS: usize = 32;
+
+    fn same_uid(conn: &UnixStream) -> bool {
+        // SAFETY: geteuid has no preconditions.
+        let mine = unsafe { libc::geteuid() };
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            let mut cred = libc::ucred { pid: 0, uid: u32::MAX, gid: u32::MAX };
+            let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            // SAFETY: valid fd and aligned ucred buffer with matching socklen.
+            let rc = unsafe {
+                libc::getsockopt(
+                    conn.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    libc::SO_PEERCRED,
+                    (&mut cred as *mut libc::ucred).cast(),
+                    &mut len,
+                )
+            };
+            rc == 0 && cred.uid == mine
+        }
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly"
+        ))]
+        {
+            let mut uid: libc::uid_t = u32::MAX;
+            let mut gid: libc::gid_t = u32::MAX;
+            // SAFETY: valid fd and out pointers for getpeereid.
+            let rc = unsafe { libc::getpeereid(conn.as_raw_fd(), &mut uid, &mut gid) };
+            rc == 0 && uid == mine
+        }
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "freebsd",
+            target_os = "openbsd",
+            target_os = "netbsd",
+            target_os = "dragonfly"
+        )))]
+        {
+            let _ = (conn, mine);
+            true
+        }
+    }
 
     /// Send one request and wait for the answer, at most `limit` in all. None: nobody answered.
     pub fn ask(path: &Path, req: &Request, limit: Duration) -> Option<Reply> {
@@ -151,6 +202,7 @@ mod imp {
         }
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
+            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
         }
         let tmp = path.with_extension(format!("sock.{}.tmp", std::process::id()));
         let _ = std::fs::remove_file(&tmp);
@@ -160,12 +212,25 @@ mod imp {
         listener.set_nonblocking(true)?;
         let stop = Arc::new(AtomicBool::new(false));
         let st = stop.clone();
+        let inflight = Arc::new(AtomicUsize::new(0));
         std::thread::spawn(move || {
             while !st.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((conn, _)) => {
+                        if !same_uid(&conn) {
+                            continue;
+                        }
+                        if inflight.fetch_add(1, Ordering::AcqRel) >= MAX_CONCURRENT_CLIENTS {
+                            inflight.fetch_sub(1, Ordering::AcqRel);
+                            continue;
+                        }
                         let _ = conn.set_nonblocking(false);
-                        answer(conn, &handler);
+                        let h = handler.clone();
+                        let count = inflight.clone();
+                        std::thread::spawn(move || {
+                            answer(conn, &h);
+                            count.fetch_sub(1, Ordering::AcqRel);
+                        });
                     }
                     Err(_) => std::thread::sleep(Duration::from_millis(15)),
                 }

@@ -32,6 +32,10 @@ impl Feed for MessagesParser {
             // a plain error object, sent without event framing by some gateways
             let msg = http::pretty_error(&v.to_string());
             let kind = stream_error_kind(e["type"].as_str().unwrap_or(""), &msg);
+            if !self.usage_sent && !self.usage.is_empty() {
+                self.usage_sent = true;
+                out.push(StreamEvent::Usage(std::mem::take(&mut self.usage)));
+            }
             out.push(StreamEvent::Error(ProviderError::new(kind, msg)));
             self.blocks.clear(); // calls cut by the error are dropped, not closed
             self.prog.started = true;

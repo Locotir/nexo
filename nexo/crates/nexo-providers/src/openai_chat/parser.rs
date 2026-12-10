@@ -34,6 +34,9 @@ impl Feed for ChatParser {
         if let Some(e) = v.get("error").filter(|e| !e.is_null()) {
             let msg = http::pretty_error(&v.to_string());
             let kind = stream_error_kind(e["type"].as_str().or_else(|| e["code"].as_str()).unwrap_or(""), &msg);
+            if let Some(u) = self.usage.take() {
+                out.push(StreamEvent::Usage(u));
+            }
             out.push(StreamEvent::Error(ProviderError::new(kind, msg)));
             self.calls.clear(); // calls cut by the error are dropped, not closed
             self.prog.finished = true;
@@ -155,6 +158,9 @@ impl Feed for ChatParser {
                     self.calls.clear();
                     if !self.prog.finished {
                         self.prog.finished = true;
+                        if let Some(u) = self.usage.take() {
+                            out.push(StreamEvent::Usage(u));
+                        }
                         out.push(StreamEvent::Error(ProviderError::new(
                             ErrorKind::Network,
                             format!("the provider ended the reply with an error ({reason})"),
@@ -195,6 +201,9 @@ impl Feed for ChatParser {
         let mut out = Vec::new();
         self.calls.clear(); // calls cut by the transport are dropped, not closed
         if !self.prog.finished {
+            if let Some(u) = self.usage.take() {
+                out.push(StreamEvent::Usage(u));
+            }
             out.push(StreamEvent::Error(ProviderError::new(ErrorKind::Network, format!("stream cut: {e}"))));
             self.prog.finished = true;
         }
@@ -209,8 +218,8 @@ impl Feed for ChatParser {
         let held = self.think.flush();
         let mut out = Vec::new();
         self.say(&mut out, held);
-        out.extend(self.prog.at_end_strict(open));
         out.extend(self.usage.take().map(StreamEvent::Usage));
+        out.extend(self.prog.at_end_strict(open));
         out
     }
 }

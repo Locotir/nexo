@@ -39,6 +39,7 @@ impl Protocol for Anthropic {
         key: Option<&str>,
         req: &ModelRequest,
     ) -> Result<EventStream, ProviderError> {
+        http::check_auth_headers(cfg, key)?;
         request::check_effort(cfg, req)?;
         let json = Self::body(cfg, req);
         crate::efforts::check_field(cfg, &req.model, json.pointer("/output_config/effort"))?;
@@ -59,6 +60,8 @@ impl Protocol for Anthropic {
     async fn list_models(&self, cfg: &ProviderConfig, key: Option<&str>) -> Result<Vec<ModelInfo>, ProviderError> {
         use nexo_core::ErrorKind;
         use std::collections::HashSet;
+
+        http::check_auth_headers(cfg, key)?;
 
         let invalid = || ProviderError::new(ErrorKind::Parse, "invalid Anthropic model pagination");
         let base = http::join_versioned(&cfg.base_url, "v1", "models");

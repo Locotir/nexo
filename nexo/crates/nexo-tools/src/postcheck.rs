@@ -91,7 +91,7 @@ pub fn is_source(p: &Path) -> bool {
 /// The source files `git status --porcelain` lists, with their stamps.
 fn git_changed(root: &Path) -> Option<Snapshot> {
     let out = std::process::Command::new("git")
-        .args(["status", "--porcelain", "-uall"])
+        .args(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "status", "--porcelain", "-uall"])
         .current_dir(root)
         .stdin(std::process::Stdio::null())
         .output()

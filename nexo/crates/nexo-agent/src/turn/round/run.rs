@@ -790,6 +790,7 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
         }
         let last_results = results.clone();
         push_results(&state, results).await;
+        super::start::sync_session(&state).await;
         if !cancelled {
             watch_round(&state).await;
         }

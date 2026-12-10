@@ -11,7 +11,16 @@ pub fn state_dir() -> PathBuf {
     if let Some(r) = std::env::var_os("XDG_RUNTIME_DIR").filter(|t| !t.is_empty()) {
         return PathBuf::from(r).join("nexo-dbg");
     }
-    std::env::temp_dir().join("nexo-dbg")
+    #[cfg(unix)]
+    {
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        std::env::temp_dir().join(format!("nexo-dbg-{uid}"))
+    }
+    #[cfg(not(unix))]
+    {
+        std::env::temp_dir().join("nexo-dbg")
+    }
 }
 
 /// The pid in a `nexo-tmp-<digits>-<rest>` folder name, which is the nexo that owns the folder.
@@ -21,10 +30,11 @@ pub fn owner_of(dir: &Path) -> Option<u32> {
 }
 
 pub(super) fn random_hex() -> String {
-    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
-    h.write_u32(std::process::id());
-    format!("{:016x}", h.finish())
+    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+}
+
+pub(super) fn token_eq(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 pub fn new_id() -> String {
@@ -53,13 +63,33 @@ pub(super) fn write_state(dir: &Path, id: &str, v: &Value) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        let meta = std::fs::symlink_metadata(dir)?;
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        if !meta.is_dir() || meta.uid() != uid || (meta.mode() & 0o077) != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("debugger state directory {} is not private to this user", dir.display()),
+            )
+            .into());
+        }
+        let tmp = dir.join(format!("{id}.{}.tmp", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        std::io::Write::write_all(&mut f, &serde_json::to_vec(v).unwrap_or_default())?;
+        drop(f);
+        std::fs::rename(&tmp, session_file(dir, id))?;
+        Ok(())
     }
-    let tmp = dir.join(format!("{id}.tmp"));
-    std::fs::write(&tmp, serde_json::to_vec(v).unwrap_or_default())?;
-    std::fs::rename(&tmp, session_file(dir, id))?;
-    Ok(())
+    #[cfg(not(unix))]
+    {
+        let tmp = dir.join(format!("{id}.{}.tmp", std::process::id()));
+        std::fs::write(&tmp, serde_json::to_vec(v).unwrap_or_default())?;
+        std::fs::rename(&tmp, session_file(dir, id))?;
+        Ok(())
+    }
 }
 
 pub fn out_to_json(o: &Output) -> Value {

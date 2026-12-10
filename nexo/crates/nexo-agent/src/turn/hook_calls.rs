@@ -47,6 +47,20 @@ pub(super) async fn fire_with(
 }
 
 #[allow(clippy::too_many_arguments)]
+pub(super) async fn fire_with_cancellable(
+    hooks: &[nexo_core::config::HookConfig],
+    events: &EventTx,
+    cwd: &Path,
+    sid: &str,
+    event: &str,
+    subject: Option<&str>,
+    fields: &Value,
+    cancel: &CancellationToken,
+) -> crate::hooks::Outcome {
+    fire_with_opt(hooks, events, cwd, sid, event, subject, fields, Some(cancel)).await
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn fire_with_opt(
     hooks: &[nexo_core::config::HookConfig],
     events: &EventTx,

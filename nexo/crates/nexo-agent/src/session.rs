@@ -351,6 +351,9 @@ impl Session {
         // an output kept for the result of a round that never ended (the turn was dropped) is not lost with the
         // session: written before the session is marked closed, which refuses every write
         self.write_held_whole();
+        if let Some(f) = &self.file {
+            let _ = f.sync_data();
+        }
         self.closed = true;
         // opened and left without a word: nothing worth keeping in the list
         let empty = self.file.is_some()
@@ -369,6 +372,10 @@ impl Session {
         if empty && std::fs::read_to_string(&lock).is_err() {
             let _ = std::fs::remove_file(&self.path);
         }
+    }
+    /// Clones the open session file descriptor so callers can run `sync_data()` outside the state mutex.
+    pub fn sync_handle(&self) -> Option<File> {
+        self.file.as_ref().and_then(|f| f.try_clone().ok())
     }
 }
 
@@ -474,7 +481,9 @@ fn write_line(f: &mut File, line: &Line) -> anyhow::Result<()> {
     write_lines_raw(f, std::slice::from_ref(line))
 }
 
-/// Serializes `lines` into one buffer and persists them with a single `write_all` + `sync_data`.
+/// Serializes `lines` into one buffer and persists them with a single `write_all`.
+/// Durability `sync_data()` is triggered outside the state mutex via [`Session::sync_handle`] at round boundaries
+/// and synchronously on [`Session::release`] / [`Session::rewrite`].
 fn write_lines_raw(f: &mut File, lines: &[Line]) -> anyhow::Result<()> {
     if lines.is_empty() {
         return Ok(());
@@ -489,7 +498,7 @@ fn write_lines_raw(f: &mut File, lines: &[Line]) -> anyhow::Result<()> {
         s.push('\n');
     }
     let start = f.metadata()?.len();
-    if let Err(e) = f.write_all(s.as_bytes()).and_then(|_| f.sync_data()) {
+    if let Err(e) = f.write_all(s.as_bytes()) {
         // A short write must not become a permanent broken record on the next append.
         let _ = f.set_len(start);
         return Err(e.into());

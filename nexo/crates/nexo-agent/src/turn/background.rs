@@ -457,7 +457,11 @@ fn spawn_model_lists_within(state: &Shared, ttl: Duration, limit: Duration) {
                 st.limits = new;
                 emit(&events, st.limits.event(&p, &m));
             }
-            st.task_context = super::start::task_model_context(&st.config, &p, &fresh, &m);
+            // Keep `st.task_context` frozen once the conversation has started so background model-list
+            // refreshes never mutate tool specs and invalidate the provider's prompt KV cache mid-session.
+            if st.history.is_empty() {
+                st.task_context = super::start::task_model_context(&st.config, &p, &fresh, &m);
+            }
             st.target.set(&p, fresh, &m);
             emit(&events, super::settings::effort_event(&st));
         }
