@@ -334,7 +334,14 @@ fn a_queued_request_fades_in_and_the_keys_row_crossfades() {
     a.queued_msgs.push("then do the other thing".into());
     a.queued = 1;
     let find = |buf: &ratatui::buffer::Buffer| {
-        let y = (0..buf.area.height).find(|y| (0..buf.area.width).any(|x| buf[(x, *y)].symbol() == "◷")).unwrap();
+        let y = (0..buf.area.height)
+            .find(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, *y)].symbol())
+                    .collect::<String>()
+                    .contains("then do the other thing")
+            })
+            .unwrap();
         let x = (0..buf.area.width).find(|x| buf[(*x, y)].symbol() == "t").unwrap();
         buf[(x, y)].fg
     };

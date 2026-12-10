@@ -233,8 +233,10 @@ pub(super) fn draw_queue(f: &mut Frame, app: &mut App, area: Rect) {
         let seen = app.fx.queue_seen.iter().find(|(t, _)| t == text).map(|(_, at)| *at);
         if on {
             let k = crate::anim::progress(seen, now, crate::motion::LIT_MS) as f32;
-            if k < 1.0 {
-                row = fade_in(row, &app.theme, k);
+            if k < 1.0 && !app.theme.mono {
+                // The row is already dim: fade from the background, not from dim to dim.
+                let ink = crate::motion::fade(&app.theme, app.theme.bg, app.theme.dim, crate::motion::ARRIVE.level(k));
+                row.spans[0].style = row.spans[0].style.fg(ink);
             }
         }
         f.render_widget(Paragraph::new(row), r);

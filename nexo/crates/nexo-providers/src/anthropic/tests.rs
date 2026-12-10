@@ -397,7 +397,7 @@ fn sonnet_5_5_gets_adaptive_thinking_effort_and_no_rejected_field() {
         let b = Anthropic::body(&cfg, &req);
         assert_eq!(b["thinking"]["type"], "adaptive", "{model}");
         assert_eq!(b["thinking"]["block_binding"]["prefix_mismatch_behavior"], "drop_block");
-        assert_eq!(b["output_config"], json!({"effort": "medium"}), "default is medium");
+        assert!(b.get("output_config").is_none(), "unspecified effort is left to the model");
         for k in ["temperature", "top_p", "top_k"] {
             assert!(b.get(k).is_none(), "{model} sends {k}");
         }

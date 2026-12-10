@@ -166,7 +166,7 @@ fn without_animations_the_window_is_a_still_frame() {
     let mut b = app(true, "dark");
     open(&mut b, list());
     let (x, _) = render(&mut b, 90, 30);
-    b.spinner += 1;
+    b.spinner += 2; // The job spinner holds each frame for two beats.
     let (y, _) = render(&mut b, 90, 30);
     assert_ne!(x, y, "the spinner turns when the motion is on");
 }

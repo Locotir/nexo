@@ -15,7 +15,7 @@
                                                                                ┃
   ▌ now run the whole suite                                                    ┃
                                                                                ┃
-    ⠋ sh cargo test  0s                                                        ┃
+    ◜ sh cargo test  0s                                                        ┃
     ● 0s [o_o]  general  deepseek/deepseek-chat · audit the parser module ▸    ┃
                                                                                ┃
 ─ • Waiting... 0s ──────────────────────────────────────────────────────────────

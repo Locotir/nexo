@@ -145,7 +145,15 @@ fn grouped_tool_results_remain_visible_after_replay() {
     a.transcript_area = ratatui::layout::Rect::new(0, 0, width as u16, 24);
     a.layout(width);
     let group = a.blocks.iter().position(|b| matches!(b, Block::Group { .. })).unwrap();
-    assert_eq!(a.block_at_line(a.offsets[group]), Some(group), "the group is visible after layout");
+    if a.hidden(group) {
+        // Batched calls own their rows, so their redundant group header is hidden.
+        for i in group + 1..=group + 2 {
+            assert!(!a.hidden(i), "batched call {i} is visible");
+            assert_eq!(a.block_at_line(a.offsets[i]), Some(i), "batched call {i} is laid out");
+        }
+    } else {
+        assert_eq!(a.block_at_line(a.offsets[group]), Some(group), "the group is visible after layout");
+    }
 }
 
 /// The syntax and theme sets load once on a worker; the replay's first draw then highlights
