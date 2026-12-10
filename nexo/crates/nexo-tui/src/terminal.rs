@@ -499,8 +499,11 @@ mod tests {
             assert_eq!(libc::tcsetattr(slave, libc::TCSANOW, &orig), 0);
             let mut after: libc::termios = std::mem::zeroed();
             assert_eq!(libc::tcgetattr(slave, &mut after), 0);
-            assert_eq!(after.c_lflag, orig.c_lflag, "c_lflag (ICANON/ECHO) must be restored");
-            assert_eq!(after.c_iflag, orig.c_iflag, "c_iflag must be restored");
+            // macOS sets PENDIN on its own after a mode change, so only the flags raw mode clears are compared.
+            let lflags = libc::ICANON | libc::ECHO | libc::ISIG | libc::IEXTEN;
+            assert_eq!(after.c_lflag & lflags, orig.c_lflag & lflags, "c_lflag (ICANON/ECHO) must be restored");
+            let iflags = libc::ICRNL | libc::IXON | libc::BRKINT | libc::INPCK | libc::ISTRIP;
+            assert_eq!(after.c_iflag & iflags, orig.c_iflag & iflags, "c_iflag must be restored");
             libc::close(slave);
             libc::close(master);
         }

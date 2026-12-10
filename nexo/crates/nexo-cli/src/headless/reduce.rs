@@ -621,7 +621,7 @@ mod tests {
     }
 
     #[test]
-    pub(super) fn spend_limit_notice_maps_to_exit_budget_and_max_budget_result() {
+    fn spend_limit_notice_maps_to_exit_budget_and_max_budget_result() {
         let mut run = super::Run::new(super::Fmt::Json, vec![], false, None);
         run.on_event(&AgentEvent::TurnStart { turn: 1 });
         run.on_event(&AgentEvent::Notice {
