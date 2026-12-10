@@ -139,12 +139,14 @@ class Screen:
                     raise AssertionError(f'unsupported SGR code: {code}')
                 i += 1
             return
+        if command in 'ucn' and not intermediate:  # terminal queries and kitty keyboard flags; no layout effect
+            return
         if command == 'q' and intermediate == ' ':
             return
         if command in 'hl' and params.startswith('?'):
             # Only fixture/backend modes: cursor visibility, mouse reporting,
             # bracketed paste and synchronized output do not affect cell layout.
-            harmless = {'?25', '?1000', '?1002', '?1003', '?1006', '?1015', '?2004', '?2026'}
+            harmless = {'?25', '?1000', '?1002', '?1003', '?1006', '?1015', '?2004', '?2026', '?1004'}
             if not intermediate and params in harmless:
                 if command == 'h':
                     self.modes.add(params)
