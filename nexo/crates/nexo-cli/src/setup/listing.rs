@@ -155,7 +155,9 @@ pub async fn print_models(cfg: &Config, provider: Option<&str>, refresh: bool, j
         say!("(no key for {name}: the provider's list is not asked for; {})", crate::account::how_to_unlock(&name, p));
     }
     let snapshot = nexo_providers::modellist::Snapshot::load();
+    let vendor_stale = snapshot.is_stale(&name, p);
     let vendor = Some(snapshot.models(&name, p));
+    let cat = catalogue::cached();
     let names = if p.ready(&name) {
         nexo_providers::modellist::choices(cfg)
             .into_iter()
@@ -165,12 +167,45 @@ pub async fn print_models(cfg: &Config, provider: Option<&str>, refresh: bool, j
     } else {
         p.models.clone()
     };
+    let source_kind = |source: &str| -> &'static str {
+        if source.starts_with("override") {
+            "override"
+        } else if source.starts_with("vendor") {
+            if vendor_stale {
+                "cache"
+            } else {
+                "live"
+            }
+        } else if source.starts_with("catalogue") {
+            "models.dev"
+        } else if source.starts_with("preset") {
+            "bundled"
+        } else if source.starts_with("config") {
+            "config"
+        } else if source == "unknown" {
+            "unknown"
+        } else {
+            "provider"
+        }
+    };
+    let model_status = |m: &str, detail: Option<&nexo_core::ModelInfo>| -> &'static str {
+        let deprecated = detail.is_some_and(|d| d.deprecated)
+            || cat.as_ref().and_then(|c| c.lookup(&name, m)).is_some_and(|e| e.retired);
+        if deprecated {
+            "deprecated"
+        } else if vendor_stale && detail.is_some() {
+            "stale"
+        } else {
+            "available"
+        }
+    };
     if json {
         let list: Vec<serde_json::Value> = names
             .iter()
             .map(|m| {
                 let l = nexo_agent::limits::resolve(&name, p, m, vendor);
-                let opts = nexo_providers::efforts::resolve(p, m, snapshot.detail(&name, p, m).as_ref());
+                let detail = snapshot.detail(&name, p, m);
+                let opts = nexo_providers::efforts::resolve(p, m, detail.as_ref());
                 serde_json::json!({
                     "efforts": opts.levels,
                     "default_effort": opts.default,
@@ -183,6 +218,8 @@ pub async fn print_models(cfg: &Config, provider: Option<&str>, refresh: bool, j
                         "cache_read": pr.cache_read, "cache_write": pr.cache_write,
                     })),
                     "source": l.source,
+                    "source_kind": source_kind(&l.source),
+                    "status": model_status(m, detail.as_ref()),
                 })
             })
             .collect();
@@ -195,13 +232,20 @@ pub async fn print_models(cfg: &Config, provider: Option<&str>, refresh: bool, j
     );
     for m in &names {
         let l = nexo_agent::limits::resolve(&name, p, m, vendor);
+        let detail = snapshot.detail(&name, p, m);
+        let status = model_status(m, detail.as_ref());
+        let badge = match status {
+            "deprecated" => " [deprecated]",
+            "stale" => " [stale]",
+            _ => "",
+        };
         let k = |v: Option<u32>| v.map(|n| format!("{}k", n / 1000)).unwrap_or_else(|| "-".into());
         let (i, o, c) = match l.pricing {
             Some(pr) => (format!("{:.3}", pr.input), format!("{:.3}", pr.output), format!("{:.3}", pr.cache_read)),
             None => ("-".into(), "-".into(), "-".into()),
         };
         println!(
-            "{:<40} {:>9} {:>8} {:>8} {:>8} {:>8}  {} / {}",
+            "{:<40} {:>9} {:>8} {:>8} {:>8} {:>8}  {}{} / {}",
             shorten(m, 40),
             k(l.context_window),
             k(l.max_output),
@@ -209,10 +253,8 @@ pub async fn print_models(cfg: &Config, provider: Option<&str>, refresh: bool, j
             o,
             c,
             l.source,
-            nexo_providers::efforts::resolve(p, m, snapshot.detail(&name, p, m).as_ref())
-                .levels
-                .unwrap_or_default()
-                .join(",")
+            badge,
+            nexo_providers::efforts::resolve(p, m, detail.as_ref()).levels.unwrap_or_default().join(",")
         );
     }
     Ok(0)

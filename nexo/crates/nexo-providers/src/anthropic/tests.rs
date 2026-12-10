@@ -1035,3 +1035,18 @@ fn cache_salt_isolates_system_prefix_and_ephemeral_breakpoint_never_lands_on_tai
     let prev_msg = b["messages"][1]["content"].as_array().unwrap();
     assert_eq!(prev_msg[1]["cache_control"]["type"], "ephemeral", "falls back to preceding cacheable block");
 }
+
+#[test]
+fn non_temperature_models_strip_top_p_and_top_k_from_extra() {
+    let cfg = ProviderConfig::new(ID, "https://api.anthropic.com", None);
+    for model in ["claude-opus-4-7", "claude-sonnet-5", "claude-fable-5-2"] {
+        let mut req = ModelRequest::new(model, "", vec![Message::user("hi")]);
+        req.temperature = Some(0.3);
+        req.extra.insert("top_p".into(), json!(0.9));
+        req.extra.insert("top_k".into(), json!(40));
+        let b = Anthropic::body(&cfg, &req);
+        for k in ["temperature", "top_p", "top_k"] {
+            assert!(b.get(k).is_none(), "{model} should strip {k}, got {b}");
+        }
+    }
+}

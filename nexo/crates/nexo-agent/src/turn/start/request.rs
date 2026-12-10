@@ -395,10 +395,22 @@ pub(in crate::turn) async fn prepare_priced(
             emit(&st.events, AgentEvent::Meter { meter });
         }
         st.last_sent.follow(&req.messages);
-        req.temperature = st.config.agent.temperature;
-        req.reasoning = reasoning_of(&effort);
-        if req.reasoning.is_none() {
-            req.named_effort = effort;
+        if st.constraints.omit_temperature {
+            req.temperature = None;
+            for k in ["temperature", "top_p", "top_k"] {
+                req.extra.remove(k);
+            }
+        } else {
+            req.temperature = st.config.agent.temperature;
+        }
+        if st.constraints.omit_reasoning {
+            req.reasoning = None;
+            req.named_effort = None;
+        } else {
+            req.reasoning = reasoning_of(&effort);
+            if req.reasoning.is_none() {
+                req.named_effort = effort;
+            }
         }
         req.session_id = Some(st.session.id().to_string());
         // the hour write is for a conversation that has shown it pauses: the prices and the pauses seen decide, the

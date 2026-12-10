@@ -172,18 +172,9 @@ pub(super) async fn run_call(
                 let tool_names = super::state::offered_names(&st);
                 count_step(&mut st);
                 let (provider, cfg, model) = st.target.get();
-                // a picture is withheld where the protocol cannot carry images in tool results, or the live/catalogue metadata says the model cannot see it
-                let vendor_vision = nexo_providers::modellist::Snapshot::load()
-                    .detail(&provider, &cfg, &model)
-                    .filter(|d| d.vision)
-                    .map(|_| true);
+                // a picture is withheld where the protocol cannot carry images in tool results, or the override/live/catalogue metadata says the model cannot see it
                 let vision = nexo_providers::supports_tool_images(&cfg, &model)
-                    && vendor_vision
-                        .or_else(|| {
-                            nexo_providers::catalogue::cached()
-                                .and_then(|c| c.lookup(&provider, &model).and_then(|e| e.vision))
-                        })
-                        .unwrap_or(true);
+                    && nexo_providers::model_supports_vision(&provider, &cfg, &model).unwrap_or(true);
                 let check_secs = st.config.tools.post_write_check_secs;
                 // the per-edit diagnostics give way only where the step-level check will run
                 let post_check = st.config.tools.post_write_check

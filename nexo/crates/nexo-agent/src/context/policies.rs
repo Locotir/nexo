@@ -326,6 +326,10 @@ impl ContextPolicy for BuiltIn {
         );
     }
 
+    fn cache_ttl(&mut self, secs: f64) {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.cache_ttl(secs);
+    }
+
     fn usage(&mut self, read: u64, input: u64) {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.cached(read, input);
     }

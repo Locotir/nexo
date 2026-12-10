@@ -147,6 +147,11 @@ pub fn says_no_credit(m: &str) -> bool {
             "any credits",
             "payment required",
             "no credits",
+            "spending limit",
+            "spend limit",
+            "spending cap",
+            "spend cap",
+            "monthly limit reached",
         ],
     )
 }

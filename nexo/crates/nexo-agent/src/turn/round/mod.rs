@@ -220,5 +220,41 @@ pub(super) fn succeeded(p: &Part) -> bool {
     nexo_core::shell::exit_code_in(&text).is_none_or(|c| c == 0)
 }
 
+/// Normalizes a model identifier so date snapshots, vendor prefixes, and `.`/`-` version punctuation
+/// compare cleanly when checking for silent backend rerouting.
+fn normalize_model_id(raw: &str) -> String {
+    let bare = raw.trim().to_ascii_lowercase();
+    let bare = bare.rsplit('/').next().unwrap_or(&bare);
+    let bare = bare.split('@').next().unwrap_or(bare);
+    let bare = bare.split(':').next().unwrap_or(bare);
+    let mut s = bare.replace('.', "-");
+    if let Some(stripped) = s.strip_suffix("-latest") {
+        s = stripped.to_string();
+    }
+    s
+}
+
+/// Returns `true` when the provider's response reports a meaningfully different model than requested
+/// (ignoring vendor prefixes, date snapshots like `-2026-04-01`/`-20260401`, and dot/dash variants).
+pub(super) fn model_rerouted(requested: &str, actual: &str) -> bool {
+    let req = normalize_model_id(requested);
+    let act = normalize_model_id(actual);
+    if req.is_empty() || act.is_empty() || req == act {
+        return false;
+    }
+    // Same base model with a date/version snapshot suffix (e.g. `gpt-5` -> `gpt-5-2026-04-01`).
+    if let Some(rest) = act.strip_prefix(&req) {
+        if rest.starts_with('-') && rest[1..].chars().all(|c| c.is_ascii_digit() || c == '-' || c == 'v') {
+            return false;
+        }
+    }
+    if let Some(rest) = req.strip_prefix(&act) {
+        if rest.starts_with('-') && rest[1..].chars().all(|c| c.is_ascii_digit() || c == '-' || c == 'v') {
+            return false;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests;

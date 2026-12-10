@@ -162,6 +162,9 @@ pub trait ContextPolicy: Send {
     fn cache_pricing(&mut self, input: f64, cache_read: f64, _cache_write: f64, _long_above: Option<u64>) {
         self.prices(input, cache_read);
     }
+    /// Provider prompt-cache TTL in seconds (e.g. 300s Anthropic 5m, 3600s Anthropic 1h,
+    /// 1800s OpenAI/Codex warm cache). Policies that track cache lifetime use it to time cuts.
+    fn cache_ttl(&mut self, _secs: f64) {}
     /// What the provider said of the call made with the last view: the input tokens it read from its
     /// cache, and all of them, from which the curator learns how long the cache keeps a view.
     fn usage(&mut self, _read: u64, _input: u64) {}

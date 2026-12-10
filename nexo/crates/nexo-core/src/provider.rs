@@ -259,6 +259,12 @@ pub struct ModelInfo {
     /// A Codex multi-agent preset can use a different inference level than single-agent max.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent_effort: Option<String>,
+    /// Marked deprecated or scheduled for retirement by the provider's model catalog.
+    #[serde(default)]
+    pub deprecated: bool,
+    /// Prompt-side token limit when lower than the combined context window (e.g. GitHub Copilot).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_prompt_tokens: Option<u32>,
 }
 
 /// What answers at a provider's address, found by asking it (`/model` setup).

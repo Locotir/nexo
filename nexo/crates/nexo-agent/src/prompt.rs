@@ -29,6 +29,30 @@ const BUILT_IN: &str = include_str!("prompt.md");
 /// The short built-in text, for a model with a small window.
 const BUILT_IN_COMPACT: &str = include_str!("prompt_compact.md");
 
+/// The minimal built-in text (`[agent] prompt_profile = "minimal"`).
+const BUILT_IN_MINIMAL: &str = include_str!("prompt_minimal.md");
+
+/// Which built-in system prompt profile to select.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptProfile {
+    /// Automatic by context window (`prompt.md` above 32k, `prompt_compact.md` at or below 32k).
+    Standard,
+    /// Force the compact prompt (`prompt_compact.md`).
+    Compact,
+    /// Ultra-lean prompt (`prompt_minimal.md`) keeping safety, trust, verification, and harness rules.
+    Minimal,
+}
+
+impl PromptProfile {
+    pub fn from_config(cfg: &AgentConfig) -> PromptProfile {
+        match cfg.prompt_profile.as_deref().map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+            Some("minimal") => PromptProfile::Minimal,
+            Some("compact") => PromptProfile::Compact,
+            _ => PromptProfile::Standard,
+        }
+    }
+}
+
 /// A model whose context window is at most this many tokens gets the compact prompt and compact tool text.
 pub const COMPACT_WINDOW: u64 = 32_768;
 
@@ -56,15 +80,32 @@ pub const RAW_MARK: &str = "<!-- nexo: raw -->";
 /// would write its answer twice.
 const CLOSE_ON_VERIFIED: &str = "- When your last calls only confirm finished work (a test run, a check), put the answer for the person in that same message: if everything passes the turn ends there; if something fails you get the result and go on.";
 
+/// Heading after `## Work` where `CLOSE_ON_VERIFIED` belongs in the standard built-in prompt.
+const AFTER_WORK: &str = "\n\n## Proof and honesty\n";
+
 /// The built-in text for a model with context window `window`, with the line for `agent.close_on_verified`
-/// when that setting is on (the compact text does not have it).
+/// when that setting is on (the compact and minimal texts do not have it).
 fn base_for(window: Option<u64>, close_on_verified: bool) -> String {
-    let mut out = built_in_for(window).to_string();
-    if close_on_verified && !is_compact(window) {
-        out.push('\n');
-        out.push_str(CLOSE_ON_VERIFIED);
+    base_for_profile(PromptProfile::Standard, window, close_on_verified)
+}
+
+fn base_for_profile(profile: PromptProfile, window: Option<u64>, close_on_verified: bool) -> String {
+    match profile {
+        PromptProfile::Minimal => BUILT_IN_MINIMAL.trim().to_string(),
+        PromptProfile::Compact => BUILT_IN_COMPACT.trim().to_string(),
+        PromptProfile::Standard => {
+            let mut out = built_in_for(window).to_string();
+            if close_on_verified && !is_compact(window) {
+                if let Some(at) = out.find(AFTER_WORK) {
+                    out.insert_str(at, &format!("\n{CLOSE_ON_VERIFIED}"));
+                } else {
+                    out.push('\n');
+                    out.push_str(CLOSE_ON_VERIFIED);
+                }
+            }
+            out
+        }
     }
-    out
 }
 
 /// The built-in text: what every request starts with.
@@ -291,7 +332,8 @@ pub fn system_prompt_split(
         let n = raw.len();
         return (raw, std::iter::once(0..n).collect());
     }
-    let built_in = || base_for(window, cfg.close_on_verified);
+    let profile = PromptProfile::from_config(cfg);
+    let built_in = || base_for_profile(profile, window, cfg.close_on_verified);
     let (mut out, prefs) = match &file {
         Some(t) if replaces(cfg, t) => (paths::prompt_base(t).to_string(), String::new()),
         Some(t) => (built_in(), without_comments(t)),
@@ -305,7 +347,12 @@ pub fn system_prompt_split(
     }
     out.push_str(&format!("\n\nWorking directory: {}\nDate: {}", cwd.display(), vol.date));
     out.push_str(&vol.environment);
-    out.push_str(&guidance_for(tools, window));
+    let compact_guidance_mode = profile != PromptProfile::Standard || is_compact(window);
+    if compact_guidance_mode {
+        out.push_str(&compact_guidance(tools, window));
+    } else {
+        out.push_str(&tool_guidance(tools));
+    }
     // Use the exact catalogue captured by the offered tool, not a fresh discovery. Descriptions
     // may come from project files, so frame them as data rather than instructions.
     if !left_out(window, "skill")

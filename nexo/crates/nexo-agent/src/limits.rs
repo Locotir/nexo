@@ -111,16 +111,29 @@ pub fn resolve(provider: &str, cfg: &ProviderConfig, model: &str, vendor: Option
             any_src.get_or_insert(src);
         }
     };
+    // 0. Per-model user overrides (`[providers.<name>.model_overrides.<model>]`) win over everything,
+    // including provider caps.
+    let mut override_ctx = false;
+    let mut override_out = false;
+    if let Some(ov) = cfg.model_override(model) {
+        override_ctx = ov.context_window.is_some();
+        override_out = ov.max_output.is_some();
+        fill(&mut l, ov.pricing, ov.context_window, ov.max_output, "override");
+    }
     // the configuration, told apart from the preset it may carry
     let own_price = cfg.pricing_for(model);
     let preset_price = preset.and_then(|p| p.pricing_for(model));
+    let own_ctx = by_model(&cfg.context_window, model);
+    let preset_ctx = preset.and_then(|p| by_model(&p.context_window, model));
+    let own_out = by_model(&cfg.max_output, model);
+    let preset_out = preset.and_then(|p| by_model(&p.max_output, model));
+    let ctx_from_user = override_ctx || (own_ctx.is_some() && own_ctx != preset_ctx);
+    let out_from_user = override_out || (own_out.is_some() && own_out != preset_out);
     let src = if own_price.is_some() && own_price == preset_price { "preset" } else { "config" };
-    fill(&mut l, own_price, by_model(&cfg.context_window, model), by_model(&cfg.max_output, model), src);
-    if let Some(p) = preset {
-        fill(&mut l, preset_price, by_model(&p.context_window, model), by_model(&p.max_output, model), "preset");
+    fill(&mut l, own_price, own_ctx, own_out, src);
+    if preset.is_some() {
+        fill(&mut l, preset_price, preset_ctx, preset_out, "preset");
     }
-    let ctx_from_user_or_preset = l.context_window.is_some();
-    let out_from_user_or_preset = l.max_output.is_some();
     if l.incomplete() {
         if let Some((p, c, o)) = nexo_providers::catalogue::lookup(provider, model) {
             fill(&mut l, p, c, o, "catalogue");
@@ -128,31 +141,34 @@ pub fn resolve(provider: &str, cfg: &ProviderConfig, model: &str, vendor: Option
     }
     if let Some(list) = vendor {
         if let Some(m) = list.iter().find(|m| m.id == model) {
-            fill(&mut l, m.pricing, m.context_window, m.max_output, "vendor");
-            // When the server itself advertises a smaller context window or reply cap than a
-            // generic models.dev catalogue guess (for example, a proxy enforcing a lower cap),
-            // tighten conservatively without overriding explicit user config or preset entries.
-            if !ctx_from_user_or_preset {
-                if let (Some(cat_w), Some(ven_w)) = (l.context_window, m.context_window) {
-                    if ven_w < cat_w {
+            let vendor_ctx = m.max_prompt_tokens.or(m.context_window);
+            fill(&mut l, m.pricing, vendor_ctx, m.max_output, "vendor");
+            // When the server itself advertises a smaller context window / max_prompt_tokens or
+            // reply cap than a bundled preset or models.dev catalogue guess, tighten conservatively
+            // without overriding explicit user config or `model_overrides`.
+            if !ctx_from_user {
+                if let (Some(cur_w), Some(ven_w)) = (l.context_window, vendor_ctx) {
+                    if ven_w < cur_w {
                         l.context_window = Some(ven_w);
                     }
                 }
             }
-            if !out_from_user_or_preset {
-                if let (Some(cat_o), Some(ven_o)) = (l.max_output, m.max_output) {
-                    if ven_o < cat_o {
+            if !out_from_user {
+                if let (Some(cur_o), Some(ven_o)) = (l.max_output, m.max_output) {
+                    if ven_o < cur_o {
                         l.max_output = Some(ven_o);
                     }
                 }
             }
         }
     }
-    if let Some(cap) = cfg.window_cap.or_else(|| preset.and_then(|p| p.window_cap)) {
-        if l.context_window.is_none_or(|w| w > cap) {
-            from_cap = l.context_window.is_none();
-            l.context_window = Some(cap);
-            capped = true;
+    if !override_ctx {
+        if let Some(cap) = cfg.window_cap.or_else(|| preset.and_then(|p| p.window_cap)) {
+            if l.context_window.is_none_or(|w| w > cap) {
+                from_cap = l.context_window.is_none();
+                l.context_window = Some(cap);
+                capped = true;
+            }
         }
     }
     l.source = price_src.or(any_src).unwrap_or("unknown").to_string();
@@ -361,6 +377,42 @@ mod tests {
         cfg.context_window.insert("gpt-5".into(), 200_000);
         let l_cfg = resolve("proxy", &cfg, "gpt-5", Some(&vendor));
         assert_eq!(l_cfg.context_window, Some(200_000));
+    }
+
+    #[test]
+    fn model_overrides_win_over_cap_config_preset_and_vendor() {
+        let mut cfg = ProviderConfig::new("openai-responses", "https://example.invalid", None);
+        cfg.window_cap = Some(272_000);
+        cfg.context_window.insert("m".into(), 100_000);
+        cfg.model_overrides.insert(
+            "m".into(),
+            nexo_core::config::ModelOverride {
+                context_window: Some(500_000),
+                max_output: Some(32_000),
+                vision: Some(false),
+                efforts: Some(vec!["low".into(), "high".into()]),
+                pricing: Some(Pricing { input: 2.0, output: 8.0, ..Default::default() }),
+            },
+        );
+        let l = resolve("codex", &cfg, "m", None);
+        assert_eq!(l.context_window, Some(500_000));
+        assert_eq!(l.max_output, Some(32_000));
+        assert_eq!(l.pricing.unwrap().input, 2.0);
+        assert_eq!(l.source, "override");
+        assert_eq!(nexo_providers::efforts::resolve(&cfg, "m", None).levels, Some(vec!["low".into(), "high".into()]));
+        assert!(!nexo_providers::supports_tool_images(&cfg, "m"));
+
+        // Copilot `max_prompt_tokens` is preferred over combined `context_window`.
+        let copilot_cfg = ProviderConfig::new("copilot", "https://api.githubcopilot.com", None);
+        let vendor = vec![ModelInfo {
+            id: "claude-sonnet-5.5".into(),
+            context_window: Some(200_000),
+            max_prompt_tokens: Some(128_000),
+            max_output: Some(16_384),
+            ..Default::default()
+        }];
+        let lc = resolve("copilot", &copilot_cfg, "claude-sonnet-5.5", Some(&vendor));
+        assert_eq!(lc.context_window, Some(128_000));
     }
 }
 

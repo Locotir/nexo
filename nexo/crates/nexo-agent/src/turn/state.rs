@@ -1,5 +1,13 @@
 use super::*;
 
+/// Per-model runtime constraints learned from HTTP 400 rejections of optional request fields.
+/// Cleared when the model changes; never written to config.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SessionConstraints {
+    pub(super) omit_temperature: bool,
+    pub(super) omit_reasoning: bool,
+}
+
 pub(super) struct State {
     pub(super) config: Config,
     pub(super) cwd: PathBuf,
@@ -203,6 +211,10 @@ pub(super) struct State {
     pub(super) reply_boost: u32,
     /// The audit log writer, when `[audit] enabled`.
     pub(super) audit: Option<Audit>,
+    /// Runtime optional-parameter constraints learned from HTTP 400 rejections for the active model.
+    pub(super) constraints: SessionConstraints,
+    /// Last silently rerouted actual model already warned about for the active requested model.
+    pub(super) reroute_warned: Option<String>,
 }
 
 pub(super) type Shared = Arc<Mutex<State>>;

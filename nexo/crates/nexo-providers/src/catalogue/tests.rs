@@ -277,3 +277,39 @@ fn reseller_prefix_never_collides_with_model_families_or_generic_tier_suffixes()
     assert_eq!(e.pricing, None);
     assert_eq!(e.output, None);
 }
+
+#[test]
+fn parses_v2_provider_shards_in_direct_and_wrapped_shapes() {
+    let direct = r#"{"models":{"m1":{"limit":{"context":128000,"output":8192},"cost":{"input":1.5,"output":6.0}}}}"#;
+    let m = Catalogue::parse_provider_shard("acme", direct).unwrap();
+    assert_eq!(m["m1"].context, Some(128_000));
+    assert_eq!(m["m1"].output, Some(8_192));
+    assert_eq!(m["m1"].pricing.unwrap().input, 1.5);
+
+    let wrapped = r#"{"acme":{"models":{"m2":{"limit":{"context":64000}}}}}"#;
+    let m2 = Catalogue::parse_provider_shard("acme", wrapped).unwrap();
+    assert_eq!(m2["m2"].context, Some(64_000));
+}
+
+#[tokio::test]
+async fn refresh_from_uses_etag_and_keeps_cache_on_304() {
+    use httpmock::prelude::*;
+    let s = MockServer::start();
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("models.json");
+    let etag = d.path().join("models.json.etag");
+    let first = s.mock(|w, t| {
+        w.method(GET).path("/api.json").header_missing("if-none-match");
+        t.status(200).header("etag", "\"v1\"").body(SAMPLE);
+    });
+    let second = s.mock(|w, t| {
+        w.method(GET).path("/api.json").header("if-none-match", "\"v1\"");
+        t.status(304);
+    });
+    let c1 = refresh_from(&format!("{}/api.json", s.base_url()), &file, &etag).await.unwrap();
+    assert_eq!(first.calls(), 1);
+    assert_eq!(std::fs::read_to_string(&etag).unwrap(), "\"v1\"");
+    let c2 = refresh_from(&format!("{}/api.json", s.base_url()), &file, &etag).await.unwrap();
+    assert_eq!(second.calls(), 1);
+    assert_eq!(c1.providers.len(), c2.providers.len());
+}

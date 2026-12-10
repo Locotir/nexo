@@ -54,6 +54,7 @@ pub fn shape(cfg: &ProviderConfig, req: Option<&ModelRequest>, route: Route) -> 
         c.headers.entry(k.to_string()).or_insert_with(|| v.to_string());
     };
     set("Openai-Intent", "conversation-edits");
+    set("Copilot-Integration-Id", "vscode-chat");
     set("X-GitHub-Api-Version", API_VERSION);
     if let Some(req) = req {
         set("x-initiator", if by_agent(&req.messages) { "agent" } else { "user" });
@@ -99,7 +100,10 @@ impl Protocol for Copilot {
     }
 
     async fn list_models(&self, cfg: &ProviderConfig, key: Option<&str>) -> Result<Vec<ModelInfo>, ProviderError> {
-        OpenAiChat.list_models(&shape(cfg, None, Route::Chat), key).await
+        let c = shape(cfg, None, Route::Chat);
+        crate::http::check_auth_headers(&c, key)?;
+        let v = crate::http::get_json(&crate::http::openai_url(&c, "models"), OpenAiChat::headers(&c, key)).await?;
+        Ok(crate::probe::copilot_models(&v))
     }
 }
 

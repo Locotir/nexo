@@ -171,6 +171,11 @@ async fn local_kind(root: &str, wait: Duration) -> Option<Local> {
             return Some(Local { kind: "llama.cpp", version, body: a.body });
         }
     }
+    if let Ok(a) = get(&format!("{root}/api/v1/models"), none.clone(), wait).await {
+        if a.ok() && (a.body["models"].is_array() || a.body["data"].is_array()) {
+            return Some(Local { kind: "lmstudio", version: None, body: a.body });
+        }
+    }
     if let Ok(a) = get(&format!("{root}/api/v0/models"), none.clone(), wait).await {
         if a.ok() && a.body["data"].is_array() {
             return Some(Local { kind: "lmstudio", version: None, body: a.body });
@@ -304,11 +309,17 @@ pub async fn server(cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerPro
                     }
                 }
                 "lmstudio" => {
-                    probe.models = local.body["data"]
-                        .as_array()
-                        .map(|ms| ms.iter().filter(|m| m["type"] != "embeddings").map(lmstudio_info).collect())
+                    let list = local.body["models"].as_array().or_else(|| local.body["data"].as_array());
+                    probe.models = list
+                        .map(|ms| {
+                            ms.iter()
+                                .filter(|m| m["type"] != "embeddings" && m["type"] != "embedding")
+                                .map(lmstudio_info)
+                                .collect()
+                        })
                         .unwrap_or_default();
-                    trail.push(format!("/api/v0/models: {} models", probe.models.len()));
+                    let route = if local.body["models"].is_array() { "/api/v1/models" } else { "/api/v0/models" };
+                    trail.push(format!("{route}: {} models", probe.models.len()));
                 }
                 "vllm" => {
                     probe.models = openai_models(&local.body);
@@ -399,8 +410,8 @@ mod reasoning;
 #[cfg(test)]
 mod tests;
 
-pub use catalog::{anthropic_models, codex_models, openai_models, xai_models};
+pub use catalog::{anthropic_models, codex_models, copilot_models, openai_models, xai_models};
 pub(crate) use catalog::{codex_catalog_url, CODEX_EMPTY_CATALOG};
 use catalog::{gemini_models, lmstudio_info, u32_of};
-pub use details::{after_first_request, model_details};
+pub use details::{after_first_request, model_details, probe_local_loaded};
 pub use reasoning::{effort_levels, off_thinks_less, side_reasoning, xai_levels, XAI_LEVELS};

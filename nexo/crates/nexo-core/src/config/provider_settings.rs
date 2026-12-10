@@ -54,8 +54,23 @@ pub struct ProviderConfig {
     pub requested_effort: BTreeMap<String, String>,
     /// The reasoning level chosen per model (`/effort`); it wins over `agent.reasoning`.
     pub effort: BTreeMap<String, String>,
+    /// Per-model capability overrides (`[providers.<name>.model_overrides.<model>]`), taking highest precedence
+    /// over live, cached, catalogue, and preset metadata.
+    pub model_overrides: BTreeMap<String, ModelOverride>,
     /// Settings a protocol may read (`api_version`, `bearer`, `cache`, ...), the `[providers.name.extra]` table; the README lists them.
     pub extra: BTreeMap<String, toml::Value>,
+}
+
+/// Per-model capability overrides configured by the user under `[providers.<name>.model_overrides.<model>]`.
+/// Any field set here takes highest precedence over live discovery, cache, models.dev, and presets.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelOverride {
+    pub context_window: Option<u32>,
+    pub max_output: Option<u32>,
+    pub vision: Option<bool>,
+    pub efforts: Option<Vec<String>>,
+    pub pricing: Option<Pricing>,
 }
 
 /// How a provider charges, which decides what the context curator saves.
@@ -258,13 +273,26 @@ impl ProviderConfig {
     }
 
     pub fn pricing_for(&self, model: &str) -> Option<Pricing> {
-        self.pricing.get(model).copied().or_else(|| {
-            // `deepseek-chat*` matches `deepseek-chat`; the longest matching prefix wins
-            self.pricing
+        self.model_override(model).and_then(|o| o.pricing).or_else(|| {
+            self.pricing.get(model).copied().or_else(|| {
+                // `deepseek-chat*` matches `deepseek-chat`; the longest matching prefix wins
+                self.pricing
+                    .iter()
+                    .filter(|(k, _)| k.ends_with('*') && model.starts_with(&k[..k.len() - 1]))
+                    .max_by_key(|(k, _)| k.len())
+                    .map(|(_, p)| *p)
+            })
+        })
+    }
+
+    /// Exact or longest `*`-prefix match in `model_overrides`.
+    pub fn model_override(&self, model: &str) -> Option<&ModelOverride> {
+        self.model_overrides.get(model).or_else(|| {
+            self.model_overrides
                 .iter()
                 .filter(|(k, _)| k.ends_with('*') && model.starts_with(&k[..k.len() - 1]))
                 .max_by_key(|(k, _)| k.len())
-                .map(|(_, p)| *p)
+                .map(|(_, ov)| ov)
         })
     }
 }

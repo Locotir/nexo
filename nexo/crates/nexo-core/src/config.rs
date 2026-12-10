@@ -248,6 +248,9 @@ impl Config {
             let n = p.pricing.len();
             p.pricing.retain(|k, v| own.pricing.get(k) == Some(v));
             take(p.pricing.len() != n, "pricing");
+            let n = p.model_overrides.len();
+            p.model_overrides.retain(|k, v| own.model_overrides.get(k) == Some(v));
+            take(p.model_overrides.len() != n, "model_overrides");
             p.protocol = own.protocol;
             p.base_url = own.base_url;
             p.api_key_env = own.api_key_env;

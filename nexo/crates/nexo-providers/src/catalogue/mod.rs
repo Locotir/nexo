@@ -30,6 +30,9 @@ use entry::*;
 use matching::*;
 
 pub const URL: &str = "https://models.dev/api.json";
+/// Experimental v2.0 provider-sharded catalogue endpoints (fetched per configured provider with v1 fallback).
+pub const V2_INDEX_URL: &str = "https://models.dev/experimental/v2.0/index.json";
+pub const V2_PROVIDER_PREFIX: &str = "https://models.dev/experimental/v2.0/providers/";
 /// A cached file older than this is refreshed (in the background).
 pub const MAX_AGE: Duration = Duration::from_secs(24 * 3600);
 
@@ -92,6 +95,29 @@ impl Catalogue {
             return Err("the catalogue has no providers".into());
         }
         Ok(Catalogue { providers })
+    }
+
+    /// Parses one v2.0 per-provider shard (either `{ "models": { ... } }` or `{ "<id>": { "models": { ... } } }`).
+    pub fn parse_provider_shard(provider_id: &str, text: &str) -> Result<BTreeMap<String, Entry>, String> {
+        if let Ok(p) = serde_json::from_str::<raw::Provider>(text) {
+            if let Some(models) = p.models.0 {
+                let out: BTreeMap<String, Entry> =
+                    models.into_iter().map(|(mid, m)| (mid, entry_of(m.0.unwrap_or_default()))).collect();
+                if !out.is_empty() {
+                    return Ok(out);
+                }
+            }
+        }
+        let mut root: BTreeMap<String, raw::Obj<raw::Provider>> =
+            serde_json::from_str(text).map_err(|e| format!("not a v2 provider shard: {e}"))?;
+        if let Some(models) = root.remove(provider_id).and_then(|p| p.0).and_then(|p| p.models.0) {
+            let out: BTreeMap<String, Entry> =
+                models.into_iter().map(|(mid, m)| (mid, entry_of(m.0.unwrap_or_default()))).collect();
+            if !out.is_empty() {
+                return Ok(out);
+            }
+        }
+        Err(format!("v2 shard for `{provider_id}` has no models"))
     }
 
     /// The entry for `model` under the nexo provider `preset` (its models.dev

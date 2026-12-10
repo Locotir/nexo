@@ -113,8 +113,8 @@ pub(super) async fn run_in(args: Args, cwd: PathBuf) -> anyhow::Result<i32> {
         Some(Cmd::Bench(b)) => return crate::bench_cmd::run(b).await,
         Some(Cmd::Acp) => return crate::acp::run(&args).await,
         Some(Cmd::Providers { all, json }) => return Ok(setup::print_providers(&config, *all, *json)),
-        Some(Cmd::Models { provider, refresh, json }) => {
-            let p = provider.as_deref().or(args.provider.as_deref());
+        Some(Cmd::Models { provider, provider_flag, refresh, json }) => {
+            let p = provider.as_deref().or(provider_flag.as_deref()).or(args.provider.as_deref());
             if let Some(p) = p {
                 crate::account::adopt(&mut config, p);
             }

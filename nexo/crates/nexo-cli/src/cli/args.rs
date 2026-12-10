@@ -131,6 +131,9 @@ pub enum Cmd {
     Models {
         /// Provider name (default: the one in use).
         provider: Option<String>,
+        /// Provider name (flag alias for the positional argument).
+        #[arg(long = "provider", value_name = "PROVIDER", conflicts_with = "provider")]
+        provider_flag: Option<String>,
         /// Fetch the models.dev catalogue again before listing.
         #[arg(long)]
         refresh: bool,
@@ -476,5 +479,16 @@ mod tests {
         let a = super::Args::try_parse_from(["nexo", "bench"]).unwrap();
         let is_bench = format!("{:?}", a.cmd).starts_with("Some(Bench(");
         assert_eq!(is_bench, cfg!(feature = "bench"));
+    }
+
+    #[test]
+    fn models_accepts_positional_or_flag_provider() {
+        use clap::Parser;
+        let a = super::Args::try_parse_from(["nexo", "models", "codex"]).unwrap();
+        assert!(matches!(a.cmd, Some(super::Cmd::Models { ref provider, ref provider_flag, .. })
+            if provider.as_deref() == Some("codex") && provider_flag.is_none()));
+        let b = super::Args::try_parse_from(["nexo", "models", "--provider", "codex", "--json"]).unwrap();
+        assert!(matches!(b.cmd, Some(super::Cmd::Models { ref provider, ref provider_flag, json: true, .. })
+            if provider.is_none() && provider_flag.as_deref() == Some("codex")));
     }
 }

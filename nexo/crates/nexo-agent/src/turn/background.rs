@@ -384,6 +384,7 @@ pub(super) fn spawn_suggest(state: &Shared) {
 /// resolve (no cache on the first run) is filled from it and reported again; a window that was only the
 /// provider's cap gives way to a smaller catalogue one.
 pub(super) fn spawn_catalogue_fill(state: &Shared) {
+    let state_for_list = state.clone();
     let state = state.clone();
     let done: nexo_providers::catalogue::Done = Box::new(move |r| {
         if r.is_err() {
@@ -404,21 +405,77 @@ pub(super) fn spawn_catalogue_fill(state: &Shared) {
             }
         });
     });
-    catalogue::refresh_if_stale(Some(done));
+    tokio::spawn(async move {
+        let providers: Vec<String> = {
+            let st = state_for_list.lock().await;
+            st.config.providers.iter().filter(|(n, p)| p.ready(n)).map(|(n, _)| n.clone()).collect()
+        };
+        catalogue::refresh_if_stale_for(providers, Some(done));
+    });
 }
 
-/// What `/model` offers is read again from the vendors' own lists (each asked at most once a day, in the
+/// What `/model` offers is read again from the vendors' own lists (each asked at most once per TTL, in the
 /// background, with a short timeout) and the catalogue; the interface is told what it offers now. A
 /// vendor that does not answer keeps its last list.
 pub(super) fn spawn_model_lists(state: &Shared) {
     spawn_model_lists_within(state, nexo_providers::modellist::TTL, Duration::from_secs(8));
 }
 
-/// Opening the interface: every ready provider is asked for its list again whatever the age of the cached one, each
-/// with its own 10 s limit, in a task of its own (the first draw and the input never wait for it). A failure keeps
-/// the old cache and goes to the log.
+/// Opening the interface: refreshes ready providers whose cached vendor list is older than [`modellist::TTL`]
+/// (12 h + per-provider jitter), each with a 10 s limit in a task of its own. A failure keeps the old cache.
 pub(super) fn spawn_startup_model_refresh(state: &Shared) {
-    spawn_model_lists_within(state, Duration::ZERO, STARTUP_REFRESH_LIMIT);
+    spawn_model_lists_within(state, nexo_providers::modellist::TTL, STARTUP_REFRESH_LIMIT);
+}
+
+/// For local model servers (`Ollama`, `llama.cpp`, `LM Studio`), probes the live loaded context window
+/// in the background so a model loaded with a small context (e.g. 4k/8k) immediately adapts prompt/tools
+/// and warns before the server silently truncates prompts.
+pub(super) fn spawn_local_context_probe(state: &Shared) {
+    let state = state.clone();
+    tokio::spawn(async move {
+        let (provider, cfg, model) = {
+            let st = state.lock().await;
+            st.target.get()
+        };
+        if cfg.billing() != nexo_core::config::Billing::Local
+            || !nexo_core::provider::on_this_machine(&cfg.base_url)
+            || cfg.model_override(&model).and_then(|o| o.context_window).is_some()
+        {
+            return;
+        }
+        let Some((loaded_ctx, source)) = nexo_providers::probe::probe_local_loaded(&cfg, &model).await else {
+            return;
+        };
+        let mut st = state.lock().await;
+        if (st.target.provider(), st.target.model()) != (provider.clone(), model.clone()) {
+            return;
+        }
+        if st.limits.context_window != Some(loaded_ctx) {
+            let prev = st.limits.context_window;
+            st.limits.context_window = Some(loaded_ctx);
+            if st.limits.source == "unknown" {
+                st.limits.source = "local server".into();
+            }
+            if st.history.is_empty() {
+                st.system = full_system(&st);
+            }
+            emit(&st.events, st.limits.event(&provider, &model));
+            if loaded_ctx < 16_384 {
+                let extra = prev
+                    .filter(|&w| w > loaded_ctx)
+                    .map(|w| format!(" (below the {w} the model supports)"))
+                    .unwrap_or_default();
+                notice(
+                    &st.events,
+                    Level::Warn,
+                    format!(
+                        "{provider}/{model} is loaded with a {loaded_ctx}-token context window{extra} from {source}; \
+                         compact prompt mode is active — raise the server's loaded context length for larger tasks"
+                    ),
+                );
+            }
+        }
+    });
 }
 
 /// How long each provider has to answer the refresh made at start.

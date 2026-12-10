@@ -34,6 +34,7 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
     let mut refits = 0u32;
     let mut refused = HashSet::new();
     let mut capped = false;
+    let mut sanitized = false;
     let mut rounds = 0u32;
     // each tool round of this request as one hash of its calls and outputs (`agent.loop_guard`)
     let mut seen: Vec<u64> = Vec::new();
@@ -96,7 +97,7 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
                     return TurnEnd::Error;
                 }
             };
-        if cut_calls > 0 {
+        if cut_calls > 0 && !state.lock().await.constraints.omit_temperature {
             req.temperature = retry_temperature(req.temperature);
         }
         // this request asks for less reasoning than the first: a cut past the asks stops the turn
@@ -232,6 +233,10 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
                 }
                 Lesson::Output if !capped => {
                     capped = true;
+                    continue;
+                }
+                Lesson::SanitizeRetry if !sanitized => {
+                    sanitized = true;
                     continue;
                 }
                 _ => {
@@ -377,12 +382,31 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
                         bill_attempt(&state, &events, &req.model, usage, call, request_pricing).await;
                         continue;
                     }
+                    Lesson::SanitizeRetry if !sanitized => {
+                        sanitized = true;
+                        bill_attempt(&state, &events, &req.model, usage, call, request_pricing).await;
+                        continue;
+                    }
                     _ => {}
                 }
             }
         }
         if c.error.is_none() {
             refused.clear(); // the context retry is over; ordinary tool rounds never compute a key
+            sanitized = false;
+            if let Some(actual) = c.model.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if model_rerouted(&req.model, actual) {
+                    let mut st = state.lock().await;
+                    if st.reroute_warned.as_deref() != Some(actual) {
+                        st.reroute_warned = Some(actual.to_string());
+                        notice(
+                            &events,
+                            Level::Warn,
+                            format!("provider served `{actual}` instead of requested `{}`", req.model),
+                        );
+                    }
+                }
+            }
         }
         // the stream broke inside the reasoning, before any text or call: the client leaves it alone (the
         // reasoning is on the screen by then), and ending the turn here loses the request to one bad

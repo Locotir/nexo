@@ -394,3 +394,74 @@ fn openai_models_accepts_numeric_pricing_and_rejects_negative_sentinels_and_zero
     let p = ms[1].pricing.unwrap();
     assert!((p.input - 1.0).abs() < 1e-9 && (p.output - 4.0).abs() < 1e-9 && (p.cache_read - 0.1).abs() < 1e-9);
 }
+
+#[test]
+fn copilot_codex_and_extended_openai_catalogs_parse_rich_fields() {
+    let copilot = copilot_models(&json!({"data": [{
+        "id": "claude-sonnet-5.5",
+        "name": "Claude Sonnet 5.5",
+        "capabilities": {
+            "limits": {
+                "max_context_window_tokens": 200000,
+                "max_prompt_tokens": 128000,
+                "max_output_tokens": 16384
+            },
+            "supports": { "vision": true, "tool_calls": true, "adaptive_thinking": true }
+        }
+    }]}));
+    assert_eq!(copilot.len(), 1);
+    assert_eq!(copilot[0].context_window, Some(128_000), "max_prompt_tokens wins over max_context_window_tokens");
+    assert_eq!(copilot[0].max_prompt_tokens, Some(128_000));
+    assert_eq!(copilot[0].max_output, Some(16_384));
+    assert!(copilot[0].vision && copilot[0].tools && copilot[0].reasoning);
+
+    let codex = codex_models(&json!({"models": [{
+        "slug": "gpt-6-old",
+        "max_context_window": 400000,
+        "max_output_tokens": 32768,
+        "input_modalities": ["text", "image"],
+        "upgrade": { "retirement_at": "2026-12-31" },
+        "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}]
+    }]}));
+    assert_eq!(codex.len(), 1);
+    assert_eq!(codex[0].context_window, Some(400_000));
+    assert_eq!(codex[0].max_output, Some(32_768));
+    assert!(codex[0].vision && codex[0].deprecated);
+
+    let ext = openai_models(&json!({"models": [{
+        "id": "gw/model",
+        "max_input_tokens": 96000,
+        "supports_vision": true,
+        "supported_openai_params": ["tools"],
+        "reasoning": { "supported_efforts": ["low", "high"], "default_effort": "low" },
+        "pricing": { "prompt": 2.5, "completion": 10.0 }
+    }]}));
+    assert_eq!(ext.len(), 1);
+    assert_eq!(ext[0].context_window, Some(96_000));
+    assert!(ext[0].vision && ext[0].tools);
+    assert_eq!(ext[0].efforts, vec!["low", "high"]);
+    assert_eq!(ext[0].default_effort.as_deref(), Some("low"));
+    // Price heuristic: values > 0.01 are treated as already USD/1M rather than multiplied by 1e6.
+    assert!((ext[0].pricing.unwrap().input - 2.5).abs() < 1e-9);
+    assert!((ext[0].pricing.unwrap().output - 10.0).abs() < 1e-9);
+}
+
+#[tokio::test]
+async fn probe_local_loaded_reads_lmstudio_v1_and_ollama_ps() {
+    let s = MockServer::start();
+    s.mock(|w, t| {
+        w.method(GET).path("/api/v1/models");
+        t.status(200).json_body(json!({
+            "models": [{
+                "key": "qwen3-coder",
+                "type": "llm",
+                "max_context_length": 131072,
+                "loaded_instances": [{ "config": { "context_length": 8192 } }]
+            }]
+        }));
+    });
+    let c = cfg("openai-chat", &format!("{}/v1", s.base_url()));
+    let (ctx, src) = probe_local_loaded(&c, "qwen3-coder").await.unwrap();
+    assert_eq!(ctx, 8192);
+    assert!(src.contains("/api/v1/models"), "{src}");
+}

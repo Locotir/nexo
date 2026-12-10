@@ -592,12 +592,20 @@ fn the_line_about_answering_with_the_last_checks_is_sent_only_when_that_ends_the
     let line = "put the answer for the person in that same message";
     assert!(!off.close_on_verified && !system_prompt(d.path(), &off, &tools).contains(line));
     let with = system_prompt(d.path(), &on, &tools);
-    assert!(with.contains(&format!("\n{CLOSE_ON_VERIFIED}\n\nWorking directory: ")), "{with}");
-    assert!(with.starts_with(built_in()), "{with}");
+    assert!(with.contains(&format!("\n{CLOSE_ON_VERIFIED}{AFTER_WORK}")), "{with}");
+    assert!(with.starts_with("You are a coding agent"), "{with}");
     assert!(!system_prompt_for(d.path(), &on, &tools, Some(8_000)).contains(line));
     // `nexo prompt --builtin` prints what the session gets
     assert!(builtin_part_for(&tools, None, None, true).contains(line));
     assert!(!builtin_part(&tools, None).contains(line));
+    // `prompt_profile = "minimal"` and `"compact"` select the leaner built-in texts
+    let minimal = AgentConfig { prompt_profile: Some("minimal".into()), ..off.clone() };
+    let min_prompt = system_prompt(d.path(), &minimal, &tools);
+    assert!(min_prompt.starts_with(BUILT_IN_MINIMAL.trim()), "{min_prompt}");
+    assert!(!min_prompt.contains("## Code and judgment"), "{min_prompt}");
+    let compact = AgentConfig { prompt_profile: Some("compact".into()), ..off.clone() };
+    let cmp_prompt = system_prompt(d.path(), &compact, &tools);
+    assert!(cmp_prompt.starts_with(BUILT_IN_COMPACT.trim()), "{cmp_prompt}");
 }
 
 #[test]

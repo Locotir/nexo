@@ -372,17 +372,8 @@ impl SubAgent {
                 (p, c, run.model.clone().unwrap_or(m))
             }
         };
-        let sub_vendor_vision = nexo_providers::modellist::Snapshot::load()
-            .detail(&sub_provider, &sub_cfg, &sub_model)
-            .filter(|d| d.vision)
-            .map(|_| true);
         jctx.vision = nexo_providers::supports_tool_images(&sub_cfg, &sub_model)
-            && sub_vendor_vision
-                .or_else(|| {
-                    nexo_providers::catalogue::cached()
-                        .and_then(|c| c.lookup(&sub_provider, &sub_model).and_then(|e| e.vision))
-                })
-                .unwrap_or(true);
+            && nexo_providers::model_supports_vision(&sub_provider, &sub_cfg, &sub_model).unwrap_or(true);
         // lines go to the call's progress only while this call waits; the sender is held weakly so the
         // call's own end closes the channel
         let progress = if asked || !detachable { None } else { ctx.progress.as_ref().map(|p| p.downgrade()) };

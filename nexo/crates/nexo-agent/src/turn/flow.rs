@@ -198,12 +198,8 @@ pub(super) async fn start(state: &Shared, sub: Option<Arc<crate::subagent::SubAg
 async fn context(state: &Shared, cwd: &Path, call_id: &str) -> ToolContext {
     let st = state.lock().await;
     let (provider, cfg, model) = st.target.get();
-    let vendor_vision =
-        nexo_providers::modellist::Snapshot::load().detail(&provider, &cfg, &model).filter(|d| d.vision).map(|_| true);
     let vision = nexo_providers::supports_tool_images(&cfg, &model)
-        && vendor_vision
-            .or_else(|| catalogue::cached().and_then(|c| c.lookup(&provider, &model).and_then(|e| e.vision)))
-            .unwrap_or(true);
+        && nexo_providers::model_supports_vision(&provider, &cfg, &model).unwrap_or(true);
     let post_check =
         st.config.tools.post_write_check && nexo_tools::project::check_command_within(cwd, Some(cwd)).is_some();
     let (perm, rules_cwd) = (st.perm.clone(), cwd.to_path_buf());

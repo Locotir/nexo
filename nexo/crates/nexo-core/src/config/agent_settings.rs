@@ -29,6 +29,8 @@ pub struct AgentConfig {
     pub requested_effort: Option<String>,
     /// A file whose text replaces the built-in system prompt.
     pub system_prompt_file: Option<PathBuf>,
+    /// System prompt profile: `standard` (default auto by context window), `compact`, or `minimal`.
+    pub prompt_profile: Option<String>,
     /// Text appended to the system prompt.
     pub system_prompt_extra: Option<String>,
     /// Leave out what lives on this machine: the project instructions (`NEXO.md`, `AGENTS.md`)
@@ -173,6 +175,7 @@ impl Default for AgentConfig {
             reasoning: None,
             requested_effort: None,
             system_prompt_file: None,
+            prompt_profile: None,
             system_prompt_extra: None,
             hermetic: false,
             session_title: None,

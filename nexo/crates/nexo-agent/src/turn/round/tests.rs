@@ -64,3 +64,14 @@ fn step_down_effort_lowers_high_without_turning_off() {
     assert_eq!(step_down_effort(Effort::Low, &levels(&["off", "low", "high"])), None);
     assert_eq!(step_down_effort(Effort::High, &levels(&["off", "on"])), None);
 }
+
+#[test]
+fn model_rerouted_ignores_snapshots_and_flags_different_models() {
+    assert!(!model_rerouted("gpt-5", "gpt-5"));
+    assert!(!model_rerouted("openai/gpt-5", "gpt-5-2026-04-01"));
+    assert!(!model_rerouted("claude-sonnet-5.5", "claude-sonnet-5-5-20260901"));
+    assert!(!model_rerouted("claude-opus-5-5-latest", "claude-opus-5-5"));
+    assert!(model_rerouted("gpt-5", "gpt-5-mini"));
+    assert!(model_rerouted("claude-opus-5-5", "claude-haiku-5-5"));
+    assert!(model_rerouted("gpt-5", "gpt-4.1"));
+}

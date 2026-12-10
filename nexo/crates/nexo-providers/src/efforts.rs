@@ -79,7 +79,19 @@ fn offline(cfg: &ProviderConfig, model: &str) -> Option<Vec<String>> {
         .iter()
         .any(|p| model.starts_with(p));
     let gpt = (codex(cfg) || host(cfg, "api.openai.com"))
-        && matches!(model, "gpt-5" | "gpt-5-mini" | "gpt-5.1" | "gpt-5.2" | "gpt-6.2-astra" | "gpt-6.2-sol");
+        && matches!(
+            model,
+            "gpt-5"
+                | "gpt-5-mini"
+                | "gpt-5.1"
+                | "gpt-5.2"
+                | "gpt-6-astra"
+                | "gpt-6-sol"
+                | "gpt-6.1-sol"
+                | "gpt-6.1-terra"
+                | "gpt-6.2-astra"
+                | "gpt-6.2-sol"
+        );
     let groq =
         host(cfg, "api.groq.com") && matches!(model, "qwen/qwen3-32b" | "openai/gpt-oss-20b" | "openai/gpt-oss-120b");
     (claude || gpt || groq).then(|| crate::probe::effort_levels(&cfg.protocol, "", &cfg.base_url, model, true))
@@ -94,6 +106,15 @@ pub struct Options {
 }
 
 pub fn resolve(cfg: &ProviderConfig, model: &str, detail: Option<&ModelInfo>) -> Options {
+    if let Some(ov_levels) = cfg.model_override(model).and_then(|o| o.efforts.as_ref()) {
+        let mut out = Vec::new();
+        for l in ov_levels {
+            if usable(cfg, l) && !out.contains(l) {
+                out.push(l.clone());
+            }
+        }
+        return Options { levels: Some(out), default: None, multi_agent: None };
+    }
     let reported = detail.filter(|d| d.efforts_known || !d.efforts.is_empty());
     let levels = if let Some(d) = reported {
         let mut levels = d.efforts.clone();

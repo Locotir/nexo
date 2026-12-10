@@ -42,6 +42,50 @@ fn loaded_window(probe: &ServerProbe, info: &mut ModelInfo, n: u32) -> String {
     }
 }
 
+/// Quickly probes a local server on this machine (`Ollama /api/ps`, `llama.cpp /props`, or
+/// `LM Studio /api/v1/models` / `/api/v0/models`) for the context window currently loaded for `model`.
+/// Never queries remote addresses. Returns `Some((loaded_ctx, source_description))` when known.
+pub async fn probe_local_loaded(cfg: &ProviderConfig, model: &str) -> Option<(u32, String)> {
+    if !nexo_core::provider::on_this_machine(&cfg.base_url) {
+        return None;
+    }
+    let root = root_of(&normalize_url(&cfg.base_url));
+    let wait = Duration::from_secs(2);
+    if let Ok(a) = get(&format!("{root}/api/ps"), HeaderMap::new(), wait).await {
+        if a.ok() {
+            if let Some(n) = ollama_loaded(&a.body, model) {
+                return Some((n, format!("Ollama /api/ps ({OLLAMA_RAISE})")));
+            }
+        }
+    }
+    if let Ok(a) = get(&format!("{root}/props"), HeaderMap::new(), wait).await {
+        if a.ok() {
+            if let Some(n) = u32_of(&a.body["default_generation_settings"]["n_ctx"]) {
+                return Some((n, "llama.cpp /props (--ctx-size / -c)".into()));
+            }
+        }
+    }
+    for path in ["/api/v1/models", "/api/v0/models"] {
+        if let Ok(a) = get(&format!("{root}{path}"), HeaderMap::new(), wait).await {
+            if !a.ok() {
+                continue;
+            }
+            let list = a.body["models"].as_array().or_else(|| a.body["data"].as_array());
+            if let Some(entry) = list.and_then(|ms| ms.iter().find(|m| m["id"] == model || m["key"] == model)) {
+                let loaded = u32_of(&entry["loaded_context_length"]).or_else(|| {
+                    entry["loaded_instances"].as_array().and_then(|arr| arr.first()).and_then(|inst| {
+                        u32_of(&inst["config"]["context_length"]).or_else(|| u32_of(&inst["context_length"]))
+                    })
+                });
+                if let Some(n) = loaded {
+                    return Some((n, format!("LM Studio {path} (model load settings)")));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// What the server says of `model` once a request has loaded it, when that is new: Ollama loads a model on its first
 /// request, so the window it serves with, unknown at the probe while the model was not loaded, is known after the
 /// test request. `info` takes that window.
@@ -137,21 +181,38 @@ pub async fn model_details(probe: &ServerProbe, model: &str) -> (ModelInfo, Vec<
         }
         "lmstudio" if info.context_window.is_some() => {
             // the list said the loaded size when there is one: the model's own size is asked again to compare
-            let entry = match get(&format!("{root}/api/v0/models"), HeaderMap::new(), ASK).await {
-                Ok(a) => a.body["data"].as_array().and_then(|ms| ms.iter().find(|m| m["id"] == model).cloned()),
-                Err(_) => None,
-            };
-            match entry.map(|e| (u32_of(&e["loaded_context_length"]), u32_of(&e["max_context_length"]))) {
+            let mut found_route = "/api/v0/models";
+            let mut entry = None;
+            for path in ["/api/v1/models", "/api/v0/models"] {
+                if let Ok(a) = get(&format!("{root}{path}"), HeaderMap::new(), ASK).await {
+                    if a.ok() {
+                        let list = a.body["models"].as_array().or_else(|| a.body["data"].as_array());
+                        if let Some(e) = list.and_then(|ms| ms.iter().find(|m| m["id"] == model || m["key"] == model)) {
+                            found_route = path;
+                            entry = Some(e.clone());
+                            break;
+                        }
+                    }
+                }
+            }
+            match entry.map(|e| {
+                let loaded = u32_of(&e["loaded_context_length"]).or_else(|| {
+                    e["loaded_instances"].as_array().and_then(|arr| arr.first()).and_then(|inst| {
+                        u32_of(&inst["config"]["context_length"]).or_else(|| u32_of(&inst["context_length"]))
+                    })
+                });
+                (loaded, u32_of(&e["max_context_length"]))
+            }) {
                 Some((Some(n), full)) => {
                     info.context_window = full;
                     said.push(loaded_window(probe, &mut info, n));
                 }
                 Some((None, _)) => said.push(format!(
-                    "context {} assumed from LM Studio /api/v0/models: the model's own size, as it is not loaded now",
+                    "context {} assumed from LM Studio {found_route}: the model's own size, as it is not loaded now",
                     info.context_window.unwrap_or_default()
                 )),
                 None => said
-                    .push(format!("context {} from LM Studio /api/v0/models", info.context_window.unwrap_or_default())),
+                    .push(format!("context {} from LM Studio {found_route}", info.context_window.unwrap_or_default())),
             }
         }
         "openrouter" | "gemini" | "openai-compatible" => {

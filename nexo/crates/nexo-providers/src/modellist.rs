@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalogue::{self, Catalogue};
 
-/// A vendor list older than this is asked for again.
-pub const TTL: Duration = Duration::from_secs(24 * 3600);
+/// A vendor list older than this is asked for again (plus deterministic per-provider jitter up to 15 min).
+pub const TTL: Duration = Duration::from_secs(12 * 3600);
+/// Maximum deterministic per-provider jitter added to [`TTL`] to avoid thundering herds.
+const JITTER_MAX_SECS: u64 = 900;
 /// After a failed or fruitless ask the same provider is left alone this long (this process only).
 const RETRY: Duration = Duration::from_secs(10 * 60);
 
@@ -29,6 +31,10 @@ struct Stored {
     /// No credentials or headers are part of the key. Old entries are stale but usable offline.
     #[serde(default)]
     route: Option<(String, Option<String>, String)>,
+    /// Non-reversible SHA-256 fingerprint of non-secret auth/originator config identity (protocol, login,
+    /// auth entry, key source selector, originator/org headers). Never includes secret values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    route_fp: Option<String>,
     models: Vec<String>,
     #[serde(default)]
     details: Vec<ModelInfo>,
@@ -46,6 +52,62 @@ pub fn cache_file() -> PathBuf {
 
 fn load(file: &Path) -> Store {
     std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Short-lived cross-process lockfile around read-modify-write of `vendor-models.json`.
+struct DiskLock(Option<PathBuf>);
+
+impl DiskLock {
+    fn acquire(file: &Path) -> DiskLock {
+        let lock = file.with_extension("json.lock");
+        if let Some(d) = lock.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            match std::fs::OpenOptions::new().create_new(true).write(true).open(&lock) {
+                Ok(mut f) => {
+                    use std::io::Write;
+                    let _ = write!(f, "{}", std::process::id());
+                    return DiskLock(Some(lock));
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    // Break stale lockfiles left by crashed processes (> 30s old).
+                    if std::fs::metadata(&lock)
+                        .and_then(|m| m.modified())
+                        .and_then(|t| t.elapsed().map_err(std::io::Error::other))
+                        .is_ok_and(|age| age > Duration::from_secs(30))
+                    {
+                        let _ = std::fs::remove_file(&lock);
+                        continue;
+                    }
+                    if Instant::now() >= deadline {
+                        // Never block indefinitely; atomic temp+rename still protects file integrity.
+                        return DiskLock(None);
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => return DiskLock(None),
+            }
+        }
+    }
+}
+
+impl Drop for DiskLock {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn ttl_with_jitter(ttl: Duration, name: &str) -> u64 {
+    if ttl.is_zero() {
+        return 0;
+    }
+    let hex = nexo_core::hash::sha256_hex(name.as_bytes());
+    let jitter = u64::from_str_radix(&hex[..8], 16).unwrap_or(0) % (JITTER_MAX_SECS + 1);
+    ttl.as_secs().saturating_add(jitter)
 }
 
 fn save(file: &Path, store: &Store) {
@@ -74,9 +136,41 @@ fn route(name: &str, cfg: &ProviderConfig) -> (String, Option<String>, String) {
     (cfg.protocol.clone(), cfg.login.clone(), cfg.auth.clone().unwrap_or_else(|| name.into()))
 }
 
+fn route_fingerprint(name: &str, cfg: &ProviderConfig) -> String {
+    let originator = cfg
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("originator"))
+        .map(|(_, v)| v.as_str())
+        .or_else(|| cfg.extra.get("originator").and_then(|v| v.as_str()))
+        .unwrap_or("");
+    let org = cfg
+        .headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("openai-organization"))
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("");
+    let cmd_bin = cfg.api_key_cmd.as_deref().and_then(|c| c.split_whitespace().next()).unwrap_or("");
+    let key_file = cfg.api_key_file.as_ref().map(|p| p.to_string_lossy()).unwrap_or_default();
+    let material = format!(
+        "{}|{}|{}|{}|{}|{}|{}|{}",
+        cfg.protocol,
+        cfg.login.as_deref().unwrap_or(""),
+        cfg.auth.as_deref().unwrap_or(name),
+        cfg.api_key_env.as_deref().unwrap_or(""),
+        key_file,
+        cmd_bin,
+        originator,
+        org,
+    );
+    nexo_core::hash::sha256_hex(material.as_bytes())[..16].to_string()
+}
+
 impl Stored {
     fn matches(&self, name: &str, cfg: &ProviderConfig) -> bool {
-        self.base_url == cfg.base_url && self.route.as_ref().is_none_or(|r| r == &route(name, cfg))
+        self.base_url == cfg.base_url
+            && self.route.as_ref().is_none_or(|r| r == &route(name, cfg))
+            && self.route_fp.as_ref().is_none_or(|fp| fp == &route_fingerprint(name, cfg))
     }
 }
 
@@ -91,6 +185,15 @@ impl Snapshot {
 
     pub fn models(&self, name: &str, cfg: &ProviderConfig) -> &[ModelInfo] {
         self.0.providers.get(name).filter(|s| s.matches(name, cfg)).map_or(&[], |s| s.details.as_slice())
+    }
+
+    /// Whether the cached vendor list for `(name, cfg)` is absent or older than [`TTL`].
+    pub fn is_stale(&self, name: &str, cfg: &ProviderConfig) -> bool {
+        !self.0.providers.get(name).is_some_and(|s| {
+            s.matches(name, cfg)
+                && s.route.is_some()
+                && nexo_core::auth::now().checked_sub(s.at).is_some_and(|age| age < ttl_with_jitter(TTL, name))
+        })
     }
 
     pub fn detail(&self, name: &str, cfg: &ProviderConfig, model: &str) -> Option<ModelInfo> {
@@ -248,14 +351,16 @@ where
             if !p.ready(name) {
                 continue;
             }
+            let effective_ttl = ttl_with_jitter(ttl, name);
             let fresh = store.providers.get(name).is_some_and(|s| {
                 s.matches(name, p)
                     && s.route.is_some()
-                    && nexo_core::auth::now().checked_sub(s.at).is_some_and(|age| age < ttl.as_secs())
+                    && s.route_fp.is_some()
+                    && nexo_core::auth::now().checked_sub(s.at).is_some_and(|age| age < effective_ttl)
             });
             // A failed endpoint must not delay discovery after the person changes
             // the provider address. Scope retries exactly like the on-disk metadata.
-            let key = format!("{:?}", (file, name, &p.base_url, route(name, p)));
+            let key = format!("{:?}", (file, name, &p.base_url, route(name, p), route_fingerprint(name, p)));
             let recent = tried.iter().any(|(k, t)| *k == key && t.elapsed() < RETRY);
             if fresh || recent {
                 continue;
@@ -282,6 +387,7 @@ where
     }))
     .await;
     let _guard = WRITER.lock().unwrap_or_else(|e| e.into_inner());
+    let _disk = DiskLock::acquire(file);
     let mut store = load(file);
     let before = store.clone();
     let mut failures = Vec::new();
@@ -303,21 +409,46 @@ where
     RefreshReport { changed, failures }
 }
 
-/// Keep confirmed levels across ID-only answers, never across routes. Explicit lists (including
-/// empty) replace wholesale. A disappeared ID drops out with all its details. Fresh selection
-/// metadata and the timestamp are committed atomically only after the whole list succeeded.
+/// Non-destructive (Last-Known-Good) merge across refreshes on the same route:
+/// degraded responses that omit context window, output limit, pricing, or collapse multi-level
+/// efforts to a bare `["none"]` placeholder retain prior confirmed fields. Explicit empty effort
+/// lists (`efforts_known && efforts.is_empty()`) still clear efforts. Disappeared IDs drop out.
 fn replace(store: &mut Store, name: &str, cfg: &ProviderConfig, mut models: Vec<ModelInfo>) {
     if let Some(old) = store.providers.get(name).filter(|s| s.matches(name, cfg)) {
         for m in &mut models {
-            if !m.efforts_known && m.efforts.is_empty() {
-                if let Some(previous) =
-                    old.details.iter().find(|p| p.id == m.id && (p.efforts_known || !p.efforts.is_empty()))
-                {
-                    m.efforts_known = true;
-                    m.efforts.clone_from(&previous.efforts);
-                    m.default_effort.clone_from(&previous.default_effort);
-                    m.multi_agent_effort.clone_from(&previous.multi_agent_effort);
+            let Some(previous) = old.details.iter().find(|p| p.id == m.id) else { continue };
+            let degraded_id_only = m.context_window.is_none()
+                && m.max_prompt_tokens.is_none()
+                && m.max_output.is_none()
+                && m.pricing.is_none();
+            if m.context_window.is_none() {
+                m.context_window = previous.context_window;
+            }
+            if m.max_prompt_tokens.is_none() {
+                m.max_prompt_tokens = previous.max_prompt_tokens;
+            }
+            if m.max_output.is_none() {
+                m.max_output = previous.max_output;
+            }
+            if m.pricing.is_none() {
+                m.pricing = previous.pricing;
+            }
+            if degraded_id_only {
+                m.vision |= previous.vision;
+                m.tools |= previous.tools;
+                m.reasoning |= previous.reasoning;
+                if m.display.is_none() {
+                    m.display.clone_from(&previous.display);
                 }
+            }
+            let prev_has_efforts = previous.efforts_known || !previous.efforts.is_empty();
+            let placeholder_none = m.efforts.len() == 1 && m.efforts[0] == "none" && previous.efforts.len() > 1;
+            if prev_has_efforts && ((!m.efforts_known && m.efforts.is_empty()) || placeholder_none) {
+                m.efforts_known = true;
+                m.efforts.clone_from(&previous.efforts);
+                m.default_effort.clone_from(&previous.default_effort);
+                m.multi_agent_effort.clone_from(&previous.multi_agent_effort);
+                m.reasoning |= previous.reasoning;
             }
         }
     }
@@ -327,6 +458,7 @@ fn replace(store: &mut Store, name: &str, cfg: &ProviderConfig, mut models: Vec<
             at: nexo_core::auth::now(),
             base_url: cfg.base_url.clone(),
             route: Some(route(name, cfg)),
+            route_fp: Some(route_fingerprint(name, cfg)),
             models: models.iter().map(|m| m.id.clone()).collect(),
             details: models,
         },
@@ -342,6 +474,7 @@ pub fn remember(name: &str, cfg: &ProviderConfig, models: Vec<ModelInfo>) {
     }
     let _guard = WRITER.lock().unwrap_or_else(|e| e.into_inner());
     let file = cache_file();
+    let _disk = DiskLock::acquire(&file);
     let mut store = load(&file);
     replace(&mut store, name, cfg, models);
     save(&file, &store);
@@ -653,5 +786,48 @@ mod tests {
         // a list from another address is not this provider's
         c.providers.get_mut("xai").unwrap().base_url = "http://127.0.0.1:2/v1".into();
         assert!(!choices_from(&c, None, &f).contains(&("xai".to_string(), "old-one".to_string())));
+    }
+
+    #[test]
+    fn replace_is_non_destructive_against_degraded_gateway_responses() {
+        let cfg = ProviderConfig::new("openai-chat", "https://api.example.com/v1", None);
+        let mut store = Store::default();
+        let rich = ModelInfo {
+            id: "m1".into(),
+            context_window: Some(200_000),
+            max_prompt_tokens: Some(128_000),
+            max_output: Some(16_384),
+            vision: true,
+            tools: true,
+            reasoning: true,
+            efforts_known: true,
+            efforts: vec!["low".into(), "medium".into(), "high".into()],
+            default_effort: Some("medium".into()),
+            ..Default::default()
+        };
+        replace(&mut store, "p", &cfg, vec![rich.clone()]);
+        // Degraded proxy answer drops limits and collapses efforts to a bare `["none"]` placeholder.
+        let degraded = ModelInfo { id: "m1".into(), efforts: vec!["none".into()], ..Default::default() };
+        replace(&mut store, "p", &cfg, vec![degraded]);
+        let got = &store.providers["p"].details[0];
+        assert_eq!(got.context_window, Some(200_000));
+        assert_eq!(got.max_prompt_tokens, Some(128_000));
+        assert_eq!(got.max_output, Some(16_384));
+        assert!(got.vision && got.tools && got.reasoning);
+        assert_eq!(got.efforts, vec!["low", "medium", "high"]);
+        // Explicit empty efforts list (`efforts_known: true`) still clears efforts.
+        let explicit_none = ModelInfo {
+            id: "m1".into(),
+            context_window: Some(200_000),
+            efforts_known: true,
+            efforts: Vec::new(),
+            ..Default::default()
+        };
+        replace(&mut store, "p", &cfg, vec![explicit_none]);
+        assert!(store.providers["p"].details[0].efforts.is_empty());
+        // Different originator header produces a distinct route fingerprint and misses the old entry.
+        let mut other = cfg.clone();
+        other.headers.insert("originator".into(), "other-client".into());
+        assert!(!store.providers["p"].matches("p", &other));
     }
 }

@@ -27,6 +27,8 @@ async fn switch_model(state: &Shared, provider: Option<String>, model: String) -
             st.tok_ratio = None;
             // a request another model refused says nothing of this one's window
             st.refused = None;
+            st.constraints = SessionConstraints::default();
+            st.reroute_warned = None;
             // the fast request option belongs to the provider that was asked for it
             if provider != st.target.provider() {
                 st.fast = false;
@@ -50,6 +52,7 @@ async fn switch_model(state: &Shared, provider: Option<String>, model: String) -
             if refresh {
                 spawn_model_lists(state);
             }
+            spawn_local_context_probe(state);
             spawn_model_check(state);
             true
         }

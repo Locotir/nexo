@@ -261,10 +261,7 @@ impl Anthropic {
             if req.output_ceiling.is_some() && k == "max_tokens" {
                 continue; // already applied to `limit`
             }
-            if modern && matches!(k.as_str(), "temperature" | "top_p" | "top_k") {
-                continue;
-            }
-            if !takes_temperature(&req.model) && k == "temperature" {
+            if (modern || !takes_temperature(&req.model)) && matches!(k.as_str(), "temperature" | "top_p" | "top_k") {
                 continue;
             }
             body[k] = v.clone();

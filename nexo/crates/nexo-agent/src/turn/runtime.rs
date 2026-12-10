@@ -291,6 +291,8 @@ impl Runtime {
             held: false,
             reply_boost: 1,
             audit,
+            constraints: SessionConstraints::default(),
+            reroute_warned: None,
         }));
         project_sync::start(&state).await;
         let state_host = {
@@ -333,6 +335,7 @@ impl Runtime {
                 spawn_startup_model_refresh(&state);
             }
         }
+        spawn_local_context_probe(&state);
         spawn_job_review(&state, jobs.clone());
         {
             let source = if replay { "resume" } else { "startup" };

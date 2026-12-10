@@ -44,6 +44,9 @@ pub use presets::presets;
 /// Whether the wire protocol for `(cfg, model)` can carry images inside tool results.
 /// `openai-chat` (and Copilot models routed through it) only accept text in `role: "tool"` messages.
 pub fn supports_tool_images(cfg: &nexo_core::ProviderConfig, model: &str) -> bool {
+    if cfg.model_override(model).and_then(|o| o.vision) == Some(false) {
+        return false;
+    }
     if cfg.protocol == openai_chat::ID {
         return false;
     }
@@ -51,6 +54,24 @@ pub fn supports_tool_images(cfg: &nexo_core::ProviderConfig, model: &str) -> boo
         return false;
     }
     true
+}
+
+/// Known vision capability for `(provider, cfg, model)`: user `model_overrides` first,
+/// then live/cached vendor detail, then the models.dev catalogue; `None` when unknown.
+pub fn model_supports_vision(provider: &str, cfg: &nexo_core::ProviderConfig, model: &str) -> Option<bool> {
+    if let Some(v) = cfg.model_override(model).and_then(|o| o.vision) {
+        return Some(v);
+    }
+    if let Some(d) = modellist::Snapshot::load().detail(provider, cfg, model) {
+        if d.vision {
+            return Some(true);
+        }
+        // Only treat `vision == false` as authoritative when the entry actually carries capability metadata.
+        if d.context_window.is_some() || d.max_output.is_some() || d.max_prompt_tokens.is_some() {
+            return Some(false);
+        }
+    }
+    catalogue::cached().and_then(|c| c.lookup(provider, model)).and_then(|e| e.vision)
 }
 
 /// Flatten nested tool-result payloads without cloning image data. Nested results are

@@ -15,6 +15,9 @@ pub(super) enum Lesson {
     Refit,
     /// `max_tokens` was above the largest reply; it is capped now (retry).
     Output,
+    /// An optional parameter (`temperature`/`top_p`/`top_k` or `reasoning`/`effort`) was rejected
+    /// with HTTP 400 and is now omitted for this model in this session (retry once).
+    SanitizeRetry,
     UnknownModel,
 }
 
@@ -61,7 +64,71 @@ pub(super) async fn learn(state: &Shared, e: &ProviderError, model: &str, wanted
         // no notice of its own: the problem that follows says it once, with the closest names
         return Lesson::UnknownModel;
     }
+    if learn_rejected_param(st, e, model) {
+        return Lesson::SanitizeRetry;
+    }
     Lesson::None
+}
+
+/// Detects HTTP 400 rejections of optional sampling (`temperature`/`top_p`/`top_k`) or
+/// reasoning/effort parameters, records a session constraint so future calls omit them,
+/// and returns `true` when the caller should retry once with the sanitized request.
+fn learn_rejected_param(st: &mut State, e: &ProviderError, model: &str) -> bool {
+    if e.kind != ErrorKind::BadRequest && e.status != Some(400) {
+        return false;
+    }
+    let m = e.message.to_ascii_lowercase();
+    let rejection = [
+        "unsupported",
+        "not supported",
+        "does not support",
+        "doesn't support",
+        "unrecognized",
+        "unknown parameter",
+        "unknown field",
+        "invalid parameter",
+        "extra inputs are not permitted",
+        "cannot be set",
+        "not allowed",
+        "only the default",
+    ]
+    .iter()
+    .any(|p| m.contains(p));
+    if !rejection {
+        return false;
+    }
+    let last = st.last_request.as_ref();
+    let mentions_sampling = ["temperature", "top_p", "top_k"].iter().any(|p| m.contains(p));
+    let sent_sampling = last.is_some_and(|r| {
+        r.temperature.is_some()
+            || r.extra.contains_key("temperature")
+            || r.extra.contains_key("top_p")
+            || r.extra.contains_key("top_k")
+    });
+    if mentions_sampling && sent_sampling && !st.constraints.omit_temperature {
+        st.constraints.omit_temperature = true;
+        notice(
+            &st.events,
+            Level::Info,
+            format!("{model} rejected sampling parameters (temperature/top_p/top_k); omitting them for this session and retrying"),
+        );
+        return true;
+    }
+    let mentions_reasoning =
+        ["reasoning_effort", "reasoning.effort", "output_config", "thinking", "reasoning", "effort"]
+            .iter()
+            .any(|p| m.contains(p));
+    let sent_reasoning = last.is_some_and(|r| r.reasoning.is_some() || r.named_effort.is_some());
+    if mentions_reasoning && sent_reasoning && !st.constraints.omit_reasoning {
+        st.constraints.omit_reasoning = true;
+        notice(
+            &st.events,
+            Level::Info,
+            format!("{model} rejected reasoning/effort parameters; omitting them for this session and retrying"),
+        );
+        return true;
+    }
+    false
 }
 
 /// The new views one call makes after context errors before it ends the turn.
