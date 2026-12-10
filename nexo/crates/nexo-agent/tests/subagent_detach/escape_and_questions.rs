@@ -42,6 +42,8 @@ async fn esc_leaves_a_detached_sub_agent_running() {
     until_tool(&client, 1).await;
     r.submit("meanwhile");
     r.until(|e| matches!(e, AgentEvent::ToolDone { id, .. } if id == "t1")).await;
+    // wait for the hanging follow-up request to start so Esc deterministically interrupts it
+    until_main(&client, 2).await;
     r.send(AgentCommand::Interrupt);
     r.turn().await;
     // it was not touched: it goes on and reports, but Esc is final: no turn starts by itself

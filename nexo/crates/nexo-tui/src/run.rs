@@ -145,6 +145,7 @@ pub async fn run_with_configured_providers(
     let mut noted_session: Option<String> = None;
     let mut tab = crate::tab_progress::Tab::new(app.opts.tab_progress, &|k| std::env::var(k).ok());
     let mut pasting: Option<Pasting> = None;
+    let mut paste_rx: Option<tokio::sync::oneshot::Receiver<Result<crate::clipboard::Pasted, String>>> = None;
     // Initial plan usage sync on entry; subsequent syncs run only on usage notifications, ticks, or explicit requests.
     app.quota.observe();
     app.sync_plan_usage();
@@ -195,6 +196,14 @@ pub async fn run_with_configured_providers(
                 Some(Err(_)) | None => break,
             },
             _ = hangup.wait() => break,
+            res = async { paste_rx.as_mut().expect("guarded").await }, if paste_rx.is_some() => {
+                paste_rx = None;
+                if let Ok(res) = res {
+                    app.apply_pasted(res);
+                    app.dirty = true;
+                    by_input = true;
+                }
+            }
             ev = handle.events.recv() => match ev {
                 Some(e) => {
                     app.drain_events(e, &mut handle.events, DRAIN_BUDGET);
@@ -225,6 +234,16 @@ pub async fn run_with_configured_providers(
         if let Some(on) = app.mouse_request.take() {
             term.set_mouse(on);
             app.dirty = true;
+        }
+        if app.paste_request {
+            app.paste_request = false;
+            if paste_rx.is_none() {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                paste_rx = Some(rx);
+                tokio::task::spawn_blocking(move || {
+                    let _ = tx.send(crate::clipboard::paste());
+                });
+            }
         }
         if app.draft_edit_request {
             app.draft_edit_request = false;
@@ -370,5 +389,25 @@ mod tests {
         }
         assert_eq!(a.input.text(), "say hello\nthere[Pasted text #1 +6 lines]");
         assert!(a.input.full_text().ends_with("row 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6\n"));
+    }
+
+    #[test]
+    fn paste_clipboard_queues_async_request_and_vision_guard_warns_non_vision_model() {
+        let mut a = app();
+        a.paste_clipboard();
+        assert!(a.paste_request, "Ctrl+V should schedule an async clipboard read");
+        a.apply_pasted(Ok(crate::clipboard::Pasted::Text("hello".into())));
+        assert_eq!(a.input.text(), "hello");
+
+        let mut cfg = nexo_core::ProviderConfig::new("openai-chat", "https://api.example.com", None);
+        cfg.model_overrides
+            .insert("text-only".into(), nexo_core::config::ModelOverride { vision: Some(false), ..Default::default() });
+        a.opts.providers.push(("demo".into(), cfg));
+        a.provider = "demo".into();
+        a.model = "text-only".into();
+        let png = crate::clipboard::encode_png(1, 1, &[255, 0, 0, 255]).unwrap();
+        a.attach_png(&png);
+        assert_eq!(a.input.text(), "hello", "non-vision model must not attach pasted image");
+        assert!(a.blocks.iter().any(|b| matches!(b, crate::render::blocks::Block::Notice { text, .. } if text.contains("does not support image input"))));
     }
 }

@@ -43,6 +43,13 @@ impl App {
             }
             return;
         }
+        if self.opts.theme.trim().eq_ignore_ascii_case("auto") {
+            let picked = crate::theme::Theme::pick_fresh("auto");
+            if picked.name != self.theme.name {
+                self.apply_theme(picked);
+                self.dirty = true;
+            }
+        }
         if !self.focus.lost {
             return;
         }

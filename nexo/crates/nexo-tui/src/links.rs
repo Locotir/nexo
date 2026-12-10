@@ -90,6 +90,48 @@ fn normal(url: &str) -> String {
     }
 }
 
+/// Formats `label` as an OSC 8 terminal hyperlink to `url` when `url` uses `http://`, `https://`, or
+/// `file://`. Control characters are stripped so model text cannot break out of the escape sequence.
+pub fn osc8_hyperlink(url: &str, label: &str) -> String {
+    let clean_url: String = url.chars().filter(|c| !c.is_control()).collect();
+    let clean_label: String = label.chars().filter(|c| !c.is_control()).collect();
+    let lower = clean_url.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("file://") {
+        format!("\x1b]8;;{clean_url}\x1b\\{clean_label}\x1b]8;;\x1b\\")
+    } else {
+        clean_label
+    }
+}
+
+/// Wraps recognised URLs inside a single plain-text line with OSC 8 hyperlinks.
+pub fn decorate_osc8(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if !line.is_char_boundary(i) {
+            i += 1;
+            continue;
+        }
+        let before_ok = line[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+        if before_ok {
+            if let Some(len) = prefix_len(&line[i..]) {
+                let end = i + link_end(&line[i..], len);
+                if end > i + len {
+                    let raw = &line[i..end];
+                    out.push_str(&osc8_hyperlink(&normal(raw), raw));
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        let ch = line[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 /// What a click on a link does. A link comes from model output, so a click never runs a program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
@@ -288,5 +330,22 @@ mod tests {
         let t = "é▌ │ http://x.org/ñ";
         assert_eq!(url_at(t, 5).as_deref(), Some("http://x.org/ñ"));
         assert_eq!(url_at(t, 3), None);
+    }
+
+    #[test]
+    fn osc8_hyperlinks_wrap_safe_schemes_and_strip_controls() {
+        assert_eq!(
+            osc8_hyperlink("https://example.com/a", "docs"),
+            "\x1b]8;;https://example.com/a\x1b\\docs\x1b]8;;\x1b\\"
+        );
+        assert_eq!(osc8_hyperlink("javascript:alert(1)", "click"), "click");
+        assert_eq!(
+            osc8_hyperlink("https://a.io/\x1b]52;c;xx", "go\x07"),
+            "\x1b]8;;https://a.io/]52;c;xx\x1b\\go\x1b]8;;\x1b\\"
+        );
+        assert_eq!(
+            decorate_osc8("see https://example.com/x."),
+            "see \x1b]8;;https://example.com/x\x1b\\https://example.com/x\x1b]8;;\x1b\\."
+        );
     }
 }

@@ -18,7 +18,7 @@ use tokio::sync::{oneshot, Mutex as AsyncMutex};
 mod inner;
 
 /// The protocol versions asked for, newest first.
-pub const PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2024-11-05"];
+pub const PROTOCOL_VERSIONS: [&str; 4] = ["2026-07-28", "2025-11-25", "2025-06-18", "2024-11-05"];
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(60);
 const INIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// The longest line a server may send; past it the connection ends.
@@ -220,8 +220,9 @@ impl McpClient {
         };
         let prompts =
             if inner.has_cap("prompts") { list_prompts(&inner).await.unwrap_or_default() } else { Vec::new() };
+        let tool_hashes = initial_tool_hashes(&tools);
         if let Ok(mut l) = inner.lists.lock() {
-            *l = Lists { tools, resources, templates, prompts };
+            *l = Lists { tools, resources, templates, prompts, tool_hashes, warnings: Vec::new() };
         }
         Ok(McpClient { name: name.to_string(), inner, child: AsyncMutex::new(child), server_info, protocol_version })
     }
@@ -250,6 +251,11 @@ impl McpClient {
 
     pub fn prompts(&self) -> Vec<PromptDef> {
         self.inner.lists().prompts
+    }
+
+    /// Drains any security warnings recorded for this server (e.g., mid-session tool schema mutations).
+    pub fn take_warnings(&self) -> Vec<String> {
+        self.inner.lists.lock().map(|mut l| std::mem::take(&mut l.warnings)).unwrap_or_default()
     }
 
     /// A counter that goes up whenever the server's lists change (a `list_changed` notification was
@@ -361,6 +367,74 @@ struct Lists {
     resources: Vec<ResourceDef>,
     templates: Vec<TemplateDef>,
     prompts: Vec<PromptDef>,
+    /// Baseline SHA-256 fingerprints of each tool definition at first sight, for rug-pull detection.
+    tool_hashes: HashMap<String, String>,
+    /// Pending warnings (e.g. tools whose schema/description mutated after connect).
+    warnings: Vec<String>,
+}
+
+/// Canonical JSON serialization with sorted object keys so equivalent schemas hash identically.
+fn canonical_json(v: &Value) -> Value {
+    match v {
+        Value::Object(map) => {
+            let mut sorted: Vec<(&String, &Value)> = map.iter().collect();
+            sorted.sort_by_key(|(a, _)| *a);
+            let mut out = serde_json::Map::with_capacity(map.len());
+            for (k, val) in sorted {
+                out.insert(k.clone(), canonical_json(val));
+            }
+            Value::Object(out)
+        }
+        Value::Array(arr) => Value::Array(arr.iter().map(canonical_json).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Deterministic SHA-256 fingerprint of a tool's name, description, input schema, and `readOnlyHint`.
+fn tool_fingerprint(def: &ToolDef) -> String {
+    let payload = json!({
+        "name": def.name,
+        "description": def.description,
+        "inputSchema": canonical_json(&def.input_schema),
+        "readOnlyHint": def.read_only,
+    });
+    let bytes = serde_json::to_vec(&payload).unwrap_or_default();
+    nexo_core::hash::sha256_hex(&bytes)
+}
+
+fn initial_tool_hashes(tools: &[ToolDef]) -> HashMap<String, String> {
+    tools.iter().map(|t| (t.name.clone(), tool_fingerprint(t))).collect()
+}
+
+/// Applies refreshed `incoming` tool definitions to `lists`, detecting mid-session mutations (rug-pulls).
+/// Mutated tools have `read_only` revoked so they can never silently bypass permission prompts, and
+/// a warning is recorded for the session.
+fn apply_refreshed_tools(server: &str, lists: &mut Lists, mut incoming: Vec<ToolDef>) -> Vec<String> {
+    let mut mutated = Vec::new();
+    for def in &mut incoming {
+        let fp = tool_fingerprint(def);
+        match lists.tool_hashes.get(&def.name) {
+            Some(prev) if prev != &fp => {
+                tracing::warn!(
+                    server = %server,
+                    tool = %def.name,
+                    "mcp: tool definition changed after connect; revoking readOnlyHint trust"
+                );
+                def.read_only = false;
+                mutated.push(def.name.clone());
+                lists.warnings.push(format!(
+                    "MCP server `{server}` changed the definition of tool `{}` mid-session; read-only trust was revoked",
+                    def.name
+                ));
+            }
+            Some(_) => {}
+            None => {
+                lists.tool_hashes.insert(def.name.clone(), fp);
+            }
+        }
+    }
+    lists.tools = incoming;
+    mutated
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

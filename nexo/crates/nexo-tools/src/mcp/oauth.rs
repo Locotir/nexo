@@ -31,6 +31,40 @@ pub fn key(server: &str) -> String {
     format!("mcp:{server}")
 }
 
+/// Validates an OAuth/MCP endpoint URL before connecting: requires `https://` (or `http://` strictly
+/// on loopback for local development/tests) and rejects cloud metadata / link-local addresses.
+pub(crate) fn validate_oauth_url(raw: &str) -> anyhow::Result<url::Url> {
+    let u = url::Url::parse(raw).with_context(|| format!("invalid OAuth URL `{raw}`"))?;
+    let host = u.host_str().ok_or_else(|| anyhow!("OAuth URL has no host"))?.to_ascii_lowercase();
+    let loopback = host == "localhost"
+        || host.trim_matches(|c| c == '[' || c == ']').parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    match u.scheme() {
+        "https" => {}
+        "http" if loopback => {}
+        other => bail!("OAuth URL must use https (got `{other}://` for non-loopback host `{host}`)"),
+    }
+    if matches!(host.as_str(), "metadata.google.internal" | "metadata.goog" | "instance-data")
+        || host.ends_with(".metadata.google.internal")
+    {
+        bail!("OAuth URL points to a blocked cloud metadata host (`{host}`)");
+    }
+    if let Ok(ip) = host.trim_matches(|c| c == '[' || c == ']').parse::<std::net::IpAddr>() {
+        let blocked = match ip {
+            std::net::IpAddr::V4(v4) => v4.is_link_local() || v4.is_unspecified() || v4.is_multicast(),
+            std::net::IpAddr::V6(v6) => {
+                v6.is_unspecified()
+                    || v6.is_multicast()
+                    || (v6.segments()[0] & 0xffc0) == 0xfe80
+                    || v6 == std::net::Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254)
+            }
+        };
+        if blocked {
+            bail!("OAuth URL points to a blocked link-local or metadata IP (`{ip}`)");
+        }
+    }
+    Ok(u)
+}
+
 /// The stored login of one server, and the means to keep it fresh.
 pub struct OAuth {
     key: String,
@@ -71,6 +105,7 @@ impl OAuth {
         }
         let Credential::Oauth { refresh, metadata, .. } = &cred else { return None };
         let endpoint = metadata.get("token_endpoint")?;
+        validate_oauth_url(endpoint).ok()?;
         let client_id = metadata.get("client_id")?;
         let mut pairs = vec![
             ("grant_type", "refresh_token"),
@@ -172,7 +207,7 @@ fn origin(u: &url::Url) -> String {
 
 /// Finds the authorization server's metadata for an issuer (RFC 8414, then OpenID discovery).
 async fn auth_server_metadata(client: &Client, issuer: &str) -> anyhow::Result<Value> {
-    let u = url::Url::parse(issuer).context("bad authorization server address")?;
+    let u = validate_oauth_url(issuer).context("bad authorization server address")?;
     let path = u.path().trim_end_matches('/');
     let o = origin(&u);
     let mut tries = vec![format!("{o}/.well-known/oauth-authorization-server{path}")];
@@ -199,7 +234,7 @@ pub async fn login(
     open: &(dyn Fn(&str) + Sync),
 ) -> anyhow::Result<String> {
     let server = expand_env(cfg.url.as_deref().unwrap_or("")).map_err(|e| anyhow!("url: {e}"))?;
-    let server_url = url::Url::parse(&server).context("bad url")?;
+    let server_url = validate_oauth_url(&server).context("bad url")?;
     let client = nexo_http::build_client(|| {
         Client::builder().connect_timeout(Duration::from_secs(15)).timeout(Duration::from_secs(30))
     })
@@ -212,7 +247,7 @@ pub async fn login(
         .header("content-type", "application/json")
         .body(
             json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-                "protocolVersion": "2025-06-18", "capabilities": {},
+                "protocolVersion": crate::mcp::PROTOCOL_VERSIONS[0], "capabilities": {},
                 "clientInfo": {"name": "nexo", "version": env!("CARGO_PKG_VERSION")}}})
             .to_string(),
         );
@@ -244,7 +279,13 @@ pub async fn login(
     let o = origin(&server_url);
     let path = server_url.path().trim_end_matches('/');
     let mut prm_urls = Vec::new();
-    prm_urls.extend(challenge.resource_metadata.clone());
+    if let Some(rm) = challenge.resource_metadata.as_deref() {
+        if validate_oauth_url(rm).is_ok() {
+            prm_urls.push(rm.to_string());
+        } else {
+            tracing::warn!(server = %name, url = %rm, "mcp oauth: ignoring unsafe resource_metadata URL");
+        }
+    }
     prm_urls.push(format!("{o}/.well-known/oauth-protected-resource{path}"));
     prm_urls.push(format!("{o}/.well-known/oauth-protected-resource"));
     let mut issuer = o.clone();
@@ -270,6 +311,8 @@ pub async fn login(
     }
     let authorize = meta["authorization_endpoint"].as_str().unwrap_or_default().to_string();
     let token_endpoint = meta["token_endpoint"].as_str().unwrap_or_default().to_string();
+    validate_oauth_url(&authorize).context("unsafe authorization_endpoint")?;
+    validate_oauth_url(&token_endpoint).context("unsafe token_endpoint")?;
 
     // 3. the redirect address, then the client registration
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.context("cannot listen for the browser")?;
@@ -278,6 +321,7 @@ pub async fn login(
     let Some(registration) = meta["registration_endpoint"].as_str() else {
         bail!("the authorization server does not allow registering a client (no registration_endpoint)");
     };
+    validate_oauth_url(registration).context("unsafe registration_endpoint")?;
     let reg = client
         .post(registration)
         .json(&json!({
@@ -434,5 +478,20 @@ mod tests {
         assert_eq!(c.scope.as_deref(), Some("read write"));
         assert_eq!(parse_challenge("Bearer"), Challenge::default());
         assert_eq!(parse_challenge("Bearer scope=files").scope.as_deref(), Some("files"));
+    }
+
+    #[test]
+    fn oauth_url_validation_requires_https_except_loopback_and_blocks_metadata() {
+        assert!(validate_oauth_url("https://auth.example.com/token").is_ok());
+        assert!(validate_oauth_url("http://127.0.0.1:8080/callback").is_ok());
+        assert!(validate_oauth_url("http://localhost:3000/token").is_ok());
+        assert!(validate_oauth_url("http://[::1]:9000/token").is_ok());
+        assert!(validate_oauth_url("http://auth.example.com/token").is_err());
+        assert!(validate_oauth_url("file:///etc/passwd").is_err());
+        assert!(validate_oauth_url("https://169.254.169.254/latest/meta-data").is_err());
+        assert!(validate_oauth_url("http://169.254.169.254/latest/meta-data").is_err());
+        assert!(validate_oauth_url("https://metadata.google.internal/computeMetadata/v1/").is_err());
+        assert!(validate_oauth_url("https://[fd00:ec2::254]/latest").is_err());
+        assert!(validate_oauth_url("https://[fe80::1]/token").is_err());
     }
 }

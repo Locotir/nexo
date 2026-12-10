@@ -47,11 +47,12 @@ fn main() {
         let skipped = skips.iter().any(|s| if exact { name == *s } else { name.contains(*s) });
         included && !skipped
     };
-    const NAMES: [&str; 4] = [
+    const NAMES: [&str; 5] = [
         "connects_lists_and_calls",
         "resources_and_prompts",
         "list_changes_reach_the_hub",
         "mentions_prompts_and_controls",
+        "defer_loading_unlocks_tools_via_mcp_search",
     ];
     if list {
         if !ignored {
@@ -82,6 +83,10 @@ fn main() {
     if matches("mentions_prompts_and_controls") {
         rt.block_on(mentions_prompts_and_controls());
         println!("test mentions_prompts_and_controls ... ok");
+    }
+    if matches("defer_loading_unlocks_tools_via_mcp_search") {
+        rt.block_on(defer_loading_unlocks_tools_via_mcp_search());
+        println!("test defer_loading_unlocks_tools_via_mcp_search ... ok");
     }
 }
 
@@ -241,7 +246,7 @@ fn fake_server() -> McpServerConfig {
 
 async fn connects_lists_and_calls() {
     let client = McpClient::connect("fake", &fake_server()).await.expect("connect");
-    assert_eq!(client.protocol_version, "2025-06-18");
+    assert_eq!(client.protocol_version, nexo_tools::mcp::PROTOCOL_VERSIONS[0]);
     assert_eq!(client.server_info["name"], "fake");
     let defs = client.defs();
     let names: Vec<&str> = defs.iter().map(|d| d.name.as_str()).collect();
@@ -416,5 +421,28 @@ async fn mentions_prompts_and_controls() {
     assert!(hub.login("fake", &open).await.unwrap_err().contains("local command"));
     assert!(hub.set_enabled("nope", true, false).await.is_err());
     assert_eq!(*saved.lock().unwrap(), vec![("fake".to_string(), false)], "only the persistent change was saved");
+    hub.close().await;
+}
+
+async fn defer_loading_unlocks_tools_via_mcp_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfgs = BTreeMap::new();
+    cfgs.insert("fake".to_string(), McpServerConfig { defer_loading: true, ..fake_server() });
+    let hub = McpHub::start(&cfgs, &dir.path().join("auth.json"), None).await;
+    let mut set = ToolSet::new();
+    let mut seen = 0;
+    assert!(hub.sync_tools(&mut set, &mut seen));
+    // Deferred server tools are hidden until discovered via `mcp_search`
+    assert!(set.get("mcp_search").is_some(), "deferred server exposes mcp_search");
+    assert!(set.get("mcp__fake__echo").is_none(), "deferred tools must stay hidden initially");
+    assert!(set.get("mcp__fake__add").is_none());
+
+    let ctx = ToolContext::new(std::env::temp_dir());
+    let out = set.get("mcp_search").unwrap().run(json!({"query": "echo"}), &ctx).await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(out.content.contains("mcp__fake__echo"), "{}", out.content);
+    assert!(hub.sync_tools(&mut set, &mut seen), "unlocking bumps generation for next sync");
+    assert!(set.get("mcp__fake__echo").is_some(), "unlocked tool is now in the tool set");
+    assert!(set.get("mcp__fake__add").is_none(), "unmatched deferred tool remains hidden");
     hub.close().await;
 }

@@ -59,7 +59,7 @@ impl Inner {
             Kind::Tools => {
                 let t = list_tools(self).await.map_err(|e| e.to_string())?;
                 if let Ok(mut l) = self.lists.lock() {
-                    l.tools = t;
+                    apply_refreshed_tools(&self.name, &mut l, t);
                 }
             }
             Kind::Resources => {

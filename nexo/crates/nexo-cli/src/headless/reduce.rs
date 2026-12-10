@@ -21,11 +21,14 @@ pub(super) struct Req {
     /// The first refusal by the permission policy, as the model saw it: it names the call and what would allow it.
     pub(super) denied: Option<String>,
     pub(super) error: Option<String>,
+    /// True when the run stopped due to a spend limit (`max_cost` / `--max-budget-usd` / `max_cost_day`).
+    pub(super) budget_hit: bool,
 }
 
 impl Req {
     pub(super) fn code(&self) -> i32 {
         match self.end {
+            Some(TurnEnd::Error) if self.budget_hit => EXIT_BUDGET,
             Some(TurnEnd::Error) => EXIT_FAILED,
             Some(TurnEnd::MaxTurns) => EXIT_MAX_TURNS,
             Some(TurnEnd::Interrupted) => EXIT_INTERRUPTED,
@@ -241,6 +244,9 @@ impl Run {
                 // line a script reads (the card itself is the `problem` of the stream, and stderr's text)
                 let said = problem.as_ref().map_or_else(|| text.to_string(), |p| p.one_line());
                 if *level == Level::Error {
+                    if said.starts_with("spend limit reached") {
+                        self.r.budget_hit = true;
+                    }
                     self.r.error = Some(said.clone());
                 }
                 if stream {
@@ -391,6 +397,7 @@ impl Run {
             EXIT_SCHEMA => ("error_schema", "end_turn"),
             EXIT_MAX_TURNS => ("error_max_turns", "max_turns"),
             EXIT_DENIED => ("error_permission_denied", "end_turn"),
+            EXIT_BUDGET => ("error_max_budget", "max_budget"),
             EXIT_INTERRUPTED => ("interrupted", "interrupted"),
             _ => ("error", "error"),
         };
@@ -611,5 +618,23 @@ mod tests {
         let mut with_error = run.result(EXIT_MAX_TURNS, "", None, Some("boom".into()));
         run.name_killed(&mut with_error);
         assert_eq!(with_error["error"], "boom");
+    }
+
+    #[test]
+    pub(super) fn spend_limit_notice_maps_to_exit_budget_and_max_budget_result() {
+        let mut run = super::Run::new(super::Fmt::Json, vec![], false, None);
+        run.on_event(&AgentEvent::TurnStart { turn: 1 });
+        run.on_event(&AgentEvent::Notice {
+            level: Level::Error,
+            text: "spend limit reached ($0.51 of $0.50 this session, max_cost)".into(),
+            problem: None,
+        });
+        run.on_event(&AgentEvent::TurnEnd { reason: TurnEnd::Error });
+        assert_eq!(run.r.code(), EXIT_BUDGET);
+        let v = run.result(EXIT_BUDGET, "", None, run.r.error.clone());
+        assert_eq!(v["exit_code"], EXIT_BUDGET);
+        assert_eq!(v["subtype"], "error_max_budget");
+        assert_eq!(v["stop_reason"], "max_budget");
+        assert_eq!(v["is_error"], true);
     }
 }

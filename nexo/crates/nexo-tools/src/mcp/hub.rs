@@ -6,7 +6,7 @@
 //! A server that changes a list tells the hub; the agent then rebuilds its tool set at the start of
 //! the next turn ([`McpHub::sync_tools`]), so the tools never change in the middle of a turn.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,6 +26,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub const LIST_TOOL: &str = "list_mcp_resources";
 pub const READ_TOOL: &str = "read_mcp_resource";
+pub const SEARCH_TOOL: &str = "mcp_search";
 
 /// Makes a turn-off last (or a turn-on): `(server, on)`. Returns what to tell the person.
 pub type Persist = Arc<dyn Fn(&str, bool) -> Result<String, String> + Send + Sync>;
@@ -53,6 +54,8 @@ pub struct McpHub {
     /// How many servers given at the start are still connecting.
     starting: watch::Sender<usize>,
     persist: Option<Persist>,
+    /// Deferred MCP tool full names unlocked via `mcp_search` for this session.
+    unlocked: Mutex<HashSet<String>>,
 }
 
 /// How a server's connection ended up.
@@ -106,6 +109,7 @@ impl McpHub {
             gen: watch::channel(0).0,
             starting: watch::channel(cfgs.len()).0,
             persist,
+            unlocked: Mutex::new(HashSet::new()),
         });
         for (name, cfg) in cfgs {
             let (hub, name, cfg, auth) = (hub.clone(), name.clone(), cfg.clone(), auth_file.to_path_buf());
@@ -223,23 +227,110 @@ impl McpHub {
             .collect()
     }
 
-    /// The tools of every connected server, and the two resource tools when a server has resources.
+    /// Drains any security warnings recorded across connected servers (e.g., mid-session tool schema mutations).
+    pub fn take_warnings(&self) -> Vec<String> {
+        let Ok(e) = self.entries.lock() else { return Vec::new() };
+        let mut out = Vec::new();
+        for x in e.values() {
+            if let Some(c) = &x.client {
+                out.extend(c.take_warnings());
+            }
+        }
+        out
+    }
+
+    /// The tools of every connected server, the two resource tools when a server has resources, and
+    /// `mcp_search` when any connected server has `defer_loading = true`.
     pub fn tools(self: &Arc<Self>) -> Vec<Arc<dyn Tool>> {
         let mut out: Vec<Arc<dyn Tool>> = Vec::new();
         let mut resources = false;
+        let mut has_deferred = false;
+        let unlocked = self.unlocked.lock().map(|u| u.clone()).unwrap_or_default();
         if let Ok(e) = self.entries.lock() {
             for x in e.values() {
                 if let Some(c) = &x.client {
-                    out.extend(c.tools());
+                    if x.cfg.defer_loading {
+                        has_deferred = true;
+                        for t in c.tools() {
+                            if unlocked.contains(t.name()) {
+                                out.push(t);
+                            }
+                        }
+                    } else {
+                        out.extend(c.tools());
+                    }
                     resources |= c.capabilities().get("resources").is_some();
                 }
             }
+        }
+        if has_deferred {
+            out.push(Arc::new(SearchTool { hub: self.clone() }));
         }
         if resources {
             out.push(Arc::new(ResourceTool { hub: self.clone(), read: false }));
             out.push(Arc::new(ResourceTool { hub: self.clone(), read: true }));
         }
         out
+    }
+
+    /// Searches deferred MCP tools by case-insensitive substring/word match, unlocks up to `limit`
+    /// matching tools for subsequent turns, and returns their names, descriptions, and schemas.
+    pub fn search_deferred(&self, query: &str, limit: usize) -> String {
+        let terms: Vec<String> =
+            query.split_whitespace().map(|w| w.trim().to_ascii_lowercase()).filter(|w| !w.is_empty()).collect();
+        let limit = limit.clamp(1, 20);
+        let mut matches: Vec<(String, String, Value)> = Vec::new();
+        if let Ok(e) = self.entries.lock() {
+            for (server, x) in e.iter() {
+                if !x.cfg.defer_loading {
+                    continue;
+                }
+                let Some(c) = &x.client else { continue };
+                for tool in c.tools() {
+                    let spec = tool.spec();
+                    let hay = format!("{} {} {}", server, spec.name, spec.description).to_ascii_lowercase();
+                    if terms.is_empty() || terms.iter().all(|t| hay.contains(t.as_str())) {
+                        matches.push((spec.name, spec.description, spec.parameters));
+                    }
+                }
+            }
+        }
+        if matches.is_empty() {
+            return if query.trim().is_empty() {
+                "no deferred MCP tools available".into()
+            } else {
+                format!("no deferred MCP tools matched `{}`", query.trim())
+            };
+        }
+        let total = matches.len();
+        matches.truncate(limit);
+        let mut newly_unlocked = false;
+        if let Ok(mut u) = self.unlocked.lock() {
+            for (name, _, _) in &matches {
+                newly_unlocked |= u.insert(name.clone());
+            }
+        }
+        if newly_unlocked {
+            self.bump();
+        }
+        let mut lines = Vec::with_capacity(matches.len() + 1);
+        for (name, desc, params) in &matches {
+            let schema = serde_json::to_string(params).unwrap_or_default();
+            lines.push(format!("- `{name}`: {desc}\n  parameters: {schema}"));
+        }
+        if total > matches.len() {
+            lines.push(format!(
+                "(showing {} of {total} matching deferred tools; unlocked for the next turn)",
+                matches.len()
+            ));
+        } else {
+            lines.push(format!(
+                "(unlocked {} tool{} for the next turn)",
+                matches.len(),
+                if matches.len() == 1 { "" } else { "s" }
+            ));
+        }
+        lines.join("\n")
     }
 
     /// Brings `set` up to date with the servers when anything changed since `seen` (the count last
@@ -252,7 +343,7 @@ impl McpHub {
         *seen = now;
         let old: Vec<String> = set
             .names()
-            .filter(|n| n.starts_with("mcp__") || *n == LIST_TOOL || *n == READ_TOOL)
+            .filter(|n| n.starts_with("mcp__") || *n == LIST_TOOL || *n == READ_TOOL || *n == SEARCH_TOOL)
             .map(String::from)
             .collect();
         for n in old {
@@ -469,6 +560,47 @@ pub fn find_mentions(text: &str, servers: &[String]) -> Vec<(String, String)> {
         }
     }
     out
+}
+
+/// `mcp_search`: discovers and unlocks deferred MCP tools on demand.
+struct SearchTool {
+    hub: Arc<McpHub>,
+}
+
+#[async_trait]
+impl Tool for SearchTool {
+    fn name(&self) -> &str {
+        SEARCH_TOOL
+    }
+
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: SEARCH_TOOL.into(),
+            description: "Search deferred MCP server tools by keyword and unlock matching tools for use.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Keywords to match against tool names, server names, or descriptions (empty lists tools)."},
+                    "limit": {"type": "integer", "description": "Maximum number of tools to unlock (default 10, max 20)."}
+                }
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Read
+    }
+
+    fn summary(&self, args: &Value) -> String {
+        let q = args.get("query").and_then(Value::as_str).unwrap_or("");
+        format!("mcp_search {}", crate::util::cut_line(q, 60))
+    }
+
+    async fn run(&self, args: Value, _ctx: &ToolContext) -> ToolOutput {
+        let q = args.get("query").and_then(Value::as_str).unwrap_or("");
+        let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(10) as usize;
+        ToolOutput::ok(self.hub.search_deferred(q, limit))
+    }
 }
 
 /// `list_mcp_resources` and `read_mcp_resource`.

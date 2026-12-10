@@ -182,6 +182,7 @@ impl App {
             system_prompt: None,
             edit_request: None,
             draft_edit_request: false,
+            paste_request: false,
             custom_commands: crate::custom::load(&opts.cwd),
             command_loader: Box::new(crate::custom::load),
             skills: Vec::new(),

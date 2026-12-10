@@ -13,7 +13,11 @@ pub enum WorktreeCmd {
     /// Remove a worktree and its branch, changes included.
     Remove { name: String },
     /// Remove the worktrees with no changes, and the leftovers of ones deleted by hand.
-    Prune,
+    Prune {
+        /// Only remove clean worktrees older than this age (e.g. `7d`, `24h`, `30m`).
+        #[arg(long, value_name = "AGE")]
+        older_than: Option<String>,
+    },
 }
 
 /// The session's working directory: the worktree when `--worktree` was given. `Ok(None)`: not asked for.
@@ -76,8 +80,15 @@ pub fn run(cwd: &Path, what: &WorktreeCmd) -> anyhow::Result<i32> {
                 Ok(1)
             }
         },
-        WorktreeCmd::Prune => {
-            let gone = wt::prune(&root);
+        WorktreeCmd::Prune { older_than } => {
+            let age = match older_than.as_deref().map(wt::parse_age).transpose() {
+                Ok(a) => a,
+                Err(e) => {
+                    eprintln!("nexo worktree: {e}");
+                    return Ok(2);
+                }
+            };
+            let gone = wt::prune_older_than(&root, age);
             println!(
                 "{}",
                 if gone.is_empty() { "nothing to prune".to_string() } else { format!("removed: {}", gone.join(", ")) }

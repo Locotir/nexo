@@ -142,12 +142,23 @@ impl Theme {
     /// `nexo` when unknown), unless `NO_COLOR` is set;
     /// mapped to the 256-colour cube when the terminal has no 24-bit colour.
     pub fn pick(name: &str) -> Theme {
+        Self::pick_inner(name, false)
+    }
+
+    /// Like [`Theme::pick`], re-querying OS light/dark appearance (used when regaining focus under `auto`).
+    pub(crate) fn pick_fresh(name: &str) -> Theme {
+        Self::pick_inner(name, true)
+    }
+
+    fn pick_inner(name: &str, fresh: bool) -> Theme {
         if nexo_core::env::no_color() {
             return Theme::mono();
         }
         let t = if name.trim().eq_ignore_ascii_case("auto") {
             let v = std::env::var("COLORFGBG").ok();
-            if light_background(v.as_deref()) || (v.is_none() && system_appearance_is_light()) {
+            let light = light_background(v.as_deref())
+                || (v.is_none() && if fresh { system_appearance_is_light_now() } else { system_appearance_is_light() });
+            if light {
                 Theme::light()
             } else {
                 Theme::nexo()
@@ -564,20 +575,29 @@ fn light_from_defaults(ran: Option<(bool, &str)>) -> bool {
     }
 }
 
+/// Queries the macOS system appearance right now (non-cached, for focus-regain re-detection).
+#[cfg(target_os = "macos")]
+fn system_appearance_is_light_now() -> bool {
+    let out = std::process::Command::new("defaults")
+        .args(["read", "-g", "AppleInterfaceStyle"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok();
+    let text = out.as_ref().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    light_from_defaults(out.as_ref().zip(text.as_deref()).map(|(o, t)| (o.status.success(), t)))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_appearance_is_light_now() -> bool {
+    false
+}
+
 /// The macOS look, asked once per run: terminals other than iTerm2 do not set `COLORFGBG`. Other systems: `false`.
 #[cfg(target_os = "macos")]
 fn system_appearance_is_light() -> bool {
     static LIGHT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *LIGHT.get_or_init(|| {
-        let out = std::process::Command::new("defaults")
-            .args(["read", "-g", "AppleInterfaceStyle"])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok();
-        let text = out.as_ref().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-        light_from_defaults(out.as_ref().zip(text.as_deref()).map(|(o, t)| (o.status.success(), t)))
-    })
+    *LIGHT.get_or_init(system_appearance_is_light_now)
 }
 
 #[cfg(not(target_os = "macos"))]

@@ -458,6 +458,54 @@ mod tests {
         }
     }
 
+    /// Deterministic PTY harness (no external terminal required): verifies raw mode entry,
+    /// bracketed paste byte delivery without echo/canonical mangling, and full termios restore.
+    #[cfg(unix)]
+    #[test]
+    fn pty_raw_mode_and_bracketed_paste_restore_cleanly() {
+        use std::time::Duration;
+        let (mut master, mut slave) = (0, 0);
+        // SAFETY: openpty allocates a fresh PTY pair for the test
+        let opened = unsafe {
+            libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut())
+        };
+        assert_eq!(opened, 0, "openpty: {}", std::io::Error::last_os_error());
+        // SAFETY: save original termios, switch slave into raw mode, then verify and restore
+        let orig: libc::termios = unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            assert_eq!(libc::tcgetattr(slave, &mut t), 0);
+            t
+        };
+        unsafe {
+            let mut raw = orig;
+            libc::cfmakeraw(&mut raw);
+            assert_eq!(libc::tcsetattr(slave, libc::TCSANOW, &raw), 0);
+        }
+        let payload = b"\x1b[200~hello\nworld\x1b[201~";
+        // SAFETY: write valid slice to PTY master
+        assert_eq!(unsafe { libc::write(master, payload.as_ptr().cast(), payload.len()) }, payload.len() as isize);
+        assert!(super::readable_within(slave, Duration::from_secs(2)));
+        let mut got = Vec::new();
+        let mut buf = [0u8; 64];
+        while got.len() < payload.len() && super::readable_within(slave, Duration::from_millis(200)) {
+            // SAFETY: read into valid stack buffer
+            let n = unsafe { libc::read(slave, buf.as_mut_ptr().cast(), buf.len()) };
+            assert!(n > 0, "short read on PTY slave");
+            got.extend_from_slice(&buf[..n as usize]);
+        }
+        assert_eq!(got, payload, "raw PTY must deliver bracketed paste verbatim without newline translation");
+        // Restore original termios and verify canonical + echo flags match original state
+        unsafe {
+            assert_eq!(libc::tcsetattr(slave, libc::TCSANOW, &orig), 0);
+            let mut after: libc::termios = std::mem::zeroed();
+            assert_eq!(libc::tcgetattr(slave, &mut after), 0);
+            assert_eq!(after.c_lflag, orig.c_lflag, "c_lflag (ICANON/ECHO) must be restored");
+            assert_eq!(after.c_iflag, orig.c_iflag, "c_iflag must be restored");
+            libc::close(slave);
+            libc::close(master);
+        }
+    }
+
     #[test]
     fn a_bounded_flush_never_waits_past_its_bound() {
         use std::time::{Duration, Instant};

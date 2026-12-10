@@ -21,7 +21,7 @@ pub(crate) use words::split_words;
 use words::{list_of, scalar};
 
 /// The protocol versions this server speaks, newest first.
-const VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+const VERSIONS: &[&str] = &["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Kind {

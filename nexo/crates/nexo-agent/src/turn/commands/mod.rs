@@ -294,6 +294,9 @@ pub(super) async fn clear(state: &Shared) {
     let mut st = state.lock().await;
     let (provider, _, model) = st.target.get();
     nexo_tools::bash::wipe_tmp(st.session.id());
+    let old_cwd = st.cwd.clone();
+    let old_sid = st.session.id().to_string();
+    tokio::task::spawn_blocking(move || cleanup_git_checkpoints(&old_cwd, &old_sid));
     st.session = match Session::create(&st.cwd, &provider, &model) {
         Ok(s) => s,
         Err(e) => {

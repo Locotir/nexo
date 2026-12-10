@@ -187,12 +187,10 @@ fn paste_primary_with(tools: &[Tool], timeout: Duration) -> Result<String, Strin
     Err("the primary selection is empty or unreachable".into())
 }
 
-/// Runs a tool that prints the selection and returns its output, or `None` when the tool is absent, fails or
-/// does not finish within `timeout`. A tool stuck on an unresponsive selection owner is killed, so a middle click
-/// never freezes the interface for longer than the write side (`run_tool`) does.
-#[cfg(all(unix, not(target_os = "macos")))]
-#[cfg_attr(test, allow(dead_code))]
-fn read_tool(name: &str, args: &[&str], timeout: Duration) -> Option<String> {
+/// Runs a tool that prints raw bytes to stdout and returns them, or `None` when the tool is absent,
+/// fails, or does not finish within `timeout`. A tool stuck on an unresponsive clipboard/selection owner
+/// is killed so reading never freezes the interface.
+fn read_tool_bytes(name: &str, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut child =
         Command::new(name).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
@@ -211,7 +209,15 @@ fn read_tool(name: &str, args: &[&str], timeout: Duration) -> Option<String> {
     // reaped either way, so no zombie is left behind
     let status = child.wait().ok()?;
     let bytes = bytes?;
-    status.success().then(|| String::from_utf8_lossy(&bytes).into_owned())
+    status.success().then_some(bytes)
+}
+
+/// Runs a tool that prints the selection and returns its UTF-8 text, or `None` when the tool is absent,
+/// fails or does not finish within `timeout`.
+#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg_attr(test, allow(dead_code))]
+fn read_tool(name: &str, args: &[&str], timeout: Duration) -> Option<String> {
+    read_tool_bytes(name, args, timeout).map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// What to try when no clipboard could be reached. macOS has neither wl-clipboard nor xclip, and its terminals
@@ -256,9 +262,58 @@ pub const IMAGE_TOOLS: &[Tool] = &[
     ("pngpaste", &["-"], ""),
 ];
 
+/// Reads a PNG image from the first available CLI image tool, bounded by `timeout`.
+fn paste_image_tools(tools: &[Tool], timeout: Duration) -> Option<Vec<u8>> {
+    for (name, args, needs) in tools {
+        if !needs.is_empty() && std::env::var_os(needs).is_none_or(|v| v.is_empty()) {
+            continue;
+        }
+        if let Some(bytes) = read_tool_bytes(name, args, timeout) {
+            if bytes.starts_with(b"\x89PNG") {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
+/// Under WSL on Linux, asks Windows PowerShell for a clipboard image encoded as base64 PNG.
+#[cfg(target_os = "linux")]
+fn wsl_paste_image(timeout: Duration) -> Option<Vec<u8>> {
+    if std::env::var_os("WSL_DISTRO_NAME").is_none_or(|v| v.is_empty()) {
+        return None;
+    }
+    const SCRIPT: &str = "Add-Type -AssemblyName System.Windows.Forms; \
+        $img = [System.Windows.Forms.Clipboard]::GetImage(); \
+        if ($null -ne $img) { \
+            $ms = New-Object System.IO.MemoryStream; \
+            $img.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png); \
+            [Convert]::ToBase64String($ms.ToArray()) \
+        }";
+    let raw = read_tool_bytes("powershell.exe", &["-NoProfile", "-NonInteractive", "-Command", SCRIPT], timeout)?;
+    let b64 = String::from_utf8_lossy(&raw);
+    let trimmed = b64.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bytes = base64::engine::general_purpose::STANDARD.decode(trimmed).ok()?;
+    bytes.starts_with(b"\x89PNG").then_some(bytes)
+}
+
 /// The clipboard's content: an image first (screenshots), else text.
 pub fn paste() -> Result<Pasted, String> {
     let mut why = Vec::new();
+    // On Wayland, `wl-paste --type image/png` is far more reliable than arboard for screenshots.
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    if wayland {
+        if let Some(png) = paste_image_tools(IMAGE_TOOLS, TOOL_TIMEOUT) {
+            return Ok(Pasted::Image(png));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(png) = wsl_paste_image(TOOL_TIMEOUT) {
+        return Ok(Pasted::Image(png));
+    }
     match clipboard_cell().lock() {
         Ok(mut guard) => {
             if guard.is_none() {
@@ -281,14 +336,9 @@ pub fn paste() -> Result<Pasted, String> {
         }
         Err(_) => why.push("clipboard lock poisoned".into()),
     }
-    for (name, args, needs) in IMAGE_TOOLS {
-        if !needs.is_empty() && std::env::var_os(needs).is_none_or(|v| v.is_empty()) {
-            continue;
-        }
-        if let Ok(out) = Command::new(name).args(*args).stderr(Stdio::null()).output() {
-            if out.status.success() && out.stdout.starts_with(b"\x89PNG") {
-                return Ok(Pasted::Image(out.stdout));
-            }
+    if !wayland {
+        if let Some(png) = paste_image_tools(IMAGE_TOOLS, TOOL_TIMEOUT) {
+            return Ok(Pasted::Image(png));
         }
     }
     Err(why.join("; "))
@@ -373,7 +423,14 @@ fn run_tool(name: &str, args: &[&str], text: &str) -> Result<(), String> {
 /// Terminals cap the sequence (about 100 KB in most), so longer texts are
 /// not sent this way.
 pub fn osc52_sequence(text: &str, in_tmux: bool) -> Option<Vec<u8>> {
+    osc52_sequence_for(text, in_tmux, false)
+}
+
+/// The OSC 52 sequence for `text`, wrapped in DCS passthrough for tmux or GNU `screen`.
+pub fn osc52_sequence_for(text: &str, in_tmux: bool, in_screen: bool) -> Option<Vec<u8>> {
     const LIMIT: usize = 100_000;
+    // GNU screen limits each DCS passthrough chunk to 768 bytes.
+    const SCREEN_CHUNK: usize = 768;
     let enc = base64::engine::general_purpose::STANDARD.encode(text.as_bytes());
     if enc.len() > LIMIT {
         return None;
@@ -382,6 +439,14 @@ pub fn osc52_sequence(text: &str, in_tmux: bool) -> Option<Vec<u8>> {
     Some(if in_tmux {
         // DCS passthrough: ESC doubled inside, closed with ST
         format!("\x1bPtmux;{}\x1b\\", seq.replace('\x1b', "\x1b\x1b")).into_bytes()
+    } else if in_screen {
+        let mut out = Vec::with_capacity(seq.len() + 32);
+        for chunk in seq.as_bytes().chunks(SCREEN_CHUNK) {
+            out.extend_from_slice(b"\x1bP");
+            out.extend_from_slice(chunk);
+            out.extend_from_slice(b"\x1b\\");
+        }
+        out
     } else {
         seq.into_bytes()
     })
@@ -389,7 +454,9 @@ pub fn osc52_sequence(text: &str, in_tmux: bool) -> Option<Vec<u8>> {
 
 fn osc52(text: &str) -> Result<(), String> {
     use std::io::IsTerminal;
-    let seq = osc52_sequence(text, std::env::var_os("TMUX").is_some()).ok_or("too long for OSC 52")?;
+    let in_tmux = std::env::var_os("TMUX").is_some();
+    let in_screen = !in_tmux && std::env::var_os("STY").is_some();
+    let seq = osc52_sequence_for(text, in_tmux, in_screen).ok_or("too long for OSC 52")?;
     // the real terminal, not stdout: it may be redirected, and the interface's
     // own buffered frame must not be interleaved with the sequence
     let mut tty: Box<dyn Write> = match std::fs::OpenOptions::new().write(true).open("/dev/tty") {
@@ -596,7 +663,33 @@ mod tests {
         assert_eq!(plain, b"\x1b]52;c;aGk=\x07");
         let tmux = osc52_sequence("hi", true).unwrap();
         assert_eq!(tmux, b"\x1bPtmux;\x1b\x1b]52;c;aGk=\x07\x1b\\");
+        let screen = osc52_sequence_for("hi", false, true).unwrap();
+        assert_eq!(screen, b"\x1bP\x1b]52;c;aGk=\x07\x1b\\");
+        // long payloads are split into 768-byte DCS chunks for GNU screen
+        let long = osc52_sequence_for(&"x".repeat(900), false, true).unwrap();
+        assert!(long.windows(2).filter(|w| *w == b"\x1bP").count() >= 2);
         assert!(osc52_sequence(&"a".repeat(200_000), false).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_image_paste_tool_that_hangs_is_cut_off_within_its_timeout() {
+        use std::os::unix::fs::PermissionsExt;
+        let _g = ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let wl = dir.path().join("wl-paste");
+        std::fs::write(&wl, "#!/bin/sh\nexec /usr/bin/sleep 30\n").unwrap();
+        std::fs::set_permissions(&wl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let back = EnvBack::save();
+        std::env::set_var("PATH", dir.path());
+        std::env::set_var("WAYLAND_DISPLAY", "wayland-0");
+        std::env::remove_var("DISPLAY");
+        let start = Instant::now();
+        let got = paste_image_tools(IMAGE_TOOLS, Duration::from_millis(250));
+        let took = start.elapsed();
+        drop(back);
+        assert!(got.is_none());
+        assert!(took < Duration::from_secs(5), "hung image tool took {took:?}");
     }
 
     /// With a bare X display (xvfb-run) and xclip, a screenshot in the clipboard comes back as the

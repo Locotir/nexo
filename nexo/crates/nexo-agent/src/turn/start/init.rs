@@ -263,6 +263,16 @@ pub(in crate::turn) async fn sync_session(state: &Shared) {
     }
 }
 
+/// Schedules a non-blocking `sync_data()` at a tool-round boundary so durability does not stall the next round.
+pub(in crate::turn) async fn sync_session_bg(state: &Shared) {
+    let handle = state.lock().await.session.sync_handle();
+    if let Some(file) = handle {
+        tokio::task::spawn_blocking(move || {
+            let _ = file.sync_data();
+        });
+    }
+}
+
 /// Returns a cancelled person message to the front of `st.inbox` so Esc during preparation never loses it.
 async fn return_cancelled_to_inbox(
     state: &Shared,
@@ -385,6 +395,24 @@ async fn prepare_turn(state: &Shared, input: TurnInput, cancel: &CancellationTok
     // what the machine has for the programs and config the person names (nothing while its index is not built)
     let machine =
         if person && !marked_by_nexo(&typed) { orient::machine_found(state, &typed).await } else { Vec::new() };
+    // Capture a shadow Git checkpoint before the person's turn mutates files so `/rewind` can also undo
+    // shell edits cleanly without touching `.git/index` or `HEAD`.
+    if person {
+        let (ckpt_cwd, ckpt_sid, ckpt_idx) = {
+            let st = state.lock().await;
+            (st.cwd.clone(), st.session.id().to_string(), st.history.len())
+        };
+        let ckpt = tokio::task::spawn_blocking(move || {
+            super::commands::capture_git_checkpoint(&ckpt_cwd, &ckpt_sid, ckpt_idx);
+        });
+        tokio::select! {
+            _ = tokio::time::timeout(Duration::from_secs(2), ckpt) => {}
+            _ = cancel.cancelled() => {
+                return_cancelled_to_inbox(state, typed, attachments, person, ultracode, item).await;
+                return PrepOutcome::Cancelled;
+            }
+        }
+    }
     {
         let mut st = state.lock().await;
         if cancel.is_cancelled() {
@@ -426,6 +454,9 @@ async fn prepare_turn(state: &Shared, input: TurnInput, cancel: &CancellationTok
         if let Some(h) = st.mcp.clone() {
             let st = &mut *st;
             h.sync_tools(&mut st.tools, &mut st.mcp_gen);
+            for w in h.take_warnings() {
+                notice(&st.events, Level::Warn, w);
+            }
         }
         // the prompt file may have changed since the last request
         // a turn is under way: mail waits for the next idle point

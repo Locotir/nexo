@@ -31,6 +31,8 @@ pub const EXIT_SCHEMA: i32 = 3;
 pub const EXIT_MAX_TURNS: i32 = 4;
 /// A tool call was refused by the permission policy and nobody could be asked.
 pub const EXIT_DENIED: i32 = 5;
+/// `--max-budget-usd` (or `agent.max_cost` / `agent.max_cost_day`) was reached.
+pub const EXIT_BUDGET: i32 = 6;
 /// Interrupted (Ctrl-C).
 pub const EXIT_INTERRUPTED: i32 = 130;
 
@@ -64,6 +66,12 @@ pub struct Flags {
     /// With --print: stop after N tool rounds and exit 4.
     #[arg(long, value_name = "N")]
     pub max_turns: Option<u32>,
+    /// With --print: stop once session spend reaches USD and exit 6.
+    #[arg(long, value_name = "USD")]
+    pub max_budget_usd: Option<f64>,
+    /// With --print: skip hooks, MCP servers, local instructions, and auto-attached files for reproducible CI runs.
+    #[arg(long)]
+    pub bare: bool,
     /// With --print: only these tools, comma separated (`read,grep,bash(git *)`; a rule with a pattern also allows it).
     #[arg(long, alias = "allowedTools", value_delimiter = ',', value_name = "TOOLS")]
     pub allowed_tools: Vec<String>,
@@ -96,6 +104,8 @@ impl Flags {
         self.output_format.is_some()
             || self.input_format.is_some()
             || self.max_turns.is_some()
+            || self.max_budget_usd.is_some()
+            || self.bare
             || !self.allowed_tools.is_empty()
             || !self.disallowed_tools.is_empty()
             || self.append_system_prompt.is_some()
@@ -191,10 +201,11 @@ fn end_request(
     if fmt == Fmt::Text {
         match (&structured, code) {
             (Some(v), _) => println!("{v}"),
-            (None, EXIT_SCHEMA | EXIT_MAX_TURNS | EXIT_DENIED) => {
+            (None, EXIT_SCHEMA | EXIT_MAX_TURNS | EXIT_DENIED | EXIT_BUDGET) => {
                 let why = match code {
                     EXIT_SCHEMA => problem.clone().unwrap_or_default(),
                     EXIT_MAX_TURNS => "stopped at the turn limit".to_string(),
+                    EXIT_BUDGET => problem.clone().unwrap_or_else(|| "stopped at the spend limit".to_string()),
                     _ => problem.clone().unwrap_or_else(|| {
                         "a tool call was refused: nobody can be asked in a non-interactive run".to_string()
                     }),
@@ -235,6 +246,17 @@ fn unmatched_tools(flag: &str, entries: &[String], names: &[String]) -> Option<S
     all.sort_unstable();
     all.dedup();
     Some(format!("nexo: {flag}: no tool matches {} (tools: {})", missing.join(", "), all.join(", ")))
+}
+
+/// Applies `--bare`: disables local instructions, hooks, MCP servers, and auto-file discovery for
+/// deterministic headless CI runs.
+fn apply_bare(config: &mut nexo_core::Config) {
+    config.agent.hermetic = true;
+    config.agent.check_at_start = false;
+    config.agent.attach_budget = 0;
+    config.agent.attach_named_files = false;
+    config.hooks.clear();
+    config.mcp.clear();
 }
 
 fn usage(msg: &str) -> anyhow::Result<i32> {
@@ -303,6 +325,19 @@ pub async fn run(
         config.agent.max_turns = n;
         // at the limit the run stops (exit 4); it does not ask the model to go on
         config.agent.on_limit = OnLimit::Ask;
+    }
+    if let Some(usd) = flags.max_budget_usd {
+        if !usd.is_finite() || usd <= 0.0 {
+            return usage("--max-budget-usd must be a positive number");
+        }
+        // Only tighten an existing/managed limit; never raise a stricter cap.
+        config.agent.max_cost = Some(match config.agent.max_cost {
+            Some(existing) if existing.is_finite() && existing > 0.0 => existing.min(usd),
+            _ => usd,
+        });
+    }
+    if flags.bare {
+        apply_bare(&mut config);
     }
     let mut extra = config.agent.system_prompt_extra.take().unwrap_or_default();
     let mut add = |text: &str| {
@@ -605,5 +640,30 @@ mod tests {
         assert_eq!(super::request_text("and this".into(), Some(&f)).unwrap(), "do the task\n\nand this");
         assert!(super::request_text(String::new(), Some(&dir.join("none"))).unwrap_err().contains("--prompt-file"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bare_mode_strips_hooks_mcp_and_local_discovery_and_flags_any_detects_new_flags() {
+        let mut cfg = nexo_core::Config::default();
+        cfg.mcp.insert("srv".into(), nexo_core::config::McpServerConfig { command: "x".into(), ..Default::default() });
+        cfg.hooks.push(nexo_core::config::HookConfig {
+            event: "pre_tool".into(),
+            matcher: None,
+            command: "true".into(),
+            timeout: Some(5),
+            source: String::new(),
+        });
+        super::apply_bare(&mut cfg);
+        assert!(cfg.agent.hermetic);
+        assert!(!cfg.agent.check_at_start);
+        assert_eq!(cfg.agent.attach_budget, 0);
+        assert!(!cfg.agent.attach_named_files);
+        assert!(cfg.hooks.is_empty());
+        assert!(cfg.mcp.is_empty());
+
+        let f_budget = super::Flags { max_budget_usd: Some(1.5), ..Default::default() };
+        assert!(f_budget.any());
+        let f_bare = super::Flags { bare: true, ..Default::default() };
+        assert!(f_bare.any());
     }
 }

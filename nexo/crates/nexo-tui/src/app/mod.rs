@@ -398,6 +398,8 @@ pub struct App {
     pub edit_request: Option<PathBuf>,
     /// Ctrl+G: the draft goes to `$EDITOR` and comes back.
     pub draft_edit_request: bool,
+    /// Ctrl+V: ask the run loop to read the clipboard off the UI thread.
+    pub paste_request: bool,
     /// Commands of one's own (`.nexo/commands/*.md`).
     pub custom_commands: Vec<crate::custom::CustomCommand>,
     /// Where the command files are read from; a test points it at a temporary project.

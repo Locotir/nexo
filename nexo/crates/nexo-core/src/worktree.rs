@@ -315,11 +315,56 @@ pub fn list(root: &Path) -> Vec<Entry> {
         .collect()
 }
 
+/// Parses a human age specification like `7d`, `24h`, `30m`, or `60s`.
+pub fn parse_age(spec: &str) -> Result<std::time::Duration, String> {
+    let s = spec.trim();
+    if s.len() < 2 {
+        return Err(format!("invalid age `{spec}`: use e.g. 7d, 24h, or 30m"));
+    }
+    let (num, unit) = s.split_at(s.len() - 1);
+    let n: u64 = num.parse().map_err(|_| format!("invalid age `{spec}`: use e.g. 7d, 24h, or 30m"))?;
+    if n == 0 {
+        return Err(format!("invalid age `{spec}`: duration must be greater than zero"));
+    }
+    let mult: u64 = match unit.to_ascii_lowercase().as_str() {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86_400,
+        _ => return Err(format!("invalid age unit in `{spec}`: use s, m, h, or d")),
+    };
+    n.checked_mul(mult).map(std::time::Duration::from_secs).ok_or_else(|| format!("age `{spec}` is too large"))
+}
+
+fn worktree_age(path: &Path) -> Option<std::time::Duration> {
+    let newest = [path.to_path_buf(), path.join(".git")]
+        .into_iter()
+        .filter_map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+        .max()?;
+    std::time::SystemTime::now().duration_since(newest).ok()
+}
+
+fn branch_age(root: &Path, branch: &str) -> Option<std::time::Duration> {
+    let ts: u64 = git_ok(root, &["log", "-1", "--format=%ct", branch]).ok()?.trim().parse().ok()?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    Some(std::time::Duration::from_secs(now.saturating_sub(ts)))
+}
+
 /// Removes the worktrees with no changes and forgets the ones whose folder is gone. Returns the names removed.
 pub fn prune(root: &Path) -> Vec<String> {
+    prune_older_than(root, None)
+}
+
+/// Like [`prune`], optionally keeping clean worktrees and unattached `nexo/` branches younger than `older_than`.
+pub fn prune_older_than(root: &Path, older_than: Option<std::time::Duration>) -> Vec<String> {
     let _ = git_ok(root, &["worktree", "prune"]);
     let mut gone = Vec::new();
     for e in list(root) {
+        if let Some(min_age) = older_than {
+            if worktree_age(&e.worktree.path).is_some_and(|age| age < min_age) {
+                continue;
+            }
+        }
         // without a recorded start nothing can be said about the commits: keep it
         if !e.worktree.base.is_empty() && e.changes.is_empty() && remove(root, &e.worktree.name).is_ok() {
             gone.push(e.worktree.name);
@@ -335,6 +380,11 @@ pub fn prune(root: &Path) -> Vec<String> {
                 .ok()
                 .and_then(|n| n.parse::<usize>().ok())
                 .unwrap_or(1);
+            if let Some(min_age) = older_than {
+                if branch_age(root, branch).is_some_and(|age| age < min_age) {
+                    continue;
+                }
+            }
             if !checked_out && ahead == 0 && git_ok(root, &["branch", "-D", branch]).is_ok() {
                 gone.push(name.to_string());
             }
@@ -628,5 +678,27 @@ mod tests {
         assert!(err.contains("a.txt"), "{err}");
         assert!(!d.path().join(".git/MERGE_HEAD").exists());
         assert_eq!(std::fs::read_to_string(d.path().join("a.txt")).unwrap(), "ours\n");
+    }
+
+    #[test]
+    fn parse_age_and_prune_older_than_respect_age_cutoff() {
+        assert_eq!(parse_age("7d").unwrap(), std::time::Duration::from_secs(7 * 86_400));
+        assert_eq!(parse_age("24h").unwrap(), std::time::Duration::from_secs(24 * 3600));
+        assert_eq!(parse_age("30m").unwrap(), std::time::Duration::from_secs(1800));
+        assert_eq!(parse_age("10s").unwrap(), std::time::Duration::from_secs(10));
+        assert!(parse_age("0d").is_err());
+        assert!(parse_age("abc").is_err());
+        assert!(parse_age("5w").is_err());
+
+        let d = repo();
+        let fresh = create(d.path(), Some("fresh"), &[]).unwrap();
+        // Fresh clean worktree must be kept when pruning older than 1 hour
+        let kept = prune_older_than(d.path(), Some(std::time::Duration::from_secs(3600)));
+        assert!(kept.is_empty(), "{kept:?}");
+        assert!(fresh.path.exists());
+        // With no age filter it is pruned
+        let removed = prune_older_than(d.path(), None);
+        assert_eq!(removed, vec!["fresh".to_string()]);
+        assert!(!fresh.path.exists());
     }
 }

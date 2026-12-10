@@ -26,10 +26,15 @@ impl App {
         self.modal = Some(Modal::Picker(Picker::new(PickKind::History, "Earlier requests", items, None)));
     }
 
-    /// Ctrl+V: an image in the clipboard is kept as a PNG and attached (`@path` in the draft);
-    /// text is pasted as text.
+    /// Ctrl+V: requests an asynchronous clipboard read from the run loop so unresponsive
+    /// clipboard owners never stall the TUI event loop.
     pub fn paste_clipboard(&mut self) {
-        match crate::clipboard::paste() {
+        self.paste_request = true;
+    }
+
+    /// Applies the result of a background clipboard read: images attach as `@path`, text inserts into the draft.
+    pub fn apply_pasted(&mut self, result: Result<crate::clipboard::Pasted, String>) {
+        match result {
             Ok(crate::clipboard::Pasted::Image(png)) => self.attach_png(&png),
             Ok(crate::clipboard::Pasted::Text(t)) => {
                 self.input.insert_paste(&t);
@@ -41,6 +46,15 @@ impl App {
 
     /// Keeps `png` and puts `@path` in the draft, so it goes as an image with the next request.
     pub fn attach_png(&mut self, png: &[u8]) {
+        if let Some((_, cfg)) = self.opts.providers.iter().find(|(n, _)| n == &self.provider) {
+            if nexo_providers::model_supports_vision(&self.provider, cfg, &self.model) == Some(false) {
+                self.notice(
+                    Level::Warn,
+                    format!("{}/{} does not support image input; image not attached", self.provider, self.model),
+                );
+                return;
+            }
+        }
         match crate::clipboard::save_pasted(png) {
             Ok(path) => {
                 let sep = if self.input.text().is_empty() || self.input.text().ends_with(' ') { "" } else { " " };

@@ -169,6 +169,36 @@ pub fn notification(text: &str) -> String {
     format!("\x07\x1b]9;{clean}\x07\x1b]777;notify;nexo;{clean}\x07")
 }
 
+/// Emulator-specific desktop notification escape sequence:
+/// - Kitty (`KITTY_WINDOW_ID` or `TERM=*kitty*`): OSC 99 with title + body.
+/// - iTerm2, WezTerm, Ghostty, Windows Terminal (`WT_SESSION`): OSC 9 alone.
+/// - VTE (GNOME Terminal, Ptyxis, etc.), Konsole, foot, rxvt: OSC 777 alone.
+/// - Any other terminal: [`notification`] (bell + OSC 9 + OSC 777).
+pub fn notification_for(
+    text: &str,
+    term_program: Option<&str>,
+    term: Option<&str>,
+    kitty_window_id: Option<&str>,
+    wt_session: Option<&str>,
+    vte_version: Option<&str>,
+    konsole_version: Option<&str>,
+) -> String {
+    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    if kitty_window_id.is_some_and(|v| !v.is_empty()) || term.is_some_and(|t| t.contains("kitty")) {
+        return format!("\x07\x1b]99;i=1:d=0;nexo\x1b\\\x1b]99;i=1:d=1:p=body;{clean}\x1b\\");
+    }
+    if wt_session.is_some_and(|v| !v.is_empty()) || matches!(term_program, Some("iTerm.app" | "WezTerm" | "ghostty")) {
+        return format!("\x07\x1b]9;{clean}\x07");
+    }
+    if vte_version.is_some_and(|v| !v.is_empty())
+        || konsole_version.is_some_and(|v| !v.is_empty())
+        || term.is_some_and(|t| t.starts_with("foot") || t.contains("rxvt"))
+    {
+        return format!("\x07\x1b]777;notify;nexo;{clean}\x07");
+    }
+    notification(text)
+}
+
 /// On a Mac, the program that shows the desktop notification for terminals that read neither OSC 9 nor OSC 777
 /// (Terminal.app and VS Code's terminal), or `None` where the sequences of [`notification`] do. The text is the last
 /// argument and never part of the script, so it cannot be taken for code.
@@ -290,6 +320,20 @@ mod tests {
             "\x07\x1b]9;nexo: done after 20s\x07\x1b]777;notify;nexo;nexo: done after 20s\x07"
         );
         assert!(!super::notification("a\x07b\x1bc").contains("a\x07"), "the text cannot close the sequence");
+    }
+
+    #[test]
+    fn notification_for_picks_the_emulators_native_osc_protocol() {
+        let kitty = super::notification_for("done", None, Some("xterm-kitty"), Some("1"), None, None, None);
+        assert_eq!(kitty, "\x07\x1b]99;i=1:d=0;nexo\x1b\\\x1b]99;i=1:d=1:p=body;done\x1b\\");
+        let ghostty = super::notification_for("done", Some("ghostty"), None, None, None, None, None);
+        assert_eq!(ghostty, "\x07\x1b]9;done\x07");
+        let wt = super::notification_for("done", None, None, None, Some("guid"), None, None);
+        assert_eq!(wt, "\x07\x1b]9;done\x07");
+        let vte = super::notification_for("done", None, Some("xterm-256color"), None, None, Some("7600"), None);
+        assert_eq!(vte, "\x07\x1b]777;notify;nexo;done\x07");
+        let fallback = super::notification_for("done", None, Some("xterm-256color"), None, None, None, None);
+        assert_eq!(fallback, super::notification("done"));
     }
 
     #[test]

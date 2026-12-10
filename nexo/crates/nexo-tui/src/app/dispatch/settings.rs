@@ -181,35 +181,47 @@ impl App {
 
     /// Switches the colours; `persist` remembers the choice in the user's configuration.
     pub fn set_theme(&mut self, name: &str, persist: bool) {
-        match Theme::by_name(name) {
+        let is_auto = name.trim().eq_ignore_ascii_case("auto");
+        let picked = if is_auto { Some(Theme::pick_fresh("auto")) } else { Theme::by_name(name) };
+        match picked {
             Some(t) => {
-                let t = if self.theme.degraded || !crate::theme::truecolor_terminal() { t.downsampled() } else { t };
+                let t = if !is_auto && (self.theme.degraded || !crate::theme::truecolor_terminal()) {
+                    t.downsampled()
+                } else {
+                    t
+                };
                 let degraded = t.degraded;
                 self.apply_theme(t);
+                let saved_name = if is_auto { "auto" } else { self.theme.name };
+                self.opts.theme = saved_name.to_string();
                 if degraded {
                     self.notice(
                         Level::Info,
                         "this terminal reports no 24-bit colour: the theme is mapped to the 256-colour cube",
                     );
                 }
-                let name = self.theme.name;
                 if persist {
-                    match crate::config_edit::set_string(&nexo_core::paths::user_config_file(), "ui", "theme", name) {
-                        Ok(()) => self.flash_toast(&format!("theme: {name} (saved)")),
+                    match crate::config_edit::set_string(
+                        &nexo_core::paths::user_config_file(),
+                        "ui",
+                        "theme",
+                        saved_name,
+                    ) {
+                        Ok(()) => self.flash_toast(&format!("theme: {saved_name} (saved)")),
                         Err(e) => {
-                            self.flash_level(Level::Error, &format!("theme: {name} (not saved: {e})"));
+                            self.flash_level(Level::Error, &format!("theme: {saved_name} (not saved: {e})"));
                             self.toast(crate::toast::Kind::Error, &format!("theme not saved: {e}"));
                         }
                     }
                 } else {
-                    self.flash(&format!("theme: {name}"));
+                    self.flash(&format!("theme: {saved_name}"));
                 }
             }
             None => self.notice(Level::Warn, format!("no theme '{name}' ({})", crate::theme::NAMES.join(", "))),
         }
     }
 
-    pub(in crate::app) fn apply_theme(&mut self, t: Theme) {
+    pub(crate) fn apply_theme(&mut self, t: Theme) {
         if self.theme == t {
             return;
         }

@@ -26,8 +26,22 @@ impl Notifier for SystemNotifier {
             }
             None if on_path("notify-send") => ("notify-send".to_string(), vec!["nexo".to_string(), text.to_string()]),
             None => {
+                let term = std::env::var("TERM").ok();
+                let kitty = std::env::var("KITTY_WINDOW_ID").ok();
+                let wt = std::env::var("WT_SESSION").ok();
+                let vte = std::env::var("VTE_VERSION").ok();
+                let konsole = std::env::var("KONSOLE_VERSION").ok();
+                let seq = crate::terminal_io::notification_for(
+                    text,
+                    term_program.as_deref(),
+                    term.as_deref(),
+                    kitty.as_deref(),
+                    wt.as_deref(),
+                    vte.as_deref(),
+                    konsole.as_deref(),
+                );
                 let mut out = std::io::stdout();
-                let _ = write!(out, "{}", crate::terminal_io::notification(text));
+                let _ = write!(out, "{seq}");
                 let _ = out.flush();
                 return;
             }

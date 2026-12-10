@@ -24,6 +24,8 @@ Headless runs are saved as sessions but marked, so they stay out of `/resume`.
 | `--json` | Older flag, kept as it was: every internal agent event as a JSON line (`{"event":"ready",...}`). New scripts should use `--output-format stream-json`. Cannot be combined with `--output-format`. |
 | `--input-format text\|stream-json` | `stream-json`: user messages as JSON lines on stdin. |
 | `--max-turns N` | Stop after N tool rounds and exit 4 (the model is not asked to go on). |
+| `--max-budget-usd USD` | Stop once session spend reaches USD (never raising a stricter configured/managed limit) and exit 6. |
+| `--bare` | Reproducible CI mode: skips hooks, MCP servers, local instructions (`AGENTS.md`/`NEXO.md`/`~/.nexo/prompt.md`), start checks, and auto-attached files. |
 | `--allowed-tools a,b` | Offer only these tools. An entry with a pattern, such as `bash(git *)`, also allows those calls without asking. An entry that matches no tool is named in a warning on stderr (the run goes on). Alias `--allowedTools`. |
 | `--disallowed-tools a,b` | Take these tools away; `bash(rm *)` adds a deny rule. Alias `--disallowedTools`. |
 | `--append-system-prompt TEXT` | Added to the end of the system prompt. |
@@ -35,7 +37,7 @@ Headless runs are saved as sessions but marked, so they stay out of `/resume`.
 
 Nobody can be asked in a headless run: a tool call that needs permission is refused (the model sees "Permission denied") unless the mode is `yolo` or an allow rule covers it.
 
-`--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt`, `--json-schema`, `--effort` and `--prompt-file` are refused (exit 2) without `-p`.
+`--output-format`, `--input-format`, `--max-turns`, `--max-budget-usd`, `--bare`, `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt`, `--json-schema`, `--effort` and `--prompt-file` are refused (exit 2) without `-p`.
 
 ## Exit codes
 
@@ -47,6 +49,7 @@ Nobody can be asked in a headless run: a tool call that needs permission is refu
 | 3 | The final answer does not match `--json-schema` after one retry. |
 | 4 | The turn limit (`--max-turns`, or `agent.max_turns` in the configuration) was reached. |
 | 5 | A tool call was refused by the permission policy, a deny rule or `--allowed-tools`, and the run otherwise finished. Text mode prints the first refusal on stderr. |
+| 6 | The spend limit (`--max-budget-usd`, `agent.max_cost`, or `agent.max_cost_day`) was reached. |
 | 130 | Interrupted (Ctrl-C). A second Ctrl-C leaves at once. |
 
 Before this contract a turn that did not finish exited 2; it now exits with the specific code above. With several messages on the input stream, the exit code is the first non-zero one.
@@ -70,8 +73,8 @@ One object at the end, on one line:
 {"type":"result","subtype":"success","is_error":false,"exit_code":0,"result":"Hi.","session_id":"20261107-101500-ab12","model":"claude-x","num_turns":1,"usage":{"input_tokens":812,"output_tokens":4,"cache_read_tokens":0,"cache_write_tokens":0},"cost_usd":0.0031,"duration_ms":1840,"stop_reason":"end_turn"}
 ```
 
-- `subtype`: `success`, `error` (exit 1), `error_schema` (3), `error_max_turns` (4), `error_permission_denied` (5), `interrupted` (130).
-- `stop_reason`: `end_turn`, `max_turns`, `interrupted` or `error`.
+- `subtype`: `success`, `error` (exit 1), `error_schema` (3), `error_max_turns` (4), `error_permission_denied` (5), `error_max_budget` (6), `interrupted` (130).
+- `stop_reason`: `end_turn`, `max_turns`, `max_budget`, `interrupted` or `error`.
 - `num_turns`: model calls made. `usage` and `cost_usd` are the session totals.
 - `structured_output`: the parsed answer, when `--json-schema` is given and it validated.
 - `error`: the reason, when `is_error` is true and a reason is known. For exit 5 it is the first refusal, naming the call and the allow rule or mode that would permit it.

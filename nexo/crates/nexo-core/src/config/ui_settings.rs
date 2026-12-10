@@ -18,6 +18,9 @@ pub struct McpServerConfig {
     /// Believe the server when it marks a tool read-only (`readOnlyHint`): such a tool then runs without
     /// asking and is offered to read-only sub-agents. Off: every tool of the server is asked about.
     pub trust_read_only: bool,
+    /// Defer exposing this server's tool schemas until the model discovers them with `mcp_search`,
+    /// saving prompt tokens when connecting large tool servers.
+    pub defer_loading: bool,
 }
 
 /// How much the interface says by itself (`[ui] detail`).
