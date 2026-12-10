@@ -74,6 +74,7 @@ fn thinking_config(model: &str, r: ReasoningConfig) -> Value {
         return json!({"thinkingLevel": l, "includeThoughts": true});
     }
     let b = match e {
+        Effort::None => 0, // refused before streaming; not a Gemini level
         Effort::Minimal => 512,
         Effort::Low => 1024,
         Effort::Medium => 8192,
@@ -162,11 +163,8 @@ impl Protocol for Gemini {
         key: Option<&str>,
         req: &ModelRequest,
     ) -> Result<EventStream, ProviderError> {
-        if matches!(req.reasoning, Some(ReasoningConfig::Effort(Effort::Ultra))) {
-            return Err(ProviderError::new(
-                nexo_core::ErrorKind::BadRequest,
-                format!("{} does not offer effort `ultra`; pick a supported level with /effort", req.model),
-            ));
+        if let Some(ReasoningConfig::Effort(e)) = req.reasoning {
+            crate::efforts::check_wire(cfg, &req.model, e.as_str())?;
         }
         let body = http::post_stream(
             &Self::url(cfg, &req.model),

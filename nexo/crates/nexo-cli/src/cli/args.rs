@@ -97,8 +97,7 @@ fn permission_mode_arg(s: &str) -> Result<String, String> {
 /// NEXO_CONTEXT is read by the config, not here, so a stale value in the environment (a team lane inherits it) is only a
 /// warning and never stops `nexo team status`; a bad one in the config file is a warning too.
 fn context_policy_arg(s: &str) -> Result<String, String> {
-    let name = s.trim();
-    if name.is_empty() || nexo_agent::context::POLICY_NAMES.contains(&name) {
+    if nexo_agent::context::PolicyKind::parse(s).is_some() {
         Ok(s.to_string())
     } else {
         Err(format!("unknown context policy {s:?}; use one of: {}", nexo_agent::context::POLICY_NAMES.join(", ")))
@@ -455,7 +454,7 @@ mod tests {
             e.contains("unknown context policy \"bogus\"") && e.contains("auto, plain, race, curator, compact"),
             "{e}"
         );
-        for ok in ["plain", "auto", "race", "curator", "compact", " plain ", ""] {
+        for ok in ["plain", "auto", "race", "curator", "compact", " plain ", " RACE ", "Compact", ""] {
             let a = super::Args::try_parse_from(["nexo", "--context", ok]).unwrap();
             assert_eq!(a.context.as_deref(), Some(ok));
         }

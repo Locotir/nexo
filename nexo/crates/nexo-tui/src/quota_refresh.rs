@@ -48,6 +48,14 @@ pub type Inbox = Arc<Mutex<Vec<(String, Outcome)>>>;
 
 #[derive(Debug)]
 pub struct Quota {
+    /// Explicit or adopted providers before setup adds its unused presets. None: all were configured.
+    pub(crate) configured: Option<std::collections::BTreeSet<String>>,
+    /// Provider observations, copied only on a store notification (never by the renderer).
+    pub readings: nexo_providers::usage::Readings,
+    /// Offset on the reset date, not today's offset across a DST change.
+    reset_offsets: std::collections::BTreeMap<i64, Option<time::UtcOffset>>,
+    /// Minute last shown in the usage window, for reset and observation ages.
+    pub(crate) shown_minute: Option<i64>,
     /// Set by `/usage` and the turn end; taken by the next sync.
     pub want: Option<Why>,
     /// A request is in flight.
@@ -56,6 +64,7 @@ pub struct Quota {
     pub read_at: Option<i64>,
     /// The last failure and when it happened (seconds since the epoch).
     pub error: Option<(String, i64)>,
+    status_provider: String,
     last_try: HashMap<String, Instant>,
     hold: HashMap<String, (Instant, u32)>,
     last_ok: Instant,
@@ -67,16 +76,40 @@ impl Quota {
     /// `now` counts as the last good read: the run loop reads once at start by itself.
     pub fn new(now: Instant) -> Quota {
         Quota {
+            configured: None,
+            readings: Default::default(),
+            reset_offsets: Default::default(),
+            shown_minute: None,
             want: None,
             refreshing: false,
             read_at: None,
             error: None,
+            status_provider: String::new(),
             last_try: HashMap::new(),
             hold: HashMap::new(),
             last_ok: now,
             ticker: false,
             inbox: Arc::default(),
         }
+    }
+
+    pub fn observe(&mut self) {
+        let readings = nexo_providers::usage::snapshot();
+        let mut offsets = std::collections::BTreeMap::new();
+        for ts in readings.reset_times() {
+            offsets.entry(ts).or_insert_with(|| {
+                self.reset_offsets.get(&ts).copied().unwrap_or_else(|| {
+                    let utc = time::OffsetDateTime::from_unix_timestamp(ts).ok()?;
+                    time::UtcOffset::local_offset_at(utc).ok()
+                })
+            });
+        }
+        self.reset_offsets = offsets;
+        self.readings = readings;
+    }
+
+    pub fn reset_offset(&self, ts: i64) -> Option<time::UtcOffset> {
+        self.reset_offsets.get(&ts).copied().flatten()
     }
 
     pub fn inbox(&self) -> Inbox {
@@ -111,6 +144,7 @@ impl Quota {
             Why::Tick => age >= TICK,
         };
         if ok {
+            self.select_status(provider);
             self.last_try.insert(provider.to_string(), now);
             self.refreshing = true;
         }
@@ -119,6 +153,7 @@ impl Quota {
 
     /// Takes what a request came back with. `now_epoch` stamps the reading or the failure.
     pub fn finish(&mut self, now: Instant, now_epoch: i64, provider: &str, out: Outcome) {
+        self.select_status(provider);
         self.refreshing = false;
         match out {
             Ok(got) => {
@@ -139,6 +174,18 @@ impl Quota {
                 self.error = Some((f.message, now_epoch));
             }
         }
+    }
+
+    fn select_status(&mut self, provider: &str) {
+        if self.status_provider != provider {
+            self.status_provider = provider.into();
+            self.read_at = None;
+            self.error = None;
+        }
+    }
+
+    pub fn status_for(&self, provider: &str, now: i64) -> Option<String> {
+        (self.status_provider == provider).then(|| self.status_line(now)).flatten()
     }
 
     /// One short line for the usage window, or nothing before any attempt.

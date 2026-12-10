@@ -65,7 +65,7 @@ async fn an_isolated_writer_that_changed_nothing_ends_with_the_old_worktree_note
 }
 
 #[tokio::test]
-async fn a_background_reader_keeps_the_old_started_text_and_the_old_ended_note() {
+async fn a_background_reader_delivers_its_report_without_a_jobs_call() {
     let d = test_tmpdir().unwrap();
     let client = Scripted::with_subs(
         vec![
@@ -79,29 +79,15 @@ async fn a_background_reader_keeps_the_old_started_text_and_the_old_ended_note()
     let mut r = start(client.clone(), config(PermissionMode::Auto), d.path()).await;
     r.submit("go");
     let evs = r.until_all(&[&is_done("t1"), &job_ended(1)]).await;
-    // read-only with `background: true`: byte for byte what the model was told before
-    assert_eq!(
-        done_of(&evs, "t1").as_deref(),
-        Some(
-            "Started sub-agent job 1 (explore): \"look\". It works while you go on; you will be told when it ends. \
-             Its report is the job's output: jobs {\"action\": \"output\", \"id\": 1} (add \"wait\" to wait for it), \
-             stop it with {\"action\": \"kill\", \"id\": 1}."
-        )
-    );
+    let started = done_of(&evs, "t1").unwrap();
+    assert!(started.contains("Started sub-agent job 1") && !started.contains("bg report"), "{started}");
     release(d.path(), "go");
     r.turn().await;
     let reqs = client.main_requests();
     assert_eq!(reqs.len(), 3);
-    // the ended note of a job: the line, then the sentence that sends the model to the `jobs` tool
     let note = reqs[2].messages.iter().map(texts).find(|t| t.contains("[background jobs ended]")).unwrap_or_default();
-    let note = note[note.find("[background jobs ended]").unwrap_or(0)..].to_string();
-    assert!(
-        note.starts_with("[background jobs ended]\n- job 1 sub-agent \"look\" done (reported) after ")
-            && note
-                .ends_with(" lines of output\nRead the output with the `jobs` tool (action \"output\", the job's id)."),
-        "{note}"
-    );
-    assert!(!note.contains("bg report"), "its report is read with the tool, as before: {note}");
+    assert!(note.contains("--- report of job 1 ---\nbg report"), "{note}");
+    assert!(!note.contains("Read the output with the `jobs` tool"), "{note}");
     r.stop().await;
 }
 

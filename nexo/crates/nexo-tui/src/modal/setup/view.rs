@@ -207,7 +207,7 @@ impl Setup {
                 if let Some(c) = &self.check {
                     match (&c.error, c.latency_ms) {
                         (Some(e), _) => {
-                            say(&mut lines, &format!("✗ the test request failed: {e}"), theme.style(theme.error))
+                            say(&mut lines, &format!("✗ capability check failed: {e}"), theme.style(theme.error))
                         }
                         (None, Some(ms)) => {
                             let mut s = format!("✓ answered in {}", crate::render::blocks::fmt_ms(ms));
@@ -223,7 +223,7 @@ impl Setup {
                                 if c.called_tool { theme.style(theme.success) } else { theme.style(theme.warn) };
                             say(&mut lines, &s, style);
                         }
-                        _ => {}
+                        _ => say(&mut lines, "Catalog metadata only · no test generation", dim),
                     }
                     for s in &c.sources {
                         say(&mut lines, &format!("  {s}"), dim);

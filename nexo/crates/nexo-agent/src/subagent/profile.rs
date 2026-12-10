@@ -72,7 +72,7 @@ symbol) before you accept it. A part is done when you saw it pass, not when it s
 evidence (command and result) and path:line.";
 
 /// What `task` is for, in the text every request carries.
-pub(super) const SHORT: &str = "Delegate a self-contained task; returns a short report.";
+pub(super) const SHORT: &str = "Delegate broad or parallel work; the foreground call returns the report.";
 
 /// The most characters of a kind's description in the short text of `task`.
 pub(super) const KIND_CHARS: usize = 60;

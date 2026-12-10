@@ -88,7 +88,8 @@ impl Runtime {
         let pcfg =
             config.providers.get(&provider).cloned().ok_or_else(|| anyhow::anyhow!("unknown provider `{provider}`"))?;
         let audit = Audit::from_config(&config.audit);
-        let limits = limits::resolve(&provider, &pcfg, &model, None);
+        let vendor = nexo_providers::modellist::Snapshot::load();
+        let limits = limits::resolve(&provider, &pcfg, &model, Some(vendor.models(&provider, &pcfg)));
         let target = Target::new(&provider, pcfg, &model);
         let tools_enabled = add_shared_memory(&mut tools);
         let mounted_projects = session.mounted_projects().to_vec();
@@ -325,15 +326,11 @@ impl Runtime {
             settle_replay(&mut *state.lock().await, &mut saving).await;
         }
         spawn_catalogue_fill(&state);
-        spawn_vendor_fill(&state);
-        {
-            let on = state.lock().await.config.refreshes_models_on_start();
-            if on && !headless {
-                // the interface asks every ready provider at start, in the background
-                spawn_startup_model_refresh(&state);
-            } else if !headless || (on && !nexo_providers::modellist::cache_file().exists()) {
-                // a headless run asks only when there is no list at all; the interface with the key off keeps the daily ask
+        if state.lock().await.config.refreshes_models_on_start() {
+            if headless {
                 spawn_model_lists(&state);
+            } else {
+                spawn_startup_model_refresh(&state);
             }
         }
         spawn_job_review(&state, jobs.clone());

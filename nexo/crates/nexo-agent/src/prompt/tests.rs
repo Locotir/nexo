@@ -58,13 +58,15 @@ fn quantitative_acceptance_criteria_are_checked_at_every_prompt_size() {
 }
 
 #[test]
-fn dependent_delegation_is_sequential_at_every_prompt_size() {
+fn delegation_is_selective_and_respects_dependencies_at_every_prompt_size() {
     let d = tempfile::tempdir().unwrap();
     let cfg = AgentConfig { hermetic: true, ..AgentConfig::default() };
     let tools = ToolSet::new();
     let vol = Volatile::capture(d.path(), &cfg);
     for window in [None, Some(COMPACT_WINDOW + 1), Some(COMPACT_WINDOW), Some(TINY_WINDOW), Some(8_000)] {
         let prompt = system_prompt_with(d.path(), &cfg, &tools, window, &vol);
+        assert!(prompt.contains("Work directly by default"), "{window:?}: direct work is the default");
+        assert!(prompt.to_lowercase().contains("don't poll"), "{window:?}: completion is announced");
         assert!(prompt.contains("keep a plan visible and dispatch each step only after its prerequisites finish; parallelise only independent work"), "{window:?}");
     }
 }
@@ -776,7 +778,7 @@ fn prompt_instructs_to_reduce_unneeded_code_reads_subagents_repetition_tokens_an
         "do not read it again",
         "do not read it back",
         "no narration of routine reads and edits",
-        "do trivial direct operations yourself when delegation would add overhead",
+        "Do not hand off a quick read, edit or check",
         "no filler, stock phrases or vague attribution",
     ] {
         assert!(p.contains(guidance), "bloat-reduction guidance missing from prompt: {guidance}");
@@ -807,6 +809,7 @@ fn peer_judgment_and_requirement_check_exist_at_every_prompt_size() {
         let lower = prompt.to_lowercase();
         assert!(lower.contains("peer"), "{window:?}: peer judgment missing");
         assert!(lower.contains("object once"), "{window:?}: single clear objection missing");
+        assert!(lower.contains("unattended") && lower.contains("blocker"), "{window:?}: unattended judgment missing");
         assert!(lower.contains("every") && lower.contains("requirement"), "{window:?}: requirement check missing");
     }
 }

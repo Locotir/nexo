@@ -43,6 +43,15 @@ pub struct ProviderConfig {
     pub max_output: BTreeMap<String, u32>,
     /// The reasoning levels each model takes, as `/model` found them (`/effort` offers these).
     pub efforts: BTreeMap<String, Vec<String>>,
+    /// Usable advertised defaults, hydrated alongside `efforts`, never written to user config.
+    #[serde(skip)]
+    pub advertised_effort: BTreeMap<String, String>,
+    /// Inference target of the distinct, advertised Codex multi-agent preset. Not a wire level.
+    #[serde(skip)]
+    pub multi_agent_effort: BTreeMap<String, String>,
+    /// Live /effort selection. A removal during this session must not silently change a request.
+    #[serde(skip)]
+    pub requested_effort: BTreeMap<String, String>,
     /// The reasoning level chosen per model (`/effort`); it wins over `agent.reasoning`.
     pub effort: BTreeMap<String, String>,
     /// Settings a protocol may read (`api_version`, `bearer`, `cache`, ...), the `[providers.name.extra]` table; the README lists them.

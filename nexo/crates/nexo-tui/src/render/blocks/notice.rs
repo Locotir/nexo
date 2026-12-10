@@ -385,7 +385,10 @@ fn head_line(level: Level, head: &str, alone: bool, live: Option<Live>, w: usize
             runs.push((" · ".to_string(), theme.dim2()));
             runs.push((fmt_secs(t.elapsed().as_secs()), theme.style(theme.accent)));
         }
-        runs.push((format!("  {}", SPINNER[live.frame % SPINNER.len()]), theme.style(theme.accent)));
+        runs.push((
+            format!("  {}", crate::fx::spinner::THOUGHT.on_beat(live.frame, crate::ascii::wanted())),
+            theme.style(theme.accent),
+        ));
     }
     crate::render::wrap::wrap_runs(&runs, w, &first, &[Span::raw(" ".repeat(hang))])
 }

@@ -24,6 +24,9 @@ pub struct AgentConfig {
     pub temperature: Option<f32>,
     /// `off`, `low`, `medium`, `high`, or a token budget as a number.
     pub reasoning: Option<String>,
+    /// An explicit CLI request (not a saved default); validated against the actual, possibly resumed target.
+    #[serde(skip)]
+    pub requested_effort: Option<String>,
     /// A file whose text replaces the built-in system prompt.
     pub system_prompt_file: Option<PathBuf>,
     /// Text appended to the system prompt.
@@ -168,6 +171,7 @@ impl Default for AgentConfig {
             reasoning_budget: DEFAULT_REASONING_BUDGET,
             temperature: None,
             reasoning: None,
+            requested_effort: None,
             system_prompt_file: None,
             system_prompt_extra: None,
             hermetic: false,

@@ -8,11 +8,19 @@ pub fn anthropic_models(body: &Value) -> Vec<ModelInfo> {
             ms.iter()
                 .filter_map(|m| {
                     let caps = &m["capabilities"];
-                    let efforts = ["low", "medium", "high", "xhigh", "max"]
+                    let effort = &caps["effort"];
+                    let mut efforts: Vec<String> = ["low", "medium", "high", "xhigh", "max"]
                         .into_iter()
-                        .filter(|l| caps["effort"][*l]["supported"] == true)
+                        .filter(|l| effort[*l]["supported"] == true && effort["supported"] != false)
                         .map(String::from)
                         .collect();
+                    if let Some(options) = effort.as_object().filter(|_| effort["supported"] != false) {
+                        for (name, cap) in options {
+                            if cap["supported"] == true && !efforts.contains(name) {
+                                efforts.push(name.clone());
+                            }
+                        }
+                    }
                     Some(ModelInfo {
                         id: m["id"].as_str()?.into(),
                         display: m["display_name"].as_str().map(String::from),
@@ -20,6 +28,8 @@ pub fn anthropic_models(body: &Value) -> Vec<ModelInfo> {
                         max_output: u32_of(&m["max_tokens"]),
                         reasoning: caps["thinking"]["supported"] == true,
                         efforts,
+                        efforts_known: effort["supported"] == false
+                            || effort.as_object().is_some_and(|o| o.values().any(|v| v["supported"].is_boolean())),
                         tools: true,
                         vision: caps["image_input"]["supported"].as_bool().unwrap_or(true),
                         ..Default::default()
@@ -49,18 +59,18 @@ pub fn codex_models(body: &Value) -> Vec<ModelInfo> {
         .map(|ms| {
             ms.iter()
                 .filter_map(|m| {
-                    if m["visibility"] == "hide" {
+                    if matches!(m["visibility"].as_str(), Some("hide" | "none")) {
                         return None;
                     }
-                    let efforts: Vec<String> = m["supported_reasoning_levels"]
-                        .as_array()
-                        .map(|ls| ls.iter().filter_map(|l| l["effort"].as_str().map(String::from)).collect())
-                        .unwrap_or_default();
+                    let (efforts_known, efforts) = named_efforts(m);
                     Some(ModelInfo {
                         id: m["slug"].as_str()?.into(),
                         display: m["display_name"].as_str().map(String::from),
                         context_window: u32_of(&m["context_window"]),
                         reasoning: !efforts.is_empty(),
+                        efforts_known,
+                        multi_agent_effort: m["multi_agent_reasoning_effort"].as_str().map(String::from),
+                        default_effort: m["default_reasoning_level"].as_str().map(String::from),
                         efforts,
                         tools: true,
                         ..Default::default()
@@ -100,6 +110,27 @@ pub(super) fn u32_of(v: &Value) -> Option<u32> {
     v.as_u64().filter(|n| *n > 0 && *n <= u32::MAX as u64).map(|n| n as u32)
 }
 
+/// `/v1/language-models` includes model-wide effort levels (not guaranteed by the compact
+/// OpenAI-compatible list). Aliases may have different defaults: don't invent one for an alias.
+pub fn xai_models(v: &Value) -> Vec<ModelInfo> {
+    let mut result = Vec::new();
+    for m in v["models"].as_array().into_iter().flatten() {
+        let Some(mut info) = openai_info(m) else { continue };
+        let caps = &m["capabilities"];
+        if let Some(ls) = caps["reasoning_effort"].as_array() {
+            info.efforts_known = true;
+            info.efforts = ls.iter().filter_map(Value::as_str).map(String::from).collect();
+            info.reasoning = !info.efforts.is_empty();
+            info.default_effort = caps["default_reasoning_effort"].as_str().map(String::from);
+        }
+        result.push(info.clone());
+        for alias in m["aliases"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            result.push(ModelInfo { id: alias.into(), default_effort: None, ..info.clone() });
+        }
+    }
+    result
+}
+
 /// The entries of an OpenAI-style `/models` list, with what each vendor adds to
 /// them: `context_length` (OpenRouter, Together), `context_window` (Groq),
 /// `max_context_length` (Mistral), `max_model_len` (vLLM), prices per token
@@ -109,6 +140,13 @@ pub fn openai_models(body: &Value) -> Vec<ModelInfo> {
     let mut out: Vec<ModelInfo> = list.map(|ms| ms.iter().filter_map(openai_info).collect()).unwrap_or_default();
     out.sort_by(|a, b| a.id.cmp(&b.id));
     out
+}
+
+/// A list of names is evidence; `supported_parameters: ["reasoning_effort"]` is not.
+/// Codex supplies objects, some compatible endpoints supply strings instead.
+fn named_efforts(m: &Value) -> (bool, Vec<String>) {
+    let Some(list) = m["supported_reasoning_levels"].as_array() else { return (false, Vec::new()) };
+    (true, list.iter().filter_map(|v| v.as_str().or_else(|| v["effort"].as_str())).map(String::from).collect())
 }
 
 fn openai_info(m: &Value) -> Option<ModelInfo> {
@@ -142,12 +180,18 @@ fn openai_info(m: &Value) -> Option<ModelInfo> {
         _ => None,
     };
     let modalities = m.pointer("/architecture/input_modalities").and_then(Value::as_array);
+    let (efforts_known, efforts) = named_efforts(m);
     Some(ModelInfo {
+        efforts_known,
+        default_effort: m["default_reasoning_level"].as_str().map(String::from),
         display: m["name"].as_str().filter(|n| *n != id).map(String::from),
         context_window: context,
         max_output,
         pricing,
-        reasoning: params.iter().any(|p| *p == "reasoning" || *p == "include_reasoning") || caps["reasoning"] == true,
+        reasoning: !efforts.is_empty()
+            || params.iter().any(|p| *p == "reasoning" || *p == "include_reasoning")
+            || caps["reasoning"] == true,
+        efforts,
         tools: params.contains(&"tools") || caps["function_calling"] == true || caps["tool_calling"] == true,
         vision: modalities.is_some_and(|a| a.iter().any(|x| x == "image")) || caps["vision"] == true,
         id,

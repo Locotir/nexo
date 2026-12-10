@@ -73,6 +73,47 @@ fn project() -> tempfile::TempDir {
     d
 }
 
+#[tokio::test]
+async fn explicit_race_and_auto_cut_the_same_history_and_emit_the_same_context() {
+    let _g = config_lock().lock().await;
+    data_dir();
+    let d = project();
+    let body: String = (0..2_000).map(|i| format!("log entry {i}: check complete\n")).collect();
+    let history = [
+        Message::user("Check the log."),
+        Message::new(Role::Assistant, vec![Part::tool_call("c1", "read", json!({"path": "run.log"}))]),
+        Message::tool_results(vec![Part::tool_result("c1", body, false)]),
+        Message::assistant("Checked the log."),
+        Message::user("Move on to the next task."),
+        Message::assistant("Ready."),
+    ];
+    let file = d.path().join("config.toml");
+    let mut events = Vec::new();
+    for setting in ["", "[context]\npolicy = \"race\"", "[context]\npolicy = \" RaCe \""] {
+        std::fs::write(&file, setting).unwrap();
+        let mut cfg = cfg_window(8_000);
+        cfg.context = Config::load_files(&file, None, &d.path().join("trusted")).unwrap().context;
+        let cold = nexo_agent::context::from_config(&cfg.context);
+        assert_eq!(nexo_agent::context::describe(cold.as_ref(), 0, 0).0, "race idle");
+        let mut session = nexo_agent::Session::create(d.path(), "mock", "m1").unwrap();
+        for m in &history {
+            session.append(m).unwrap();
+        }
+        let id = session.id().to_owned();
+        drop(session);
+        let mut r = start_with(Scripted::new(vec![]), cfg, Some(id), d.path(), ToolSet::default()).await;
+        let event = r.until(|e| matches!(e, AgentEvent::Context { .. })).await.pop().unwrap();
+        let AgentEvent::Context { policy, label, history_bytes, view_bytes, .. } = &event else { unreachable!() };
+        assert_eq!(policy, "curator", "{setting}: the active engine, not the requested spelling");
+        assert!(view_bytes < history_bytes, "{setting}: the engine must actually cut the view");
+        assert_eq!(label, "race");
+        events.push(event);
+        r.stop().await;
+    }
+    assert_eq!(events[0], events[1]);
+    assert_eq!(events[0], events[2]);
+}
+
 async fn first_request(cfg: Config, cwd: &std::path::Path) -> ModelRequest {
     let client = Scripted::new(vec![Reply::Events(text("ok"))]);
     let mut r = start_with(client.clone(), cfg, None, cwd, nexo_tools::builtin()).await;

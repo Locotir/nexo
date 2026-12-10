@@ -1,4 +1,4 @@
-//! The moving parts of a running card (sub-agent face, shimmer, tail) and its clocks.
+//! The moving parts of a running card (sub-agent face and tail) and its clocks.
 
 use super::*;
 
@@ -8,47 +8,6 @@ pub(super) fn robot(running: bool, beat: usize) -> &'static str {
         "[-_-]"
     } else {
         "[o_o]"
-    }
-}
-
-/// `word` with a light running across it, frame by frame.
-pub(super) fn shimmer(word: &str, frame: usize, theme: &Theme) -> Vec<Span<'static>> {
-    shimmer_in(word, frame, theme, theme.accent)
-}
-
-/// `shimmer` whose light is `lit` instead of the accent.
-pub(super) fn shimmer_in(word: &str, frame: usize, theme: &Theme, lit: Color) -> Vec<Span<'static>> {
-    let n = word.chars().count() as f32;
-    let pos = (frame as f32 * 0.36) % (n + 8.0) - 3.0;
-    word.chars()
-        .enumerate()
-        .map(|(i, c)| {
-            let near = (1.0 - ((i as f32 - pos).abs() / 2.5)).max(0.0);
-            Span::styled(
-                c.to_string(),
-                Style::default()
-                    .fg(crate::motion::fade(theme, theme.fg, lit, near * 0.45))
-                    .add_modifier(Modifier::BOLD),
-            )
-        })
-        .collect()
-}
-
-/// Motion applied after layout so the reveal never changes the card's height or width.
-/// A finished card's text is final at once (its mark's colour flash lives in `motion::card_fx`).
-/// The compact headline is one raw span; regular tool names already use `shimmer`.
-pub fn tool_title_fx(lines: &mut [Line<'static>], card: crate::motion::Card, _elapsed: Option<u64>, theme: &Theme) {
-    if theme.mono {
-        return;
-    }
-    let Some(head) = lines.first_mut() else { return };
-    let crate::motion::Card::Running { now_ms, .. } = card else { return };
-    if let Some(title) = head.spans.get(1) {
-        // Only compact headlines are raw; leave styled labels and metadata alone.
-        if title.style == Style::default() && !title.content.trim().is_empty() {
-            let text = title.content.to_string();
-            head.spans.splice(1..2, shimmer(&text, (now_ms / 80) as usize, theme));
-        }
     }
 }
 

@@ -173,7 +173,7 @@ pub fn hints_shown(app: &App) -> bool {
 
 /// What the memory figure says while the curator is still counting a loaded conversation.
 pub(super) fn mem_waiting(spinner: usize) -> String {
-    format!("session {} counting…", SPINNER[spinner % SPINNER.len()])
+    format!("session {} counting…", crate::fx::spinner::THOUGHT.on_beat(spinner, crate::ascii::wanted()))
 }
 
 /// The right part of the hint bar with everything on it.

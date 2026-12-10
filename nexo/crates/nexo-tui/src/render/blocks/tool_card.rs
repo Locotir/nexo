@@ -6,7 +6,9 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
     };
     let (icon, istyle) = match status {
         ToolStatus::Pending => ("○", theme.dim()),
-        ToolStatus::Running => (SPINNER[o.spinner % SPINNER.len()], theme.style(theme.accent)),
+        ToolStatus::Running => {
+            (crate::fx::spinner::CALL.on_beat(o.spinner, crate::ascii::wanted()), theme.style(theme.accent))
+        }
         done => {
             let tests = name == "bash" && matches!(output, Some(o) if crate::render::summary::tests_passed(&o.content));
             crate::render::summary::end_mark(name, *done, theme, tests)
@@ -23,6 +25,7 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
         ToolStatus::Done => theme.border,
         ToolStatus::Failed => theme.error,
         ToolStatus::Denied => theme.warn,
+        ToolStatus::Skipped => theme.dim2,
     };
     let body_w = w.saturating_sub(2);
     let pad: Vec<Span<'static>> = vec![Span::styled("│ ", theme.style(rail_color))];
@@ -97,6 +100,7 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
     };
     let stat = match (status, output) {
         (ToolStatus::Denied, _) => " · denied".to_string(),
+        (ToolStatus::Skipped, _) => " · not run".to_string(),
         (_, Some(ToolOutput { display: ToolDisplay::File { text, .. }, .. })) => {
             format!(" · {}", nexo_core::count(text.lines().count(), "line"))
         }
@@ -168,11 +172,7 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
         label = crate::replay::tool_label(name);
         label.as_str()
     };
-    if matches!(status, ToolStatus::Running) && o.fx && !theme.mono {
-        head.extend(shimmer(shown, o.spinner, theme));
-    } else {
-        head.push(Span::styled(shown.to_string(), Style::default().add_modifier(Modifier::BOLD)));
-    }
+    head.push(Span::styled(shown.to_string(), Style::default().add_modifier(Modifier::BOLD)));
     head.push(Span::raw(" "));
     let used: usize =
         head.iter().map(|s| width(&s.content)).sum::<usize>() + width(&elapsed) + width(&stat) + width(chevron) + 2;

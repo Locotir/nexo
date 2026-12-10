@@ -245,33 +245,26 @@ fn assigned_session_name_outranks_the_optional_status_pieces() {
     }
 }
 
-/// The working dots count 1, 2, 3 on the beat and the line never changes width; with the animations off they
-/// stand at three.
+/// No other animation can speed up the waiting dots. Only the displayed second changes them.
 #[test]
-fn the_working_dots_cycle_and_keep_the_width() {
+fn waiting_dots_follow_seconds_without_shifting_the_clock_or_rule() {
+    use std::time::{Duration, Instant};
     let mut a = app();
-    a.opts.animations = true;
+    let t = Instant::now();
+    a.turn_started = Some(t);
     for w in [40usize, 80, 160] {
-        let mut seen = std::collections::BTreeSet::new();
-        let mut widths = std::collections::BTreeSet::new();
-        for beat in 0..18 {
-            a.spinner = beat;
+        for (ms, dots) in [(0, ".  "), (1000, ".. "), (2000, "..."), (3000, ".  ")] {
+            a.opts.animations = true;
+            a.fx.clock = Some(t + Duration::from_millis(ms));
             let line = nexo_tui::ui::activity_line(&a, "Thinking", w);
-            let t: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-            let at = t.find("Thinking").unwrap() + "Thinking".len();
-            seen.insert(t[at..at + 3].trim_end().to_string());
-            widths.insert(t.chars().count());
-            assert!(t[at + 3..].starts_with(' ') || t[at + 3..].starts_with('─'), "{w}: {t}");
+            assert_eq!(line.width(), w);
+            assert!(line.spans.iter().any(|s| s.content == format!("Thinking{dots}")));
+            a.spinner += 5;
+            a.fx.clock = Some(t + Duration::from_millis(ms + 300));
+            assert_eq!(nexo_tui::ui::activity_line(&a, "Thinking", w), line);
+            a.opts.animations = false;
+            let still = nexo_tui::ui::activity_line(&a, "Thinking", w);
+            assert!(still.spans.iter().any(|s| s.content == "Thinking..."));
         }
-        assert_eq!(seen.len(), 3, "{w}: {seen:?}");
-        assert!(seen.contains(".") && seen.contains("..") && seen.contains("..."), "{w}: {seen:?}");
-        assert_eq!(widths.len(), 1, "{w}: width jumps: {widths:?}");
-    }
-    a.opts.animations = false;
-    for beat in 0..18 {
-        a.spinner = beat;
-        let t: String =
-            nexo_tui::ui::activity_line(&a, "Thinking", 80).spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(t.contains("Thinking..."), "{t}");
     }
 }

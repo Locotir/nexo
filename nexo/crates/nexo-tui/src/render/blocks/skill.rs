@@ -10,11 +10,20 @@ pub(super) fn card(b: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: &mut
         ToolStatus::Done => ("loaded", "✦", theme.success),
         ToolStatus::Failed => ("error", "✗", theme.error),
         ToolStatus::Denied => ("error · denied", "⊘", theme.warn),
+        ToolStatus::Skipped => ("not run", "–", theme.dim2),
     };
     let name = args.get("name").and_then(Value::as_str).unwrap_or("Unknown");
     // Do not let a tool argument create extra transcript rows or terminal controls.
     let name: String = name.chars().filter(|c| !c.is_control()).take(160).collect();
-    let suffix = format!(" | {label}");
+    // What entered the context: the whole text the `skill` tool returned (body, arguments and any
+    // reveal note), at the context estimate's four characters a token. Only for a real load.
+    let size = match (status, output) {
+        (ToolStatus::Done, Some(out)) if !out.is_error => {
+            format!(" · ~{} tok", fmt_k(out.content.chars().count() as u64 / 4))
+        }
+        _ => String::new(),
+    };
+    let suffix = format!(" | {label}{size}");
     let prefix = format!("{} {icon} Skill · ", if *folded { "▸" } else { "▾" });
     let room = w.saturating_sub(width(&prefix) + width(&suffix));
     let name = truncate(&name, room);
@@ -113,6 +122,33 @@ mod tests {
                 *folded = false;
             }
             assert!(b.render(80, &theme, opts()).len() > 1);
+        }
+    }
+
+    #[test]
+    fn loaded_skill_shows_its_context_size_only_when_loaded() {
+        let theme = Theme::dark();
+        let row = |status, out: Option<ToolOutput>| {
+            let mut b = skill(status);
+            if let Block::Tool { output, .. } = &mut b {
+                *output = out;
+            }
+            markdown::text_of(&b.render(80, &theme, opts())[0])
+        };
+        // 4800 characters at four a token: the whole delivered text, counted once
+        let text = row(ToolStatus::Done, Some(ToolOutput::ok("x".repeat(4800))));
+        assert!(text.contains("Skill · Verify | loaded · ~1.2k tok"), "{text}");
+        assert!(row(ToolStatus::Done, Some(ToolOutput::ok("abcdefgh"))).ends_with("| loaded · ~2 tok"));
+        for (status, out) in [
+            (ToolStatus::Pending, None),
+            (ToolStatus::Running, None),
+            (ToolStatus::Done, None),
+            (ToolStatus::Done, Some(ToolOutput::error("x".repeat(4800)))),
+            (ToolStatus::Failed, Some(ToolOutput::error("x".repeat(4800)))),
+            (ToolStatus::Skipped, Some(ToolOutput::error("x".repeat(4800)))),
+        ] {
+            let text = row(status, out);
+            assert!(!text.contains("tok"), "{text}");
         }
     }
 

@@ -112,6 +112,13 @@ impl OpenAiChat {
                 body["prompt_cache_key"] = json!(k);
             }
         }
+        if let Some(level) = &req.named_effort {
+            if host_is(cfg, "openrouter.ai") {
+                body["reasoning"] = json!({"effort": level});
+            } else {
+                body["reasoning_effort"] = json!(level);
+            }
+        }
         for (k, v) in &req.extra {
             if req.output_ceiling.is_some()
                 && k != &max_key

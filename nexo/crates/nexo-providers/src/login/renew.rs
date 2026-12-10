@@ -194,6 +194,7 @@ pub fn apply(cfg: &ProviderConfig, cred: &Credential) -> ProviderConfig {
             }
         }
         Some("codex") => {
+            c.login = Some("codex".into());
             let mut set = |k: &str, v: &str| {
                 c.headers.entry(k.to_string()).or_insert_with(|| v.to_string());
             };

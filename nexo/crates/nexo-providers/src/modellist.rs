@@ -25,6 +25,10 @@ struct Stored {
     at: u64,
     /// Where it was asked: a list from another address is not this provider's.
     base_url: String,
+    /// Distinguish an API key endpoint from a subscription or a different protocol at the same address.
+    /// No credentials or headers are part of the key. Old entries are stale but usable offline.
+    #[serde(default)]
+    route: Option<(String, Option<String>, String)>,
     models: Vec<String>,
     #[serde(default)]
     details: Vec<ModelInfo>,
@@ -57,6 +61,7 @@ fn save(file: &Path, store: &Store) {
 }
 
 /// The model ids the vendor listed last time for `provider` at `base_url`, from `file`.
+#[cfg(test)]
 fn listed(store: &Store, provider: &str, base_url: &str) -> Vec<String> {
     store.providers.get(provider).filter(|s| s.base_url == base_url).map(|s| s.models.clone()).unwrap_or_default()
 }
@@ -65,38 +70,40 @@ fn listed(store: &Store, provider: &str, base_url: &str) -> Vec<String> {
 #[derive(Debug, Default, Clone)]
 pub struct Snapshot(Store);
 
+fn route(name: &str, cfg: &ProviderConfig) -> (String, Option<String>, String) {
+    (cfg.protocol.clone(), cfg.login.clone(), cfg.auth.clone().unwrap_or_else(|| name.into()))
+}
+
+impl Stored {
+    fn matches(&self, name: &str, cfg: &ProviderConfig) -> bool {
+        self.base_url == cfg.base_url && self.route.as_ref().is_none_or(|r| r == &route(name, cfg))
+    }
+}
+
 impl Snapshot {
     pub fn load() -> Snapshot {
         Snapshot(load(&cache_file()))
     }
 
-    pub fn details(&self, provider: &str, base_url: &str, model: &str) -> Option<ModelInfo> {
-        self.0
-            .providers
-            .get(provider)
-            .filter(|s| s.base_url == base_url)?
-            .details
-            .iter()
-            .find(|m| m.id == model)
-            .cloned()
+    pub fn ids(&self, name: &str, cfg: &ProviderConfig) -> &[String] {
+        self.0.providers.get(name).filter(|s| s.matches(name, cfg)).map_or(&[], |s| s.models.as_slice())
+    }
+
+    pub fn models(&self, name: &str, cfg: &ProviderConfig) -> &[ModelInfo] {
+        self.0.providers.get(name).filter(|s| s.matches(name, cfg)).map_or(&[], |s| s.details.as_slice())
+    }
+
+    pub fn detail(&self, name: &str, cfg: &ProviderConfig, model: &str) -> Option<ModelInfo> {
+        self.models(name, cfg).iter().find(|m| m.id == model).cloned().or_else(|| {
+            self.ids(name, cfg)
+                .iter()
+                .any(|id| id == model)
+                .then(|| ModelInfo { id: model.into(), ..Default::default() })
+        })
     }
 }
 
-/// Cached vendor metadata, scoped to the configured endpoint. Old id-only caches remain readable.
-pub fn details(provider: &str, base_url: &str, model: &str) -> Option<ModelInfo> {
-    details_from(&cache_file(), provider, base_url, model)
-}
-
-/// Every cached model of `provider` at `base_url`, read once (for a reader that looks at many models).
-pub fn provider_details(provider: &str, base_url: &str) -> Vec<ModelInfo> {
-    load(&cache_file())
-        .providers
-        .get(provider)
-        .filter(|s| s.base_url == base_url)
-        .map(|s| s.details.clone())
-        .unwrap_or_default()
-}
-
+#[cfg(test)]
 fn details_from(file: &Path, provider: &str, base_url: &str, model: &str) -> Option<ModelInfo> {
     load(file)
         .providers
@@ -115,7 +122,7 @@ pub fn choices(cfg: &Config) -> Vec<(String, String)> {
 
 /// [`choices`] with the catalogue and the vendor file given.
 pub fn choices_from(cfg: &Config, catalogue: Option<&Catalogue>, vendor_file: &Path) -> Vec<(String, String)> {
-    let store = load(vendor_file);
+    let snapshot = Snapshot(load(vendor_file));
     let mut out: Vec<(String, String)> = Vec::new();
     for (name, p) in &cfg.providers {
         if !p.ready(name) {
@@ -128,19 +135,33 @@ pub fn choices_from(cfg: &Config, catalogue: Option<&Catalogue>, vendor_file: &P
             }
         };
         // what the person wrote is offered as it is; the default is never left out
-        for m in &p.models {
+        let live = snapshot.ids(name, p);
+        // Built-in lists and models.dev are suggestions, not the account's entitlements. Keep
+        // genuinely configured/custom IDs, but don't reintroduce a withdrawn preset after a refresh.
+        let explicit = cfg.explicit_providers.as_ref().map(|all| all.get(name));
+        let pinned = if live.is_empty() || explicit.is_none() {
+            &p.models[..]
+        } else {
+            explicit.flatten().map_or(&[][..], |p| p.models.as_slice())
+        };
+        for m in pinned {
             add(&mut ids, m);
         }
-        if let Some(d) = &p.default_model {
+        if let Some(d) = p.default_model.as_ref().filter(|d| {
+            live.is_empty()
+                || explicit.is_none()
+                || live.contains(d)
+                || explicit.flatten().and_then(|p| p.default_model.as_ref()) == Some(d)
+        }) {
             add(&mut ids, d);
         }
-        for m in listed(&store, name, &p.base_url) {
-            let chat = catalogue.map_or(!catalogue::looks_like_non_chat(&m), |c| c.is_chat(name, &m));
+        for m in live {
+            let chat = catalogue.map_or(!catalogue::looks_like_non_chat(m), |c| c.is_chat(name, m));
             if chat {
-                add(&mut ids, &m);
+                add(&mut ids, m);
             }
         }
-        if let Some(c) = catalogue {
+        if let Some(c) = catalogue.filter(|_| live.is_empty()) {
             for m in c.chat_models_of(name) {
                 add(&mut ids, &m);
             }
@@ -216,16 +237,25 @@ where
     {
         let mut tried = TRIED.lock().unwrap_or_else(|e| e.into_inner());
         for (name, p) in &cfg.providers {
+            // In the merged CLI config a no-key preset (e.g. localhost) is not evidence that
+            // a server is configured. A real credential, explicit stanza or active target is.
+            if cfg.explicit_providers.as_ref().is_some_and(|explicit| !explicit.contains_key(name))
+                && !p.needs_key()
+                && cfg.provider.as_ref() != Some(name)
+            {
+                continue;
+            }
             if !p.ready(name) {
                 continue;
             }
             let fresh = store.providers.get(name).is_some_and(|s| {
-                s.base_url == p.base_url
+                s.matches(name, p)
+                    && s.route.is_some()
                     && nexo_core::auth::now().checked_sub(s.at).is_some_and(|age| age < ttl.as_secs())
             });
             // A failed endpoint must not delay discovery after the person changes
             // the provider address. Scope retries exactly like the on-disk metadata.
-            let key = format!("{:?}", (file, name, &p.base_url));
+            let key = format!("{:?}", (file, name, &p.base_url, route(name, p)));
             let recent = tried.iter().any(|(k, t)| *k == key && t.elapsed() < RETRY);
             if fresh || recent {
                 continue;
@@ -247,14 +277,15 @@ where
                 Ok(Ok(models)) if models.is_empty() => Err(RefreshFailure::Empty),
                 Ok(Ok(models)) => Ok(models),
             };
-            (name, p.base_url, r)
+            (name, r)
         }
     }))
     .await;
+    let _guard = WRITER.lock().unwrap_or_else(|e| e.into_inner());
     let mut store = load(file);
     let before = store.clone();
     let mut failures = Vec::new();
-    for (name, base_url, models) in answers {
+    for (name, models) in answers {
         let models = match models {
             Ok(models) => models,
             Err(reason) => {
@@ -262,21 +293,58 @@ where
                 continue;
             }
         };
-        store.providers.insert(
-            name,
-            Stored {
-                at: nexo_core::auth::now(),
-                base_url,
-                models: models.iter().map(|m| m.id.clone()).collect(),
-                details: models,
-            },
-        );
+        let cfg = &cfg.providers[&name];
+        replace(&mut store, &name, cfg, models);
     }
     let changed = store != before;
     if changed {
         save(file, &store);
     }
     RefreshReport { changed, failures }
+}
+
+/// Keep confirmed levels across ID-only answers, never across routes. Explicit lists (including
+/// empty) replace wholesale. A disappeared ID drops out with all its details. Fresh selection
+/// metadata and the timestamp are committed atomically only after the whole list succeeded.
+fn replace(store: &mut Store, name: &str, cfg: &ProviderConfig, mut models: Vec<ModelInfo>) {
+    if let Some(old) = store.providers.get(name).filter(|s| s.matches(name, cfg)) {
+        for m in &mut models {
+            if !m.efforts_known && m.efforts.is_empty() {
+                if let Some(previous) =
+                    old.details.iter().find(|p| p.id == m.id && (p.efforts_known || !p.efforts.is_empty()))
+                {
+                    m.efforts_known = true;
+                    m.efforts.clone_from(&previous.efforts);
+                    m.default_effort.clone_from(&previous.default_effort);
+                    m.multi_agent_effort.clone_from(&previous.multi_agent_effort);
+                }
+            }
+        }
+    }
+    store.providers.insert(
+        name.into(),
+        Stored {
+            at: nexo_core::auth::now(),
+            base_url: cfg.base_url.clone(),
+            route: Some(route(name, cfg)),
+            models: models.iter().map(|m| m.id.clone()).collect(),
+            details: models,
+        },
+    );
+}
+
+/// Shared by the TTL task, an explicitly requested `nexo models` GET and the authenticated
+/// setup wizard. Hold the lock only for the local read-modify-rename, never during network IO.
+static WRITER: Mutex<()> = Mutex::new(());
+pub fn remember(name: &str, cfg: &ProviderConfig, models: Vec<ModelInfo>) {
+    if models.is_empty() {
+        return;
+    }
+    let _guard = WRITER.lock().unwrap_or_else(|e| e.into_inner());
+    let file = cache_file();
+    let mut store = load(&file);
+    replace(&mut store, name, cfg, models);
+    save(&file, &store);
 }
 
 #[cfg(test)]
@@ -370,7 +438,7 @@ mod tests {
         );
         let got = choices_from(&c, Some(&catalogue()), &f);
         let xai: Vec<&str> = got.iter().filter(|(p, _)| p == "xai").map(|(_, m)| m.as_str()).collect();
-        assert_eq!(xai, ["grok-4.7", "grok-5", "grok-4.3"]);
+        assert_eq!(xai, ["grok-4.7", "grok-5"]);
     }
 
     #[tokio::test]
@@ -408,7 +476,13 @@ mod tests {
         let mut store = Store::default();
         store.providers.insert(
             "xai".into(),
-            Stored { at: u64::MAX, base_url: base.clone(), models: vec![old.id.clone()], details: vec![old.clone()] },
+            Stored {
+                at: u64::MAX,
+                base_url: base.clone(),
+                models: vec![old.id.clone()],
+                details: vec![old.clone()],
+                ..Default::default()
+            },
         );
         save(&f, &store);
         let asked = std::sync::atomic::AtomicUsize::new(0);
@@ -459,7 +533,13 @@ mod tests {
         let fresh = nexo_core::auth::now();
         store.providers.insert(
             "xai".into(),
-            Stored { at: fresh, base_url: base.clone(), models: vec!["old".into()], details: vec![old.clone()] },
+            Stored {
+                at: fresh,
+                base_url: base.clone(),
+                models: vec!["old".into()],
+                details: vec![old.clone()],
+                ..Default::default()
+            },
         );
         save(&f, &store);
         // a list from a minute ago is not asked again by the daily rule, but is by the startup one
@@ -508,7 +588,13 @@ mod tests {
         let mut store = Store::default();
         store.providers.insert(
             "xai".into(),
-            Stored { at: 1, base_url: old_base.clone(), models: vec![old.id.clone()], details: vec![old.clone()] },
+            Stored {
+                at: 1,
+                base_url: old_base.clone(),
+                models: vec![old.id.clone()],
+                details: vec![old.clone()],
+                ..Default::default()
+            },
         );
         save(&f, &store);
         let asked = std::sync::atomic::AtomicUsize::new(0);

@@ -163,10 +163,14 @@ impl App {
                     }
                     v
                 }
-                Block::Tool { name, args, status, output, folded: true, .. }
+                Block::Tool { id, name, args, status, output, folded: true, .. }
                     if self.busy
                         && self.group_of(i).is_none()
-                        && !matches!(status, ToolStatus::Pending | ToolStatus::Failed | ToolStatus::Denied)
+                        && !self.batch_ids.contains(id)
+                        && !matches!(
+                            status,
+                            ToolStatus::Pending | ToolStatus::Failed | ToolStatus::Denied | ToolStatus::Skipped
+                        )
                         && !matches!(name.as_str(), "task" | "exit_plan" | "ask_user" | "skill")
                         && !matches!(
                             output,
@@ -264,7 +268,7 @@ impl App {
             if !compact_live_tool {
                 if let Block::Tool { id, output: Some(_), status, .. } = &self.blocks[i] {
                     // a failed or refused call has no price to tag
-                    let tagged = !matches!(status, ToolStatus::Failed | ToolStatus::Denied);
+                    let tagged = !matches!(status, ToolStatus::Failed | ToolStatus::Denied | ToolStatus::Skipped);
                     if let (true, Some(m), Some(head)) = (tagged, self.marks.get(id), lines.first_mut()) {
                         let cost = self.call_cost(id, *m);
                         // one cell stays free at the right: the scrollbar sits there and the price must not touch it
@@ -283,10 +287,7 @@ impl App {
                         .get(i)
                         .and_then(|l| l.born)
                         .map_or(u64::MAX, |t| now.saturating_duration_since(t).as_millis() as u64);
-                    Some(crate::motion::Card::Running {
-                        now_ms: now.saturating_duration_since(self.opened).as_millis() as u64,
-                        since_ms: born,
-                    })
+                    Some(crate::motion::Card::Running { since_ms: born })
                 } else {
                     let ok = self.card_ok(i);
                     self.looks.get(i).and_then(|l| l.done_at).map(|t| crate::motion::Card::Done {
@@ -296,11 +297,6 @@ impl App {
                 };
                 if let Some(card) = card {
                     crate::motion::card_fx(&mut lines, card, &self.theme);
-                    let elapsed = match &self.blocks[i] {
-                        Block::Tool { elapsed_ms, .. } => *elapsed_ms,
-                        _ => None,
-                    };
-                    crate::render::blocks::tool_title_fx(&mut lines, card, elapsed, &self.theme);
                 }
             }
             if self.fx_on() && self.is_error_block(i) {

@@ -27,11 +27,8 @@ fn xhigh_offered(cfg: &ProviderConfig, model: &str) -> bool {
 /// Refuses, before anything is sent, `ultra` on any Anthropic model or `xhigh` on an adaptive model that
 /// does not offer it: the level is never lowered in silence (`effort_name` keeps lowering only as a last guard).
 pub(super) fn check_effort(cfg: &ProviderConfig, req: &ModelRequest) -> Result<(), nexo_core::ProviderError> {
-    if matches!(req.reasoning, Some(ReasoningConfig::Effort(Effort::Ultra))) {
-        return Err(nexo_core::ProviderError::new(
-            nexo_core::ErrorKind::BadRequest,
-            format!("{} does not offer effort `ultra`; pick a supported level with /effort", req.model),
-        ));
+    if let Some(ReasoningConfig::Effort(e)) = req.reasoning {
+        crate::efforts::check_wire(cfg, &req.model, e.as_str())?;
     }
     let asked = match req.reasoning {
         Some(ReasoningConfig::Effort(Effort::Xhigh)) => true,
@@ -60,12 +57,13 @@ pub(super) fn effort_name(r: ReasoningConfig, cfg: &ProviderConfig, model: &str)
         ReasoningConfig::Budget(b) => Effort::from_budget(b),
     };
     Some(match e {
+        Effort::None | Effort::Ultra => return None,
         Effort::Minimal | Effort::Low => "low",
         Effort::Medium => "medium",
         Effort::High => "high",
         Effort::Xhigh if xhigh_offered(cfg, model) => "xhigh",
         Effort::Xhigh => "high",
-        Effort::Max | Effort::Ultra => "max",
+        Effort::Max => "max",
     })
 }
 
@@ -252,6 +250,12 @@ impl Anthropic {
         if !req.stop.is_empty() {
             body["stop_sequences"] = json!(req.stop);
         }
+        if !broken_round {
+            if let Some(level) = &req.named_effort {
+                body["thinking"] = json!({"type":"adaptive"});
+                body["output_config"] = json!({"effort":level});
+            }
+        }
         for (k, v) in &req.extra {
             // the models of the 5.5 line reject sampling parameters whatever their value
             if req.output_ceiling.is_some() && k == "max_tokens" {
@@ -289,10 +293,12 @@ impl Anthropic {
         // a round whose thinking block another model made keeps its settings here: the 5.5 API drops a block it
         // cannot read by itself, and the None branch below would strip every block of the history (a history edit:
         // the messages cache and every later block are lost)
-        let effort = req.reasoning.map_or(Some("medium"), |r| effort_name(r, cfg, &req.model));
+        let effort = req.reasoning.and_then(|r| effort_name(r, cfg, &req.model));
         match effort {
-            Some(e) => {
-                body["output_config"] = json!({"effort": e});
+            e if e.is_some() || req.reasoning.is_none() => {
+                if let Some(e) = e {
+                    body["output_config"] = json!({"effort": e});
+                }
                 let mut thinking = json!({"type": "adaptive"});
                 // thinking blocks are valid only for the history they were made in; the curator rewrites
                 // history, so a block whose prefix changed is dropped by the API instead of failing the call
@@ -301,7 +307,7 @@ impl Anthropic {
                 }
                 body["thinking"] = thinking;
             }
-            None => {
+            _ => {
                 // reasoning off: Sonnet has a lowest setting, Haiku can be disabled; Opus 5.5 always thinks and takes nothing
                 if let Some(t) = off_thinking(&req.model) {
                     body["thinking"] = json!({"type": t});

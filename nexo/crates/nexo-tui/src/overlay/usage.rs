@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod providers;
+
 /// Eight levels of a sparkline.
 pub(super) const SPARK: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
@@ -17,63 +19,12 @@ pub fn sparkline(values: &[u64], w: usize, t: f64) -> String {
         .collect()
 }
 
-/// What is left of the subscription plan: each window with its bar, the share left and when it starts over.
-pub(super) fn plan_lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
-    let theme = &app.theme;
-    let now = nexo_core::auth::now() as i64;
-    let fresh = app.quota.status_line(now).map(|t| Line::from(Span::styled(t, theme.dim())));
-    let Some(plan) = &app.plan_usage else {
-        // nothing came back for this provider: one line, in the row the figures would have followed
-        let mut out =
-            vec![Line::from(Span::styled(format!("no plan or rate-limit figure from {}", app.provider), theme.dim()))];
-        out.extend(fresh);
-        return out;
-    };
-    let mut out = vec![Line::default()];
-    let mut head = plan.detail(now).remove(0);
-    if !plan.is_limits() {
-        head.push_str(" plan");
-    }
-    out.push(Line::from(Span::styled(head, theme.bold(theme.fg))));
-    out.extend(fresh);
-    let cells = w.saturating_sub(40).clamp(8, 24);
-    for m in &plan.meters {
-        let share = m.left_pct() / 100.0;
-        let colour = if m.used_pct >= 100.0 {
-            theme.error
-        } else if m.used_pct >= 80.0 {
-            theme.warn
-        } else {
-            theme.accent
-        };
-        let when = match (m.resets_in(now), m.resets_at) {
-            (Some(s), _) => format!("resets in {}", nexo_providers::usage::long_span(s)),
-            (None, Some(_)) => "has reset since".to_string(),
-            (None, None) => String::new(),
-        };
-        let mut spans = vec![Span::raw(format!("{:<9}", m.label))];
-        spans.extend(bar_spans(theme, share, cells, colour, t));
-        spans.push(Span::styled(format!(" {:>3.0}% left  ", m.left_pct()), theme.style(colour)));
-        spans.push(Span::styled(
-            match m.counts {
-                Some((u, n)) => format!("{}/{n}  {when}", n.saturating_sub(u)),
-                None => when,
-            },
-            theme.dim(),
-        ));
-        out.push(Line::from(spans));
-    }
-    if let Some(c) = &plan.credits {
-        out.push(Line::from(Span::styled(format!("credits   {c}"), theme.dim())));
-    }
-    out
-}
-
 pub(super) fn usage_lines(app: &App, w: usize, t: f64, period: Period) -> Vec<Line<'static>> {
     let theme = &app.theme;
+    let plan_account = providers::on_plan(app);
     let u = app.session_usage;
     let mut out = Vec::new();
-    if app.on_plan() {
+    if plan_account {
         out.push(Line::from(Span::styled(crate::app::plan_value(app.cost * t), theme.dim())));
         out.push(Line::from(Span::styled("this session".to_string(), theme.dim())));
     } else {
@@ -82,10 +33,10 @@ pub(super) fn usage_lines(app: &App, w: usize, t: f64, period: Period) -> Vec<Li
             Span::styled("  this session".to_string(), theme.dim()),
         ]));
     }
-    out.extend(plan_lines(app, w, t));
+    out.extend(providers::lines(app, w, t));
     // The provider's own tools are authoritative, not the cached plan reading.
     let login = app.opts.providers.iter().find(|(name, _)| name == &app.provider).and_then(|(_, c)| c.login.as_deref());
-    if let Some((guidance, tool)) = match login {
+    if let Some((guidance, tool)) = match login.filter(|_| plan_account) {
         Some("codex" | "chatgpt") => Some(("Check resets and redemption in:", "Codex CLI: /usage")),
         Some("claude") => Some(("Check usage and reset in:", "https://claude.ai/settings/usage")),
         _ => None,
@@ -139,7 +90,7 @@ pub(super) fn usage_lines(app: &App, w: usize, t: f64, period: Period) -> Vec<Li
         for (label, spent, limit) in [("session", s, sl), ("today", d, dl)] {
             let mut spans = vec![
                 Span::raw(format!("{label:<9}")),
-                if app.on_plan() {
+                if plan_account {
                     Span::styled(format!("≈${spent:.4} API value"), theme.dim())
                 } else {
                     Span::styled(format!("${spent:.4}"), theme.style(theme.money))

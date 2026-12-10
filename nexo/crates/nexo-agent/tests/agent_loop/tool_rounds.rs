@@ -391,9 +391,17 @@ async fn a_valid_call_after_an_unknown_tool_in_one_message_is_not_run() {
     ];
     let client = Scripted::new(vec![Reply::Events(two), Reply::Events(text("ok"))]);
     let mut r = start(client.clone(), config(PermissionMode::Auto), None, d.path()).await;
-    r.next().await;
+    let AgentEvent::Ready { session_id, .. } = r.next().await else { panic!("expected a session") };
     r.send(AgentCommand::Submit { text: "go".into(), attachments: vec![] });
     let evs = r.turn().await;
+    let skipped = ToolOutput::error(
+        "not run: the call before it in this message failed. Read its result, then send this call again if it is still wanted.",
+    )
+    .with_display(nexo_core::ToolDisplay::Skipped);
+    assert!(evs
+        .iter()
+        .any(|e| matches!(e, AgentEvent::ToolDone { id, output, .. } if id == "r1" && *output == skipped)));
+    assert!(evs.iter().any(|e| matches!(e, AgentEvent::ToolDone { id, output, .. } if id == "u1" && output.display == nexo_core::ToolDisplay::Plain)));
     assert!(!evs.iter().any(|e| matches!(e, AgentEvent::ToolStart { .. })), "neither call starts");
     assert_eq!(end_of(&evs), TurnEnd::Done);
     // An unknown tool runs alone, so its error stops the calls after it; both calls are still answered, in order.
@@ -406,11 +414,20 @@ async fn a_valid_call_after_an_unknown_tool_in_one_message_is_not_run() {
         ) => {
             assert_eq!((a.as_str(), b.as_str()), ("u1", "r1"));
             assert!(nexo_core::message::result_text(ca).contains("unknown tool"));
-            assert!(nexo_core::message::result_text(cb).starts_with("not run:"));
+            assert_eq!(nexo_core::message::result_text(cb), skipped.content);
         }
         other => panic!("two paired error results expected, got {other:?}"),
     }
     r.stop().await;
+    // A fresh run reads the session file, including the display held alongside the model's result.
+    let mut resumed = start(client.clone(), config(PermissionMode::Auto), Some(session_id), d.path()).await;
+    let replay = resumed.until(|e| matches!(e, AgentEvent::ModelLimits { .. })).await;
+    assert!(replay
+        .iter()
+        .any(|e| matches!(e, AgentEvent::ToolDone { id, output, .. } if id == "r1" && *output == skipped)));
+    assert!(!replay.iter().any(|e| matches!(e, AgentEvent::ToolStart { .. })));
+    assert_eq!(client.requests().len(), 2, "replaying the skip makes no request");
+    resumed.stop().await;
 }
 
 #[tokio::test]

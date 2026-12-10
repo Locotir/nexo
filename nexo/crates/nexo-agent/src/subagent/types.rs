@@ -37,8 +37,6 @@ pub(crate) struct Started {
     pub run_id: String,
     pub rx: tokio::sync::oneshot::Receiver<Ended>,
     pub attached: Arc<AtomicBool>,
-    /// Its report is also the job's report (what the ended note carries).
-    pub inline: bool,
     /// What it has spent so far; stays readable when the registry lets go of the run.
     pub meter: nexo_core::subs::SubMeter,
 }

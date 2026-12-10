@@ -264,6 +264,7 @@ pub fn end_mark(
     match status {
         S::Failed => ("✗", plain(theme.error)),
         S::Denied => ("⊘", plain(theme.warn)),
+        S::Skipped => ("–", if theme.mono { Style::default() } else { theme.dim() }),
         S::Running | S::Pending => ("…", plain(theme.accent)),
         S::Done => match kind_of(tool) {
             None => ("✓", plain(theme.success)),

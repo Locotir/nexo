@@ -26,6 +26,29 @@ fn the_work_line_alone_asks_for_one_frame_a_second_and_never_motion() {
 }
 
 #[test]
+fn a_mode_change_shows_the_new_name_and_preserves_every_draft_cell() {
+    let (mut a, _rx) = app();
+    let t = a.opened + std::time::Duration::from_secs(10);
+    fx_at(&mut a, t, 0);
+    a.input.set_text("draft stays here");
+    a.handle_agent(AgentEvent::PermissionModeChanged { mode: PermissionMode::Plan });
+    for ms in [0, 60, 120, 239, 300, 1500] {
+        fx_at(&mut a, t, ms);
+        let buf = buf_of(&mut a, 80, 24);
+        let e = a.editor_area;
+        let rule = e.y - 1;
+        let row: String = (0..buf.area.width).map(|x| buf[(x, rule)].symbol()).collect();
+        assert!(row.starts_with("─ ◇ plan "), "{ms}: {row}");
+        assert!((0..buf.area.width)
+            .filter(|x| buf[(*x, rule)].symbol() == "─")
+            .all(|x| buf[(x, rule)].fg == a.theme.border));
+        assert_eq!(buf[(e.x - 2, e.y)].fg, a.theme.border);
+        let draft: String = (e.x..e.x + 16).map(|x| buf[(x, e.y)].symbol()).collect();
+        assert_eq!(draft, "draft stays here");
+    }
+}
+
+#[test]
 fn a_changed_map_cell_decays_on_the_beat_not_on_frames() {
     let (mut a, _rx) = app();
     let t0 = a.opened + std::time::Duration::from_secs(10);

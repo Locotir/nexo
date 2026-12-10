@@ -108,11 +108,12 @@ impl Flags {
 /// `--effort`: a level name or a token budget; whether the model takes it is checked where the request is built.
 fn effort_arg(s: &str) -> Result<String, String> {
     let e = s.trim().to_ascii_lowercase();
-    let known = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"];
-    if known.contains(&e.as_str()) || e.parse::<u32>().is_ok_and(|n| n > 0) {
+    if (nexo_core::Effort::parse(&e).is_some() || matches!(e.as_str(), "off" | "on" | "none" | "default" | "ultra"))
+        || e.parse::<u32>().is_ok_and(|n| n > 0)
+    {
         Ok(e)
     } else {
-        Err("use off, minimal, low, medium, high, xhigh, max or a token budget".into())
+        Err("use a model effort from /effort, default, or a token budget".into())
     }
 }
 
@@ -257,11 +258,8 @@ pub async fn run(
         Err(e) => return usage(&e),
     };
     if let Some(e) = &flags.effort {
-        // over the model's own setting too: this run asked for it
-        if let Some(c) = config.providers.get_mut(&picked.provider) {
-            c.effort.remove(&picked.model);
-        }
-        config.agent.reasoning = Some(e.clone());
+        // A pinned request is not a saved default. Check it on the actual (possibly resumed) target.
+        config.agent.requested_effort = Some(e.clone());
     }
     let fmt = format_asked(&flags, legacy_json);
     let stream_in = flags.input_format == Some(InputFormat::StreamJson);

@@ -13,7 +13,7 @@ use crate::app::{
 use crate::modal::{Modal, PickKind};
 use crate::overlay;
 use crate::palette::{PaletteKind, MAX_ROWS};
-use crate::render::blocks::{fmt_k, todo_counts, SPINNER};
+use crate::render::blocks::{fmt_k, todo_counts};
 use crate::render::markdown::{inline_md, tint_plain};
 use crate::render::wrap::{truncate, width, wrap_plain};
 use crate::scrollbar::{self, Bar, Target};
@@ -498,7 +498,7 @@ mod tests {
     #[test]
     fn the_wait_line_has_no_crest_and_a_fixed_glyph() {
         assert_eq!(super::WAIT_GLYPH, "•");
-        assert!(!SPINNER.contains(&super::WAIT_GLYPH));
+        assert!(!crate::render::blocks::SPINNER.contains(&super::WAIT_GLYPH));
     }
 
     #[test]

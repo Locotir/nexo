@@ -149,6 +149,8 @@ pub struct App {
     race_items: Vec<nexo_core::agent::RaceItem>,
     race_request: u64,
     history_blocks: std::collections::HashMap<usize, usize>,
+    /// Calls asked together in one model message (two or more): each keeps its own row in sight.
+    batch_ids: std::collections::HashSet<String>,
     /// `/diff`: the full-screen change viewer, when open.
     pub diffview: Option<crate::diffview::DiffView>,
     pending_permissions: VecDeque<PermissionRequest>,
@@ -162,8 +164,6 @@ pub struct App {
     pub(crate) reply_started: Option<Instant>,
     /// When the interface opened (the banner's mark lights up for a moment).
     pub opened: Instant,
-    /// The gauge's fill as drawn, easing towards the real share (0..1).
-    pub gauge_shown: f64,
     /// The cost as the bar shows it: it rolls up to `cost` like a meter.
     pub cost_shown: f64,
     /// Billed tokens as the bar shows them: they roll like the cost.
@@ -499,7 +499,7 @@ pub struct App {
 }
 
 /// How long a block takes to fade in, and to open.
-const FADE_MS: u64 = 220;
+const FADE_MS: u64 = crate::motion::ARRIVE.ms;
 const OPEN_MS: u64 = 160;
 
 /// What the interface keeps about a block besides the block itself.

@@ -21,11 +21,7 @@ pub fn arg_values(
             .collect(),
         "effort" => {
             let mut v = vec![("default".to_string(), "what the model does without being told".to_string())];
-            if effort_levels.is_empty() {
-                v.extend(["off", "low", "medium", "high"].iter().map(|l| (l.to_string(), String::new())));
-            } else {
-                v.extend(effort_levels.iter().map(|l| (l.clone(), String::new())));
-            }
+            v.extend(effort_levels.iter().map(|l| (l.clone(), String::new())));
             v
         }
         "theme" => crate::theme::NAMES

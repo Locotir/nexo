@@ -65,7 +65,11 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
     // while a turn runs, how long it has been running
     if let (true, Some(t)) = (app.busy, app.turn_started) {
         // a discreet spinner rides with the clock; with animations off it stays the plain clock glyph
-        let glyph = if app.opts.animations { SPINNER[app.spinner % SPINNER.len()] } else { "⏱" };
+        let glyph = if app.opts.animations {
+            crate::fx::spinner::THOUGHT.on_beat(app.spinner, crate::ascii::wanted())
+        } else {
+            "⏱"
+        };
         right.push(Seg {
             text: format!(" {glyph} {}", crate::render::blocks::fmt_secs(t.elapsed().as_secs())),
             style: base.fg(theme.accent),

@@ -131,6 +131,14 @@ impl App {
     /// Reads the sessions for the usage window's insights when its tab is on show, and takes the result.
     pub fn poll_insights(&mut self) {
         if matches!(&self.modal, Some(Modal::Info(i)) if i.tab == 1) {
+            let now = nexo_core::auth::now() as i64;
+            let minute = now / 60;
+            if self.quota.shown_minute.replace(minute) != Some(minute) {
+                self.dirty = true;
+                if self.insights.new_day(now) {
+                    self.insights.invalidate();
+                }
+            }
             self.insights.ensure();
         }
         if self.insights.poll() {

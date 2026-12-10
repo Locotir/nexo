@@ -158,21 +158,21 @@ impl App {
 
     /// `/effort`: the levels the model takes, the default first.
     pub(in crate::app) fn open_effort_picker(&mut self) {
-        let levels = if self.effort_levels.is_empty() {
-            vec!["off".to_string(), "low".into(), "medium".into(), "high".into()]
-        } else {
-            self.effort_levels.clone()
-        };
         let mut items = vec![PickItem {
             label: "default".into(),
             value: "default".into(),
             hint: "what the model does without being told".into(),
         }];
-        let known = !self.effort_levels.is_empty();
-        items.extend(levels.into_iter().map(|l| PickItem {
-            hint: if known { String::new() } else { "not checked for this model (/model checks it)".into() },
-            label: l.clone(),
-            value: l,
+        items.extend(self.effort_levels.iter().cloned().map(|l| {
+            if l == nexo_agent::setup::MULTI_AGENT {
+                PickItem {
+                    hint: "delegation when useful; normal approvals".into(),
+                    label: "ultra (multi-agent)".into(),
+                    value: l,
+                }
+            } else {
+                PickItem { hint: String::new(), label: l.clone(), value: l }
+            }
         }));
         let cur = self.effort.clone().unwrap_or_else(|| "default".into());
         let title = format!("Effort · {}", self.model);

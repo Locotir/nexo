@@ -1,4 +1,4 @@
-//! Motion that feels alive: colour easing, counters that roll, the shimmer and
+//! Colour easing, counters that roll, the ignition and
 //! the pop of tool cards, the glow along the rule when a turn ends. Everything
 //! is a pure function of the time it is asked about (the caller injects `now`),
 //! and every effect has a still final state for `[ui] animations = false`.
@@ -15,10 +15,31 @@ use crate::theme::{mix, Theme};
 pub const ROLL_MS: u64 = 400;
 /// The glow along the rule, and the figures' single pulse, after a turn.
 pub const GLOW_MS: u64 = 600;
-/// A finished card's mark pops, and its rail eases to the final colour, in this long.
-pub const POP_MS: u64 = 300;
+/// An entry is already readable on its first frame. A landing starts at its full
+/// emphasis and settles once. Both use the same ease-out as scrolling; no overshoot.
+pub(crate) struct Settle {
+    pub ms: u64,
+    floor: f32,
+}
+
+pub(crate) const ARRIVE: Settle = Settle { ms: 180, floor: 0.72 };
+pub(crate) const LAND: Settle = Settle { ms: 240, floor: 0.0 };
+
+impl Settle {
+    pub fn level(&self, progress: f32) -> f32 {
+        let k = crate::anim::ease_out(f64::from(progress)) as f32;
+        self.floor + (1.0 - self.floor) * k
+    }
+
+    pub fn remaining(&self, elapsed_ms: u64) -> f32 {
+        1.0 - self.level(elapsed_ms as f32 / self.ms as f32)
+    }
+}
+
+/// A finished card's mark settles in this long.
+pub const POP_MS: u64 = LAND.ms;
 pub const RAIL_MS: u64 = 350;
-/// The rule over the draft takes the colour of a new permission mode in this long.
+/// The search label or the activity verb rises from the rule in this long.
 pub const MODE_MS: u64 = 700;
 /// A slash command lights up once, in this long, when the draft first names a real one.
 pub const LIT_MS: u64 = 450;
@@ -28,8 +49,6 @@ pub const GLIDE_MS: u64 = 110;
 pub const CUT_MS: u64 = 2500;
 /// A drop of the view smaller than this many tokens is not a cut worth showing.
 pub const CUT_LEAST: u64 = 500;
-/// One breath of the running rail.
-const SHIMMER_MS: f32 = 1600.0;
 
 /// The RGB of an entry of the 256-colour palette (cube and grey ramp); None for the first 16.
 pub fn indexed_rgb(i: u8) -> Option<(u8, u8, u8)> {
@@ -235,8 +254,8 @@ pub fn lit_style(theme: &Theme, base: Style, level: f32) -> Style {
 /// What a tool card is doing, for its rail and mark.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Card {
-    /// Running: the rail lights from top to bottom when the call starts (`since_ms` after it was born), then breathes.
-    Running { now_ms: u64, since_ms: u64 },
+    /// Running: one ignition from the top of the rail, then the live mark alone moves.
+    Running { since_ms: u64 },
     /// Finished `since_ms` ago (`ok`: with no failure): the mark pops, a band climbs the rail and it settles.
     Done { since_ms: u64, ok: bool },
 }
@@ -245,6 +264,7 @@ const RAIL: &str = "│ ";
 /// The rail of a new call lights from its top to its bottom in this long, each row easing back after `IGNITE_FALL_MS`.
 pub const IGNITE_MS: u64 = 180;
 const IGNITE_FALL_MS: f32 = 120.0;
+pub(crate) const IGNITION_END_MS: u64 = IGNITE_MS + IGNITE_FALL_MS as u64;
 /// Rows of the bright band that climbs a finished card's rail, and of the trail it leaves.
 const BAND_ROWS: f32 = 2.0;
 const BAND_TRAIL: f32 = 2.0;
@@ -291,26 +311,18 @@ pub fn card_fx(lines: &mut [Line<'static>], card: Card, theme: &Theme) {
         }
         return;
     }
-    let rows = lines.iter().flat_map(|l| l.spans.iter()).filter(|s| s.content == RAIL).count();
+    // Already at its final running ink: do not even walk a long output on spinner beats.
+    if matches!(card, Card::Running { since_ms } if since_ms >= IGNITION_END_MS) {
+        return;
+    }
+    let rows = lines.iter().flat_map(|l| &l.spans).filter(|s| s.content == RAIL).count();
     match card {
-        Card::Running { now_ms, since_ms } => {
-            let mut row = 0;
-            for (line_ix, line) in lines.iter_mut().enumerate() {
-                for s in line.spans.iter_mut().filter(|s| s.content == RAIL) {
-                    let phase = now_ms as f32 / SHIMMER_MS - line_ix as f32 / 7.0;
-                    let wave = 0.5 + 0.5 * (phase * std::f32::consts::TAU).sin();
-                    let base = s.style.fg.unwrap_or(theme.accent);
-                    let mut colour = fade(theme, base, theme.border, wave * 0.65);
-                    if since_ms < IGNITE_MS + IGNITE_FALL_MS as u64 {
-                        // a row the light has not reached yet is dark; it turns accent and eases back to its colour
-                        colour = match ignite(since_ms, row, rows) {
-                            None => theme.border,
-                            Some(k) => fade(theme, colour, theme.accent, k),
-                        };
-                    }
-                    s.style = s.style.fg(colour);
-                    row += 1;
-                }
+        Card::Running { since_ms } => {
+            for (row, s) in lines.iter_mut().flat_map(|l| &mut l.spans).filter(|s| s.content == RAIL).enumerate() {
+                let base = s.style.fg.unwrap_or(theme.accent);
+                let colour =
+                    ignite(since_ms, row, rows).map_or(theme.border, |k| fade(theme, base, theme.fg, k * 0.32));
+                s.style = s.style.fg(colour);
             }
         }
         Card::Done { since_ms, ok } => {
@@ -340,9 +352,9 @@ pub fn card_fx(lines: &mut [Line<'static>], card: Card, theme: &Theme) {
             }
             if since_ms < POP_MS {
                 if let Some(s) = lines.first_mut().and_then(|l| l.spans.first_mut()) {
-                    let k = 1.0 - since_ms as f32 / POP_MS as f32;
+                    let k = LAND.remaining(since_ms);
                     let base = s.style.fg.unwrap_or(theme.fg);
-                    s.style = Style { fg: Some(fade(theme, base, theme.fg, 0.7 * k)), ..s.style }
+                    s.style = Style { fg: Some(fade(theme, base, theme.fg, 0.32 * k)), ..s.style }
                         .add_modifier(Modifier::BOLD);
                 }
             }
@@ -456,13 +468,14 @@ mod tests {
     }
 
     #[test]
-    fn a_running_rail_breathes_and_a_finished_one_settles() {
+    fn a_running_rail_rests_after_ignition_and_a_finished_one_settles() {
         let th = Theme::dark();
         let mut a = rail_card(&th);
         let mut b = rail_card(&th);
-        card_fx(&mut a, Card::Running { now_ms: 0, since_ms: 1000 }, &th);
-        card_fx(&mut b, Card::Running { now_ms: 400, since_ms: 1000 }, &th);
-        assert_ne!(a[1].spans[0].style.fg, b[1].spans[0].style.fg);
+        card_fx(&mut a, Card::Running { since_ms: 1000 }, &th);
+        card_fx(&mut b, Card::Running { since_ms: 2400 }, &th);
+        assert_eq!(a, b);
+        assert_eq!(a, rail_card(&th));
         let mut start = card(&th);
         card_fx(&mut start, Card::Done { since_ms: 0, ok: true }, &th);
         assert_eq!(start[1].spans[0].style.fg, Some(th.accent), "starts on the running colour");
@@ -476,7 +489,7 @@ mod tests {
     fn mono_has_no_colour_motion() {
         let th = Theme::mono();
         let mut c = card(&th);
-        card_fx(&mut c, Card::Running { now_ms: 400, since_ms: 10 }, &th);
+        card_fx(&mut c, Card::Running { since_ms: 10 }, &th);
         assert_eq!(c, card(&th));
         card_fx(&mut c, Card::Done { since_ms: 10, ok: true }, &th);
         assert_eq!(c[1], card(&th)[1]);
@@ -503,22 +516,22 @@ mod tests {
             for l in c.iter_mut().skip(1) {
                 l.spans[0].style = th.style(th.accent);
             }
-            card_fx(&mut c, Card::Running { now_ms: 0, since_ms }, &th);
+            card_fx(&mut c, Card::Running { since_ms }, &th);
             rail_fgs(&c)
         };
         let start = run(0);
-        assert_eq!(start[0], Some(th.accent), "only the first row is lit at once");
+        assert_eq!(start[0], Some(fade(&th, th.accent, th.fg, 0.32)), "only the first row is lit at once");
         assert!(start[1..].iter().all(|c| *c == Some(th.border)), "{start:?}");
-        // at the end of the ignition every row has lit, and the first one is back to its breathing colour
+        // at the end of ignition every row has lit; the first is already at its own colour
         let end = run(IGNITE_MS);
         assert!(end.iter().all(|c| *c != Some(th.border)), "every row has lit: {end:?}");
-        assert_ne!(end[0], Some(th.accent), "the first row eased back");
-        // after the fall only the breath is left, the same as a card that has long been running
+        assert_eq!(end[0], Some(th.accent), "the first row eased back");
+        // after the fall the rails are exactly those of a long-running card
         let mut old = tall(&th, 4);
         for l in old.iter_mut().skip(1) {
             l.spans[0].style = th.style(th.accent);
         }
-        card_fx(&mut old, Card::Running { now_ms: 0, since_ms: 10_000 }, &th);
+        card_fx(&mut old, Card::Running { since_ms: 10_000 }, &th);
         assert_eq!(run(IGNITE_MS + IGNITE_FALL_MS as u64), rail_fgs(&old));
     }
 
@@ -531,7 +544,7 @@ mod tests {
         let plain = tall(&th, 3);
         for ms in [0, 60, 175, 300] {
             let mut a = tall(&th, 3);
-            card_fx(&mut a, Card::Running { now_ms: 0, since_ms: ms }, &th);
+            card_fx(&mut a, Card::Running { since_ms: ms }, &th);
             assert_eq!(text(&a)[1..], text(&plain)[1..], "running at {ms}");
             let mut b = tall(&th, 3);
             card_fx(&mut b, Card::Done { since_ms: ms, ok: true }, &th);

@@ -17,7 +17,7 @@ pub const MAX_BYTES: u64 = 64 << 20;
 /// A session file larger than this is left out.
 pub const MAX_FILE: u64 = 32 << 20;
 /// Files not touched for this many days are not opened.
-pub const KEEP_DAYS: i64 = 30;
+pub const KEEP_DAYS: i64 = 31; // The calendar month can be longer than the rolling 30-day insight.
 /// A model must carry this share of the spend to be called out.
 pub const MODEL_SHARE: f64 = 0.5;
 /// Commands remembered per tool and day.
@@ -166,6 +166,9 @@ pub struct DayDigest {
     pub tally: Tally,
     pub tools: BTreeMap<String, ToolTally>,
     pub models: BTreeMap<String, ModelTally>,
+    /// Recorded dollars by provider; None means at least one call had no price.
+    /// An empty provider means the session did not identify whose bill this was.
+    pub(super) provider_costs: BTreeMap<String, Option<f64>>,
 }
 
 /// One session file, boiled down.
@@ -175,4 +178,6 @@ pub struct Digest {
     pub cwd: String,
     /// Per local day (days since 1970-01-01).
     pub days: BTreeMap<i64, DayDigest>,
+    /// A legacy or summed charge cannot be assigned to a day; never turn it into a daily total.
+    pub(super) undated_costs: std::collections::BTreeSet<String>,
 }

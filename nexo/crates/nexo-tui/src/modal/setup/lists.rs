@@ -263,6 +263,14 @@ impl Setup {
         self.groups.iter().map(|g| 1 + g.rows.len()).sum::<usize>() + 1
     }
 
+    /// Apply a completed background list even while the provider picker is open.
+    pub fn replace_models(&mut self, models: Vec<(String, String)>) {
+        self.models = models;
+        if self.step == Step::Provider {
+            self.fill_providers();
+        }
+    }
+
     /// The local servers found running; they become folds of their own.
     pub fn found_local(&mut self, found: Vec<(String, String)>) {
         self.local = found;

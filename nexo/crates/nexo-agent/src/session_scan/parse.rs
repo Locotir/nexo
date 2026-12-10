@@ -230,7 +230,10 @@ impl Walk {
     }
 
     fn usage(&mut self, line: &str) {
-        let Ok(u) = serde_json::from_str::<UsageLine>(line) else { return };
+        let Ok(u) = serde_json::from_str::<UsageLine>(line) else {
+            self.digest.undated_costs.insert(String::new());
+            return;
+        };
         let first = !self.usage_seen;
         self.usage_seen = true;
         // one line that holds everything spent before a rewrite: the messages above it are all
@@ -238,10 +241,23 @@ impl Walk {
         let summed = u.kind == Some(UsageKind::Sum)
             || (first && u.kind.is_none() && u.ts.is_none() && self.messages >= 3 && self.same_ts);
         let total = u.usage.input + u.usage.cache_read + u.usage.cache_write;
-        let day =
-            if summed { self.created_day } else { u.ts.as_deref().and_then(|t| self.day_of_ts(t)).unwrap_or(self.day) };
+        let recorded_day = u.ts.as_deref().and_then(|t| self.day_of_ts(t));
+        let day = if summed { self.created_day } else { recorded_day.unwrap_or(self.day) };
         let model = u.model.clone().unwrap_or_else(|| self.model.clone());
         let main = matches!(u.kind, None | Some(UsageKind::Main));
+        // Unlike the insight ranking, a spend total must not guess a date or charge another
+        // provider's side call to the current model. A zero for used tokens can mean no price.
+        if u.cost_usd != 0.0 || total != 0 || u.usage.output != 0 {
+            let attributable =
+                !summed && u.kind.is_some_and(|k| !matches!(k, UsageKind::Sub | UsageKind::Sum)) && model == self.model;
+            let owner = if attributable { self.provider.clone() } else { String::new() };
+            if let Some(day) = recorded_day.filter(|_| !summed) {
+                let sum = self.day_mut(day).provider_costs.entry(owner).or_insert(Some(0.0));
+                *sum = sum.filter(|_| u.cost_usd > 0.0).map(|n| n + u.cost_usd);
+            } else {
+                self.digest.undated_costs.insert(owner);
+            }
+        }
         // the chain of conversation calls the cache is judged on
         let mut miss = None;
         if summed {
@@ -449,7 +465,11 @@ pub fn digest_reader<R: BufRead>(id: &str, mut r: R, offset: i64) -> Digest {
     loop {
         buf.clear();
         match r.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
+            Err(_) => {
+                w.digest.undated_costs.insert(String::new());
+                break;
+            }
             Ok(_) => {}
         }
         let line = String::from_utf8_lossy(&buf);

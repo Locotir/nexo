@@ -4,18 +4,25 @@
 
 use std::path::Path;
 
+use anyhow::Context;
 use nexo_core::pricing::Pricing;
 use toml_edit::{value, Array, DocumentMut, Item, Table, Value};
 
-fn load(file: &Path) -> anyhow::Result<DocumentMut> {
-    // only a file that is not there starts empty: one that cannot be read (not UTF-8, locked,
-    // no permission) is an error, or the save that follows would write over everything in it
-    let text = match std::fs::read_to_string(file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => anyhow::bail!("cannot read {}: {e}", file.display()),
-    };
-    Ok(text.parse::<DocumentMut>()?)
+/// Load a document for editing. Only a missing user config starts with the default bar;
+/// a project file must not override its user's bar, and an existing empty file is still theirs.
+pub fn load(file: &Path) -> anyhow::Result<DocumentMut> {
+    match std::fs::read_to_string(file) {
+        Ok(text) => text.parse().with_context(|| format!("cannot parse {}", file.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let mut doc = DocumentMut::new();
+            if file == nexo_core::paths::user_config_file().as_path() {
+                let pieces = nexo_core::config::DEFAULT_STATUS_LINE.into_iter().collect();
+                set_in(&mut doc, &["ui"], "status_line", Value::Array(pieces));
+            }
+            Ok(doc)
+        }
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", file.display())),
+    }
 }
 
 fn save(file: &Path, doc: &DocumentMut) -> anyhow::Result<()> {

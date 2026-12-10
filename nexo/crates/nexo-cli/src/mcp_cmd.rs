@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context};
 use clap::Subcommand;
+use nexo_agent::config_edit::load as read_doc;
 use nexo_core::config::McpServerConfig;
 use nexo_core::Config;
 use toml_edit::{value, Array, DocumentMut, Item, Table};
@@ -142,14 +143,6 @@ fn scope_file(cwd: &Path, scope: &str) -> PathBuf {
         nexo_core::paths::project_config_file(cwd).unwrap_or_else(|| cwd.join(".nexo").join("config.toml"))
     } else {
         nexo_core::paths::user_config_file()
-    }
-}
-
-fn read_doc(file: &Path) -> anyhow::Result<DocumentMut> {
-    match std::fs::read_to_string(file) {
-        Ok(t) => t.parse::<DocumentMut>().with_context(|| format!("cannot parse {}", file.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(DocumentMut::new()),
-        Err(e) => Err(e).with_context(|| format!("cannot read {}", file.display())),
     }
 }
 

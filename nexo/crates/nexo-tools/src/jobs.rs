@@ -41,11 +41,9 @@ impl Tool for Jobs {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "jobs".into(),
-            description: "The background jobs of this session (`bash` commands and `task` sub-agents \
-                started with `background: true`). \
-                action \"list\": every job and its state. action \"output\": what job `id` printed since \
-                the last read, and its state; with `wait` (seconds, at most 600) it first waits for the \
-                job to end. action \"kill\": stop job `id`."
+            description: "Session jobs from `bash` or `task` with `background: true`. The main chat gets completion \
+                notices with worker reports. `list`: all states. `output`: new output of `id` since the last read; \
+                `wait` (seconds, max 600) waits for it to end. `kill`: stop `id`."
                 .into(),
             parameters: json!({
                 "type": "object",
@@ -60,7 +58,7 @@ impl Tool for Jobs {
 
     fn compact(&self) -> Option<Compact<'_>> {
         Some(Compact {
-            description: "List background jobs, read a job's new output, or kill one.",
+            description: "List, read or stop jobs. Main chat gets worker reports.",
             params: &[("wait", "Seconds to wait (output)")],
         })
     }
@@ -161,6 +159,9 @@ impl Tool for Jobs {
                                 text.push_str(" (wait released for interaction; job continues in the background)");
                             } else {
                                 text.push_str(&format!(" (still running after waiting {} s)", wait.as_secs()));
+                                if !r.info.held && !ctx.cancel.is_cancelled() {
+                                    text.push_str("; the main chat is notified without another wait");
+                                }
                             }
                         }
                         text.push('\n');
@@ -258,6 +259,19 @@ mod tests {
             assert!(Jobs.run(json!({"action": "output"}), &c).await.is_error);
             assert!(Jobs.run(json!({"action": "output", "id": 9}), &c).await.is_error);
             assert_eq!(Jobs.summary(&json!({"action": "output", "id": 2, "wait": 30})), "jobs: output 2 (wait 30 s)");
+        });
+    }
+
+    #[test]
+    fn a_timed_out_wait_leaves_the_report_for_the_completion_notice() {
+        crate::util::run_bounded(Duration::from_secs(10), "jobs_wait_timeout", async {
+            let c = ToolContext::new(std::env::current_dir().unwrap());
+            let job = c.jobs.start(JobKind::Agent, "slow worker");
+            let out = Jobs.run(json!({"action": "output", "id": job.id(), "wait": 1}), &c).await;
+            assert!(out.content.contains("still running") && out.content.contains("without another wait"), "{out:?}");
+            job.set_report("checked the result");
+            job.finish(true, "reported");
+            assert!(c.jobs.note_ended(&c.jobs.take_ended()).contains("checked the result"));
         });
     }
 

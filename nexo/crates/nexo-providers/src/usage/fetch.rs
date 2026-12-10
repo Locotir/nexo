@@ -7,7 +7,7 @@ use super::claude::claude_from_usage;
 use super::codex::codex_from_usage;
 use super::copilot::copilot_from_user;
 use super::model::{PlanUsage, CLAUDE, CODEX, XAI};
-use super::store::{kind_of, record};
+use super::store::{account_seen, kind_of, record, Account};
 use super::xai::xai_from_billing;
 use crate::login::{self, Endpoints};
 
@@ -26,13 +26,19 @@ pub async fn fetch_in(
     let Some(kind) = kind_of(cfg) else { return Ok(None) };
     // a key in the environment (or a command, or a file) is what the requests go with: no plan
     if login::direct_key(cfg).await.is_some() {
+        // The dedicated Claude OAuth route never sends a direct API key (see prepare_in).
+        account_seen(name, if kind == CLAUDE { Account::Missing } else { Account::Key });
         return Ok(None);
     }
     let entry = cfg.auth.clone().unwrap_or_else(|| name.to_string());
     // a store that cannot be parsed is an error naming it, not a provider without a plan
     let stored = auth::read_checked(store).map_err(|e| ProviderError::new(ErrorKind::Other, e.to_string()))?;
-    if !matches!(stored.get(&entry), Some(Credential::Oauth { .. })) {
-        return Ok(None);
+    match stored.get(&entry) {
+        Some(Credential::Oauth { .. }) => account_seen(name, Account::Subscription(None)),
+        other => {
+            account_seen(name, if other.is_some() && kind != CLAUDE { Account::Key } else { Account::Missing });
+            return Ok(None);
+        }
     }
     let (cfg, key) = login::prepare_in(store, at, cfg).await?;
     let Some(key) = key else { return Ok(None) };
@@ -56,6 +62,7 @@ pub async fn fetch_in(
         }
     };
     if let Some(u) = &usage {
+        account_seen(name, Account::Subscription(Some(u.clone())));
         record(u.clone());
     }
     Ok(usage)

@@ -606,7 +606,12 @@ async fn invalid_task_effort_is_rejected_before_starting_a_job() {
         Vec::new(),
         Default::default(),
     );
-    assert!(sub.spec().parameters["properties"]["effort"]["enum"].as_array().unwrap().iter().any(|v| v == "max"));
+    // Levels depend on the worker's provider, checked at launch. A fixed enum would advertise rungs
+    // that provider may not have, and would revive "unsupported levels use the nearest".
+    let field = &sub.spec().parameters["properties"]["effort"];
+    assert_eq!(field["type"], "string");
+    assert!(field.get("enum").is_none(), "effort has no fixed ladder: {field}");
+    assert!(field["description"].as_str().unwrap_or("").contains("listed"));
     assert!(sub.compact().unwrap().params.iter().any(|(k, _)| *k == "effort"));
     let dir = tempfile::tempdir().unwrap();
     let ctx = ToolContext::new(dir.path().into());
@@ -615,6 +620,13 @@ async fn invalid_task_effort_is_rejected_before_starting_a_job() {
         assert!(out.is_error && out.content.contains("`effort`"), "{out:?}");
         assert!(ctx.jobs.subs().list().is_empty());
     }
+    let mut listed = cfg("m", &[]);
+    listed.efforts.insert("m".into(), vec!["low".into(), "high".into()]);
+    let listed =
+        SubAgent::new(Arc::new(Mute), Target::new("p", listed, "m"), &ToolSet::new(), Vec::new(), Default::default());
+    let out = listed.run(json!({"prompt": "look", "effort": "max"}), &ctx).await;
+    assert!(out.is_error && out.content.contains("`effort`"), "{out:?}");
+    assert!(ctx.jobs.subs().list().is_empty());
 }
 
 #[tokio::test]

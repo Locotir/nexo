@@ -10,8 +10,8 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
     let mark = match app.input.vim {
         // plain text colour: no permission tint (warn, error, info, accent2) or the default accent wears it
         Some(crate::input::VimMode::Normal) => Span::styled("▮ ", theme.bold(theme.fg)),
-        // the mark wears the permission mode's colour too, so it is seen where one types
-        _ => Span::styled("› ", theme.bold(mode_tint(&theme, app.permission_mode).map_or(theme.accent, |t| t.0))),
+        // Permissions colour the mode name, never the draft's gutter or the typed text.
+        _ => Span::styled("› ", theme.bold(theme.border)),
     };
     let mut marks = vec![Line::from(mark)];
     for _ in 1..area.height {

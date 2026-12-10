@@ -179,6 +179,7 @@ impl App {
                                     if output.is_none() {
                                         let text = result_text(content);
                                         self.words.feed(&text, crate::complete::Src::Other);
+                                        // A result without a recorded display cannot prove the engine skipped it.
                                         *status = if *is_error { ToolStatus::Failed } else { ToolStatus::Done };
                                         *output = Some(ToolOutput {
                                             content: text,
@@ -291,6 +292,7 @@ impl App {
                 }
             }
             Role::Assistant => {
+                self.note_batch(&m);
                 for p in m.content {
                     match p {
                         Part::Text { text } => {

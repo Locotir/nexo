@@ -147,8 +147,8 @@ pub(super) fn model_hue(model: &str, theme: &Theme) -> Color {
     hues[(h % hues.len() as u64) as usize]
 }
 
-/// A sub-agent's line: ` general  codex/gpt · medium · task`. `spinner` makes the model shimmer while the run
-/// works (None: no motion); an ended run is all dim. The task is cut to fit one row.
+/// The mark turns while working; the model is one stable span in its own hue. A finished row
+/// keeps its final mark, time and text. The task is cut to fit, never wrapped by motion.
 pub(super) fn agent_line(run: &AgentRun, spinner: Option<usize>, theme: &Theme, w: usize) -> Vec<Line<'static>> {
     let dim = theme.style(theme.dim);
     // Keep explore's existing accent; general gets a stable, contrasting theme colour.
@@ -166,7 +166,9 @@ pub(super) fn agent_line(run: &AgentRun, spinner: Option<usize>, theme: &Theme, 
     let badge = Style::default().fg(badge_fg).bg(badge_bg).add_modifier(Modifier::BOLD);
     let face = super::live_marks::robot(run.running, spinner.unwrap_or(0));
     let glyph = match run.state {
-        nexo_core::subs::SubState::Attached | nexo_core::subs::SubState::Background => "●",
+        nexo_core::subs::SubState::Attached | nexo_core::subs::SubState::Background => spinner
+            .filter(|_| run.running)
+            .map_or("●", |beat| crate::fx::spinner::JOB.on_beat(beat, crate::ascii::wanted())),
         nexo_core::subs::SubState::Ok => "✓",
         nexo_core::subs::SubState::Failed => "✗",
         nexo_core::subs::SubState::Killed => "■",
@@ -179,13 +181,8 @@ pub(super) fn agent_line(run: &AgentRun, spinner: Option<usize>, theme: &Theme, 
         Span::styled(format!(" {} ", run.profile), badge),
         Span::raw(" "),
     ];
-    match spinner.filter(|_| run.running) {
-        Some(frame) => {
-            spans.extend(super::live_marks::shimmer_in(&run.model, frame, theme, model_hue(&run.model, theme)))
-        }
-        None if run.running => spans.push(Span::styled(run.model.clone(), theme.style(model_hue(&run.model, theme)))),
-        None => spans.push(Span::styled(run.model.clone(), dim)),
-    }
+    let model_style = if run.running { theme.bold(model_hue(&run.model, theme)) } else { dim };
+    spans.push(Span::styled(run.model.clone(), model_style));
     if let Some(e) = &run.effort {
         spans.push(Span::styled(" · ", dim));
         spans.push(Span::styled(e.clone(), if run.running { effort_style(e, theme) } else { dim }));

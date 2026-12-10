@@ -12,8 +12,17 @@ impl Run {
         ctx: &ToolContext,
     ) -> Result<Skill, (String, Why)> {
         let deny = |s: &str| (s.to_owned(), Why::denied("rule"));
-        let mut skill =
-            args["name"].as_str().and_then(|n| tool.named_skill(n)).cloned().ok_or_else(|| deny("unknown skill"))?;
+        let asked = args["name"].as_str();
+        // A skill created after startup is missing from the frozen catalogue. Same lookup as the
+        // skill tool, including its user-folder flag (false when hermetic). Not added to the catalogue.
+        let mut skill = asked
+            .and_then(|n| tool.named_skill(n))
+            .cloned()
+            .or_else(|| {
+                let user = tool.skill_user_dirs()?;
+                nexo_core::skills::rediscover_find(&ctx.cwd, user, asked?)
+            })
+            .ok_or_else(|| deny("unknown skill"))?;
         if skill.source == "builtin" {
             return Ok(skill);
         }
@@ -87,5 +96,72 @@ impl Run {
             }
         }
         Ok(skill)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nexo_core::model_client::ModelClient;
+
+    struct Mute;
+    #[async_trait]
+    impl ModelClient for Mute {
+        async fn stream(
+            &self,
+            _: &nexo_core::config::ProviderConfig,
+            _: &nexo_core::provider::ModelRequest,
+            _: u32,
+        ) -> Result<nexo_core::provider::EventStream, nexo_core::error::ProviderError> {
+            Err(nexo_core::error::ProviderError::new(nexo_core::error::ErrorKind::Other, "mute"))
+        }
+    }
+
+    fn run() -> Run {
+        Run {
+            client: Arc::new(Mute),
+            target: Target::new("p", nexo_core::config::ProviderConfig::default(), "m"),
+            provider: None,
+            model: None,
+            effort: None,
+            checkout: None,
+            skill: None,
+            tools: ToolSet::new().with(Arc::new(nexo_tools::read::Read)),
+            profile: builtin().into_iter().find(|p| p.name == "explore").unwrap(),
+            host: None,
+            claims: Default::default(),
+            label: String::new(),
+            id: String::new(),
+            sub: None,
+            context: None,
+            max_tokens: 128,
+            report_tokens: brief::REPORT_TOKENS,
+            bound_node: None,
+            lease: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn worker_skill_loads_a_skill_created_after_the_snapshot() {
+        let d = tempfile::tempdir().unwrap();
+        let cwd = nexo_core::paths::canonical(d.path()).unwrap();
+        std::fs::create_dir_all(cwd.join(".git")).unwrap();
+        let tool = nexo_tools::skill::tool_with(nexo_core::skills::discover(&cwd, false), false).unwrap();
+        assert_eq!(tool.skill_user_dirs(), Some(false));
+        assert!(tool.named_skill("laterx").is_none());
+        let sk = cwd.join(".nexo/skills/laterx");
+        std::fs::create_dir_all(&sk).unwrap();
+        std::fs::write(sk.join("SKILL.md"), "---\nname: laterx\ndescription: Late one\n---\nLate body.\n").unwrap();
+        let worker = run();
+        let ctx = ToolContext::new(cwd);
+        let missing = worker.worker_skill("id", tool.as_ref(), &json!({"name": "no-such-skill"}), &ctx).await;
+        assert_eq!(missing.unwrap_err().0, "unknown skill");
+        let loaded = worker.worker_skill("id", tool.as_ref(), &json!({"name": "laterx"}), &ctx).await.unwrap();
+        let body = loaded.instructions("").unwrap();
+        assert!(body.contains("Late body."), "{body}");
+        assert!(tool.named_skill("laterx").is_none(), "a late skill stays out of the catalogue");
+        let read = Arc::new(nexo_tools::read::Read);
+        let closed = worker.worker_skill("id", read.as_ref(), &json!({"name": "laterx"}), &ctx).await;
+        assert_eq!(closed.unwrap_err().0, "unknown skill");
     }
 }

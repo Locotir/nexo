@@ -4,16 +4,9 @@ use serde_json::{json, Value};
 use super::codex::header;
 use super::model::{Meter, PlanUsage, COPILOT};
 
-/// A date as Copilot gives it: `2026-12-01`, or a full timestamp. Unix seconds.
+/// A reset instant, not just a billing date. A date alone gives no local hour or countdown.
 pub(super) fn date_secs(s: &str) -> Option<i64> {
-    use time::format_description::well_known::Rfc3339;
-    if let Ok(t) = time::OffsetDateTime::parse(s, &Rfc3339) {
-        return Some(t.unix_timestamp());
-    }
-    let mut p = s.get(..10)?.split('-');
-    let (y, m, d) = (p.next()?.parse().ok()?, p.next()?.parse::<u8>().ok()?, p.next()?.parse().ok()?);
-    let date = time::Date::from_calendar_date(y, time::Month::try_from(m).ok()?, d).ok()?;
-    Some(date.midnight().assume_utc().unix_timestamp())
+    time::OffsetDateTime::parse(s, &time::format_description::well_known::Rfc3339).ok().map(|t| t.unix_timestamp())
 }
 
 pub(super) fn quota_meter(slot: &str, label: &str, q: &Value, resets_at: Option<i64>) -> Option<Meter> {
@@ -42,13 +35,12 @@ pub fn copilot_from_user(v: &Value, now: i64) -> Option<PlanUsage> {
         .and_then(date_secs)
         .or_else(|| v["quota_reset_date"].as_str().and_then(date_secs));
     let snaps = &v["quota_snapshots"];
-    let meters: Vec<Meter> = [
-        quota_meter("premium", "premium", &snaps["premium_interactions"], resets_at),
-        quota_meter("chat", "chat", &snaps["chat"], resets_at),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    let mut meters = Vec::new();
+    for (key, q) in snaps.as_object().into_iter().flatten() {
+        let slot = if key == "premium_interactions" { "premium" } else { key.as_str() };
+        meters.extend(quota_meter(slot, slot, q, resets_at));
+    }
+    meters.sort_by_key(|m| super::model::slot_rank(&m.slot));
     let plan = v["copilot_plan"].as_str().map(String::from);
     if meters.is_empty() && plan.is_none() {
         return None;

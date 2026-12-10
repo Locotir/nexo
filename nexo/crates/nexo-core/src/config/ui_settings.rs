@@ -164,6 +164,10 @@ pub struct UiConfig {
     pub hints: bool,
 }
 
+/// The bottom bar in a new user configuration, in display order. `cache` is opt-in.
+pub const DEFAULT_STATUS_LINE: [&str; 11] =
+    ["model", "effort", "dir", "branch", "mode", "context", "curator", "mem", "plan", "tokens", "cost"];
+
 impl Default for UiConfig {
     fn default() -> UiConfig {
         UiConfig {
@@ -185,7 +189,7 @@ impl Default for UiConfig {
             detail: Detail::Quiet,
             todo_strip: false,
             keys: BTreeMap::new(),
-            status_line: Vec::new(),
+            status_line: DEFAULT_STATUS_LINE.into_iter().map(String::from).collect(),
             screen: "full".into(),
             status_command: String::new(),
             timestamps: true,

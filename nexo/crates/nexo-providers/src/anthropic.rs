@@ -41,6 +41,7 @@ impl Protocol for Anthropic {
     ) -> Result<EventStream, ProviderError> {
         request::check_effort(cfg, req)?;
         let json = Self::body(cfg, req);
+        crate::efforts::check_field(cfg, &req.model, json.pointer("/output_config/effort"))?;
         let mut headers = Self::headers(cfg, key);
         if json["thinking"]["block_binding"].is_object() {
             let have = headers.get("anthropic-beta").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();

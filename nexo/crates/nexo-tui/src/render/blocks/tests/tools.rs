@@ -111,9 +111,18 @@ fn resolved_agent_header_combines_blink_badge_and_target() {
                 .any(|s| s.content == " explore " && s.style.bg == Some(theme.accent)));
         }
     }
+    let paint = |run: &AgentRun, beat| {
+        Block::Agent(run.clone()).render(120, &theme, RenderOpts { fx: true, spinner: beat, ..opts() })
+    };
+    let (a, b) = (paint(&run, 0), paint(&run, 2));
+    assert_ne!(a[0].spans[0].content, b[0].spans[0].content);
+    assert_eq!(a[0].spans[2..], b[0].spans[2..], "the badge, model and task keep their ink and geometry");
     run.running = false;
-    let rows = Block::Agent(run).render(120, &theme, RenderOpts { fx: true, spinner: 22, ..opts() });
-    assert!(texts(&rows)[0].contains("[o_o]"));
+    run.state = nexo_core::subs::SubState::Ok;
+    run.ended_ms = Some(run.started_ms + 1600);
+    let rows = paint(&run, 22);
+    assert!(texts(&rows)[0].starts_with("✓ 1s [o_o]"));
+    assert_eq!(rows, paint(&run, 37), "no more animation once the run ends");
 }
 
 #[test]
@@ -151,29 +160,25 @@ fn active_general_and_explore_badges_have_distinct_stable_theme_colours() {
 }
 
 #[test]
-fn card_title_motion_uses_injected_time_and_keeps_finished_text_final() {
-    use crate::motion::Card;
+fn only_the_live_call_mark_steps_and_finished_text_is_final_immediately() {
+    use crate::motion::{card_fx, Card, RAIL_MS};
     let theme = Theme::nexo();
-    let running = || vec![Line::from(vec![Span::raw("◌ "), Span::raw("Search files")])];
-    let mut a = running();
-    let mut b = running();
-    tool_title_fx(&mut a, Card::Running { now_ms: 800, since_ms: 800 }, None, &theme);
-    tool_title_fx(&mut b, Card::Running { now_ms: 1440, since_ms: 1440 }, None, &theme);
-    assert_ne!(a[0].spans, b[0].spans);
-    assert_eq!(texts(&a), texts(&b));
-
-    let done = || vec![Line::from(vec![Span::raw("✓ "), Span::raw("read"), Span::raw("  2.7s")])];
-    // a finished card's text is final at once: no glyph steps, no rolling figure
-    for since_ms in [0, 70, 100, 199, 200, 900] {
-        let mut l = done();
-        tool_title_fx(&mut l, Card::Done { since_ms, ok: true }, Some(2700), &theme);
-        assert_eq!(texts(&l), texts(&done()));
+    let b = described(ToolStatus::Running, false, None);
+    let paint = |beat| b.render(80, &theme, RenderOpts { spinner: beat, fx: true, ..opts() });
+    let (a, b) = (paint(0), paint(2));
+    assert_ne!(a[0].spans[0], b[0].spans[0]);
+    assert_eq!(a[0].spans[1..], b[0].spans[1..]);
+    assert_eq!(a[0].width(), b[0].width());
+    let done = vec![Line::from(vec![Span::raw("✓ "), Span::raw("read"), Span::raw("  2.7s")])];
+    for since_ms in [0, 100, RAIL_MS, 900] {
+        let mut frame = done.clone();
+        card_fx(&mut frame, Card::Done { since_ms, ok: true }, &theme);
+        assert_eq!(texts(&frame), texts(&done));
+        assert_eq!(frame[0].spans[1..], done[0].spans[1..]);
+        if since_ms >= RAIL_MS {
+            assert_eq!(frame, done);
+        }
     }
-    let mut mono = theme.clone();
-    mono.mono = true;
-    let mut still = done();
-    tool_title_fx(&mut still, Card::Done { since_ms: 0, ok: true }, Some(2700), &mono);
-    assert_eq!(texts(&still), texts(&done()));
 }
 
 #[test]

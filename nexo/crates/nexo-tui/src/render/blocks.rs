@@ -49,7 +49,7 @@ pub fn goal_signal(text: &str, streaming: bool) -> (String, Option<nexo_core::ag
     }
 }
 
-pub const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+pub const SPINNER: &[&str] = crate::fx::spinner::BEAT.frames;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolStatus {
@@ -58,6 +58,8 @@ pub enum ToolStatus {
     Done,
     Failed,
     Denied,
+    /// Not run: the engine skipped it because an earlier call of the same message failed.
+    Skipped,
 }
 
 /// A sub-agent's run as its line in the main transcript shows it.
@@ -164,7 +166,7 @@ pub enum Block {
     Update {
         behind: u32,
     },
-    /// A sub-agent's run: its profile as a badge, the model shimmering while it works, the reasoning level
+    /// A sub-agent's run: its profile as a badge, the model in a stable hue, the reasoning level
     /// in the colour of its weight, the task; all dim once it is over.
     Agent(AgentRun),
     Usage {

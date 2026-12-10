@@ -36,6 +36,44 @@ pub const HEART: Spinner = Spinner { name: "latido", frames: &["·", "•", "●
 
 pub const ALL: [Spinner; 7] = [BEAT, PULSE, ORBIT, COMET, WAVE, SCANNER, HEART];
 
+/// Live UI marks. The caller owns the phase: reading a frame never starts a clock.
+/// A thought traces dots; a tool describes an arc; a background job turns a disc.
+pub(crate) struct CellLoop {
+    frames: &'static [&'static str],
+    hold_beats: usize,
+}
+
+pub(crate) const THOUGHT: CellLoop = CellLoop { frames: BEAT.frames, hold_beats: 1 };
+pub(crate) const CALL: CellLoop = CellLoop { frames: &["◜", "◝", "◞", "◟"], hold_beats: 2 };
+pub(crate) const JOB: CellLoop = CellLoop { frames: ORBIT.frames, hold_beats: 2 };
+const ASCII_TURN: &[&str] = &["|", "/", "-", "\\"];
+
+impl CellLoop {
+    pub(crate) fn at_step(&self, step: usize, ascii: bool) -> &'static str {
+        let frames = if ascii { ASCII_TURN } else { self.frames };
+        frames[step % frames.len()]
+    }
+
+    pub(crate) fn on_beat(&self, beat: usize, ascii: bool) -> &'static str {
+        self.at_step(beat / self.hold_beats, ascii)
+    }
+
+    pub(crate) fn at_ms(&self, ms: u64, ascii: bool) -> &'static str {
+        let beat_ms = crate::frame::BEAT.as_millis() as u64;
+        self.on_beat((ms / beat_ms) as usize, ascii)
+    }
+}
+
+/// The wait verb borrows the seconds of its clock. No extra wake or layout change.
+pub(crate) fn wait_dots(seconds: u64, motion: bool) -> &'static str {
+    const DOTS: [&str; 3] = [".  ", ".. ", "..."];
+    if motion {
+        DOTS[(seconds % 3) as usize]
+    } else {
+        DOTS[2]
+    }
+}
+
 /// The frame at `ms`; the first one without motion.
 pub fn frame(s: &Spinner, ms: u64, motion: bool) -> &'static str {
     if !motion || s.frames.is_empty() || s.step == 0 {
@@ -82,6 +120,18 @@ mod tests {
             assert!(!s.frames.is_empty() && s.step > 0, "{}", s.name);
             let w = s.frames[0].chars().count();
             assert!(s.frames.iter().all(|f| f.chars().count() == w || s.name == "pulso" || s.name == "latido"));
+        }
+    }
+
+    #[test]
+    fn every_work_mark_is_one_cell_and_has_an_ordered_ascii_cycle() {
+        use unicode_width::UnicodeWidthStr;
+        for mark in [THOUGHT, CALL, JOB] {
+            assert!(mark.frames.iter().all(|s| s.width() == 1));
+            let h = mark.hold_beats;
+            assert_eq!(mark.on_beat(0, false), mark.on_beat(h - 1, false));
+            assert_ne!(mark.on_beat(0, false), mark.on_beat(h, false));
+            assert_eq!([0, 1, 2, 3, 4].map(|i| mark.on_beat(h * i, true)), ["|", "/", "-", "\\", "|"]);
         }
     }
 

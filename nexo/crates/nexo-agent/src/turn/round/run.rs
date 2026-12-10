@@ -101,7 +101,11 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
         }
         // this request asks for less reasoning than the first: a cut past the asks stops the turn
         let mut lowered = false;
-        if calm && req.reasoning.is_none() {
+        if calm
+            && req.reasoning.is_none()
+            && req.named_effort.is_none()
+            && !cfg.requested_effort.contains_key(&req.model)
+        {
             let st = state.lock().await;
             let (_, pcfg, model) = st.target.get();
             let levels = pcfg.efforts.get(&model).map(Vec::as_slice).unwrap_or(&[]);
@@ -119,7 +123,11 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
                 let (prov, pcfg, model) = st.target.get();
                 let cache_sensitive_effort =
                     matches!(pcfg.protocol.as_str(), "openai-responses" | "openai-chat" | "copilot");
-                if st.config.agent.step_effort && !cache_sensitive_effort {
+                if st.config.agent.step_effort
+                    && !cache_sensitive_effort
+                    && st.config.agent.requested_effort.is_none()
+                    && !pcfg.requested_effort.contains_key(&model)
+                {
                     let levels = crate::setup::resolve_levels(&prov, &pcfg, &model);
                     if let Some(low) = step_down_effort(cur, &levels) {
                         req.reasoning = Some(low);

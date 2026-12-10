@@ -271,7 +271,10 @@ fn the_icon_follows_the_state_and_the_chevron_the_fold() {
     let t = text(&header(&[done("read"), done("read")], false, 0, 60, &theme));
     assert_eq!(t, "✓ Read 2 files ▾");
     let t = text(&header(&[done("read"), call("bash", ToolStatus::Running)], true, 0, 60, &theme));
-    assert!(t.starts_with(&format!("{} Read 1 file, running", SPINNER[0])), "{t}");
+    assert!(
+        t.starts_with(&format!("{} Read 1 file, running", crate::fx::spinner::CALL.on_beat(0, crate::ascii::wanted()))),
+        "{t}"
+    );
 }
 
 fn running(summary: &str, start_ago: u64) -> Block {

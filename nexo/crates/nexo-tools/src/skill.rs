@@ -71,6 +71,10 @@ impl Tool for SkillTool {
         skills::find(&self.skills, name)
     }
 
+    fn skill_user_dirs(&self) -> Option<bool> {
+        Some(self.user)
+    }
+
     fn kind(&self) -> ToolKind {
         ToolKind::Read
     }
@@ -294,6 +298,7 @@ mod tests {
         assert!(!out.is_error, "{}", out.content);
         assert!(out.content.contains("Late body."));
         assert!(!t.skill_catalog(false).unwrap().contains("laterx"));
+        assert_eq!(t.skill_user_dirs(), Some(false));
     }
 
     #[test]

@@ -217,6 +217,11 @@ impl TodoView {
         self.moving || self.changed_at.iter().any(|c| hump(*c, now, GLOW_MS) > 0.0)
     }
 
+    /// In-progress items are the first group in the dialog and cannot be folded.
+    pub(crate) fn has_running(&self) -> bool {
+        self.items.iter().any(|t| t.status == TodoStatus::InProgress)
+    }
+
     /// Whether the task at place `i` of the list is the one being worked on.
     pub fn item_running(&self, i: usize) -> bool {
         self.items.get(i).is_some_and(|t| t.status == TodoStatus::InProgress)

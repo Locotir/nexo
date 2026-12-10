@@ -9,7 +9,7 @@ use nexo_core::tool::ToolDisplay;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::blocks::{fmt_ms, Block, ToolStatus, SPINNER};
+use super::blocks::{fmt_ms, Block, ToolStatus};
 use super::diff;
 use super::summary::{classify, What};
 use super::wrap::{truncate, width};
@@ -414,10 +414,13 @@ fn latest_call_label(members: &[Block]) -> Option<(String, ToolStatus, String)> 
 /// (before a second call merges it into a group): `<icon> <description> ▸`.
 pub fn live_single_call(label: &str, status: ToolStatus, spinner: usize, w: usize, theme: &Theme) -> Line<'static> {
     let (icon, istyle): (&str, Style) = match status {
-        ToolStatus::Running | ToolStatus::Pending => (SPINNER[spinner % SPINNER.len()], theme.style(theme.accent)),
+        ToolStatus::Running | ToolStatus::Pending => {
+            (crate::fx::spinner::CALL.on_beat(spinner, crate::ascii::wanted()), theme.style(theme.accent))
+        }
         ToolStatus::Done => ("✓", theme.style(theme.success)),
         ToolStatus::Failed => ("✗", theme.style(theme.error)),
         ToolStatus::Denied => ("⊘", theme.style(theme.warn)),
+        ToolStatus::Skipped => ("–", theme.dim()),
     };
     let chevron = " ▸";
     let room = w.saturating_sub(2 + width(chevron)).max(4);
@@ -492,12 +495,13 @@ pub fn header_with(
 ) -> Line<'static> {
     let HeadTail { show_call, live_headline, spend } = tail;
     let quiet = detail == nexo_core::config::Detail::Quiet;
-    let (mut failed, mut denied, mut live) = (0usize, 0usize, false);
+    let (mut failed, mut denied, mut skipped, mut live) = (0usize, 0usize, 0usize, false);
     for b in members {
         if let Block::Tool { status, .. } = b {
             match status {
                 ToolStatus::Failed => failed += 1,
                 ToolStatus::Denied => denied += 1,
+                ToolStatus::Skipped => skipped += 1,
                 ToolStatus::Running | ToolStatus::Pending => live = true,
                 ToolStatus::Done => {}
             }
@@ -511,8 +515,8 @@ pub fn header_with(
         )
         .count();
     let (icon, istyle): (&str, Style) = if live {
-        (SPINNER[spinner % SPINNER.len()], theme.style(theme.accent))
-    } else if finished > failed + denied {
+        (crate::fx::spinner::CALL.on_beat(spinner, crate::ascii::wanted()), theme.style(theme.accent))
+    } else if finished > failed + denied + skipped {
         ("✓", theme.style(theme.success))
     } else if failed > 0 {
         ("✗", theme.style(theme.error))
@@ -545,7 +549,7 @@ pub fn header_with(
     if folded && live_headline {
         if let Some((headline, last_status, last_name)) = latest_call_label(members) {
             let (live_icon, live_style) = if live {
-                (SPINNER[spinner % SPINNER.len()], theme.style(theme.accent))
+                (crate::fx::spinner::CALL.on_beat(spinner, crate::ascii::wanted()), theme.style(theme.accent))
             } else {
                 super::summary::end_mark(&last_name, last_status, theme, false)
             };

@@ -15,11 +15,13 @@
 mod insights;
 mod model;
 mod parse;
+mod provider_spend;
 mod scan;
 
 pub use insights::*;
 pub use model::*;
 pub use parse::{day_of, digest_reader};
+pub use provider_spend::ProviderSpend;
 pub use scan::*;
 
 #[cfg(test)]

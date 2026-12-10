@@ -1,27 +1,25 @@
 //! The model setup behind `/model`: what a model can do, gathered from the
-//! server, the models.dev catalogue and the presets and then tried with one real
-//! request; and the saving of the result in the user's configuration.
-
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-
-use futures::StreamExt;
-use nexo_core::config::ProviderConfig;
-use nexo_core::provider::{Effort, ModelCheck, ModelRequest, ReasoningConfig, ServerProbe, ToolSpec};
-use nexo_core::stream::StreamEvent;
-use nexo_core::Message;
-use nexo_providers::{catalogue, presets, probe};
-use serde_json::json;
-use toml_edit::{Array, Value};
+//! server, the models.dev catalogue and the presets, and a test request.
 
 use crate::client::ModelClient;
+use futures::StreamExt;
+use nexo_core::provider::{Effort, ModelRequest, ReasoningConfig, ToolSpec};
+use nexo_core::stream::StreamEvent;
+use nexo_core::Message;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use std::time::Instant;
+
+use nexo_core::config::ProviderConfig;
+use nexo_core::provider::{ModelCheck, ServerProbe};
+use nexo_providers::{catalogue, presets, probe};
+use toml_edit::{Array, Value};
+
 use crate::config_edit;
 
-/// How long the test request may take (a large local model loads first).
-const TRY: Duration = Duration::from_secs(120);
-
-/// Everything known of `model` at the probed server, and how a real request went.
+/// Reviews known facts and checks the chosen model with a test request.
 pub async fn check(
     client: Arc<dyn ModelClient>,
     name: &str,
@@ -78,18 +76,22 @@ pub async fn check(
         });
         sources.push(format!("prices 0 from {}: it runs on your own hardware", probe::kind_label(&probe.kind)));
     }
-    if info.efforts.is_empty() {
-        if let Some(cached) = nexo_providers::modellist::details(name, &cfg.base_url, model) {
-            info.efforts = cached.efforts;
+    let cached = nexo_providers::modellist::Snapshot::load().detail(name, cfg, model);
+    // A successful id-only response must not be filled from an older list. A setup probe
+    // that only returned the configured subscription fallback is not a new account record.
+    let live =
+        probe.models.iter().find(|m| m.id == model).filter(|_| !probe.trail.iter().any(|s| s.contains("fallback")));
+    let known = |m: &&nexo_core::ModelInfo| m.efforts_known || !m.efforts.is_empty();
+    let detail = live.filter(known).or(cached.as_ref().filter(known)).or(live).or(cached.as_ref());
+    let options = nexo_providers::efforts::resolve(cfg, model, detail);
+    info.efforts = options.levels.unwrap_or_else(|| {
+        if matches!(probe.kind.as_str(), "ollama" | "llama.cpp" | "lmstudio") {
+            probe::effort_levels(&probe.protocol, &probe.kind, &probe.base_url, model, info.reasoning)
+        } else {
+            Vec::new()
         }
-    }
-    if info.efforts.is_empty() {
-        info.efforts = probe::effort_levels(&probe.protocol, &probe.kind, &probe.base_url, model, info.reasoning);
-    }
-
-    // Retain every typed effort level (including `ultra` when advertised by a provider catalog);
-    // unknown non-typed vendor modes stay in the disk cache without being sent.
-    info.efforts.retain(|l| l == "off" || l == "on" || Effort::parse(l).is_some());
+    });
+    info.default_effort = options.default;
     let mut check = ModelCheck { info, sources, ..Default::default() };
     let level = check.info.efforts.iter().find(|l| *l != "off").cloned();
     let mut outcome = try_once(&client, cfg, model, level.as_deref()).await;
@@ -124,6 +126,8 @@ pub async fn check(
     }
     check
 }
+
+const TRY: Duration = Duration::from_secs(120);
 
 struct Tried {
     ms: u64,
@@ -382,83 +386,103 @@ pub fn save(file: &Path, name: &str, cfg: &ProviderConfig, model: &str) -> anyho
     })
 }
 
-/// Which models the family table of [`probe::effort_levels`] speaks for when no list says: (protocol or host, model
-/// prefix). One row per vendor family that documents `reasoning_effort` / `output_config.effort`; xAI documents it
-/// for grok-4.5 and later only (docs.x.ai reasoning guide). A model outside it keeps what the person configured.
-const TABLE_FAMILIES: &[(&str, &str)] =
-    &[("anthropic", "claude-"), ("copilot", "claude-"), ("openai-responses", "gpt-"), ("api.openai.com", "gpt-")];
-
-/// The reasoning levels `model` takes at `cfg`, the one resolver every reader uses (the picker, the request, the
-/// `task` tool's catalogue): what the provider's own model list said (cached, scoped to the endpoint), else the
-/// vendor family table (a list saved in the configuration may be older than the model's levels), else what the
-/// configuration lists; empty when none is known. `[providers.X.efforts]` is written by `/model` as a cache of what it
-/// found, so it never caps a model a fresher list or the table knows more of.
+/// The same route/model resolver feeds the setup, task schema, interactive picker and payload.
 pub fn resolve_levels(name: &str, cfg: &ProviderConfig, model: &str) -> Vec<String> {
-    let detail = nexo_providers::modellist::details(name, &cfg.base_url, model);
+    let detail = nexo_providers::modellist::Snapshot::load().detail(name, cfg, model);
     resolve_levels_with(cfg, model, detail)
 }
 
-/// [`resolve_levels`] using a preloaded vendor [`nexo_core::ModelInfo`] to avoid repeated disk reads.
 pub fn resolve_levels_with(cfg: &ProviderConfig, model: &str, detail: Option<nexo_core::ModelInfo>) -> Vec<String> {
-    let known = |l: &String| l == "off" || l == "on" || Effort::parse(l).is_some();
-    if let Some(d) = detail {
-        let mut listed: Vec<String> = d.efforts.into_iter().filter(known).collect();
-        // the list names the effort levels only: off is offered where it thinks less (Anthropic)
-        let off = cfg.protocol == nexo_providers::anthropic::ID
-            && d.reasoning
-            && nexo_providers::anthropic::off_thinks_less(model);
-        if !listed.is_empty() {
-            if off && !listed.iter().any(|l| l == "off") {
-                listed.insert(0, "off".into());
-            }
-            return listed;
-        }
-    }
-    if cfg.base_url.contains("api.x.ai") {
-        if let Some(levels) = probe::xai_levels(model).filter(|_| !model.to_ascii_lowercase().contains("non-reasoning"))
-        {
-            return levels;
-        }
-    }
-    let m = model.to_ascii_lowercase();
-    let covered = TABLE_FAMILIES
-        .iter()
-        .any(|(k, prefix)| (cfg.protocol == *k || cfg.base_url.contains(k)) && m.starts_with(prefix))
-        && !m.contains("non-reasoning");
-    if covered {
-        return probe::effort_levels(&cfg.protocol, "", &cfg.base_url, model, true);
-    }
-    cfg.efforts.get(model).cloned().unwrap_or_default()
+    nexo_providers::efforts::resolve(cfg, model, detail.as_ref()).levels.unwrap_or_default()
 }
 
-/// Puts [`resolve_levels`] into `cfg.efforts` for `model`, where every reader of the levels looks.
 pub fn fill_levels(name: &str, cfg: &mut ProviderConfig, model: &str) {
-    let levels = resolve_levels(name, cfg, model);
-    if !levels.is_empty() {
-        cfg.efforts.insert(model.to_string(), levels);
-    }
+    let detail = nexo_providers::modellist::Snapshot::load().detail(name, cfg, model);
+    nexo_providers::efforts::resolve(cfg, model, detail.as_ref()).install(cfg, model);
 }
 
 /// The reasoning level in force for `model`: its own, else the agent's.
 pub fn effort_of(cfg: &ProviderConfig, model: &str, fallback: &Option<String>) -> Option<String> {
-    cfg.effort.get(model).filter(|e| !e.is_empty()).cloned().or_else(|| fallback.clone())
+    cfg.effort.get(model).cloned().or_else(|| fallback.clone()).filter(|e| !e.is_empty())
 }
 
-/// The level a request of `model` really uses: the one set ([`effort_of`]), or the nearest the model lists when it
-/// does not list that one (a default from the config file, a model switched to). What the person sees and what is
-/// sent both come from here.
+/// Distinct from a literal effort, so old saved `ultra` never grants permission to delegate.
+pub const MULTI_AGENT: &str = "ultra-multi-agent";
+
+pub fn multi_agent_level<'a>(cfg: &'a ProviderConfig, model: &str, task_available: bool) -> anyhow::Result<&'a str> {
+    cfg.multi_agent_effort.get(model).filter(|_| task_available).map(String::as_str).ok_or_else(||
+        anyhow::anyhow!("{model}: ultra (multi-agent) needs an advertised Codex preset and an available task tool. Choose /effort default or a listed inference level: {}", cfg.efforts.get(model).map_or_else(String::new, |l| l.join(", "))))
+}
+
+/// Saved defaults are preferences, not fresh commands. A listed level is kept, and a positive token
+/// budget is kept as written. A saved name the model does not list is lowered to the nearest listed
+/// rung, never raised (`off` is the floor: the lowest listed rung, because omitting it would think
+/// more). With no valid lower rung, the announced default is used when the provider accepts it,
+/// otherwise the parameter is omitted. An explicit request is rejected by
+/// [`nexo_providers::efforts::check_choice`], not approximated here. Raw `ultra` is never the result
+/// on Codex.
 pub fn effective_effort(cfg: &ProviderConfig, model: &str, fallback: &Option<String>) -> Option<String> {
-    let set = effort_of(cfg, model, fallback)?;
-    let levels = cfg.efforts.get(model).map(Vec::as_slice).unwrap_or(&[]);
-    let wanted = set.trim().to_ascii_lowercase();
-    Some(nexo_core::provider::nearest_level(levels, &wanted).unwrap_or(set))
+    let raw = effort_of(cfg, model, fallback)?.trim().to_string();
+    if raw.is_empty() {
+        return None;
+    }
+    let set = raw.to_ascii_lowercase();
+    // A budget is not a rung. On an OpenAI-shaped route `check_choice` would translate it; keep the number.
+    if set.parse::<u32>().ok().is_some_and(|n| n > 0) {
+        return Some(set);
+    }
+    if nexo_providers::efforts::check_choice(cfg, model, &raw).is_ok() {
+        return Some(raw);
+    }
+    if set != raw && nexo_providers::efforts::check_choice(cfg, model, &set).is_ok() {
+        return Some(set);
+    }
+    if let Some(lower) = lowered_listed(cfg, model, &set) {
+        return Some(lower);
+    }
+    cfg.advertised_effort.get(model).filter(|e| nexo_providers::efforts::check_choice(cfg, model, e).is_ok()).cloned()
 }
 
-/// The line that tells a level was lowered or raised to one the model takes, when it was.
+/// The closest listed rung at or below `wanted` that this provider will accept. `off` may land on the
+/// lowest listed rung. `ultra` is never a silent target. None when `wanted` is not on the ladder, or
+/// when nothing lower is valid (do not raise `low` to `high`).
+fn lowered_listed(cfg: &ProviderConfig, model: &str, wanted: &str) -> Option<String> {
+    let levels = cfg.efforts.get(model)?;
+    let rank = |l: &str| nexo_core::provider::LEVEL_ORDER.iter().position(|x| *x == l);
+    let w = rank(wanted)?;
+    let floor = wanted == "off";
+    levels
+        .iter()
+        .filter_map(|l| {
+            if l == "ultra" {
+                return None;
+            }
+            let r = rank(l)?;
+            if !floor && (r > w || (r == 0 && w != 0)) {
+                return None;
+            }
+            if nexo_providers::efforts::check_choice(cfg, model, l).is_err() {
+                return None;
+            }
+            Some((r.abs_diff(w), r, l.clone()))
+        })
+        .min_by_key(|(d, r, _)| (*d, *r))
+        .map(|(_, _, l)| l)
+}
+
 pub fn effort_clamp_note(cfg: &ProviderConfig, model: &str, fallback: &Option<String>) -> Option<String> {
     let set = effort_of(cfg, model, fallback)?;
-    let used = effective_effort(cfg, model, fallback)?;
-    (used != set).then(|| format!("{model} does not take effort `{set}`: using `{used}`"))
+    if set == MULTI_AGENT && cfg.multi_agent_effort.contains_key(model) {
+        return None;
+    }
+    let used = effective_effort(cfg, model, fallback);
+    let same = used.as_deref().is_some_and(|u| u.eq_ignore_ascii_case(set.trim()));
+    (!same).then(|| {
+        format!(
+            "{model} does not take effort `{set}`: using {}. See /effort for current levels.",
+            used.map_or_else(|| "the provider default (parameter omitted)".into(), |e| format!("`{e}`"))
+        )
+    })
 }
 
 #[cfg(test)]
@@ -531,9 +555,12 @@ mod tests {
         // listed: kept as set, and no clamp line
         assert_eq!(used(&["low", "high", "xhigh"], "xhigh").as_deref(), Some("xhigh"));
         assert_eq!(effort_clamp_note(&effort_cfg(&["low", "high"], Some("high")), "m", &None), None);
-        // not listed: the nearest one, up or down
+        // not listed: lower only. Raising `low` to `high` was the old approximation; a saved level is never raised.
         assert_eq!(used(&["low", "medium", "high"], "xhigh").as_deref(), Some("high"));
-        assert_eq!(used(&["high", "xhigh"], "low").as_deref(), Some("high"));
+        assert_eq!(used(&["high", "xhigh"], "low").as_deref(), None);
+        let mut announced = effort_cfg(&["high", "xhigh"], Some("low"));
+        announced.advertised_effort.insert("m".into(), "high".into());
+        assert_eq!(effective_effort(&announced, "m", &None).as_deref(), Some("high"));
         // xhigh sits between high and max: a tie goes to the lower
         assert_eq!(used(&["high", "max"], "xhigh").as_deref(), Some("high"));
         let note = effort_clamp_note(&effort_cfg(&["high", "max"], Some("xhigh")), "m", &None).unwrap();
@@ -544,6 +571,8 @@ mod tests {
     fn off_stays_off_and_a_model_with_no_list_leaves_the_level_as_it_is() {
         let used = |levels: &[&str], set: &str| effective_effort(&effort_cfg(levels, Some(set)), "m", &None);
         assert_eq!(used(&["off", "low", "high"], "off").as_deref(), Some("off"));
+        // `off` is the floor, not a promotion: a model that cannot turn thinking off gets its lowest listed rung.
+        assert_eq!(used(&["low", "medium", "high"], "off").as_deref(), Some("low"));
         // no list: whatever was set goes on as it is, a level the ladder does not know included
         assert_eq!(used(&[], "xhigh").as_deref(), Some("xhigh"));
         assert_eq!(used(&[], "off").as_deref(), Some("off"));
@@ -563,6 +592,17 @@ mod tests {
         // the person's own level for the model wins over the default
         let cfg = effort_cfg(&["low", "high"], Some("low"));
         assert_eq!(effective_effort(&cfg, "m", &default).as_deref(), Some("low"));
+    }
+
+    #[test]
+    fn a_saved_ultra_on_codex_is_lowered_or_omitted_never_sent_raw() {
+        let mut cfg = ProviderConfig::new("openai-responses", "https://chatgpt.com/backend-api/codex", None);
+        cfg.login = Some("codex".into());
+        cfg.efforts.insert("m".into(), vec!["high".into(), "ultra".into()]);
+        cfg.effort.insert("m".into(), "ultra".into());
+        assert_eq!(effective_effort(&cfg, "m", &None).as_deref(), Some("high"));
+        cfg.efforts.insert("m".into(), vec!["ultra".into()]);
+        assert_eq!(effective_effort(&cfg, "m", &None), None);
     }
 
     #[cfg(unix)]

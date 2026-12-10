@@ -40,5 +40,8 @@ pub use copilot::{copilot_from_header, copilot_from_user};
 pub use fetch::{fetch, fetch_in};
 pub use limits::limits_from_headers;
 pub use model::{long_span, short_span, window_label, Item, Meter, PlanUsage, CLAUDE, CODEX, COPILOT, LIMITS, XAI};
-pub use store::{all, changed, get, host_of, kind_of, reading_for, record, record_event, record_headers};
+pub use store::{
+    account_seen, all, changed, get, host_of, kind_of, reading_for, record, record_event, record_headers, snapshot,
+    Account, Readings,
+};
 pub use xai::xai_from_billing;

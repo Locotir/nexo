@@ -505,6 +505,17 @@ pub fn add_directory(cfg: &mut Config) {
             cfg.providers.insert(e.id.to_string(), e.to_config());
         }
     }
+    // An auth-only custom endpoint may be either keyed or keyless. Reuse this lookup: neither
+    // a default auth-entry *name* nor an accessible server is evidence that a key exists.
+    for (name, p) in cfg.providers.iter().filter(|(_, p)| !p.needs_key()) {
+        if let Some(c) = stored.get(p.auth.as_deref().unwrap_or(name)) {
+            use nexo_providers::usage::{account_seen, Account};
+            account_seen(
+                name,
+                if matches!(c, Credential::Api { .. }) { Account::Key } else { Account::Subscription(None) },
+            );
+        }
+    }
 }
 
 #[cfg(test)]

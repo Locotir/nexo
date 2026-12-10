@@ -25,14 +25,11 @@ impl App {
     }
 
     pub(super) fn on_models_listed(&mut self, models: Vec<(String, String)>) {
-        // what the next `/model` offers; a pair the person has but the list lacks stays
-        let mut all = models;
-        for pair in std::mem::take(&mut self.opts.models) {
-            if !all.contains(&pair) {
-                all.push(pair);
-            }
+        // A complete, account-scoped snapshot (already includes user-pinned IDs), not an append event.
+        if let Some(Modal::Setup(s)) = &mut self.modal {
+            s.replace_models(models.clone());
         }
-        self.opts.models = all;
+        self.opts.models = models;
     }
 
     pub(super) fn on_save_failed(&mut self, name: String, model: String, reason: String) {
@@ -173,11 +170,11 @@ mod tests {
     use nexo_core::agent::AgentEvent;
 
     #[test]
-    fn the_catalogue_list_that_comes_after_start_joins_the_configured_one() {
+    fn a_complete_catalogue_replaces_the_old_menu() {
         let (mut a, _rx) = app();
         let pair = |p: &str, m: &str| (p.to_string(), m.to_string());
         // the interface opened with the configured pairs only; the catalogue's come in later
         a.handle_agent(AgentEvent::ModelsListed { models: vec![pair("mock", "m"), pair("cat", "big")] });
-        assert_eq!(a.opts.models, vec![pair("mock", "m"), pair("cat", "big"), pair("mock", "n")]);
+        assert_eq!(a.opts.models, vec![pair("mock", "m"), pair("cat", "big")]);
     }
 }

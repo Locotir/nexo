@@ -20,6 +20,8 @@ async fn the_model_setup_checks_saves_switches_and_sets_the_effort() {
             id: "think-1".into(),
             context_window: Some(64_000),
             reasoning: true,
+            efforts: vec!["high".into()],
+            efforts_known: true,
             ..Default::default()
         }],
         ..Default::default()

@@ -263,19 +263,19 @@ fn sticky(b: &crate::render::blocks::Block) -> bool {
     matches!(b, Block::Tool { .. } | Block::Reasoning { .. } | Block::Shell { .. })
 }
 
-/// A line `t` (0..1) of the way from the ground to its own colours.
-pub(super) fn fade_in(line: Line<'static>, theme: &Theme, t: f32) -> Line<'static> {
-    let eased = 1.0 - (1.0 - t).powi(2);
-    let spans = line
-        .spans
-        .into_iter()
-        .map(|s| {
-            let fg = s.style.fg.or(line.style.fg).unwrap_or(theme.fg);
-            let style = s.style.fg(mix(theme.bg, fg, eased));
-            Span::styled(s.content, style)
-        })
-        .collect::<Vec<_>>();
-    Line::from(spans).style(line.style)
+/// Already readable on arrival, then up to full ink. Preserve badge foregrounds and
+/// backgrounds as a pair. No text is sliced, moved or rewrapped for the effect.
+pub(super) fn fade_in(mut line: Line<'static>, theme: &Theme, t: f32) -> Line<'static> {
+    if !theme.mono && t < 1.0 {
+        let k = crate::motion::ARRIVE.level(t);
+        for span in &mut line.spans {
+            if span.style.bg.is_none() {
+                let fg = span.style.fg.or(line.style.fg).unwrap_or(theme.fg);
+                span.style = span.style.fg(crate::motion::fade(theme, theme.dim, fg, k));
+            }
+        }
+    }
+    line
 }
 
 /// Marks every occurrence of `q` (lower-case) in the line.

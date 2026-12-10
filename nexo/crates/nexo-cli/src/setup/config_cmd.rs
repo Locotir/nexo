@@ -219,7 +219,7 @@ suggest = true                      # when a turn ends, a dim suggestion of your
 hints = true                        # the empty input shows one short hint (queued messages, a key worth knowing); false: only "ask anything"
 # timestamps = true                 # a dim HH:MM at the right of each message and reply, and how long a reply took; /settings timestamps toggles
 screen = "full"                     # full (alternate screen) | inline (finished turns go to the terminal scrollback)
-# status_line = ["model", "effort", "dir", "branch", "mode", "context", "curator", "mem", "cache", "plan", "tokens", "cost"]   # pieces of the bottom bar, in order; default: all
+status_line = ["model", "effort", "dir", "branch", "mode", "context", "curator", "mem", "plan", "tokens", "cost"]
 # status_command = "~/.config/nexo/statusline.sh"   # draws the bottom bar instead: JSON of the session on stdin, its first line (ANSI colours) shown
 
 [tools]

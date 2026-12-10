@@ -45,8 +45,11 @@ async fn switch_model(state: &Shared, provider: Option<String>, model: String) -
             if fast_on(&st) != was_fast {
                 emit(&st.events, fast_event(&st));
             }
+            let refresh = st.config.refreshes_models_on_start();
             drop(st);
-            spawn_vendor_fill(state);
+            if refresh {
+                spawn_model_lists(state);
+            }
             spawn_model_check(state);
             true
         }
@@ -251,14 +254,35 @@ pub(super) fn tools_text(tools: &ToolSet) -> String {
     lines.join("\n")
 }
 
+/// Presence of a `task` tool isn't itself permission. Never turn on delegation or widen
+/// a policy to offer the preset. The actual calls still pass every normal approval gate.
+pub(super) fn preset_available(st: &State, offered: &[nexo_core::provider::ToolSpec]) -> bool {
+    offered.iter().any(|s| s.name == "task")
+        && st.tools.get("task").is_some_and(|t| {
+            !matches!(
+                st.perm.decide("task", t.kind(), &serde_json::json!({}), &st.cwd),
+                crate::permission::Decision::Deny(_)
+            )
+        })
+}
+
 /// The reasoning level of the model in use and the levels it takes.
 pub(super) fn effort_event(st: &State) -> AgentEvent {
     let (_, cfg, model) = st.target.get();
-    AgentEvent::Effort {
-        current: setup::effective_effort(&cfg, &model, &st.config.agent.reasoning),
-        levels: cfg.efforts.get(&model).cloned().unwrap_or_default(),
-        model,
+    let preset = cfg.multi_agent_effort.contains_key(&model) && preset_available(st, &super::start::offered(st));
+    let mut levels = cfg.efforts.get(&model).cloned().unwrap_or_default();
+    if preset {
+        levels.push(setup::MULTI_AGENT.into());
     }
+    let saved = setup::effort_of(&cfg, &model, &st.config.agent.reasoning);
+    let current = cfg
+        .requested_effort
+        .get(&model)
+        .or(st.config.agent.requested_effort.as_ref())
+        .cloned()
+        .or_else(|| saved.filter(|e| preset && e == setup::MULTI_AGENT))
+        .or_else(|| setup::effective_effort(&cfg, &model, &st.config.agent.reasoning));
+    AgentEvent::Effort { current, levels, model }
 }
 
 /// Sets the reasoning level of the model in use and remembers it in the user's configuration.
@@ -266,24 +290,33 @@ pub(super) async fn set_effort(state: &Shared, effort: Option<String>) {
     let mut st = state.lock().await;
     let (provider, mut cfg, model) = st.target.get();
     let effort = effort.map(|e| e.trim().to_ascii_lowercase()).filter(|e| !e.is_empty());
-    let levels = cfg.efforts.get(&model).cloned().unwrap_or_default();
     if let Some(e) = &effort {
-        let known = levels.iter().any(|l| l == e)
-            || (levels.is_empty() && e != "ultra" && reasoning_of(&Some(e.clone())).is_some());
-        if !known {
-            let take = if levels.is_empty() {
-                "off, minimal, low, medium, high, xhigh, max or a token budget".to_string()
-            } else {
-                levels.join(", ")
-            };
-            notice(&st.events, Level::Warn, format!("{model} does not take `{e}`: {take}"));
+        if e == setup::MULTI_AGENT {
+            match setup::multi_agent_level(&cfg, &model, preset_available(&st, &super::start::offered(&st))) {
+                Ok(wire) => notice(
+                    &st.events,
+                    Level::Info,
+                    format!("Ultra (multi-agent) · inference {wire}; workers only when useful and permitted."),
+                ),
+                Err(err) => {
+                    notice(&st.events, Level::Warn, err.to_string());
+                    return;
+                }
+            }
+        } else if let Err(err) = nexo_providers::efforts::check_choice(&cfg, &model, e) {
+            notice(&st.events, Level::Warn, err.to_string());
             return;
         }
+        cfg.requested_effort.insert(model.clone(), e.clone());
+    } else {
+        cfg.requested_effort.remove(&model);
     }
+    st.config.agent.requested_effort = None;
     let value = effort.clone().unwrap_or_default();
     cfg.effort.insert(model.clone(), value.clone());
     if let Some(c) = st.config.providers.get_mut(&provider) {
         c.effort.insert(model.clone(), value.clone());
+        c.requested_effort.clone_from(&cfg.requested_effort);
     }
     st.target.set(&provider, cfg, &model);
     let file = nexo_core::paths::user_config_file();
@@ -424,6 +457,15 @@ pub(super) async fn save_model(state: &Shared, name: String, cfg: ProviderConfig
     }
     if let Some(e) = cfg.effort.get(&model) {
         merged.effort.insert(model.clone(), e.clone());
+    }
+    if let Some(e) = cfg.requested_effort.get(&model) {
+        let mut checked = merged.clone();
+        setup::fill_levels(&name, &mut checked, &model);
+        if let Err(err) = nexo_providers::efforts::check_choice(&checked, &model, e) {
+            failed(&st.events, err.to_string());
+            return;
+        }
+        merged.requested_effort.insert(model.clone(), e.clone());
     }
     let file = nexo_core::paths::user_config_file();
     let before = std::fs::read_to_string(&file).ok();

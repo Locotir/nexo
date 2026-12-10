@@ -28,9 +28,9 @@ impl Tool for SubAgent {
                 "skill": {"type": "string", "description": "Skill to load privately inside the worker by name."},
                 "skill_arguments": {"type": "string", "description": "Arguments for the worker skill."},
                 "agent": {"type": "string", "enum": names, "description": "The kind of sub-agent."},
-                "background": {"type": "boolean", "description": "Run it as a background job and go on at once."},
+                "background": {"type": "boolean", "description": "Use only while doing other work."},
                 "start_clean": {"type": "boolean", "description": "No briefing, hook context or shared-memory tools; profile and project tools remain."},
-                "effort": {"type": "string", "enum": ["off", "minimal", "low", "medium", "high", "xhigh", "max"], "description": "Reasoning level for this run, overriding its model default; unsupported levels use the nearest configured level. This is a request, not proof of provider-side reasoning."},
+                "effort": {"type": "string", "description": "Optional inference level listed for this provider/model. Omit for its default."},
                 "model": {"type": "string", "description": "Model for this worker. Choose for the task only from known configured options and within applicable policies; do not invent a model catalogue. Respect the person's explicit choice. Omit to use the configured default or profile."}
             },
             "required": ["prompt"]
@@ -49,10 +49,8 @@ impl Tool for SubAgent {
         ToolSpec {
             name: "task".into(),
             description: format!(
-                "Hand a self-contained piece of work to a sub-agent that works on its own and answers with a \
-                 short report; only the report enters the conversation. {} With `background: true` a sub-agent that changes nothing runs as a job while you go on (one \
-                 that can change files runs in the foreground): you are told when it \
-                 ends and read its report with the `jobs` tool. Kinds ({DEFAULT} when not given): {}.",
+                "A worker returns its report in this call. {} Use `background: true` only while doing other work: \
+                 its completion notice carries the report. Kinds ({DEFAULT} when not given): {}.",
                 together,
                 kinds.join("; ")
             ),
@@ -134,8 +132,8 @@ impl Tool for SubAgent {
         };
         let effort = match args.get("effort") {
             None => None,
-            Some(Value::String(s)) if nexo_core::provider::LEVEL_ORDER.contains(&s.as_str()) => Some(s.as_str()),
-            Some(_) => return ToolOutput::error("`effort` must be off, minimal, low, medium, high, xhigh or max"),
+            Some(Value::String(s)) if !s.trim().is_empty() => Some(s.as_str()),
+            Some(_) => return ToolOutput::error("`effort` must be a level listed for the selected provider/model"),
         };
         for key in ["skill", "skill_arguments"] {
             if args.get(key).is_some_and(|v| !v.is_string()) {
@@ -199,22 +197,14 @@ impl Tool for SubAgent {
             start_clean,
             bound_node: bound_owned.as_ref().map(|(p, n)| (p.as_str(), n.as_str())),
         };
-        let Started { id, label, run_id, rx, attached, inline, .. } = match self.launch(launch, ctx).await {
+        let Started { id, label, run_id, rx, attached, .. } = match self.launch(launch, ctx).await {
             Ok(s) => s,
             Err(why) => return ToolOutput::error(why),
         };
         let mut rx = rx;
-        if asked && !inline {
-            return ToolOutput::ok(format!(
-                "Started sub-agent job {id} ({name}): \"{label}\". It works while you go on; you will be told when it \
-                 ends. Its report is the job's output: jobs {{\"action\": \"output\", \"id\": {id}}} (add \"wait\" to \
-                 wait for it), stop it with {{\"action\": \"kill\", \"id\": {id}}}."
-            ));
-        }
         if asked {
             return ToolOutput::ok(format!(
-                "Started sub-agent job {id} ({name}): \"{label}\". It works while you go on; you will be told when it \
-                 ends, with its report. Stop it with the jobs tool: {{\"action\": \"kill\", \"id\": {id}}}."
+                "Started sub-agent job {id} ({name}): \"{label}\". Its report arrives when it ends; no need to poll."
             ));
         }
         let gone = async {

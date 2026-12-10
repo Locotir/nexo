@@ -692,14 +692,33 @@ pub fn working_set_spec(spec: &str, working_set: &str) -> Result<String, String>
 /// The names a context policy is asked for by, in the order they are listed to the person.
 pub const POLICY_NAMES: [&str; 5] = ["auto", "plain", "race", "curator", "compact"];
 
+/// The engine selected by a context setting, independent of how the setting was supplied.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PolicyKind {
+    Race,
+    Plain,
+    Compact,
+}
+
+impl PolicyKind {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.trim().to_ascii_lowercase().as_str() {
+            "" | "auto" | "race" | "curator" => Some(Self::Race),
+            "plain" => Some(Self::Plain),
+            "compact" => Some(Self::Compact),
+            _ => None,
+        }
+    }
+}
+
 /// The policy `cfg.policy` names (`auto`, `plain`, `compact`, `race`, `curator`; anything else: plain).
 /// `auto`, `race` and its old name `curator` are the built-in RACE engine.
 pub fn from_config(cfg: &ContextConfig) -> Box<dyn ContextPolicy> {
-    match cfg.policy.trim() {
-        "compact" => Box::new(Compact { compact_at: cfg.compact_at }),
-        "plain" => Box::new(Plain::default()),
+    match PolicyKind::parse(&cfg.policy) {
+        Some(PolicyKind::Compact) => Box::new(Compact { compact_at: cfg.compact_at }),
+        Some(PolicyKind::Plain) => Box::new(Plain::default()),
         // a setting the curator cannot run leaves out that setting, never the curator
-        "race" | "curator" | "auto" | "" => match working_set_spec(&cfg.curator_spec, &cfg.working_set) {
+        Some(PolicyKind::Race) => match working_set_spec(&cfg.curator_spec, &cfg.working_set) {
             Ok(spec) => {
                 if !cfg.working_set.trim().is_empty() && nexo_race::masking::uses_legacy_spec(&spec) {
                     tracing::info!(
@@ -717,8 +736,9 @@ pub fn from_config(cfg: &ContextConfig) -> Box<dyn ContextPolicy> {
                 Box::new(b)
             }
         },
-        other => Box::new(Plain::because(format!(
-            "context: plain, since [context] policy = {other:?} is not one of {}",
+        None => Box::new(Plain::because(format!(
+            "context: plain, since [context] policy = {:?} is not one of {}",
+            cfg.policy.trim(),
             POLICY_NAMES.join(", ")
         ))),
     }

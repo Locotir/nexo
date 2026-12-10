@@ -101,7 +101,16 @@ fn play_splash(term: &mut terminal::Term, app: &App) -> Option<crossterm::event:
 }
 
 /// Takes the terminal until the person quits or the agent shuts down.
-pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()> {
+pub async fn run(handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()> {
+    run_with_configured_providers(handle, opts, None).await
+}
+
+/// Like [`run`], when setup's provider list also includes presets the person has never configured.
+pub async fn run_with_configured_providers(
+    mut handle: AgentHandle,
+    opts: TuiOptions,
+    configured: Option<std::collections::BTreeSet<String>>,
+) -> anyhow::Result<()> {
     // Drop the report after the terminal, including on early errors.
     let mut frame_report = crate::frame_stats::FrameReport::new(crate::frame_stats::FrameStats::enabled());
     let mouse = opts.mouse;
@@ -109,6 +118,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
     drop(crate::render::code::warm());
     let mut term = terminal::Term::enter(mouse)?;
     let mut app = App::new(opts, handle.commands.clone());
+    app.quota.configured = configured;
     // the requests sent before, kept between runs (↑ and Ctrl+R reach them)
     app.input.persist_history(nexo_core::paths::data_dir().join("prompt-history.jsonl"));
     app.hint_state = hints::HintState::load(nexo_core::paths::data_dir().join("hints.json"));
@@ -131,11 +141,12 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
     frame_report.draw(|| frame::draw_synced(&mut term.terminal, &mut app))?;
     app.dirty = false;
     // what the window title was built from: the title is rebuilt only when one of these changes
-    let mut title_key: Option<(bool, usize, String)> = None;
+    let mut title_key: Option<(bool, &'static str, String)> = None;
     let mut noted_session: Option<String> = None;
     let mut tab = crate::tab_progress::Tab::new(app.opts.tab_progress, &|k| std::env::var(k).ok());
     let mut pasting: Option<Pasting> = None;
     // Initial plan usage sync on entry; subsequent syncs run only on usage notifications, ticks, or explicit requests.
+    app.quota.observe();
     app.sync_plan_usage();
     loop {
         // an event that comes while the clock rests gets its tick within a frame
@@ -192,6 +203,12 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
             },
             _ = nexo_providers::usage::changed().notified() => {
                 usage_notified = true;
+                app.quota.observe();
+                // The reading can belong to a provider other than the one in the status bar.
+                if let Some(crate::modal::Modal::Info(i)) = &mut app.modal {
+                    i.measured = None;
+                    app.dirty = true;
+                }
             }
             _ = async { match wake { Some(t) => tokio::time::sleep_until(t).await, None => std::future::pending().await } } => { by_event = false; }
         }
@@ -274,8 +291,7 @@ pub async fn run(mut handle: AgentHandle, opts: TuiOptions) -> anyhow::Result<()
             app.dirty = false;
             frame_report.draw(|| frame::draw_synced(&mut term.terminal, &mut app))?;
         }
-        let frames = crate::render::blocks::SPINNER.len();
-        let step = if app.busy { app.spinner % frames } else { 0 };
+        let step = if app.busy { crate::fx::spinner::THOUGHT.on_beat(app.spinner, crate::ascii::wanted()) } else { "" };
         if !title_key.as_ref().is_some_and(|(b, st, t)| *b == app.busy && *st == step && *t == app.session_title) {
             let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::SetTitle(&app.terminal_title()));
             title_key = Some((app.busy, step, app.session_title.clone()));

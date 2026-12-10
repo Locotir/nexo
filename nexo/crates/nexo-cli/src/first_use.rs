@@ -119,7 +119,7 @@ pub fn setting_warnings(cwd: &Path, cfg: &Config) -> Vec<String> {
         ));
     }
     let policy = cfg.context.policy.trim();
-    if !matches!(policy, "auto" | "plain" | "race" | "curator" | "compact" | "") {
+    if nexo_agent::context::PolicyKind::parse(policy).is_none() {
         out.push(format!(
             "{}: [context] policy = {policy:?} is not a policy; accepted: auto, plain, race (old name: curator), compact",
             source_of(cwd, Some("context"), "policy").display()

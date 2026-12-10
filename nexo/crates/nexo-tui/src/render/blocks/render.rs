@@ -119,7 +119,10 @@ impl Block {
                     nexo_core::config::Detail::Full => format!(" · {}", nexo_core::count(n, "line")),
                 };
                 let head_text = if *streaming {
-                    format!("{} thinking{lines_said}{elapsed}", SPINNER[o.spinner % SPINNER.len()])
+                    format!(
+                        "{} thinking{lines_said}{elapsed}",
+                        crate::fx::spinner::THOUGHT.on_beat(o.spinner, crate::ascii::wanted())
+                    )
                 } else if *folded {
                     format!("▸ thinking{lines_said}{elapsed}")
                 } else {

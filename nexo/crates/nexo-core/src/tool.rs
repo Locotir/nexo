@@ -57,6 +57,8 @@ pub struct ToolProgress {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ToolDisplay {
     Plain,
+    /// The batch runner did not execute this call because an earlier call failed.
+    Skipped,
     /// A change to a file: the texts before and after. `start_line` is the line of the
     /// file where both texts begin: 1 for whole files, the line of the snippet for a part;
     /// 0, what a session saved before this field has, counts as 1.
@@ -332,6 +334,11 @@ pub trait Tool: Send + Sync {
     /// Metadata only. The worker resolves this captured entry after skill hooks and loads its
     /// body only after authorizing its actual read path. Unknown/custom tools fail closed.
     fn named_skill(&self, _name: &str) -> Option<&crate::skills::Skill> {
+        None
+    }
+    /// Whether a miss may be looked up again with [`crate::skills::rediscover_find`], and whether
+    /// that lookup reads the person's skill folders. `None`: this tool has no late lookup.
+    fn skill_user_dirs(&self) -> Option<bool> {
         None
     }
     /// The live task list, if this tool keeps one and it is not empty. The loop shows it to the

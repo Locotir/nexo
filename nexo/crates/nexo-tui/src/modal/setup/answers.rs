@@ -192,10 +192,9 @@ impl Setup {
                 },
             );
         }
-        if !self.efforts.is_empty() {
-            cfg.efforts.insert(m.clone(), self.efforts.clone());
-        }
+        cfg.efforts.insert(m.clone(), self.efforts.clone());
         if let Some(e) = self.effort.and_then(|i| self.efforts.get(i)) {
+            cfg.requested_effort.insert(m.clone(), e.clone());
             cfg.effort.insert(m.clone(), e.clone());
         }
         (name, cfg)

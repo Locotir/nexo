@@ -67,8 +67,8 @@ pub(super) fn draw_separator(f: &mut Frame, app: &mut App, area: Rect) {
                     line
                 }
             }
-            // a change of mode wipes first; the end of a turn glows the same in every mode
-            None if crate::motion::within(app.fx.mode_at, app.now(), crate::motion::MODE_MS) => mode_rule(app, w),
+            // A new mode is named immediately, even if a turn just ended.
+            None if crate::motion::within(app.fx.mode_at, now, crate::motion::LAND.ms) => mode_rule(app, w),
             None => match app.fx.turn_done.filter(|t| {
                 app.opts.animations && !theme.mono && crate::motion::within(Some(*t), app.now(), crate::motion::GLOW_MS)
             }) {
@@ -183,67 +183,29 @@ fn sub_rule(app: &App, w: usize) -> Line<'static> {
     ])
 }
 
-/// The rule over the draft in `mode`, one styled cell per column: `─ ◇ plan ─────`. Only the name wears the
-/// mode's colour; the line stays the plain border, so its lights look the same in every mode.
-fn mode_cells(theme: &Theme, mode: PermissionMode, w: usize) -> Vec<(char, Style)> {
-    let line = theme.style(theme.border);
-    let mut out = Vec::with_capacity(w);
-    // ask has no tint, but the rule still names it (dim), so a quiet mode is told from a hidden one
-    let named = mode_tint(theme, mode).or(Some((theme.dim, "ask")));
-    if let Some((c, label)) = named.filter(|(_, l)| w > width(l) + 8) {
-        out.push(('─', line));
-        out.push((' ', line));
-        out.extend(label.chars().map(|ch| (ch, theme.bold(c))));
-        out.push((' ', line));
-    }
-    while out.len() < w {
-        out.push(('─', line));
-    }
-    out.truncate(w);
-    out
-}
-
-/// The rule over the draft at rest, or, just after a change of mode, wiping from the old mode to
-/// the new one, a bright edge leading.
+/// Always lay out the *new* name, never a partial word or a blend of old/new letters.
+/// Only its ink settles. The rule costs one span, not a vector of individually lit cells.
 fn mode_rule(app: &App, w: usize) -> Line<'static> {
     let theme = &app.theme;
-    let now = app.now();
-    let new = mode_cells(theme, app.permission_mode, w);
-    let moving =
-        app.opts.animations && !theme.mono && crate::motion::within(app.fx.mode_at, now, crate::motion::MODE_MS);
-    let cells: Vec<(char, Style)> = match (moving, app.fx.mode_from) {
-        (true, Some(from)) => {
-            let old = mode_cells(theme, from, w);
-            let p = crate::anim::ease_out(crate::anim::progress(app.fx.mode_at, now, crate::motion::MODE_MS));
-            let head = (p * (w as f64 + 6.0)) as usize;
-            let edge = mode_tint(theme, app.permission_mode).map_or(theme.accent, |t| t.0);
-            new.into_iter()
-                .zip(old)
-                .enumerate()
-                .map(|(x, (n, o))| {
-                    if x + 6 < head {
-                        n
-                    } else if x < head {
-                        // the edge: the new cell lit up, brightest at the front
-                        let glow = 1.0 - (head - x) as f32 / 6.0;
-                        let c = crate::motion::fade(theme, edge, theme.fg, glow * 0.7);
-                        (n.0, theme.bold(c))
-                    } else {
-                        o
-                    }
-                })
-                .collect()
-        }
-        _ => new,
-    };
-    let mut spans: Vec<Span<'static>> = Vec::new();
-    for (ch, st) in cells {
-        match spans.last_mut() {
-            Some(last) if last.style == st => last.content.to_mut().push(ch),
-            _ => spans.push(Span::styled(ch.to_string(), st)),
-        }
+    let border = theme.style(theme.border);
+    let (own, label) = mode_tint(theme, app.permission_mode).unwrap_or((theme.dim, "ask"));
+    let n = width(label);
+    if w <= n + 8 {
+        return Line::from(Span::styled("─".repeat(w), border));
     }
-    Line::from(spans)
+    let ink = match (app.fx_on(), app.fx.mode_at, app.fx.mode_from) {
+        (true, Some(at), Some(from)) => {
+            let ms = app.now().saturating_duration_since(at).as_millis() as u64;
+            let old = mode_tint(theme, from).map_or(theme.dim, |t| t.0);
+            crate::motion::fade(theme, own, old, 0.28 * crate::motion::LAND.remaining(ms))
+        }
+        _ => own,
+    };
+    Line::from(vec![
+        Span::styled("─ ", border),
+        Span::styled(label, theme.bold(ink)),
+        Span::styled(format!(" {}", "─".repeat(w - n - 3)), border),
+    ])
 }
 
 /// `line` with every colour eased from the rule's own (`k` 0..1).
@@ -263,11 +225,7 @@ fn rise_from_rule(line: Line<'static>, theme: &Theme, k: f32) -> Line<'static> {
 /// The still mark in front of the wait verb.
 pub(crate) const WAIT_GLYPH: &str = "•";
 
-/// `─ • Thinking… 3.7s · ↓ 120 tok ───`: what the agent is doing. Nothing on it moves; only the
-/// clock and the token count change their text.
-/// Spinner beats (83 ms each) per step of the working dots: about half a second.
-pub(crate) const DOT_BEATS: usize = 6;
-
+/// `─ • Thinking... 3s · ↓ 120 tok ───`: the three dot cells borrow the elapsed clock.
 pub fn activity_line(app: &App, verb: &str, w: usize) -> Line<'static> {
     let theme = &app.theme;
     let border = theme.style(theme.border);
@@ -280,20 +238,18 @@ pub fn activity_line(app: &App, verb: &str, w: usize) -> Line<'static> {
     };
     let prefix: usize = spans.iter().map(|s| width(&s.content)).sum();
     let verb = crate::render::wrap::clean(verb);
-    // the dots count 1, 2, 3 on the spinner beat (a step every `DOT_BEATS`); their width is always three, so
-    // nothing after them moves. With the animations off they stand still at three.
-    let dots = if app.fx_on_motion() { 1 + (app.spinner / DOT_BEATS) % 3 } else { 3 };
-    let mut word = format!("{verb}{}{}", ".".repeat(dots), " ".repeat(3 - dots));
+    let secs = app.turn_started.map_or(0, |t| app.now().saturating_duration_since(t).as_secs());
+    let dots = crate::fx::spinner::wait_dots(secs, app.opts.animations);
+    let mut word = format!("{verb}{dots}");
     let word_room = room.saturating_sub(prefix);
     if width(&word) > word_room {
         word = truncate(&word, word_room);
     }
     // one fixed style: nothing about the verb loops, so nothing pulls the eye while the agent works
     spans.push(Span::styled(word.clone(), theme.bold(theme.accent)));
-    let secs = app.turn_started.map(|t| app.now().saturating_duration_since(t).as_millis() as u64).unwrap_or(0);
     // Keep the complete activity first, then the clock and token count.
     // Display the retained segments in their usual order, without partial hints or separators.
-    let time = crate::render::blocks::fmt_secs(secs / 1000);
+    let time = crate::render::blocks::fmt_secs(secs);
     let toks = (app.streamed_chars > 0).then(|| format!("↓ {} tok", fmt_k((app.streamed_chars / 4) as u64)));
     let mut left = room.saturating_sub(prefix + width(&word));
     let mut gap = 2; // outer spaces for the first segment; " · " between subsequent segments

@@ -13,6 +13,7 @@ pub mod client;
 pub mod codex;
 pub mod copilot;
 pub mod directory;
+pub mod efforts;
 pub mod gemini;
 pub mod hints;
 mod http;

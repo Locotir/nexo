@@ -6,7 +6,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::render::blocks::{todo_style, SPINNER};
+use crate::render::blocks::todo_style;
 use crate::render::markdown::md_lines;
 use crate::render::wrap::width;
 use crate::theme::Theme;
@@ -30,7 +30,9 @@ pub struct RowCtx {
 pub fn glyph(item: &TodoItem, theme: &Theme, spinner: Option<usize>) -> (String, Style) {
     let (icon, style) = todo_style(item.status, theme);
     match (item.status, spinner) {
-        (TodoStatus::InProgress, Some(n)) => (SPINNER[n % SPINNER.len()].to_string(), style),
+        (TodoStatus::InProgress, Some(n)) => {
+            (crate::fx::spinner::JOB.on_beat(n, crate::ascii::wanted()).to_string(), style)
+        }
         _ => (icon.to_string(), style),
     }
 }
@@ -177,6 +179,8 @@ mod tests {
         let it = item("x", TodoStatus::InProgress);
         assert!(text(&todo_row(&it, 10, &t, RowCtx::default())[0]).starts_with('◐'));
         let s = RowCtx { spinner: Some(2), ..Default::default() };
-        assert!(text(&todo_row(&it, 10, &t, s)[0]).starts_with(SPINNER[2]));
+        assert!(
+            text(&todo_row(&it, 10, &t, s)[0]).starts_with(crate::fx::spinner::JOB.on_beat(2, crate::ascii::wanted()))
+        );
     }
 }

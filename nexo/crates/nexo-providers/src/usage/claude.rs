@@ -22,13 +22,23 @@ pub fn claude_from_usage(v: &Value, now: i64) -> Option<PlanUsage> {
             observed_at: Some(now),
         })
     };
-    let meters: Vec<Meter> = [
+    let mut meters: Vec<Meter> = [
         win(&["five_hour"], "primary", "5h", 300),
         win(&["seven_day", "seven_day_oauth_apps"], "secondary", "wk", 10_080),
     ]
     .into_iter()
     .flatten()
     .collect();
+    // Some accounts also report model-specific weekly windows. Null windows carry no reading.
+    if let Some(fields) = v.as_object() {
+        for key in fields.keys() {
+            if let Some(model) = key.strip_prefix("seven_day_") {
+                if model != "oauth_apps" || v["seven_day"]["utilization"].is_number() {
+                    meters.extend(win(&[key], key, &format!("wk {model}"), 10_080));
+                }
+            }
+        }
+    }
     if meters.is_empty() {
         return None;
     }

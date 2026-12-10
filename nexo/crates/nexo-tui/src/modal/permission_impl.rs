@@ -117,7 +117,7 @@ impl Modal {
                     lines.extend(crate::render::todo::todo_row(it, w, theme, Default::default()));
                 }
             }
-            ToolDisplay::Plain | ToolDisplay::NoBrowser => {}
+            ToolDisplay::Plain | ToolDisplay::NoBrowser | ToolDisplay::Skipped => {}
         }
         if with_rules {
             gap(&mut lines);

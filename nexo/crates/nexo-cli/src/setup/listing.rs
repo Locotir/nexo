@@ -142,44 +142,38 @@ pub async fn print_models(cfg: &Config, provider: Option<&str>, refresh: bool, j
     } else {
         say!("catalogue: not fetched yet (`nexo models --refresh`)");
     }
-    let mut names: Vec<String> = p.models.clone();
-    if let Some(c) = catalogue::cached() {
-        for n in c.model_names(&name) {
-            if !names.contains(&n) {
-                names.push(n);
-            }
-        }
-    }
-    let vendor = if p.ready(&name) {
+    // Explicit invocation may fetch this one configured route. Reuse the same store and
+    // effective choices as /model, including its offline/ID-only handling.
+    if p.ready(&name) {
         let client = nexo_providers::Client::new(nexo_providers::registry());
         match tokio::time::timeout(std::time::Duration::from_secs(20), client.list_models(p)).await {
-            Ok(Ok(list)) => {
-                for m in &list {
-                    if !names.contains(&m.id) {
-                        names.push(m.id.clone());
-                    }
-                }
-                Some(list)
-            }
-            Ok(Err(e)) => {
-                say!("{}", provider_list_failure(&e));
-                None
-            }
-            Err(_) => {
-                say!("(the provider's list did not answer in time)");
-                None
-            }
+            Ok(Ok(list)) => nexo_providers::modellist::remember(&name, p, list),
+            Ok(Err(e)) => say!("{}", provider_list_failure(&e)),
+            Err(_) => say!("(the provider's list did not answer in time; using cached choices)"),
         }
     } else {
         say!("(no key for {name}: the provider's list is not asked for; {})", crate::account::how_to_unlock(&name, p));
-        None
+    }
+    let snapshot = nexo_providers::modellist::Snapshot::load();
+    let vendor = Some(snapshot.models(&name, p));
+    let names = if p.ready(&name) {
+        nexo_providers::modellist::choices(cfg)
+            .into_iter()
+            .filter(|(n, _)| n == &name)
+            .map(|(_, m)| m)
+            .collect::<Vec<_>>()
+    } else {
+        p.models.clone()
     };
     if json {
         let list: Vec<serde_json::Value> = names
             .iter()
             .map(|m| {
-                let l = nexo_agent::limits::resolve(&name, p, m, vendor.as_deref());
+                let l = nexo_agent::limits::resolve(&name, p, m, vendor);
+                let opts = nexo_providers::efforts::resolve(p, m, snapshot.detail(&name, p, m).as_ref());
                 serde_json::json!({
+                    "efforts": opts.levels,
+                    "default_effort": opts.default,
                     "provider": name,
                     "model": m,
                     "context_window": l.context_window,
@@ -195,23 +189,30 @@ pub async fn print_models(cfg: &Config, provider: Option<&str>, refresh: bool, j
         println!("{}", serde_json::to_string_pretty(&list).unwrap_or_default());
         return Ok(0);
     }
-    println!("{:<40} {:>9} {:>8} {:>8} {:>8} {:>8}  source", "model", "context", "output", "in", "out", "cache");
+    println!(
+        "{:<40} {:>9} {:>8} {:>8} {:>8} {:>8}  source / efforts",
+        "model", "context", "output", "in", "out", "cache"
+    );
     for m in &names {
-        let l = nexo_agent::limits::resolve(&name, p, m, vendor.as_deref());
+        let l = nexo_agent::limits::resolve(&name, p, m, vendor);
         let k = |v: Option<u32>| v.map(|n| format!("{}k", n / 1000)).unwrap_or_else(|| "-".into());
         let (i, o, c) = match l.pricing {
             Some(pr) => (format!("{:.3}", pr.input), format!("{:.3}", pr.output), format!("{:.3}", pr.cache_read)),
             None => ("-".into(), "-".into(), "-".into()),
         };
         println!(
-            "{:<40} {:>9} {:>8} {:>8} {:>8} {:>8}  {}",
+            "{:<40} {:>9} {:>8} {:>8} {:>8} {:>8}  {} / {}",
             shorten(m, 40),
             k(l.context_window),
             k(l.max_output),
             i,
             o,
             c,
-            l.source
+            l.source,
+            nexo_providers::efforts::resolve(p, m, snapshot.detail(&name, p, m).as_ref())
+                .levels
+                .unwrap_or_default()
+                .join(",")
         );
     }
     Ok(0)

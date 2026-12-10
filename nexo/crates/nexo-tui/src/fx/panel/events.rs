@@ -80,47 +80,22 @@ pub fn loud(kind: EvKind) -> bool {
     )
 }
 
-/// The frames of a live slot, per kind, and how long each lasts.
-fn live_frames(kind: EvKind, ascii: bool) -> Option<(&'static [&'static str], u64)> {
-    const SPIN: [&str; 4] = ["◜", "◝", "◞", "◟"];
-    const WAVE: [&str; 4] = ["⠁", "⠂", "⠄", "⠂"];
-    const BAR: [&str; 4] = ["|", "/", "-", "\\"];
-    match kind {
-        EvKind::Thinking if ascii => Some((&BAR, 120)),
-        EvKind::Thinking => Some((&WAVE, 120)),
-        EvKind::Run | EvKind::Web | EvKind::Tool if ascii => Some((&BAR, 100)),
-        EvKind::Run | EvKind::Web | EvKind::Tool => Some((&SPIN, 100)),
-        _ => None,
-    }
-}
-
-/// The frame of a live slot `phase_ms` into the animation; None for a kind that has none.
+/// Ribbon, retries and jobs borrow the same one-cell marks as the transcript.
 pub fn live_frame(kind: EvKind, phase_ms: u64, ascii: bool) -> Option<&'static str> {
-    let (frames, each) = live_frames(kind, ascii)?;
-    Some(frames[(phase_ms / each) as usize % frames.len()])
+    let mark = match kind {
+        EvKind::Thinking => &crate::fx::spinner::THOUGHT,
+        EvKind::Run | EvKind::Web | EvKind::Tool => &crate::fx::spinner::CALL,
+        _ => return None,
+    };
+    Some(mark.at_ms(phase_ms, ascii))
 }
 
-/// The four-phase spinner of a retry (and a job), `phase_ms` into the animation.
 pub fn retry_frame(phase_ms: u64, ascii: bool) -> &'static str {
-    const RING: [&str; 4] = ["◐", "◓", "◑", "◒"];
-    const BAR: [&str; 4] = ["|", "/", "-", "\\"];
-    let i = (phase_ms / 125) as usize % 4;
-    if ascii {
-        BAR[i]
-    } else {
-        RING[i]
-    }
+    crate::fx::spinner::JOB.at_ms(phase_ms, ascii)
 }
 
-/// The braille spinner of a running job.
 pub fn job_frame(phase_ms: u64, ascii: bool) -> &'static str {
-    const DOTS: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-    const BAR: [&str; 4] = ["|", "/", "-", "\\"];
-    if ascii {
-        BAR[(phase_ms / 100) as usize % 4]
-    } else {
-        DOTS[(phase_ms / 80) as usize % 10]
-    }
+    crate::fx::spinner::CALL.at_ms(phase_ms, ascii)
 }
 
 // ------------------------------------------------------------------------------------------ the ribbon

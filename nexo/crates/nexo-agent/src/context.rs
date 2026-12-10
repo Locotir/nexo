@@ -226,7 +226,7 @@ pub fn told_prices(
     }
 }
 pub use directives::{CURATOR_DIRECTIVES, CURATOR_DIRECTIVES_SAID};
-pub use policies::{from_config, working_set_spec, BuiltIn, Compact, Plain, POLICY_NAMES};
+pub use policies::{from_config, working_set_spec, BuiltIn, Compact, Plain, PolicyKind, POLICY_NAMES};
 
 /// What the session file says of the policy that runs: `asked` is `[context] policy` as configured.
 pub fn record_of(policy: &dyn ContextPolicy, asked: &str) -> crate::session::ContextRecord {

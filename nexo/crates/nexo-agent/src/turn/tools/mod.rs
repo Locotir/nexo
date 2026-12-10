@@ -170,7 +170,7 @@ pub(super) async fn run_tools(
                     cancelled |= c;
                     continue;
                 }
-                let out = ToolOutput::error(NOT_RUN);
+                let out = ToolOutput::error(NOT_RUN).with_display(ToolDisplay::Skipped);
                 results[j] = Some(Part::ToolResult {
                     call_id: id.clone(),
                     name: Some(name.clone()),
@@ -179,6 +179,10 @@ pub(super) async fn run_tools(
                 });
                 // it wrote nothing: the step check must not count it as a call that ran
                 verdicts[j] = (Verdict::Denied(NOT_RUN.into()), Why::denied("rule"));
+                // Save the display with the result, not in the message the model reads.
+                let mut st = state.lock().await;
+                st.session.hold_output(id, &out);
+                saving(&mut st);
                 emit(events, AgentEvent::ToolDone { id: id.clone(), output: out, elapsed_ms: 0 });
             }
         } else {

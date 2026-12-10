@@ -635,15 +635,38 @@ fn max_is_sent_as_asked_and_refused_before_the_request_where_the_model_lacks_it(
 }
 
 #[test]
-fn ultra_is_sent_only_when_model_advertises_it_and_never_clamped_up_from_max() {
+fn raw_ultra_never_goes_out_on_codex_even_when_listed_or_injected() {
     let mut req = ModelRequest::new("codex-5", "sys", vec![Message::user("hi")]);
     req.reasoning = Some(ReasoningConfig::Effort(nexo_core::Effort::Ultra));
     let mut cfg = ProviderConfig::new(ID, "https://chatgpt.com/backend-api/codex", None);
-    // Unlisted: refused even with an empty catalog list
+    cfg.login = Some("codex".into());
+    // Missing list, and an empty catalog list: refused, not rewritten to another level.
+    assert_eq!(OpenAiResponses::postable(&cfg, &req).unwrap_err().kind, ErrorKind::BadRequest);
+    cfg.efforts.insert("codex-5".into(), vec![]);
     assert_eq!(OpenAiResponses::check_effort(&cfg, &req).unwrap_err().kind, ErrorKind::BadRequest);
-    cfg.efforts.insert("codex-5".into(), vec!["xhigh".into(), "ultra".into()]);
-    assert!(OpenAiResponses::check_effort(&cfg, &req).is_ok());
-    assert_eq!(OpenAiResponses::body(&cfg, &req)["reasoning"]["effort"], "ultra");
-    // `max` never promotes up to `ultra`: it clamps down to `xhigh`.
+    // Advertised `ultra` is still not a Codex wire value, so it is not posted. The error points at the
+    // local preset; resolving `ultra-multi-agent` to a listed level is the agent's job, not this adapter's.
+    cfg.efforts.insert("codex-5".into(), vec!["xhigh".into(), "max".into(), "ultra".into()]);
+    cfg.multi_agent_effort.insert("codex-5".into(), "max".into());
+    let e = OpenAiResponses::postable(&cfg, &req).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::BadRequest);
+    assert!(e.message.contains("`ultra`") && e.message.contains("ultra-multi-agent"), "{e}");
+    // A valid literal `max` stays `max`. Listing `ultra` does not promote or replace it.
+    req.reasoning = Some(ReasoningConfig::Effort(nexo_core::Effort::Max));
+    assert_eq!(OpenAiResponses::postable(&cfg, &req).unwrap()["reasoning"]["effort"], "max");
+    // Extras are applied after the typed check; raw `ultra` there is still not sent.
+    req.extra.insert("reasoning".into(), json!({"effort": "ultra", "summary": "auto"}));
+    let e = OpenAiResponses::postable(&cfg, &req).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::BadRequest);
+    assert!(e.message.contains("`ultra`"), "{e}");
+    // The preset name alone is not a request for `ultra`, and this module does not map it to one.
+    req.extra.clear();
+    req.reasoning = None;
+    req.named_effort = Some("ultra-multi-agent".into());
+    let built = OpenAiResponses::body(&cfg, &req);
+    assert_ne!(built["reasoning"]["effort"], "ultra");
+    assert_eq!(built["reasoning"]["effort"], "ultra-multi-agent");
+    assert_eq!(OpenAiResponses::postable(&cfg, &req).unwrap_err().kind, ErrorKind::BadRequest);
+    // Core ladder, not this adapter: `max` is never a silent promotion target for `ultra`.
     assert_eq!(nexo_core::provider::nearest_level(&["xhigh".into(), "ultra".into()], "max").as_deref(), Some("xhigh"));
 }

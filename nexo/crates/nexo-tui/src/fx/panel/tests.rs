@@ -101,7 +101,7 @@ fn the_live_slot_animates_only_when_asked_and_the_oldest_cells_fade() {
     let evs: Vec<Ev> = (0..12).map(|i| ev(if i == 11 { EvKind::Run } else { EvKind::Edit }, i)).collect();
     let still: String = ribbon(&evs, 12, &t, false, 12, None).0.iter().map(|c| c.text.clone()).collect();
     assert!(still.ends_with('❯'));
-    let frames: Vec<String> = [0u64, 100, 200, 300]
+    let frames: Vec<String> = [0u64, 166, 332, 498]
         .iter()
         .map(|ms| ribbon(&evs, 12, &t, false, 12, Some(*ms)).0.last().map(|c| c.text.clone()).unwrap_or_default())
         .collect();

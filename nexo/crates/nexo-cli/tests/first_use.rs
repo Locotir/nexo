@@ -12,6 +12,10 @@ fn nexo(dir: &Path, config: &str, args: &[&str]) -> Output {
 
 fn nexo_with(dir: &Path, config: &str, args: &[&str], env: &[(&str, &Path)]) -> Output {
     std::fs::write(dir.join("config.toml"), config).unwrap();
+    run(dir, args, env)
+}
+
+fn run(dir: &Path, args: &[&str], env: &[(&str, &Path)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_nexo"));
     cmd.args(args).current_dir(dir).env_clear();
     // Windows cannot open a socket without these (os error 10106), so a test of an
@@ -39,6 +43,33 @@ fn err(o: &Output) -> String {
 
 fn out(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+#[test]
+fn new_user_configs_write_the_default_status_line() {
+    let expected = ["model", "effort", "dir", "branch", "mode", "context", "curator", "mem", "plan", "tokens", "cost"];
+    assert_eq!(nexo_core::Config::default().ui.status_line, expected);
+    for args in [&["config", "init"][..], &["mcp", "add", "example", "echo"]] {
+        let d = tempfile::tempdir().unwrap();
+        let o = run(d.path(), args, &[]);
+        assert!(o.status.success(), "{args:?}: {}", err(&o));
+        // Read the actual table: deserializing as Config would supply the missing key from the default.
+        let path = d.path().join("config.toml");
+        let doc = std::fs::read_to_string(&path).unwrap().parse::<toml_edit::DocumentMut>().unwrap();
+        let pieces = doc["ui"]["status_line"].as_array().unwrap();
+        assert_eq!(pieces.iter().map(|v| v.as_str().unwrap()).collect::<Vec<_>>(), expected);
+
+        let original = "# Existing config with no status line.\n[ui]\ntheme = \"dark\"\n";
+        let o = nexo(d.path(), original, args);
+        let after = std::fs::read_to_string(path).unwrap();
+        if args == ["config", "init"] {
+            assert_eq!(o.status.code(), Some(1));
+            assert_eq!(after, original);
+        } else {
+            assert!(o.status.success(), "{}", err(&o));
+            assert!(!after.contains("status_line"));
+        }
+    }
 }
 
 #[test]

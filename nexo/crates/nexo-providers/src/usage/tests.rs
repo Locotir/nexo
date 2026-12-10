@@ -104,7 +104,7 @@ fn the_stream_event_and_the_usage_endpoint_agree_with_the_headers() {
 
 #[test]
 fn copilot_premium_requests_come_from_the_user_endpoint() {
-    let v = json!({"copilot_plan": "individual_pro", "quota_reset_date": "2027-01-15",
+    let mut v = json!({"copilot_plan": "individual_pro", "quota_reset_date_utc": "2027-01-15T00:00:00Z",
         "quota_snapshots": {
             "chat": {"quota_id": "chat", "entitlement": 0, "remaining": 0, "unlimited": true, "percent_remaining": 100.0},
             "completions": {"entitlement": 0, "unlimited": true, "percent_remaining": 100.0},
@@ -118,6 +118,9 @@ fn copilot_premium_requests_come_from_the_user_endpoint() {
     assert_eq!(u.meters[0].resets_at, Some(1_799_971_200));
     let d = u.detail(1_799_971_200 - 3 * 86_400 - 2 * 3600).join("\n");
     assert!(d.contains("premium: 90 of 300 left (210 used), resets in 3d 2h"), "{d}");
+    v["quota_reset_date_utc"] = json!(null);
+    v["quota_reset_date"] = json!("2027-01-15");
+    assert_eq!(copilot_from_user(&v, NOW).unwrap().meters[0].resets_at, None);
 }
 
 #[test]
@@ -473,7 +476,8 @@ fn the_claude_usage_gives_both_windows() {
         "extra_usage": {"is_enabled": false}});
     let u = claude_from_usage(&v, NOW).unwrap();
     assert_eq!(u.kind, CLAUDE);
-    assert_eq!(u.meters.len(), 2);
+    assert_eq!(u.meters.len(), 3);
+    assert_eq!((u.meters[2].label.as_str(), u.meters[2].used_pct, u.meters[2].resets_at), ("wk sonnet", 3.0, None));
     assert_eq!(u.meters[0].short(), "5h 94% left");
     assert!(u.meters[0].resets_at.is_some());
     assert_eq!(u.meters[1].short(), "wk 65% left");

@@ -55,23 +55,19 @@ impl Protocol for OpenAiChat {
         key: Option<&str>,
         req: &ModelRequest,
     ) -> Result<EventStream, ProviderError> {
-        if matches!(req.reasoning, Some(nexo_core::ReasoningConfig::Effort(nexo_core::Effort::Ultra))) {
-            return Err(ProviderError::new(
-                nexo_core::ErrorKind::BadRequest,
-                format!(
-                    "{} does not offer effort `ultra` on openai-chat; pick a supported level with /effort",
-                    req.model
-                ),
-            ));
-        }
         validate_tool_image_order(req)?;
-        let body =
-            http::post_stream(&Self::url(cfg), Self::headers(cfg, key), &Self::body(cfg, req), cfg.idle_timeout())
-                .await?;
+        let json = Self::body(cfg, req);
+        crate::efforts::check_field(cfg, &req.model, json.get("reasoning_effort"))?;
+        crate::efforts::check_field(cfg, &req.model, json.pointer("/reasoning/effort"))?;
+        let body = http::post_stream(&Self::url(cfg), Self::headers(cfg, key), &json, cfg.idle_timeout()).await?;
         Ok(Self::parse(http::sse(body)))
     }
 
     async fn list_models(&self, cfg: &ProviderConfig, key: Option<&str>) -> Result<Vec<ModelInfo>, ProviderError> {
+        if crate::efforts::xai(cfg) {
+            let v = http::get_json(&http::openai_url(cfg, "language-models"), Self::headers(cfg, key)).await?;
+            return Ok(crate::probe::xai_models(&v));
+        }
         let v = http::get_json(&http::openai_url(cfg, "models"), Self::headers(cfg, key)).await?;
         Ok(crate::probe::openai_models(&v))
     }

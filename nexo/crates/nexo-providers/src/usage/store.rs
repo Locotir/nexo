@@ -11,7 +11,27 @@ use super::copilot::copilot_from_header;
 use super::limits::limits_from_headers;
 use super::model::{slot_rank, PlanUsage, CLAUDE, CODEX, COPILOT, LIMITS, XAI};
 
-static STORE: Mutex<BTreeMap<String, PlanUsage>> = Mutex::new(BTreeMap::new());
+/// The source actually selected by the existing quota reader. No login material is kept.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Account {
+    Key,
+    Subscription(Option<PlanUsage>),
+    Missing,
+}
+
+/// One in-memory snapshot for the usage window. Passive figures are shared by kind/host;
+/// authenticated fetches also have a provider name, so two accounts need not share a quota.
+#[derive(Debug, Clone, Default)]
+pub struct Readings {
+    plans: BTreeMap<String, PlanUsage>,
+    accounts: BTreeMap<String, Account>,
+    /// A family-wide reading may mix slots from different logins. Empty once more than one
+    /// provider supplied that family, even if a provider has since signed out.
+    owners: BTreeMap<String, String>,
+}
+
+static STORE: Mutex<Readings> =
+    Mutex::new(Readings { plans: BTreeMap::new(), accounts: BTreeMap::new(), owners: BTreeMap::new() });
 static CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// Wakes when a reading is stored (one wake-up is kept for a listener that is not waiting yet).
@@ -19,16 +39,76 @@ pub fn changed() -> &'static tokio::sync::Notify {
     &CHANGED
 }
 
+pub fn snapshot() -> Readings {
+    STORE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+impl Readings {
+    pub fn account(&self, name: &str) -> Option<&Account> {
+        self.accounts.get(name)
+    }
+
+    pub fn get(&self, kind: &str) -> Option<&PlanUsage> {
+        self.plans.get(kind)
+    }
+
+    pub fn family_for(&self, name: &str, kind: &str) -> Option<&PlanUsage> {
+        self.get(kind).filter(|_| self.owners.get(kind).is_none_or(|owner| owner == name))
+    }
+
+    pub fn reset_times(&self) -> impl Iterator<Item = i64> + '_ {
+        let named = self.accounts.values().filter_map(|a| match a {
+            Account::Subscription(p) => p.as_ref(),
+            _ => None,
+        });
+        self.plans.values().chain(named).flat_map(|p| p.meters.iter().filter_map(|m| m.resets_at))
+    }
+}
+
+/// Records the account type already observed during setup or a quota read, never the credential.
+pub fn account_seen(name: &str, mut account: Account) {
+    if let Account::Subscription(Some(p)) = &mut account {
+        for m in &mut p.meters {
+            m.observed_at.get_or_insert(p.seen);
+        }
+    }
+    let mut store = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    let previous = store.accounts.get(name);
+    // A failed refresh or an answer without windows does not make the last observation newer.
+    if previous == Some(&account)
+        || matches!((previous, &account), (Some(Account::Subscription(Some(_))), Account::Subscription(None)))
+    {
+        return;
+    }
+    if let Account::Subscription(Some(p)) = &account {
+        let owner = store.owners.entry(p.kind.clone()).or_insert_with(|| name.to_string());
+        if owner != name {
+            owner.clear();
+        }
+    }
+    match (store.accounts.get_mut(name), account) {
+        (Some(Account::Subscription(Some(old))), Account::Subscription(Some(new))) => old.merge(new),
+        (_, account) => {
+            store.accounts.insert(name.to_string(), account);
+        }
+    }
+    CHANGED.notify_one();
+}
+
 /// Keeps a reading on top of what is known of that plan.
-pub fn record(u: PlanUsage) {
+pub fn record(mut u: PlanUsage) {
+    // A later response may update just one slot. Keep when *each* slot was seen.
+    for meter in &mut u.meters {
+        meter.observed_at.get_or_insert(u.seen);
+    }
     {
         let mut s = STORE.lock().unwrap_or_else(|e| e.into_inner());
-        match s.get_mut(&u.kind) {
+        match s.plans.get_mut(&u.kind) {
             Some(old) => old.merge(u),
             None => {
                 let mut u = u;
                 u.meters.sort_by_key(|m| slot_rank(&m.slot));
-                s.insert(u.kind.clone(), u);
+                s.plans.insert(u.kind.clone(), u);
             }
         }
     }
@@ -37,12 +117,12 @@ pub fn record(u: PlanUsage) {
 
 /// The latest reading of the plan `kind` (`codex`, `copilot`).
 pub fn get(kind: &str) -> Option<PlanUsage> {
-    STORE.lock().unwrap_or_else(|e| e.into_inner()).get(kind).cloned()
+    STORE.lock().unwrap_or_else(|e| e.into_inner()).plans.get(kind).cloned()
 }
 
 /// Every reading kept, plans first.
 pub fn all() -> Vec<PlanUsage> {
-    let mut v: Vec<PlanUsage> = STORE.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+    let mut v: Vec<PlanUsage> = STORE.lock().unwrap_or_else(|e| e.into_inner()).plans.values().cloned().collect();
     v.sort_by_key(PlanUsage::is_limits);
     v
 }

@@ -139,7 +139,18 @@ pub(super) async fn interactive(
     if let Some(m) = mailbox.clone() {
         nexo_tui::set_mailbox(m);
     }
-    let ui = nexo_tui::run(handle, opts).await;
+    // Setup offers unconfigured presets as well; only explicit stanzas and adopted directory entries
+    // (plus ready accounts and the active provider in the TUI) belong in /usage.
+    let configured = config.explicit_providers.as_ref().map(|explicit| {
+        let presets = nexo_providers::presets::names();
+        config
+            .providers
+            .keys()
+            .filter(|n| explicit.contains_key(*n) || !presets.contains(&n.as_str()))
+            .cloned()
+            .collect()
+    });
+    let ui = nexo_tui::run_with_configured_providers(handle, opts, configured).await;
     finish(&mut agent, &commands, CLOSE_WAIT).await;
     // the session file is written by a thread of its own: what still waits reaches the disk before the process ends,
     // but a stuck disk never holds the exit (the others drop a session whose process is gone)

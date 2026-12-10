@@ -1,8 +1,9 @@
 //! The jobs that run beside the main agent, as chips at the right end of the work line:
-//! `◐ 3m effort fix  ◓ 13m RE A/B  $ 2m cargo build`: the time comes first, where it does not move with the name. A sub-agent wears a quarter-turn glyph that steps with the
-//! seconds of its own clock (phase-shifted per chip, so several look alive; no timer of its own: the line is
-//! already redrawn once a second while a job runs), a shell job a `$`. A job that just ended shows `✓` or `✗` for a
-//! moment and leaves. What does not fit collapses to `+N`; the chips only use the room the left side leaves.
+//! `◐ 1m effort fix  $ 2m cargo build`. The time comes first, where it does not move with the name.
+//! A sub-agent wears the job spinner, a shell job a `$`. A job that just ended shows `✓` or `✗` for a
+//! moment and leaves. Names stay while the row fits. When it does not, the same one row counts how many
+//! are working, how many just failed, and `+N` for the rest. A click, or `/jobs`, opens every one.
+//! The chips only use the room the left side leaves.
 
 use super::*;
 use nexo_core::jobs::{JobInfo, JobKind};
@@ -11,7 +12,6 @@ use nexo_core::jobs::{JobInfo, JobKind};
 pub(crate) const FLASH_MS: u64 = 2400;
 /// The longest name a chip shows.
 const NAME_CAP: usize = 16;
-const TURN: [&str; 4] = ["◐", "◓", "◑", "◒"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Mark {
@@ -80,7 +80,11 @@ pub(crate) fn chips(app: &App) -> Vec<Chip> {
     for (i, j) in running.into_iter().enumerate() {
         let secs = j.elapsed_ms / 1000 + since;
         let mark = match j.kind {
-            JobKind::Agent => Mark::Sub(if app.fx_on() { ((secs as usize) + i) % TURN.len() } else { 0 }),
+            JobKind::Agent => Mark::Sub(if app.fx_on() {
+                (secs as usize).wrapping_add(i) % crate::fx::spinner::ORBIT.frames.len()
+            } else {
+                0
+            }),
             JobKind::Shell => Mark::Shell,
         };
         out.push(Chip { mark, name: job_name(j), secs: Some(secs), fresh: false });
@@ -116,8 +120,7 @@ fn cut_name(s: &str, cap: usize) -> String {
 
 fn glyph(m: Mark) -> &'static str {
     match m {
-        Mark::Sub(f) if crate::ascii::wanted() => ["|", "/", "-", "\\"][f % 4],
-        Mark::Sub(f) => TURN[f % TURN.len()],
+        Mark::Sub(f) => crate::fx::spinner::JOB.at_step(f, crate::ascii::wanted()),
         Mark::Shell => "$",
         Mark::Work => "▤",
         Mark::Done => "✓",
@@ -153,72 +156,145 @@ fn w_of(spans: &[Span<'static>]) -> usize {
     spans.iter().map(|s| width(&s.content)).sum()
 }
 
-/// The chips that fit `room` columns: as many as fit whole then `+N`; else the first one with a shorter name; else
-/// a bare count. Empty when not even that fits.
-pub(crate) fn fit(theme: &Theme, chips: &[Chip], room: usize) -> Vec<Span<'static>> {
-    let n = chips.len();
-    if n == 0 {
-        return Vec::new();
+/// Column width of one chip at `cap`, without building spans. The name is capped, not word-cut:
+/// a word cut only makes the drawn chip shorter, so this is a safe upper bound.
+fn chip_cols(c: &Chip, cap: usize) -> usize {
+    let name_cap = if c.mark == Mark::Work { cap * 2 } else { cap };
+    let mut n = width(glyph(c.mark));
+    if let Some(s) = c.secs {
+        n += 1 + short_cols(s);
     }
-    let more_w = |k: usize| -> usize {
-        if k < n {
-            let rem = n - k;
-            format!(" +{rem}").len()
-        } else {
-            0
-        }
-    };
-    let build = |k: usize, cap: usize| {
-        let mut v: Vec<Span<'static>> = Vec::with_capacity(k * 4 + 1);
-        for (i, c) in chips.iter().take(k).enumerate() {
-            if i > 0 {
-                v.push(Span::raw("  "));
+    n + 1 + width(&c.name).min(name_cap)
+}
+
+/// Columns of `short`: ascii, so the length is the width. Kept beside `short` so the two cannot drift.
+fn short_cols(secs: u64) -> usize {
+    match secs {
+        0..=9 => 2,
+        10..=59 => 3,
+        60..=599 => 2,
+        600..=3599 => 3,
+        _ => {
+            let mut digits = 1;
+            let mut hours = secs / 3600;
+            while hours >= 10 {
+                digits += 1;
+                hours /= 10;
             }
-            v.extend(spans_of(theme, c, cap));
+            digits + 3
         }
-        if k < n {
-            v.push(Span::styled(format!(" +{}", n - k), theme.dim()));
-        }
-        v
-    };
-    // Single O(N) prefix-width pass instead of O(N^2) rebuilding spans for every candidate `k`.
-    let mut best_k = 0usize;
-    let mut used = 0usize;
+    }
+}
+
+fn row_cols(chips: &[Chip], cap: usize) -> usize {
+    if chips.is_empty() {
+        return 0;
+    }
+    chips.iter().map(|c| chip_cols(c, cap)).sum::<usize>() + 2 * (chips.len() - 1)
+}
+
+fn named(theme: &Theme, chips: &[Chip], cap: usize) -> Vec<Span<'static>> {
+    let mut spans = Vec::with_capacity(chips.len() * 4);
     for (i, c) in chips.iter().enumerate() {
-        let chip_w = w_of(&spans_of(theme, c, NAME_CAP));
-        let sep = if i > 0 { 2 } else { 0 };
-        used += sep + chip_w;
-        let k = i + 1;
-        if used + more_w(k) <= room {
-            best_k = k;
-        } else if used > room {
+        if i > 0 {
+            spans.push(Span::raw("  "));
+        }
+        spans.extend(spans_of(theme, c, cap));
+    }
+    spans
+}
+
+/// States this strip already has. A running sub-agent, shell or work run is working. A flash still
+/// on screen is failed or done. Nothing here is waiting, so that word is not counted.
+struct StatusCount {
+    working: usize,
+    failed: usize,
+    done: usize,
+}
+
+fn status_count(chips: &[Chip]) -> StatusCount {
+    let mut c = StatusCount { working: 0, failed: 0, done: 0 };
+    for chip in chips {
+        match chip.mark {
+            Mark::Failed => c.failed += 1,
+            Mark::Done => c.done += 1,
+            Mark::Sub(_) | Mark::Shell | Mark::Work => c.working += 1,
+        }
+    }
+    c
+}
+
+/// One line of the counts that fit, then `+N` for the chips those counts leave out. `/jobs` is added
+/// when the row still has room: that command, and a click, open the full list.
+fn status_line(theme: &Theme, chips: &[Chip], room: usize) -> Vec<Span<'static>> {
+    let c = status_count(chips);
+    let parts = [
+        (c.failed, "failed", theme.bold(theme.error)),
+        (c.working, "working", theme.bold(theme.accent2)),
+        (c.done, "done", theme.style(theme.success)),
+    ];
+    let mut spans = Vec::new();
+    let mut used = 0usize;
+    let mut left = c.failed + c.working + c.done;
+    for (n, word, style) in parts {
+        if n == 0 {
+            continue;
+        }
+        let sep = if spans.is_empty() { "" } else { " · " };
+        let text = format!("{sep}{n} {word}");
+        let rest = left - n;
+        let reserve = if rest == 0 { 0 } else { format!(" +{rest}").len() };
+        if used + width(&text) + reserve > room {
             break;
         }
+        used += width(&text);
+        spans.push(Span::styled(text, style));
+        left = rest;
     }
-    if best_k > 0 {
-        return build(best_k, NAME_CAP);
-    }
-    for cap in [10, 6] {
-        let v = build(1, cap);
-        if w_of(&v) <= room {
-            return v;
+    if left > 0 {
+        let sep = if spans.is_empty() { "" } else { " " };
+        let text = format!("{sep}+{left}");
+        if used + text.len() <= room {
+            used += text.len();
+            spans.push(Span::styled(text, theme.dim()));
         }
     }
-    let bare = vec![
-        Span::styled(glyph(chips[0].mark).to_string(), spans_of(theme, &chips[0], 1)[0].style),
-        Span::styled(format!(" {n}"), theme.dim()),
-    ];
-    if w_of(&bare) <= room {
-        bare
-    } else {
-        Vec::new()
+    let hint = " · /jobs";
+    if !spans.is_empty() && used + hint.len() <= room {
+        spans.push(Span::styled(hint, theme.dim()));
     }
+    if spans.is_empty() {
+        let bare = format!("+{}", chips.len());
+        if bare.len() <= room {
+            return vec![Span::styled(bare, theme.dim())];
+        }
+    }
+    spans
+}
+
+/// Names and marks while they fit on one row. Otherwise the same row counts the states this strip
+/// already shows, plus `+N` for what that count cannot name. Spans are built only for names drawn.
+pub(crate) fn fit(theme: &Theme, chips: &[Chip], room: usize) -> Vec<Span<'static>> {
+    if chips.is_empty() || room == 0 {
+        return Vec::new();
+    }
+    if row_cols(chips, NAME_CAP) <= room {
+        return named(theme, chips, NAME_CAP);
+    }
+    if chips.len() == 1 {
+        for cap in [10, 6] {
+            if row_cols(chips, cap) <= room {
+                return named(theme, chips, cap);
+            }
+        }
+    }
+    status_line(theme, chips, room)
 }
 
 /// `line` with the chips over the end of its trailing rule: `── ◐ effort fix 3m  $ build 2m ─`, left of the draft
 /// counter when there is one, and with `idle · ` before them when the main agent is not working. The left side of
-/// the line is never touched: what does not fit collapses to `+N`. Returns the line and the columns the chips took
-/// (from the right edge of the line, and their width), for the click.
+/// the line is never touched: what does not fit becomes a status count on the same row. Returns the line and the
+/// columns the chips took (from the right edge of the line, and their width), for the click.
 pub(crate) fn overlay(app: &App, line: Line<'static>, w: usize, idle: bool) -> (Line<'static>, Option<(usize, usize)>) {
     let list = chips(app);
     if list.is_empty() {
@@ -266,4 +342,61 @@ pub(crate) fn overlay(app: &App, line: Line<'static>, w: usize, idle: bool) -> (
         push(g, st);
     }
     (Line::from(out), Some((start + 1, cw)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn theme() -> Theme {
+        Theme::dark()
+    }
+
+    fn chip(mark: Mark, name: &str) -> Chip {
+        Chip { mark, name: name.into(), secs: Some(65), fresh: false }
+    }
+
+    fn plain(spans: &[Span<'static>]) -> String {
+        spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn short_width_matches_the_drawn_clock() {
+        for s in [0, 9, 10, 59, 60, 599, 600, 3599, 3600, 36_000, 360_000] {
+            assert_eq!(short_cols(s), short(s).len(), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_wide_row_keeps_each_name_and_its_mark() {
+        let chips = vec![chip(Mark::Sub(0), "parser"), chip(Mark::Shell, "cargo build"), chip(Mark::Work, "release")];
+        let spans = fit(&theme(), &chips, 80);
+        let text = plain(&spans);
+        assert!(text.contains("parser") && text.contains("cargo build") && text.contains("release"), "{text}");
+        assert!(!text.contains("working") && !text.contains('+'), "{text}");
+        assert!(w_of(&spans) <= 80, "{}", w_of(&spans));
+    }
+
+    #[test]
+    fn a_narrow_row_counts_working_and_failed_and_hides_the_rest() {
+        let mut chips: Vec<Chip> = (0..6).map(|i| chip(Mark::Sub(i), &format!("agent {i}"))).collect();
+        chips.push(Chip { mark: Mark::Shell, name: "cargo build".into(), secs: Some(65), fresh: false });
+        chips.push(Chip { mark: Mark::Failed, name: "boom".into(), secs: None, fresh: true });
+        chips.push(Chip { mark: Mark::Done, name: "lint".into(), secs: None, fresh: true });
+        let narrow = fit(&theme(), &chips, 24);
+        let text = plain(&narrow);
+        assert!(!text.contains('\n') && w_of(&narrow) <= 24, "{text} w{}", w_of(&narrow));
+        assert!(text.contains("1 failed") && text.contains("7 working") && text.contains("+1"), "{text}");
+        assert!(!text.contains("agent") && !text.contains("boom") && !text.contains("shell"), "{text}");
+        let counted = fit(&theme(), &chips, 40);
+        let full = plain(&counted);
+        assert!(
+            full.contains("1 failed")
+                && full.contains("7 working")
+                && full.contains("1 done")
+                && full.contains("/jobs"),
+            "{full}"
+        );
+        assert!(!full.contains('+') && !full.contains("agent") && w_of(&counted) <= 40, "{full}");
+    }
 }

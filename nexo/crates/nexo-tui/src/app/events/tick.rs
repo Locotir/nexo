@@ -79,7 +79,6 @@ impl App {
         let mut any = false;
         let now = self.now();
         let on = self.opts.animations;
-        let look_settle = FADE_MS.max(OPEN_MS).max(crate::render::markdown::SWEEP_MS) as u128 + 50;
         let card_settle = crate::motion::RAIL_MS.max(crate::motion::POP_MS) + 30;
         let start = self.live_scan_from.min(self.blocks.len());
         let mut live_ix: Vec<usize> = Vec::new();
@@ -91,8 +90,14 @@ impl App {
                 next_scan_from = next_scan_from.min(i);
             }
             let l = &self.looks[i];
-            let look_moving = l.born.is_some_and(|t| now.saturating_duration_since(t).as_millis() <= look_settle)
-                || l.opened.is_some_and(|(t, _)| now.saturating_duration_since(t).as_millis() <= look_settle);
+            let entry_ms = match self.blocks[i] {
+                Block::Assistant { .. } => crate::render::markdown::SWEEP_MS.max(FADE_MS),
+                // The rail lights in order; the last row still has to land.
+                Block::Tool { .. } | Block::Group { .. } => crate::motion::IGNITION_END_MS.max(FADE_MS),
+                _ => FADE_MS,
+            };
+            let look_moving = (self.fx_on() && crate::motion::within(l.born, now, entry_ms))
+                || crate::motion::within(l.opened.map(|(at, _)| at), now, OPEN_MS);
             if look_moving {
                 any = true;
                 next_scan_from = next_scan_from.min(i);
@@ -101,7 +106,7 @@ impl App {
             }
         }
         let live = !live_ix.is_empty();
-        // What a live block shows changes on the beat (spinner, shimmer, caret) or, with animations off, at the
+        // What a live block shows changes on the beat (spinner, blink, caret) or, with animations off, at the
         // once-a-second tick (its clock). A tick between two beats keeps the wrapped lines it has. A reply that
         // streams repaints between beats only while ink is actively settling.
         let repaint = beat || !self.opts.animations;
@@ -111,7 +116,7 @@ impl App {
                 if !repaint {
                     continue;
                 }
-                // The face and model shimmer change paint, not wrapping or height. Retain
+                // The live mark and blink change paint, not wrapping or height. Retain
                 // the measured height so off-screen runs need not be rendered every beat.
                 let card = self.task_card_for_run(&run.id);
                 self.repaint_at(i);
@@ -142,18 +147,6 @@ impl App {
         // the curator's label fades back to its own colour after a cut, on the beat too
         if self.cut_fading() {
             self.dirty = true;
-        }
-        // the gauge eases towards the real share
-        {
-            let (num, den, _) = self.gauge_view();
-            let target = (num as f64 / den.max(1) as f64).min(1.0);
-            let d = target - self.gauge_shown;
-            if d.abs() > 0.002 && self.opts.animations {
-                self.gauge_shown += d * 0.25;
-                any = true;
-            } else {
-                self.gauge_shown = target;
-            }
         }
         // the cost rolls up to what was spent, like a meter
         // (and the tokens, the toasts and the turn-end glow)
@@ -193,13 +186,15 @@ impl App {
                 if look.was_live && !is_live && on {
                     look.done_at = Some(now);
                     self.clear_cache_at(i);
-                } else {
-                    // re-borrow avoided below
                 }
                 let look = &mut self.looks[i];
                 look.was_live = is_live;
                 if is_live {
                     next_scan_from = next_scan_from.min(i);
+                    // Entry is a short glide; only the settled mark steps on the beat.
+                    if self.fx_on() && crate::motion::within(self.looks[i].born, now, crate::motion::IGNITION_END_MS) {
+                        self.repaint_at(i);
+                    }
                 } else if crate::motion::within(look.done_at, now, card_settle) {
                     self.repaint_at(i);
                     any = true;
@@ -220,11 +215,8 @@ impl App {
         }
         // the todo window: the bar fills, a task that changed glows, the one being worked on spins
         if let Some(Modal::Todo(v)) = &self.modal {
-            let live = self.opts.animations && v.order().iter().any(|&i| v.item_running(i));
-            if v.animating(at) || live {
-                any = true;
-                self.dirty = true;
-            }
+            any |= v.animating(at);
+            self.dirty |= beat && self.opts.animations && v.has_running();
         }
         // the goal window's clock
         if let Some(Modal::Goal(v)) = &mut self.modal {
@@ -313,11 +305,11 @@ impl App {
             Load::Work
         } else if self.moving || self.intro_running() {
             Load::Motion
-        } else if (self.busy || self.job_chips_live()) && !self.beat_needed() {
-            // only the waiting line is alive: its clock changes once a second, nothing else moves
-            Load::Second
         } else if self.beat_needed() {
             Load::Beat
+        } else if self.busy || self.job_chips_live() {
+            // Only the waiting line is alive: its cells change on the displayed second.
+            Load::Second
         } else {
             Load::Idle
         }
@@ -344,6 +336,7 @@ impl App {
             || self.unechoed.iter().any(|(_, _, said)| !said)
             // the answer of the /diff collection is taken on a tick: an idle clock would hold it for seconds
             || self.diffview.as_ref().is_some_and(|v| v.loading)
+            || (self.opts.animations && matches!(&self.modal, Some(Modal::Todo(v)) if v.has_running()))
             || self.tail_is_live()
     }
 

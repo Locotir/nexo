@@ -134,12 +134,13 @@ impl SubAgent {
                 }
             },
         };
+        let catalog = nexo_providers::modellist::Snapshot::load();
         let model = model_arg.map(str::to_string);
         // a model only another provider lists runs there, when no provider was named
         let provider = match (provider, &model) {
             (None, Some(m)) => {
                 let (main_provider, main_cfg, _) = self.target.get();
-                match provider_of(m, (&main_provider, &main_cfg), &self.providers) {
+                match provider_of_with(m, (&main_provider, &main_cfg), &self.providers, &catalog) {
                     Ok(None) => None,
                     Ok(Some(n)) => self.providers.get_key_value(n).map(|(n, c)| (n.clone(), c.clone())),
                     Err(on) => return Err(format!("model {m} is set up on: {}; pass provider", on.join(", "))),
@@ -153,6 +154,7 @@ impl SubAgent {
         let (endpoint, cfg) = provider.as_ref().map_or((main.as_str(), &cfg), |(n, c)| (n.as_str(), c));
         let model = if let Some(m) = model {
             let known = listed(cfg)
+                .chain(catalog.ids(endpoint, cfg).iter().map(String::as_str))
                 .chain((endpoint == main).then_some(current.as_str()))
                 .chain((endpoint == main).then_some(profile.model.as_deref()).flatten().filter(|_| !profile.soft_model))
                 .find(|n| n.eq_ignore_ascii_case(&m));
@@ -162,12 +164,25 @@ impl SubAgent {
                 cfg.default_model
                     .as_ref()
                     .or(cfg.models.first())
+                    .or(catalog.ids(endpoint, cfg).first())
                     .ok_or_else(|| format!("no worker model configured for `{endpoint}`"))?
                     .clone(),
             )
         } else {
             None
         };
+        if let Some(value) = effort {
+            let m = model
+                .as_deref()
+                .or_else(|| {
+                    profile.model.as_deref().filter(|m| !profile.soft_model || cfg.models.iter().any(|id| id == *m))
+                })
+                .unwrap_or(&current);
+            let mut checked = cfg.clone();
+            nexo_providers::efforts::resolve(cfg, m, catalog.detail(endpoint, cfg, m).as_ref())
+                .install(&mut checked, m);
+            nexo_providers::efforts::check_choice(&checked, m, value).map_err(|e| format!("`effort`: {e}"))?;
+        }
         // Register before SubagentStart hooks, briefing, or worktree setup. If any
         // preparation fails, dropping the handle ends the registered job.
         let label = description.unwrap_or(prompt);
@@ -346,9 +361,6 @@ impl SubAgent {
         };
         let meter = sub.meter();
         run.sub = Some(sub);
-        // a background reader keeps the note and the job output it always had; every other sub-agent that
-        // ends away from its call brings its report in the note
-        let inline = writes || !asked;
         let (hooks, agent_name) = (self.hooks.clone(), run.profile.name.clone());
         let (main_cwd, session_id, call_id) = (ctx.cwd.clone(), ctx.session_id.clone(), ctx.call_id.clone());
         let mut jctx = ictx;
@@ -445,9 +457,7 @@ impl SubAgent {
                     let full = format!("{report}{tail}");
                     job.line("--- report ---");
                     job.text(&full);
-                    if inline {
-                        job.set_report(&full);
-                    }
+                    job.set_report(&full);
                     job.finish(true, "reported");
                     Ended::Report(full)
                 }
@@ -458,15 +468,13 @@ impl SubAgent {
                 }
                 Err(e) => {
                     job.line(&e);
-                    if inline {
-                        job.set_report(&format!("failed: {e}{tail}"));
-                    }
+                    job.set_report(&format!("failed: {e}{tail}"));
                     job.finish(false, "failed");
                     Ended::Failed(e, tail)
                 }
             };
             let _ = tx.send(ended);
         });
-        Ok(Started { id, label, run_id, rx, attached, inline, meter })
+        Ok(Started { id, label, run_id, rx, attached, meter })
     }
 }

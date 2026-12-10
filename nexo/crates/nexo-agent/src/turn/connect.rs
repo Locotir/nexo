@@ -48,6 +48,16 @@ pub(super) fn on_probe(rt: &mut Runtime, name: String, cfg: ProviderConfig, key:
                 k => k,
             };
             let result = nexo_providers::probe::server(&cfg, key.as_deref()).await;
+            if let Ok(probe) = &result {
+                // Never persist preset fallback rows as account evidence. Local probes can
+                // rewrite the protocol/base; key the cached data to that actual target.
+                if !probe.needs_key && !probe.trail.iter().any(|s| s.contains("fallback")) {
+                    let mut route = cfg.clone();
+                    route.protocol.clone_from(&probe.protocol);
+                    route.base_url.clone_from(&probe.base_url);
+                    nexo_providers::modellist::remember(&name, &route, probe.models.clone());
+                }
+            }
             emit(&events, AgentEvent::Probed { name, seq, result });
         })
         .abort_handle(),
@@ -77,7 +87,7 @@ pub(super) fn on_login(rt: &mut Runtime, name: String, flow: String) {
     );
 }
 
-/// A model the setup is about to save is tried with one small request; a newer probe or check replaces the one
+/// The model about to be saved is checked; a newer probe or check replaces the one
 /// running.
 pub(super) async fn on_check_model(
     rt: &mut Runtime,
@@ -98,16 +108,27 @@ pub(super) async fn on_check_model(
             let mut cfg = cfg;
             cfg.protocol = probe.protocol.clone();
             cfg.base_url = probe.base_url.clone();
-            // only for the test request: the key's own file waits for the save, and
-            // the guard removes the trial file when the check ends or is stopped
             let mut _trial = None;
             if let Some(k) = key.as_deref().filter(|k| !k.trim().is_empty()) {
                 match setup::trial_key(&name, k, &mut cfg) {
                     Ok(t) => _trial = Some(t),
-                    Err(e) => notice(&events, Level::Warn, format!("the key could not be tried: {e}")),
+                    Err(e) => {
+                        emit(
+                            &events,
+                            AgentEvent::ModelChecked {
+                                name,
+                                model,
+                                seq,
+                                check: nexo_core::ModelCheck {
+                                    error: Some(format!("the key could not be tried: {e}")),
+                                    ..Default::default()
+                                },
+                            },
+                        );
+                        return;
+                    }
                 }
             }
-            // bounded, so the trial file of a check never outlives the sweep's patience
             let check = tokio::time::timeout(setup::CHECK_LIMIT, setup::check(client, &name, &probe, &cfg, &model))
                 .await
                 .unwrap_or_else(|_| nexo_core::ModelCheck {

@@ -216,8 +216,7 @@ impl App {
             t => format!("nexo · {t}"),
         };
         if self.busy {
-            let frames = crate::render::blocks::SPINNER;
-            format!("{} {name}", frames[self.spinner % frames.len()])
+            format!("{} {name}", crate::fx::spinner::THOUGHT.on_beat(self.spinner, crate::ascii::wanted()))
         } else {
             name
         }

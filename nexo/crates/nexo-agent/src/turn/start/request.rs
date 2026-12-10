@@ -4,7 +4,7 @@ pub(crate) fn reasoning_of(s: &Option<String>) -> Option<ReasoningConfig> {
     let s = s.as_deref()?.trim().to_ascii_lowercase();
     match s.as_str() {
         "" => None,
-        "off" | "none" => Some(ReasoningConfig::Off),
+        "off" => Some(ReasoningConfig::Off),
         // a model that only thinks or not takes `on` as its middle setting
         "on" => Some(ReasoningConfig::Effort(Effort::Medium)),
         n => Effort::parse(n).map(ReasoningConfig::Effort).or_else(|| n.parse().ok().map(ReasoningConfig::Budget)),
@@ -92,18 +92,23 @@ pub(in crate::turn) fn effort_field(
         cfg.efforts.keys().map(String::as_str).chain(cfg.effort.keys().map(String::as_str)).collect();
     names.extend(cfg.models.iter().map(String::as_str));
     names.extend(cfg.default_model.as_deref());
+    names.extend(vendor.ids(name, cfg).iter().map(String::as_str));
     names.sort_unstable();
     names.dedup();
     names
         .into_iter()
         .filter_map(|model| {
-            let detail = vendor.details(name, &cfg.base_url, model);
-            let levels = setup::resolve_levels_with(cfg, model, detail)
-                .iter()
-                .map(|s| one_line(s))
-                .collect::<Vec<_>>()
-                .join("|");
-            let chosen = cfg.effort.get(model).map(|s| one_line(s));
+            let detail = vendor.detail(name, cfg, model);
+            let options = nexo_providers::efforts::resolve(cfg, model, detail.as_ref());
+            // A saved effort is the announced default when the model has no level list. A known list that
+            // does not contain it is not advertised as if the provider accepted it.
+            let chosen = cfg
+                .effort
+                .get(model)
+                .filter(|e| options.levels.as_ref().is_none_or(|ls| ls.contains(e)))
+                .or(options.default.as_ref())
+                .map(|s| one_line(s));
+            let levels = options.levels.unwrap_or_default().iter().map(|s| one_line(s)).collect::<Vec<_>>().join("|");
             let shown = one_line(model);
             match (Some(levels).filter(|s| !s.is_empty()), chosen) {
                 (Some(levels), Some(chosen)) => Some(format!("{shown}={levels} (default {chosen})")),
@@ -133,7 +138,19 @@ pub(in crate::turn) fn catalogue_line(
     explicit: Option<&ProviderConfig>,
     vendor: &nexo_providers::modellist::Snapshot,
 ) -> String {
-    let models = catalogue_models(cfg, explicit);
+    let ids = vendor.ids(name, cfg);
+    let mut models = if ids.is_empty() {
+        catalogue_models(cfg, explicit)
+    } else {
+        let mut ms = ids.to_vec();
+        if let Some(e) = explicit {
+            ms.extend(e.models.iter().cloned());
+            ms.extend(e.default_model.iter().cloned());
+        }
+        ms
+    };
+    models.sort();
+    models.dedup();
     let mut parts = Vec::new();
     if let Some(m) = &cfg.default_model {
         parts.push(format!("default {}", one_line(m)));
@@ -228,7 +245,35 @@ pub(in crate::turn) async fn prepare_priced(
 ) -> anyhow::Result<(ModelRequest, ProviderConfig, Arc<dyn ModelClient>, u32, Option<Pricing>)> {
     let mut guard = state.lock().await;
     let st = &mut *guard;
-    let specs = offered(st);
+    let mut specs = offered(st);
+    let (_, cfg, model) = st.target.get();
+    let explicit = cfg.requested_effort.get(&model).or(st.config.agent.requested_effort.as_ref());
+    let saved = setup::effort_of(&cfg, &model, &st.config.agent.reasoning);
+    let selected = explicit.or(saved.as_ref()).map(String::as_str);
+    let effort = if selected == Some(setup::MULTI_AGENT) {
+        let wire = setup::multi_agent_level(&cfg, &model, super::super::settings::preset_available(st, &specs));
+        match wire {
+            Ok(wire) => {
+                // Implement the *local* part of the preset with Nexo's existing, policy-gated task
+                // tool. No implicit tool call and no change of permissions, model or worker count.
+                if let Some(t) = specs.iter_mut().find(|t| t.name == "task") {
+                    t.description.push_str(" Ultra multi-agent mode is selected. Consider independent work for delegation when useful, following the user's constraints; handle simple work yourself.");
+                }
+                Some(wire.to_string())
+            }
+            Err(e) if explicit.is_some() => return Err(e),
+            Err(_) => cfg.advertised_effort.get(&model).cloned(),
+        }
+    } else if let Some(value) = explicit {
+        if value == "default" {
+            None
+        } else {
+            nexo_providers::efforts::check_choice(&cfg, &model, value)?;
+            Some(value.clone())
+        }
+    } else {
+        setup::effective_effort(&cfg, &model, &st.config.agent.reasoning)
+    };
     mcp_offered_short(st);
     // what rides on this request only is worked out first, so the view's budget leaves room for it
     let hidden = (!st.hidden.is_empty()).then(|| nexo_supervise::watch::hidden_block(&st.hidden));
@@ -284,8 +329,6 @@ pub(in crate::turn) async fn prepare_priced(
     let goal_changed = goal_words(st).is_some_and(|words| bare_goal_if_inventory_safe(&mut view, words));
     // The goal guard must inspect the policy inventory before it is moved out.
     let memory = view.memory.take();
-    let (_, cfg, model) = st.target.get();
-    let effort = setup::effective_effort(&cfg, &model, &st.config.agent.reasoning);
     let mut req = ModelRequest::new(model, st.system.clone(), view.messages);
     req.trailing_ephemeral = view.trailing_ephemeral;
     if let Some(block) = &hidden {
@@ -344,6 +387,9 @@ pub(in crate::turn) async fn prepare_priced(
         st.last_sent.follow(&req.messages);
         req.temperature = st.config.agent.temperature;
         req.reasoning = reasoning_of(&effort);
+        if req.reasoning.is_none() {
+            req.named_effort = effort;
+        }
         req.session_id = Some(st.session.id().to_string());
         // the hour write is for a conversation that has shown it pauses: the prices and the pauses seen decide, the
         // provider decides whether it has one

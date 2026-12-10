@@ -32,37 +32,24 @@ impl OpenAiResponses {
     }
 
     /// Refuses, before anything is sent, an effort the model's own list does not have: the level is never
-    /// lowered in silence. `ultra` is accepted only when the model's catalog explicitly lists it.
+    /// lowered in silence. On a Codex route, raw `ultra` is not a wire level and is refused even when listed.
     pub fn check_effort(cfg: &ProviderConfig, req: &ModelRequest) -> Result<(), ProviderError> {
         let e = match req.reasoning {
             Some(ReasoningConfig::Effort(e)) => e,
             Some(ReasoningConfig::Budget(b)) => nexo_core::Effort::from_budget(b),
             _ => return Ok(()),
         };
-        let levels = cfg.efforts.get(&req.model).filter(|l| !l.is_empty());
-        if e == nexo_core::Effort::Ultra {
-            let offered = levels.is_some_and(|ls| ls.iter().any(|l| l == "ultra"));
-            if !offered {
-                return Err(ProviderError::new(
-                    ErrorKind::BadRequest,
-                    format!("{} does not offer effort `ultra`; pick a supported level with /effort", req.model),
-                ));
-            }
-            return Ok(());
-        }
-        let Some(levels) = levels else { return Ok(()) };
-        if levels.iter().any(|l| l == e.as_str()) {
-            return Ok(());
-        }
-        Err(ProviderError::new(
-            ErrorKind::BadRequest,
-            format!(
-                "{} does not offer effort `{}` (it offers: {}); pick one of those with /effort",
-                req.model,
-                e.as_str(),
-                levels.join(", ")
-            ),
-        ))
+        crate::efforts::check_wire(cfg, &req.model, e.as_str())
+    }
+
+    /// JSON [`Protocol::stream`] would post, after `named_effort` and extras. Refuses a final
+    /// `reasoning.effort` the route cannot send, so a catalog entry or an extra cannot smuggle raw `ultra`
+    /// onto Codex. This adapter does not resolve a local preset into that field.
+    pub(crate) fn postable(cfg: &ProviderConfig, req: &ModelRequest) -> Result<Value, ProviderError> {
+        Self::check_effort(cfg, req)?;
+        let json = Self::body(cfg, req);
+        crate::efforts::check_field(cfg, &req.model, json.pointer("/reasoning/effort"))?;
+        Ok(json)
     }
 
     pub fn body(cfg: &ProviderConfig, req: &ModelRequest) -> Value {
@@ -115,8 +102,12 @@ impl OpenAiResponses {
         match req.reasoning {
             Some(ReasoningConfig::Effort(e)) => {
                 // sent as asked: a level the model's list lacks is refused before the request ([`Self::check_effort`])
-                body["reasoning"] = json!({"effort": e.as_str(), "summary": "auto"});
-                include.push("reasoning.encrypted_content");
+                if e == nexo_core::Effort::None {
+                    body["reasoning"] = json!({"effort": "none"});
+                } else {
+                    body["reasoning"] = json!({"effort": e.as_str(), "summary": "auto"});
+                    include.push("reasoning.encrypted_content");
+                }
             }
             Some(ReasoningConfig::Budget(b)) => {
                 body["reasoning"] = json!({"effort": nexo_core::Effort::from_budget(b).as_str(), "summary": "auto"});
@@ -151,6 +142,9 @@ impl OpenAiResponses {
             if let Some(k) = cache_key {
                 body["prompt_cache_key"] = json!(k);
             }
+        }
+        if let Some(level) = &req.named_effort {
+            body["reasoning"] = json!({"effort": level});
         }
         for (k, v) in &req.extra {
             if subscription && k == "max_output_tokens" {
@@ -232,19 +226,14 @@ impl Protocol for OpenAiResponses {
         key: Option<&str>,
         req: &ModelRequest,
     ) -> Result<EventStream, ProviderError> {
-        Self::check_effort(cfg, req)?;
-        let body = http::post_stream(
-            &Self::url(cfg),
-            Self::request_headers(cfg, key, req),
-            &Self::body(cfg, req),
-            cfg.idle_timeout(),
-        )
-        .await?;
+        let json = Self::postable(cfg, req)?;
+        let body =
+            http::post_stream(&Self::url(cfg), Self::request_headers(cfg, key, req), &json, cfg.idle_timeout()).await?;
         Ok(Self::parse(http::sse(body)))
     }
 
     async fn list_models(&self, cfg: &ProviderConfig, key: Option<&str>) -> Result<Vec<ModelInfo>, ProviderError> {
-        if cfg.login.as_deref() == Some("codex") {
+        if crate::efforts::codex(cfg) {
             // Codex uses a different envelope and requires a client version, not /v1/models.
             let url = crate::probe::codex_catalog_url(&cfg.base_url);
             let body = http::get_json(&url, OpenAiChat::headers(cfg, key)).await?;

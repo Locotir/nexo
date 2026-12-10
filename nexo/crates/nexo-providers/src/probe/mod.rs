@@ -213,7 +213,7 @@ pub async fn server(cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerPro
         });
     }
     let mut codex_empty = false;
-    if cfg.login.as_deref() == Some("codex") {
+    if crate::efforts::codex(&cfg) {
         let url = codex_catalog_url(&base);
         if let Ok(answer) = get(&url, bearer(&cfg, key), ASK).await {
             let models = codex_models(&answer.body);
@@ -232,6 +232,19 @@ pub async fn server(cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerPro
             }
         }
     }
+    if crate::efforts::xai(&cfg) {
+        let url = http::openai_url(&cfg, "language-models");
+        let a = get(&url, bearer(&cfg, key), ASK).await?;
+        return Ok(ServerProbe {
+            kind: "xai".into(),
+            protocol: cfg.protocol,
+            base_url: base,
+            models: if a.ok() { xai_models(&a.body) } else { Vec::new() },
+            needs_key: matches!(a.status, 401 | 403),
+            trail: vec![format!("xAI language-models: {}", a.status)],
+            ..Default::default()
+        });
+    }
     // a subscription backend lists no models to an account: the ones nexo knows are offered, and the
     // test request is the proof that the login works
     if cfg.login.is_some() && !cfg.models.is_empty() {
@@ -246,7 +259,7 @@ pub async fn server(cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerPro
                     "subscription: configured models used as fallback; not verified by the catalog".into(),
                 ]
             } else {
-                vec!["subscription: the models nexo knows for this login".into()]
+                vec!["subscription: configured fallback (catalog unavailable)".into()]
             },
             ..Default::default()
         });
@@ -310,7 +323,7 @@ pub async fn server(cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerPro
             }
         }
     }
-    let url = http::join_openai(&base, "models");
+    let url = http::openai_url(&cfg, "models");
     let a = get(&url, bearer(&cfg, key), ASK).await.map_err(|e| format!("nothing answers at {base}: {e}"))?;
     match a.status {
         200..=299 => {
@@ -386,7 +399,7 @@ mod reasoning;
 #[cfg(test)]
 mod tests;
 
-pub use catalog::{anthropic_models, codex_models, openai_models};
+pub use catalog::{anthropic_models, codex_models, openai_models, xai_models};
 pub(crate) use catalog::{codex_catalog_url, CODEX_EMPTY_CATALOG};
 use catalog::{gemini_models, lmstudio_info, u32_of};
 pub use details::{after_first_request, model_details};

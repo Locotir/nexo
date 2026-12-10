@@ -111,6 +111,7 @@ pub(super) const SUGGEST_TOKENS: u32 = 200;
 /// level it has), and a cap that keeps it cheap on any model.
 pub(super) fn lean(req: &mut ModelRequest, levels: &[String], tokens: u32) {
     // a model that lists no `off` gets its lowest level, not off, which it may refuse
+    req.named_effort = None;
     req.reasoning = nexo_core::provider::lowest_level(levels, true).or(Some(ReasoningConfig::Off));
     req.max_tokens = tokens;
 }
@@ -447,9 +448,17 @@ fn spawn_model_lists_within(state: &Shared, ttl: Duration, limit: Duration) {
         }
         if report.changed {
             // the lists carry the levels each model takes: the target and the picker learn them now
-            let st = state.lock().await;
+            let mut st = state.lock().await;
             let (p, c, m) = st.target.get();
-            st.target.set(&p, c, &m);
+            let fresh = st.config.providers.get(&p).cloned().unwrap_or(c);
+            let vendor = nexo_providers::modellist::Snapshot::load();
+            let new = limits::resolve(&p, &fresh, &m, Some(vendor.models(&p, &fresh)));
+            if new != st.limits {
+                st.limits = new;
+                emit(&events, st.limits.event(&p, &m));
+            }
+            st.task_context = super::start::task_model_context(&st.config, &p, &fresh, &m);
+            st.target.set(&p, fresh, &m);
             emit(&events, super::settings::effort_event(&st));
         }
         let after = nexo_providers::modellist::choices(&config);
@@ -480,37 +489,7 @@ fn codex_discovery_warning(name: &str, reason: &str) -> String {
     format!("Codex model discovery for {name:?} {reason}; cached or configured models remain available. Run `nexo models` with the failed provider name as an argument for details.")
 }
 
-pub(super) fn spawn_vendor_fill(state: &Shared) {
-    let state = state.clone();
-    tokio::spawn(async move {
-        let (provider, cfg, model, client, incomplete) = {
-            let st = state.lock().await;
-            let (p, c, m) = st.target.get();
-            (p, c, m, st.client.clone(), st.limits.incomplete())
-        };
-        if !incomplete {
-            return;
-        }
-        let list = match tokio::time::timeout(Duration::from_secs(15), client.list_models(&cfg)).await {
-            Ok(Ok(l)) => l,
-            _ => return,
-        };
-        let mut st = state.lock().await;
-        let (p, c, m) = st.target.get();
-        if p != provider || m != model {
-            return;
-        }
-        let l = limits::resolve(&p, &c, &m, Some(&list));
-        if l != st.limits {
-            st.limits = l;
-            emit(&st.events, st.limits.event(&p, &m));
-        }
-    });
-}
-
-/// After a switch: asks the server for its models and, when it lists the new one nowhere, says so at once with
-/// the closest names, instead of leaving the failure for the first message. A server with no list, or one
-/// that does not answer in time, says nothing.
+/// Warn using the current server list when switching to an unconfigured model.
 pub(super) fn spawn_model_check(state: &Shared) {
     let state = state.clone();
     tokio::spawn(async move {
@@ -522,14 +501,16 @@ pub(super) fn spawn_model_check(state: &Shared) {
         if cfg.models.contains(&model) {
             return;
         }
-        let list = match tokio::time::timeout(Duration::from_secs(8), client.list_models(&cfg)).await {
-            Ok(Ok(l)) => l,
+        let names: Vec<String> = match tokio::time::timeout(Duration::from_secs(8), client.list_models(&cfg)).await {
+            Ok(Ok(list)) => list.into_iter().map(|m| m.id).collect(),
             _ => return,
         };
-        let names: Vec<String> = list.into_iter().map(|m| m.id).collect();
         let st = state.lock().await;
         // the person may have moved on while the server answered
-        if st.target.get().2 != model || names.is_empty() || names.contains(&model) {
+        if (st.target.provider(), st.target.model()) != (provider.clone(), model.clone())
+            || names.is_empty()
+            || names.contains(&model)
+        {
             return;
         }
         let close = hints::closest(&model, names.iter().map(String::as_str), 5);

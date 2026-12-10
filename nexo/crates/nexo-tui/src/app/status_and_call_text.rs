@@ -45,6 +45,8 @@ pub fn parse_counts(text: &str) -> Option<(usize, usize)> {
 pub(super) fn status_of(o: &ToolOutput) -> ToolStatus {
     if !o.is_error {
         ToolStatus::Done
+    } else if matches!(o.display, ToolDisplay::Skipped) {
+        ToolStatus::Skipped
     } else if o.content.to_lowercase().starts_with("permission denied")
         || o.content.to_lowercase().starts_with("denied")
     {

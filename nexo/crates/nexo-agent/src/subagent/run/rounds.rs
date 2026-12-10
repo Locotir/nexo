@@ -42,17 +42,21 @@ impl Run {
         };
         // the window and prices of the model it runs on: its view is kept under the one and priced at the other
         let name = self.provider.as_ref().map_or(main_provider.as_str(), |(n, _)| n.as_str());
-        // Populate resolved reasoning levels for the delegated model so clamping and protocol checks
-        // have the real catalog/family ladder instead of an empty or stale map.
         crate::setup::fill_levels(name, &mut cfg, &model);
-        // The same effective level is published and used for every request of this run.
-        if let Some(asked) = &self.effort {
-            cfg.effort.insert(model.clone(), asked.clone());
-        }
-        let effort = crate::setup::effective_effort(&cfg, &model, &None);
-        if let Some(note) = crate::setup::effort_clamp_note(&cfg, &model, &None) {
-            say(note);
-        }
+        // Recheck after briefing: the catalog may have changed since registration.
+        let effort = if let Some(value) = self
+            .effort
+            .as_ref()
+            .or_else(|| cfg.requested_effort.get(&model).filter(|s| s.as_str() != crate::setup::MULTI_AGENT))
+        {
+            nexo_providers::efforts::check_choice(&cfg, &model, value).map_err(|e| e.to_string())?;
+            Some(value.clone())
+        } else if cfg.effort.get(&model).is_some_and(|v| v == crate::setup::MULTI_AGENT) {
+            // Inherit only its inference level; a child never gains delegation tools from the preset.
+            cfg.multi_agent_effort.get(&model).cloned().or_else(|| cfg.advertised_effort.get(&model).cloned())
+        } else {
+            crate::setup::effective_effort(&cfg, &model, &None)
+        };
         if let Some(sub) = &self.sub {
             sub.target(name, &model, effort.as_deref());
         }
@@ -244,6 +248,9 @@ impl Run {
             req.session_id = Some(cache_id.clone());
             // the level set for this model holds for its sub-agents too (their own model's, when it differs)
             req.reasoning = crate::turn::reasoning_of(&effort);
+            if req.reasoning.is_none() {
+                req.named_effort.clone_from(&effort);
+            }
             let (sent_tokens, output_room) = admit_request(&mut req, &limits, tok_ratio)
                 .map_err(|why| format!("{why}{}", progress(&messages, round, rounds)))?;
             // a round whose reply broke off is asked again whole: no call of it ran yet, so nothing is

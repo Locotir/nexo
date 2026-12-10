@@ -191,7 +191,7 @@ async fn resolved_effort_is_published_and_matches_every_subagent_request() {
 }
 
 #[tokio::test]
-async fn explicit_effort_overrides_default_and_is_clamped_in_every_request() {
+async fn explicit_effort_overrides_default_in_every_request() {
     let d = test_tmpdir().unwrap();
     let client = Scripted::new(
         vec![],
@@ -216,6 +216,12 @@ async fn explicit_effort_overrides_default_and_is_clamped_in_every_request() {
     let mut rx = subs.changes();
     let mut args = task("explore", "look around");
     args["effort"] = serde_json::json!("max");
+    let refused = agent.run(args.clone(), &ctx).await;
+    assert!(refused.is_error, "{refused:?}");
+    assert!(refused.content.contains("does not offer effort `max`"), "{refused:?}");
+    assert!(client.sub_requests().is_empty(), "an unsupported explicit effort must not reach the provider");
+    assert!(subs.list().is_empty(), "a refused task must not start a subagent");
+    args["effort"] = serde_json::json!("medium");
     let out = agent.run(args, &ctx).await;
     assert!(!out.is_error, "{out:?}");
     let info = subs.list().pop().unwrap();

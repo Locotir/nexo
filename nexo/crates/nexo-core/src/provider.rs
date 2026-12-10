@@ -31,6 +31,8 @@ pub struct ToolSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Effort {
+    /// Literal OpenAI-style `none`. Unlike `Off`, this is an effort field, not omission.
+    None,
     Minimal,
     Low,
     Medium,
@@ -78,7 +80,10 @@ pub fn lowest_level(levels: &[String], off_less: bool) -> Option<ReasoningConfig
     if levels.is_empty() {
         return off_less.then_some(ReasoningConfig::Off);
     }
-    if off_less && (has("off") || has("none")) {
+    if has("none") {
+        return Some(ReasoningConfig::Effort(Effort::None));
+    }
+    if off_less && has("off") {
         return Some(ReasoningConfig::Off);
     }
     LEVEL_ORDER.iter().skip(1).copied().find(|&l| has(l)).and_then(Effort::parse).map(ReasoningConfig::Effort)
@@ -94,6 +99,7 @@ pub fn lowest_non_off_level(levels: &[String]) -> Option<Effort> {
 impl Effort {
     pub fn as_str(self) -> &'static str {
         match self {
+            Effort::None => "none",
             Effort::Minimal => "minimal",
             Effort::Low => "low",
             Effort::Medium => "medium",
@@ -115,6 +121,7 @@ impl Effort {
 
     pub fn parse(s: &str) -> Option<Effort> {
         match s.trim().to_ascii_lowercase().as_str() {
+            "none" => Some(Effort::None),
             "minimal" => Some(Effort::Minimal),
             "low" => Some(Effort::Low),
             "medium" => Some(Effort::Medium),
@@ -154,6 +161,10 @@ pub struct ModelRequest {
     pub temperature: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningConfig>,
+    /// A model-defined wire level not yet in `Effort`; mutually exclusive with `reasoning`.
+    /// Only accepted by adapters with positive, route-specific evidence (not arbitrary extras).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named_effort: Option<String>,
     #[serde(default)]
     pub stop: Vec<String>,
     /// The reply must be text: the tools stay declared, but the protocol is told that none may be called.
@@ -204,6 +215,7 @@ impl ModelRequest {
             output_ceiling: None,
             temperature: None,
             reasoning: None,
+            named_effort: None,
             stop: Vec::new(),
             no_tool_call: false,
             cache: true,
@@ -238,6 +250,15 @@ pub struct ModelInfo {
     /// or its reasoning cannot be set.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub efforts: Vec<String>,
+    /// An explicit (possibly empty) list, as opposed to just an ID or a reasoning flag.
+    /// Old nonempty cached lists are also explicit.
+    #[serde(default)]
+    pub efforts_known: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+    /// A Codex multi-agent preset can use a different inference level than single-agent max.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multi_agent_effort: Option<String>,
 }
 
 /// What answers at a provider's address, found by asking it (`/model` setup).

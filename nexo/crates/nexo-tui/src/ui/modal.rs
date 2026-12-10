@@ -1,14 +1,10 @@
 use super::*;
 
-/// A gentle 1.6 second cycle, bounded to a muted blend of the border and accent.
-fn permission_border(theme: &Theme, start: std::time::Instant, now: std::time::Instant, on: bool) -> Color {
-    if !on || theme.mono {
-        return theme.border;
-    }
-    let elapsed = now.saturating_duration_since(start).as_millis() % 1600;
-    let phase = elapsed as f32 * std::f32::consts::TAU / 1600.0;
-    let amount = 0.12 + 0.20 * (1.0 - phase.cos()) / 2.0;
-    crate::motion::fade(theme, theme.border, theme.accent, amount)
+/// An approval request catches the eye once. A dialog waiting for a human is not busy.
+fn permission_border(theme: &Theme, opened: Option<std::time::Instant>, now: std::time::Instant, on: bool) -> Color {
+    let Some(at) = opened.filter(|_| on && !theme.mono) else { return theme.border };
+    let k = crate::motion::LAND.remaining(now.saturating_duration_since(at).as_millis() as u64);
+    crate::motion::fade(theme, theme.border, theme.accent, 0.55 * k)
 }
 
 /// The screen rows the "Update ready" cards in sight take, across the transcript. A window over the
@@ -337,7 +333,7 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
     clear_margin(f, r, area, &theme);
     clear_bg(f, r, &theme);
     let border = if matches!(modal, Modal::Permission(_)) {
-        permission_border(&theme, app.opened, now, on)
+        permission_border(&theme, app.modal_at, now, on)
     } else {
         theme.border
     };
@@ -598,21 +594,21 @@ pub(super) fn modal_scrollbar(
 }
 
 #[cfg(test)]
-mod permission_breath_tests {
+mod permission_border_tests {
     use super::*;
     use std::time::{Duration, Instant};
 
     #[test]
-    fn border_breathes_without_blinking_and_stops_when_disabled() {
+    fn border_lands_once_and_stays_still_while_the_dialog_waits() {
         let theme = Theme::dark();
         let t = Instant::now();
-        let color = |ms, on| permission_border(&theme, t, t + Duration::from_millis(ms), on);
-        assert_ne!(color(0, true), color(400, true));
-        assert_ne!(color(400, true), color(800, true));
-        assert_eq!(color(0, true), color(1600, true));
+        let color = |ms, on| permission_border(&theme, Some(t), t + Duration::from_millis(ms), on);
+        assert_ne!(color(0, true), color(100, true));
+        assert_eq!(color(crate::motion::LAND.ms, true), theme.border);
+        assert_eq!(color(1600, true), theme.border);
         assert_eq!(color(0, false), color(800, false));
         let mut mono = theme.clone();
         mono.mono = true;
-        assert_eq!(permission_border(&mono, t, t + Duration::from_millis(800), true), mono.border);
+        assert_eq!(permission_border(&mono, Some(t), t, true), mono.border);
     }
 }

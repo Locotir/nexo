@@ -629,3 +629,109 @@ fn live_turn_replaces_single_folded_line_with_latest_description_until_reply() {
     assert!(matches!(a.blocks[g], Block::Group { folded: false, len: 2 }));
     assert!(!a.hidden(c1) && !a.hidden(c2));
 }
+
+/// One model message asks three calls: each keeps one row in sight from its start to its result, in the
+/// order asked, though they finish backwards; the skipped one says so, apart from a failure, and a reopened
+/// session shows the same. Statuses and order come only from engine events, nothing rendered by hand.
+#[test]
+fn calls_of_one_message_stay_one_row_each_in_order_live_and_replayed() {
+    use nexo_core::message::{Message, Part, Role};
+    let collision = "not run: the call before it in this message failed. Read its result, then send this call again if it is still wanted.";
+    let failed = ToolOutput::error(collision);
+    let skipped = failed.clone().with_display(ToolDisplay::Skipped);
+    let call = |id: &str| Part::tool_call(id, "bash", serde_json::json!({"command": format!("echo {id}")}));
+    let asked = Message::new(Role::Assistant, vec![call("k1"), call("k2"), call("k3")]);
+    let results = Message::tool_results(vec![
+        Part::tool_result("k1", "one", false),
+        Part::tool_result("k2", collision, true),
+        Part::tool_result("k3", collision, true),
+    ]);
+    let rows = |a: &App| -> Vec<(String, ToolStatus, bool)> {
+        (0..a.blocks.len())
+            .filter_map(|i| match &a.blocks[i] {
+                Block::Tool { id, status, .. } => Some((id.clone(), *status, a.hidden(i))),
+                _ => None,
+            })
+            .collect()
+    };
+    let shown_groups =
+        |a: &App| (0..a.blocks.len()).filter(|&i| matches!(a.blocks[i], Block::Group { .. }) && !a.hidden(i)).count();
+
+    let (mut a, _rx) = bare();
+    assert!(a.opts.group_tools, "the default setting is under test");
+    a.push(Block::User { text: "go".into(), at: None });
+    a.handle_agent(AgentEvent::TurnStart { turn: 1 });
+    a.handle_agent(AgentEvent::AssistantDone { message: asked.clone() });
+    for (id, _, args) in asked.tool_calls() {
+        let summary = format!("bash: {}", args["command"].as_str().unwrap());
+        a.handle_agent(AgentEvent::ToolCall { id: id.into(), name: "bash".into(), args: args.clone(), summary });
+    }
+    a.handle_agent(AgentEvent::ToolStart { id: "k1".into() });
+    a.handle_agent(AgentEvent::ToolStart { id: "k2".into() });
+    let live = rows(&a);
+    assert_eq!(
+        live,
+        vec![
+            ("k1".into(), ToolStatus::Running, false),
+            ("k2".into(), ToolStatus::Running, false),
+            ("k3".into(), ToolStatus::Pending, false),
+        ]
+    );
+    // results land backwards: k3 skipped by the engine, then the failure, then the success
+    a.handle_agent(AgentEvent::ToolDone { id: "k3".into(), output: skipped.clone(), elapsed_ms: 0 });
+    a.handle_agent(AgentEvent::ToolDone { id: "k2".into(), output: failed.clone(), elapsed_ms: 4 });
+    a.handle_agent(AgentEvent::ToolDone { id: "k1".into(), output: ToolOutput::ok("one"), elapsed_ms: 9 });
+    let done = vec![
+        ("k1".to_string(), ToolStatus::Done, false),
+        ("k2".to_string(), ToolStatus::Failed, false),
+        ("k3".to_string(), ToolStatus::Skipped, false),
+    ];
+    assert_eq!(rows(&a), done);
+    assert_eq!(shown_groups(&a), 0, "no head repeating the rows");
+    let k3 = a.tool_index("k3").unwrap();
+    assert!(head(&mut a, k3).contains("not run"), "{}", head(&mut a, k3));
+    let k2 = a.tool_index("k2").unwrap();
+    assert!(!head(&mut a, k2).contains("not run"));
+
+    // On replay there are no start events. Saved outputs precede the model's indistinguishable results.
+    let (mut r, _rx) = bare();
+    r.handle_agent(AgentEvent::HistoryCleared);
+    r.handle_agent(AgentEvent::History { index: 0, message: Message::user("go") });
+    r.handle_agent(AgentEvent::History { index: 1, message: asked.clone() });
+    r.handle_agent(AgentEvent::ToolDone { id: "k2".into(), output: failed, elapsed_ms: 0 });
+    r.handle_agent(AgentEvent::ToolDone { id: "k3".into(), output: skipped, elapsed_ms: 0 });
+    r.handle_agent(AgentEvent::History { index: 2, message: results.clone() });
+    assert_eq!(rows(&r), done);
+    assert_eq!(shown_groups(&r), 0);
+
+    // An old session with only the messages has no evidence for either error being a skip.
+    let (mut old, _rx) = bare();
+    old.handle_agent(AgentEvent::History { index: 1, message: asked });
+    old.handle_agent(AgentEvent::History { index: 2, message: results });
+    let mut unmarked = done;
+    unmarked[2].1 = ToolStatus::Failed;
+    assert_eq!(rows(&old), unmarked);
+}
+
+#[test]
+fn calls_from_separate_messages_still_fold_into_one_group() {
+    let (mut a, _rx) = bare();
+    for id in ["n1", "n2"] {
+        a.handle_agent(AgentEvent::AssistantDone {
+            message: nexo_core::message::Message::new(
+                nexo_core::message::Role::Assistant,
+                vec![nexo_core::message::Part::tool_call(id, "bash", serde_json::json!({"command": "ls"}))],
+            ),
+        });
+        a.handle_agent(AgentEvent::ToolCall {
+            id: id.into(),
+            name: "bash".into(),
+            args: serde_json::json!({"command": "ls"}),
+            summary: "bash: ls".into(),
+        });
+        a.handle_agent(AgentEvent::ToolDone { id: id.into(), output: ToolOutput::ok("x"), elapsed_ms: 1 });
+    }
+    let g = a.blocks.iter().position(|b| matches!(b, Block::Group { .. })).unwrap();
+    assert!(!a.hidden(g));
+    assert!(a.hidden(a.tool_index("n1").unwrap()) && a.hidden(a.tool_index("n2").unwrap()));
+}

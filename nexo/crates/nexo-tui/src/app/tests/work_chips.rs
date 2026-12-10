@@ -82,6 +82,26 @@ fn chips_fit_every_width_and_collapse_to_a_count() {
 }
 
 #[test]
+fn a_narrow_bar_is_one_row_of_counts_and_a_wide_bar_keeps_names() {
+    let mut narrow = with_jobs(8, false);
+    let rows = screen(&mut narrow, 40);
+    for r in &rows {
+        assert!(r.chars().count() <= 40, "{r}");
+    }
+    assert!(narrow.fx.chips_shown, "the row stays the click that opens /jobs");
+    let line = work_line(&rows);
+    assert!(line.contains("working") && line.contains("/jobs"), "{line}");
+    assert!(!line.contains("review") && !line.contains("cargo"), "{line}");
+
+    let mut wide = with_jobs(2, false);
+    let rows = screen(&mut wide, 160);
+    assert!(wide.fx.chips_shown);
+    let line = work_line(&rows);
+    assert!(line.contains("cargo build") && line.contains("review"), "{line}");
+    assert!(!line.contains("working"), "{line}");
+}
+
+#[test]
 fn names_are_capped_and_no_interrupt_hint_is_shown() {
     let (mut a, _rx) = bare();
     a.busy = true;

@@ -40,9 +40,19 @@ impl Ranked {
     }
 }
 
+struct Scanned {
+    ranked: Ranked,
+    spend: scan::ProviderSpend,
+    day: i64,
+    offset: i64,
+}
+
 /// What the section knows.
 pub struct Scanner {
-    rx: Option<Receiver<Result<Ranked, String>>>,
+    rx: Option<Receiver<Result<Scanned, String>>>,
+    spend: scan::ProviderSpend,
+    /// Scan day and UTC offset used by the local ledger.
+    spend_day: Option<(i64, i64)>,
     ranked: Option<Ranked>,
     error: Option<String>,
     /// A newer reading is wanted (the window was opened again); what is shown stays until it comes.
@@ -55,7 +65,16 @@ pub struct Scanner {
 
 impl Default for Scanner {
     fn default() -> Scanner {
-        Scanner { rx: None, ranked: None, error: None, stale: true, version: 0, dir: None }
+        Scanner {
+            rx: None,
+            spend: Default::default(),
+            spend_day: None,
+            ranked: None,
+            error: None,
+            stale: true,
+            version: 0,
+            dir: None,
+        }
     }
 }
 
@@ -75,6 +94,18 @@ impl Scanner {
     /// A scanner that already holds a result (tests, and a demo).
     pub fn with(ranked: Ranked) -> Scanner {
         Scanner { ranked: Some(ranked), stale: false, version: 1, ..Scanner::default() }
+    }
+
+    pub fn provider_spend(&self, name: &str, now: i64) -> [Option<f64>; 2] {
+        if self.spend_day.is_some_and(|(day, offset)| scan::day_of(now, offset) == day) {
+            self.spend.get(name)
+        } else {
+            [None; 2]
+        }
+    }
+
+    pub fn new_day(&self, now: i64) -> bool {
+        self.spend_day.is_some_and(|(day, offset)| scan::day_of(now, offset) != day)
     }
 
     pub fn running(&self) -> bool {
@@ -101,10 +132,16 @@ impl Scanner {
                 None => scan::scan_sessions(now, offset),
                 Some(d) => scan::scan(&d, now, offset, &mut scan::Cache::default()),
             };
-            let _ = tx.send(report.map(|r| Ranked::of(&r)));
+            let _ = tx.send(report.map(|r| Scanned {
+                ranked: Ranked::of(&r),
+                spend: scan::ProviderSpend::of(&r),
+                day: r.today,
+                offset,
+            }));
         });
         if spawned.is_err() {
             self.rx = None;
+            self.spend_day = None;
             self.error = Some("cannot start the reading".into());
         }
     }
@@ -114,15 +151,19 @@ impl Scanner {
         let Some(rx) = &self.rx else { return false };
         match rx.try_recv() {
             Ok(Ok(r)) => {
-                self.ranked = Some(r);
+                self.ranked = Some(r.ranked);
+                self.spend = r.spend;
+                self.spend_day = Some((r.day, r.offset));
                 self.error = None;
             }
             Ok(Err(e)) => {
                 self.ranked = None;
+                self.spend_day = None;
                 self.error = Some(e);
             }
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => {
+                self.spend_day = None;
                 self.error = Some("the reading stopped".into());
             }
         }

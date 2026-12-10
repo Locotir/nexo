@@ -43,8 +43,7 @@ pub struct Fx {
     pub cut_col: std::cell::Cell<Option<u16>>,
     /// A frame has shown that cut: its motion runs from that frame (see `App::cut_on_screen`).
     pub cut_shown: bool,
-    /// When the permission mode last changed, and the mode before: the rule over the draft wipes
-    /// from the old colour to the new one.
+    /// When the permission mode changed, and from which mode: only the new name settles.
     pub mode_at: Option<Instant>,
     pub mode_from: Option<nexo_core::permission::PermissionMode>,
     /// The effort chip's change animation and working breath (see `fx_effort`).
@@ -157,9 +156,11 @@ impl App {
         self.tok_shown = t.round() as u64;
         let (c, c_moving) = self.fx.cost.sample(self.cost, now, on);
         self.cost_shown = c;
+        let previous_count = self.toasts.len();
         self.toasts.prune(now);
+        self.dirty |= self.toasts.len() != previous_count;
         let glow = on && motion::within(self.fx.turn_done, now, motion::GLOW_MS);
-        let mode = on && motion::within(self.fx.mode_at, now, motion::MODE_MS);
+        let mode = self.fx_on() && !self.busy && motion::within(self.fx.mode_at, now, motion::LAND.ms);
         let cmd = on && motion::within(self.fx.cmd_lit.as_ref().map(|c| c.1), now, motion::LIT_MS);
         // the map condensing and the light asks for frames; the label fading after it only for the beat (see `load`)
         let cut = self.condense_ms().is_some();
@@ -168,9 +169,11 @@ impl App {
         self.note_effort(now);
         self.note_home(now);
         let fx = &self.fx;
+        let approval_landing = matches!(self.modal, Some(crate::modal::Modal::Permission(_)))
+            && motion::within(self.modal_at, now, motion::LAND.ms);
         let still = on
             && !self.theme.mono
-            && (matches!(self.modal, Some(crate::modal::Modal::Permission(_)))
+            && (approval_landing
                 || fx.pal_sel.moving(now)
                 || fx.pick_sel.moving(now)
                 || fx.block_sel.moving(now)
@@ -199,7 +202,7 @@ impl App {
                 || fx.queue_gone.iter().any(|(_, t)| motion::within(Some(*t), now, crate::ui::TAKEN_MS)));
         // a toast that only stays on screen asks for the beat (see `load`), not for frames; with the motion off
         // it is still looked after on every tick, so it leaves when its time is up
-        let toasts = if self.fx_on() { self.toasts.moving(now) } else { self.toasts.alive(now) };
+        let toasts = self.fx_on() && self.toasts.moving(now);
         t_moving || c_moving || glow || mode || cmd || cut || changed || still || toasts
     }
 
