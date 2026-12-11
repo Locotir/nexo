@@ -58,6 +58,7 @@ const attaching = new Map(); // tab id -> promise of a running attach
 const lost = new Map(); // tab id -> why the debugger let go (never re-attached behind the person's back)
 const partial = new Map(); // cid -> { n, parts, got }: host messages arriving in slices
 const dialogs = new Set(); // tab ids with an alert, confirm or prompt open
+const cursors = new Map(); // tab id -> { at: "x,y" shown or on its way, next: [x, y] | null, busy }
 
 const text = (v, max) => String(v === undefined || v === null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max);
 
@@ -224,6 +225,9 @@ function onHost(msg) {
     case "error":
       console.warn("nexo host:", text(msg.why, 300));
       break;
+    case "reload":
+      reloadFor(text(msg.version, 20));
+      break;
   }
 }
 
@@ -248,6 +252,16 @@ function closeSession(sid) {
   }
   sessions.delete(sid);
   paint();
+}
+
+// The host says this nexo's files on disk are a newer extension than the one running (nexo was updated): load
+// them. Once per version, so a browser that loads the extension from another folder cannot reload over and over.
+async function reloadFor(version) {
+  if (!version || version === chrome.runtime.getManifest().version) return;
+  const { reloadedFor } = await chrome.storage.local.get("reloadedFor");
+  if (reloadedFor === version) return;
+  await chrome.storage.local.set({ reloadedFor: version });
+  chrome.runtime.reload();
 }
 
 // ---- consent ------------------------------------------------------------------------------------------------
@@ -346,13 +360,15 @@ async function createTab(sid, s) {
 // become this session's. Returns the ids of the "nexo" groups.
 async function adoptGroup(sid, s) {
   const groups = await chrome.tabGroups.query({ title: GROUP_TITLE }).catch(() => []);
-  for (const g of groups) {
-    const tabs = await chrome.tabs.query({ groupId: g.id }).catch(() => []);
-    for (const t of tabs) {
-      if (s.tabs.size >= MAX_TABS) break;
-      if (tabOwner.has(t.id) || INTERNAL.test(t.url || t.pendingUrl || "")) continue;
-      own(sid, s, t.id);
-    }
+  const tabs = [];
+  for (const g of groups) tabs.push(...(await chrome.tabs.query({ groupId: g.id }).catch(() => [])));
+  // A group can hold more tabs than a session takes: the ones used last come first, so the tab the person or the
+  // last session just worked in is never the one left out.
+  tabs.sort((a, b) => (b.lastAccessed || 0) - (a.lastAccessed || 0) || b.id - a.id);
+  for (const t of tabs) {
+    if (s.tabs.size >= MAX_TABS) break;
+    if (tabOwner.has(t.id) || INTERNAL.test(t.url || t.pendingUrl || "")) continue;
+    own(sid, s, t.id);
   }
   return new Set(groups.map((g) => g.id));
 }
@@ -468,8 +484,85 @@ async function command(p) {
   const params = p.params && typeof p.params === "object" ? p.params : {};
   if (method === "Page.navigate" && params.url !== "about:blank") sessions.get(tabOwner.get(p.tab))?.blanks.delete(p.tab);
   if (method === "Page.captureScreenshot" || method === "Page.startScreencast") return picture(p.tab, method, params);
-  const result = await chrome.debugger.sendCommand({ tabId: p.tab }, method, params);
+  const run = chrome.debugger.sendCommand({ tabId: p.tab }, method, params);
+  // The input goes first; the cursor follows it and is never waited for.
+  if (method === "Input.dispatchMouseEvent" && Number.isFinite(params.x) && Number.isFinite(params.y)) showCursor(p.tab, params.x, params.y);
+  const result = await run;
   return result === undefined ? {} : result;
+}
+
+// ---- the cursor the person sees where nexo points -------------------------------------------------------------
+
+// Runs in the page: an arrow that glides to (x, y) on a slight arc. Fixed, above everything, never hit by events and
+// outside the layout; it goes away with the page or when nexo lets go of the tab.
+function placeCursor(x, y) {
+  const at = (p) => "translate3d(" + p[0] + "px," + p[1] + "px,0)";
+  let el = document.getElementById("nexo-cursor");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "nexo-cursor";
+    el.setAttribute("aria-hidden", "true");
+    el.style.cssText = "all:initial;position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483646;contain:layout style;will-change:transform";
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("width", "20");
+    svg.setAttribute("height", "22");
+    svg.setAttribute("style", "overflow:visible;display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", "M0 0L0 17L4.6 12.8L7.6 19.6L10.6 18.3L7.7 11.6L13.6 11.6Z");
+    path.setAttribute("fill", "#2563eb");
+    path.setAttribute("stroke", "#fff");
+    path.setAttribute("stroke-width", "1.5");
+    path.setAttribute("stroke-linejoin", "round");
+    svg.append(path);
+    el.append(svg);
+    document.documentElement.append(el);
+  }
+  const from = el.nexoAt || [x, y];
+  el.nexoAt = [x, y];
+  el.style.transform = at([x, y]);
+  const d = Math.hypot(x - from[0], y - from[1]);
+  if (d < 2 || !el.animate || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const bend = Math.min(0.12, 30 / d);
+  const mid = [(from[0] + x) / 2 - (y - from[1]) * bend, (from[1] + y) / 2 + (x - from[0]) * bend];
+  el.animate([{ transform: at(from) }, { transform: at(mid) }, { transform: at([x, y]) }], {
+    duration: Math.round(Math.min(380, 140 + d * 0.3)),
+    easing: "cubic-bezier(.3,.7,.4,1)",
+  });
+}
+
+// One cursor update in flight per tab; the moves of a drag that come meanwhile collapse into the last one.
+function showCursor(tab, x, y) {
+  const key = x + "," + y;
+  let c = cursors.get(tab);
+  if (!c) cursors.set(tab, (c = { at: "", next: null, busy: false }));
+  if (c.at === key) return;
+  c.at = key;
+  c.next = [x, y];
+  if (c.busy) return;
+  c.busy = true;
+  const step = () => {
+    const [px, py] = c.next;
+    c.next = null;
+    const expression = "(" + placeCursor + ")(" + px + "," + py + ")";
+    chrome.debugger.sendCommand({ tabId: tab }, "Runtime.evaluate", { expression }).catch(() => {}).finally(() => {
+      if (c.next && attached.has(tab)) step();
+      else c.busy = false;
+    });
+  };
+  step();
+}
+
+// Takes the cursor off the page before the debugger lets go of it; resolves either way.
+function hideCursor(tab) {
+  if (!cursors.delete(tab)) return Promise.resolve();
+  const expression = 'document.getElementById("nexo-cursor")?.remove()';
+  return chrome.debugger.sendCommand({ tabId: tab }, "Runtime.evaluate", { expression }).catch(() => {});
+}
+
+// Detaches the debugger from a tab nexo had, the cursor gone first.
+function detach(tab) {
+  hideCursor(tab).finally(() => chrome.debugger.detach({ tabId: tab }).catch(() => {}));
 }
 
 // A picture of the tab where it is: a tab in the background is never brought to the front (the person is working
@@ -532,7 +625,7 @@ function release(tab) {
   const s = sessions.get(sid);
   if (s) s.tabs.delete(tab);
   lost.delete(tab);
-  if (attached.delete(tab)) chrome.debugger.detach({ tabId: tab }).catch(() => {});
+  if (attached.delete(tab)) detach(tab);
 }
 
 function groupTab(tab) {
@@ -580,6 +673,7 @@ chrome.tabs.onRemoved.addListener((tab) => {
   if (sid === undefined) return;
   attached.delete(tab);
   dialogs.delete(tab);
+  cursors.delete(tab);
   release(tab);
   send({ t: "ev", tab, m: "Nexo.tabClosed", p: {} });
   paint();
@@ -589,6 +683,8 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   const tab = source.tabId;
   if (method === "Page.javascriptDialogOpening") dialogs.add(tab);
   if (method === "Page.javascriptDialogClosed" || method === "Page.frameNavigated") dialogs.delete(tab);
+  // A new page has no cursor yet: the next pointer action draws it again, even at the same spot.
+  if (method === "Page.frameNavigated" && cursors.has(tab)) cursors.get(tab).at = "";
   if (tab === undefined || !tabOwner.has(tab) || !FORWARD.has(method)) return;
   send({ t: "ev", tab, m: method, p: scrub(method, params) });
 });
@@ -597,6 +693,7 @@ chrome.debugger.onDetach.addListener((source, reason) => {
   const tab = source.tabId;
   if (tab === undefined) return;
   attached.delete(tab);
+  cursors.delete(tab);
   const sid = tabOwner.get(tab);
   if (sid === undefined) return;
   lost.set(tab, reason);
@@ -612,7 +709,7 @@ function revoke(sid) {
   s.granted = false;
   for (const tab of [...s.tabs]) {
     if (!lost.has(tab)) send({ t: "ev", tab, m: "Nexo.detached", p: { reason: "canceled_by_user" } });
-    if (attached.delete(tab)) chrome.debugger.detach({ tabId: tab }).catch(() => {});
+    if (attached.delete(tab)) detach(tab);
     lost.set(tab, "canceled_by_user");
   }
   paint();

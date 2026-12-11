@@ -58,7 +58,15 @@ fn run_browser_host() -> i32 {
             return 1;
         }
     };
-    match rt.block_on(nexo_browser_host::run_stdio()) {
+    // A nexo that was updated since the browser loaded the extension puts its files in place, and the host asks the
+    // browser to load them.
+    let dir = nexo_tools::browser::chrome_setup::extension_dir();
+    let _ = nexo_tools::browser::chrome_setup::refresh_extension(&dir);
+    let carried = nexo_browser_host::Carried {
+        version: nexo_tools::browser::chrome_setup::extension_version(),
+        on_disk: nexo_tools::browser::chrome_setup::extension_files(&dir) == nexo_core::agent::ChromeFiles::Current,
+    };
+    match rt.block_on(nexo_browser_host::run_stdio_with(Some(carried))) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("nexo browser-host: {e}");

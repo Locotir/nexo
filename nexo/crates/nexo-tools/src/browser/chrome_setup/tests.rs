@@ -250,3 +250,39 @@ fn the_quarantine_note_gives_the_exact_command() {
     assert!(t.ends_with(r#"xattr -d com.apple.quarantine "/Users/a/bin/nexo""#), "{t}");
     assert!(quarantine_note(Path::new("/nonexistent/nexo")).is_none());
 }
+
+#[test]
+fn a_refresh_rewrites_old_files_only_where_the_extension_was_set_up() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("chrome-extension");
+    // never set up: nothing is created
+    assert_eq!(refresh_extension(&dir), Ok(false));
+    assert!(!dir.exists());
+    // set up by an older nexo: brought up to this one
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("manifest.json"), "{\"version\": \"0.3.1\"}").unwrap();
+    assert_eq!(extension_files(&dir), ChromeFiles::Stale);
+    assert_eq!(refresh_extension(&dir), Ok(true));
+    assert_eq!(extension_files(&dir), ChromeFiles::Current);
+    // already current: left alone
+    assert_eq!(refresh_extension(&dir), Ok(false));
+}
+
+#[test]
+fn the_cursor_never_takes_input_or_layout_and_never_holds_up_the_action() {
+    let background = EXTENSION_FILES[1].1;
+    let place = &background[background.find("function placeCursor").unwrap()..];
+    let place = &place[..place.find("\n}\n").unwrap()];
+    for want in ["position:fixed", "pointer-events:none", "z-index:2147483646", "translate3d", "prefers-reduced-motion"]
+    {
+        assert!(place.contains(want), "{want} missing from placeCursor()");
+    }
+    // the input is sent before the cursor is drawn, and the answer does not wait for the drawing
+    let cmd = &background[background.find("async function command").unwrap()..];
+    let cmd = &cmd[..cmd.find("\n}\n").unwrap()];
+    let (send, show) = (cmd.find("sendCommand({ tabId: p.tab }, method").unwrap(), cmd.find("showCursor(").unwrap());
+    assert!(send < show && !cmd.contains("await showCursor"), "{cmd}");
+    // letting go of a tab takes the cursor away first
+    let detach = &background[background.find("function detach(").unwrap()..];
+    assert!(detach[..detach.find("\n}\n").unwrap()].contains("hideCursor(tab)"));
+}

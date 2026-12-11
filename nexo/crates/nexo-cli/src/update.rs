@@ -189,6 +189,7 @@ pub async fn run(check_only: bool) -> anyhow::Result<i32> {
                 ui.end(Kind::Warn, &w);
             }
             ui.end(Kind::Ok, &format!("installed {}", exe.display()));
+            refresh_extension(&exe);
             ui.end(Kind::Final, &update_text(tag.strip_prefix("build-"), commit()));
             what_changed(&ui, &tag).await;
             return Ok(0);
@@ -212,6 +213,7 @@ pub async fn run(check_only: bool) -> anyhow::Result<i32> {
     match (built, placed) {
         (Ok((_, rev)), Some(Ok(()))) => {
             ui.end(Kind::Ok, "built the latest nexo");
+            refresh_extension(&exe);
             ui.end(Kind::Final, &update_text(rev.as_deref(), commit()));
             if let Some(new) = tag.as_deref().or(rev.as_deref()) {
                 what_changed(&ui, new).await;
@@ -239,6 +241,17 @@ pub async fn run(check_only: bool) -> anyhow::Result<i32> {
         }
     }
 }
+/// The new nexo rewrites the browser extension's files it carries, where they were set up before; the browser loads
+/// them the next time its host starts (the host asks it to).
+fn refresh_extension(exe: &Path) {
+    if nexo_tools::browser::chrome_setup::extension_dir().is_dir() {
+        let _ = std::process::Command::new(exe)
+            .args(["chrome-setup", "--refresh"])
+            .stdin(std::process::Stdio::null())
+            .status();
+    }
+}
+
 /// After an update: the short list of what changed since this build (2 s at most, never an error).
 async fn what_changed(ui: &Ui, new: &str) {
     let old = commit();

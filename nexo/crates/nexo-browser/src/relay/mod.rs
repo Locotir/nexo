@@ -117,6 +117,9 @@ struct State {
     detached: HashMap<i64, String>,
     /// The person pressed Cancel on Chrome's debugging bar: this session is over (others and the extension are not).
     cancelled: bool,
+    /// Tabs whose event domains are on. An adopted tab gets them (and the debugger) only when first used, so joining
+    /// a browser with a full "nexo" group attaches nothing up front.
+    enabled: HashSet<i64>,
     sink: Option<Sink>,
 }
 
@@ -156,6 +159,10 @@ impl Inner {
                 "nexo no longer controls this tab ({why}); the person stopped it. Connect again to continue"
             )));
         }
+        if !lock(&self.state).enabled.contains(&tab) {
+            // A tab that refuses the debugger says so in the answer to the command itself.
+            let _ = self.enable(tab).await;
+        }
         self.req("cdp", json!({"tab": tab, "method": method, "params": params})).await
     }
 
@@ -187,9 +194,16 @@ impl Inner {
     }
 
     /// Turns on the event domains nexo reads (console, log, network, page lifecycle) for a tab.
+    /// Once per tab; a failure leaves it off, so the next use tries again.
     async fn enable(&self, tab: i64) -> Result<()> {
+        if !lock(&self.state).enabled.insert(tab) {
+            return Ok(());
+        }
         for domain in ["Page.enable", "Runtime.enable", "Log.enable", "Network.enable"] {
-            self.cdp(tab, domain, json!({})).await?;
+            if let Err(e) = self.req("cdp", json!({"tab": tab, "method": domain, "params": {}})).await {
+                lock(&self.state).enabled.remove(&tab);
+                return Err(e);
+            }
         }
         Ok(())
     }
@@ -277,6 +291,7 @@ fn forget(st: &mut State, tab: i64) {
     st.tabs.retain(|t| *t != tab);
     st.loads.remove(&tab);
     st.detached.remove(&tab);
+    st.enabled.remove(&tab);
     if st.current == Some(tab) {
         st.current = st.tabs.last().copied();
     }
@@ -350,14 +365,12 @@ impl RelayBrowser {
         self.refresh().await.map(drop)
     }
 
-    /// Asks the browser for the session's tabs (the extension adopts the unowned tabs of the "nexo" group) and turns
-    /// on the events of the ones new to this session.
+    /// Asks the browser for the session's tabs (the extension adopts the unowned tabs of the "nexo" group). An
+    /// adopted tab is not attached here: the debugger and its events come with the first command sent to it, so a
+    /// group of many tabs (some asleep) does not hold up joining the browser.
     async fn refresh(&self) -> Result<Vec<(i64, String, String, bool)>> {
         let listed = self.listed().await?;
-        for tab in self.reconcile(&listed) {
-            // An adopted tab may refuse the debugger; it fails when used, not here.
-            let _ = self.inner.enable(tab).await;
-        }
+        self.reconcile(&listed);
         Ok(listed)
     }
 
@@ -383,26 +396,22 @@ impl RelayBrowser {
             .unwrap_or_default())
     }
 
-    /// Brings the local tab order in line with the browser's list: new ones are appended (and returned), gone ones
-    /// dropped.
-    fn reconcile(&self, listed: &[(i64, String, String, bool)]) -> Vec<i64> {
+    /// Brings the local tab order in line with the browser's list: new ones are appended, gone ones dropped.
+    fn reconcile(&self, listed: &[(i64, String, String, bool)]) {
         let mut st = lock(&self.inner.state);
         let live: HashSet<i64> = listed.iter().map(|t| t.0).collect();
         let gone: Vec<i64> = st.tabs.iter().copied().filter(|t| !live.contains(t)).collect();
         for tab in gone {
             forget(&mut st, tab);
         }
-        let mut new = Vec::new();
         for (tab, _, _, _) in listed {
             if !st.tabs.contains(tab) {
                 st.tabs.push(*tab);
-                new.push(*tab);
             }
         }
         if st.current.is_none_or(|c| !st.tabs.contains(&c)) {
             st.current = st.tabs.first().copied();
         }
-        new
     }
 
     /// A new tab in nexo's tab group, made nexo's current one; returns its index. It opens in the background: the

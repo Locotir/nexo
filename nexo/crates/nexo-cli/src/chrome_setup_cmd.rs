@@ -8,7 +8,7 @@
 use anyhow::{anyhow, Result};
 use clap::Args;
 use nexo_tools::browser::chrome_setup::{
-    copy_folder_on_mac, open_extensions, setup, Places, HOST_NAME, MAC_FOLDER_HINT,
+    copy_folder_on_mac, extension_dir, open_extensions, refresh_extension, setup, Places, HOST_NAME, MAC_FOLDER_HINT,
 };
 
 const CONNECTION_HINT: &str = "3) click the nexo button in the toolbar to connect. The extension automatically grants access when a nexo session requests it; stop that session with Cancel on Chrome's debugging bar.";
@@ -18,6 +18,9 @@ pub struct ChromeSetupArgs {
     /// Write the files and print the steps, but do not open the browser.
     #[arg(long)]
     pub no_open: bool,
+    /// Only bring the extension's files up to this nexo's, if they were set up before (`nexo update` runs this).
+    #[arg(long, hide = true)]
+    pub refresh: bool,
 }
 
 pub fn run(a: &ChromeSetupArgs) -> i32 {
@@ -31,6 +34,12 @@ pub fn run(a: &ChromeSetupArgs) -> i32 {
 }
 
 fn execute(a: &ChromeSetupArgs) -> Result<()> {
+    if a.refresh {
+        if refresh_extension(&extension_dir()).map_err(|e| anyhow!(e))? {
+            println!("Updated the nexo extension's files in {}", extension_dir().display());
+        }
+        return Ok(());
+    }
     // the same function `/chrome` calls inside nexo
     let done = setup(&Places::user().map_err(|e| anyhow!(e))?).map_err(|e| anyhow!(e))?;
     println!("Set up {} for {HOST_NAME}, host {}", done.browsers.join(", "), done.host.display());

@@ -395,3 +395,36 @@ async fn a_hello_without_a_usable_browser_id_ends_the_host() {
     assert_eq!(out.unwrap_err().kind(), io::ErrorKind::InvalidData);
     assert!(endpoint::list(&dirs).is_empty());
 }
+
+/// A host told which extension its nexo carries; returns what the extension was sent once the host is up.
+async fn reload_asks(carried: nexo_browser_host::Carried) -> Vec<Value> {
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs = Dirs::new(tmp.path().join("data"), tmp.path().join("run"));
+    let token = token::load_or_create(&dirs).unwrap();
+    let (host_in, ext_w) = duplex(1 << 20);
+    let (ext_r, host_out) = duplex(1 << 20);
+    let host = tokio::spawn(nexo_browser_host::run_with(host_in, host_out, dirs.clone(), token, Some(carried)));
+    let (ext, task) = spawn_ext(ext_r, ext_w, "b-reload", true);
+    let start = std::time::Instant::now();
+    while ext.seen("ready").is_empty() {
+        assert!(start.elapsed() < WAIT, "the host never said it was ready");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let seen = ext.seen("reload");
+    task.abort();
+    host.abort();
+    seen
+}
+
+#[tokio::test]
+async fn the_extension_is_asked_to_reload_only_for_newer_files_on_disk() {
+    use nexo_browser_host::Carried;
+    // the fake extension says it runs version "test"
+    let newer = reload_asks(Carried { version: "9.9.9".into(), on_disk: true }).await;
+    assert_eq!(newer, [json!({"t": "reload", "version": "9.9.9"})]);
+    // the same version, or files on disk that are not this nexo's: nothing to load, the warning is the way out
+    assert!(reload_asks(Carried { version: "test".into(), on_disk: true }).await.is_empty());
+    assert!(reload_asks(Carried { version: "9.9.9".into(), on_disk: false }).await.is_empty());
+    assert!(reload_asks(Carried { version: String::new(), on_disk: true }).await.is_empty());
+}

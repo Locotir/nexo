@@ -370,6 +370,15 @@ pub fn write_extension(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Brings the extension's files in `dir` up to this nexo's, but only where the person loaded them before (the
+/// folder exists). `Ok(true)`: files were rewritten.
+pub fn refresh_extension(dir: &Path) -> Result<bool, String> {
+    if !dir.is_dir() || extension_files(dir) == ChromeFiles::Current {
+        return Ok(false);
+    }
+    write_extension(dir).map(|()| true)
+}
+
 /// Writes the manifest for each browser found (and, on Windows, registers it), makes the relay token and puts the
 /// extension's files in place. It does not open the browser (see [`open_extensions`]).
 pub fn setup(p: &Places) -> Result<Setup, String> {

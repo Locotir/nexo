@@ -10,4 +10,4 @@
 
 mod bridge;
 
-pub use bridge::{run, run_stdio};
+pub use bridge::{reload_request, run, run_stdio, run_stdio_with, run_with, Carried};

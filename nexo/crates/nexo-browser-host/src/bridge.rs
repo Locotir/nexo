@@ -61,15 +61,51 @@ fn res_err(id: u64, why: &str) -> Value {
     json!({"t": "res", "id": id, "e": why})
 }
 
+/// The extension the nexo that started the host carries.
+#[derive(Debug, Clone, Default)]
+pub struct Carried {
+    /// The version in its manifest.
+    pub version: String,
+    /// Whether the files in the folder the browser loads it from are exactly these.
+    pub on_disk: bool,
+}
+
+/// What the host asks of an extension that says it runs `running`: to load its files again when they are this
+/// nexo's and it runs another version (an update rewrote them). The extension does it once per version.
+pub fn reload_request(running: &str, carried: &Carried) -> Option<Value> {
+    (carried.on_disk && !carried.version.is_empty() && running != carried.version)
+        .then(|| json!({"t": "reload", "version": carried.version}))
+}
+
 /// The host as Chrome starts it: native messaging on stdin and stdout.
 pub async fn run_stdio() -> io::Result<()> {
+    run_stdio_with(None).await
+}
+
+/// [`run_stdio`], knowing which extension this nexo carries.
+pub async fn run_stdio_with(carried: Option<Carried>) -> io::Result<()> {
     let dirs = Dirs::for_user();
     let token = token::load_or_create(&dirs)?;
-    run(tokio::io::stdin(), tokio::io::stdout(), dirs, token).await
+    run_with(tokio::io::stdin(), tokio::io::stdout(), dirs, token, carried).await
 }
 
 /// Runs the host over the given extension streams until the extension goes away.
-pub async fn run<R, W>(mut ext_in: R, mut ext_out: W, dirs: Dirs, token: String) -> io::Result<()>
+pub async fn run<R, W>(ext_in: R, ext_out: W, dirs: Dirs, token: String) -> io::Result<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    run_with(ext_in, ext_out, dirs, token, None).await
+}
+
+/// [`run`]; with `carried`, an extension that runs another version than the one now on disk is asked to reload.
+pub async fn run_with<R, W>(
+    mut ext_in: R,
+    mut ext_out: W,
+    dirs: Dirs,
+    token: String,
+    carried: Option<Carried>,
+) -> io::Result<()>
 where
     R: AsyncRead + Unpin + Send + 'static,
     W: AsyncWrite + Unpin + Send + 'static,
@@ -126,6 +162,9 @@ where
                     next_session: AtomicU64::new(1),
                 });
                 let _ = to_ext.send(json!({"t": "ready", "endpoint": listener.location()}));
+                if let Some(ask) = carried.as_ref().and_then(|c| reload_request(&s.info.ext, c)) {
+                    let _ = to_ext.send(ask);
+                }
                 let for_agents = s.clone();
                 acceptor = Some(tokio::spawn(async move {
                     while let Ok(stream) = listener.accept().await {
