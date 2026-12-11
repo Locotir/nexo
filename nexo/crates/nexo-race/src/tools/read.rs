@@ -7,13 +7,14 @@ use super::*;
 pub(super) const RANGE_KEYS: [&str; 10] =
     ["offset", "limit", "start_line", "end_line", "line_start", "line_end", "start", "end", "range", "view_range"];
 
-/// Whether a call reads a part of a file: a read tool asked for a range. The step after it is likely the
-/// next part of the same file.
+/// Whether a call reads a part of a file: a read tool asked for a range or for one item (`symbol`). The step
+/// after it is likely the next part of the same file.
 pub fn partial_read(name: &str, args: Option<&Value>) -> bool {
     if classify(name, args).0 != Kind::Read {
         return false;
     }
-    args.and_then(Value::as_object).is_some_and(|a| RANGE_KEYS.iter().any(|k| a.get(*k).is_some_and(|v| !v.is_null())))
+    args.and_then(Value::as_object)
+        .is_some_and(|a| RANGE_KEYS.iter().chain(&["symbol"]).any(|k| a.get(*k).is_some_and(|v| !v.is_null())))
 }
 
 /// The lines a read call asks for, from 1 (`u64::MAX`: to the end of the file), whatever the tool calls
@@ -246,6 +247,9 @@ pub fn files_printed_by_parts(command: &str) -> Vec<String> {
 pub fn read_part(name: &str, args: Option<&Value>) -> Option<String> {
     if !partial_read(name, args) {
         return None;
+    }
+    if let Some(item) = args.and_then(|a| a.get("symbol")).and_then(Value::as_str) {
+        return Some(format!("the item {item}"));
     }
     Some(match read_range(args) {
         (s, u64::MAX) => format!("from line {s} of a paged read"),

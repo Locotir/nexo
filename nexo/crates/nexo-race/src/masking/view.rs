@@ -163,24 +163,25 @@ impl MaskingEngine {
             if mi > 0 && mi < self.planner.evicted_until {
                 continue;
             }
-            let mut m = msg.clone();
+            // Build the visible message directly: a replaced tool_result body is never copied.
             let mut mutated = false;
-            if mi > 0 {
-                if let Some(arr) = m.get_mut("content").and_then(Value::as_array_mut) {
-                    for (bi, b) in arr.iter_mut().enumerate() {
-                        if get_str(b, "type") != "tool_result" {
-                            continue;
-                        }
-                        if let Some(stub) = self.planner.masked.get(&(mi, bi)) {
-                            set_tool_result_text(b, stub.text.clone());
-                            mutated = true;
-                        } else if let Some(sq) = self.squeezed.get(&(mi, bi)) {
-                            set_tool_result_text(b, sq.clone());
-                            mutated = true;
-                        }
+            let mut m = if mi > 0 {
+                let swap = |bi: usize, b: &Value| -> Option<String> {
+                    if get_str(b, "type") != "tool_result" {
+                        return None;
                     }
-                }
-            }
+                    self.planner
+                        .masked
+                        .get(&(mi, bi))
+                        .map(|stub| stub.text.clone())
+                        .or_else(|| self.squeezed.get(&(mi, bi)).cloned())
+                };
+                let (m, changed) = clone_with_results(msg, swap);
+                mutated = changed;
+                m
+            } else {
+                msg.clone()
+            };
             let mut tok = if !mutated {
                 self.raw_msg_sizes.get(mi).copied().unwrap_or_else(|| est(&m))
             } else if let Some(&cached) = self.msg_exact_sizes.get(&mi) {

@@ -13,22 +13,41 @@ pub(super) fn page_with(view: &mut [Value], over: i64, evict_media: bool) -> Vec
     let mut changed = Vec::new();
     let mut exhausted: rustc_hash::FxHashSet<(usize, Vec<usize>)> = rustc_hash::FxHashSet::default();
 
+    // Pass 0: long texts other than the person's (same generous floor), so the person's instructions are
+    // only paged when tool output and assistant prose cannot clear the overflow.
+    page_plain_pass(view, &mut left, &mut changed, &mut exhausted, 2000, 800, false, false, false, true, MAX_PASSES);
+
     // Pass 1: page long plain texts (>= 2,000 chars) keeping generous head/tail context (floor 800 chars).
     // No 8-pass cap: bursts of many results arriving together all get paged until the overflow is cleared.
-    page_plain_pass(view, &mut left, &mut changed, &mut exhausted, 2000, 800, false, false, false, MAX_PASSES);
+    if left > 0 {
+        exhausted.clear();
+        page_plain_pass(
+            view,
+            &mut left,
+            &mut changed,
+            &mut exhausted,
+            2000,
+            800,
+            false,
+            false,
+            false,
+            false,
+            MAX_PASSES,
+        );
+    }
 
     // Pass 2a: tight-window fallback for shorter tool results (>= 240 chars). Human messages and assistant
     // prose stay verbatim; only tool_result strings are shortened so bursts of small results fit tight windows.
     if left > 0 {
         exhausted.clear();
-        page_plain_pass(view, &mut left, &mut changed, &mut exhausted, 240, 160, true, true, false, MAX_PASSES);
+        page_plain_pass(view, &mut left, &mut changed, &mut exhausted, 240, 160, true, true, false, false, MAX_PASSES);
     }
 
     // Pass 2b: under extreme tight budgets where head+tail context on tool results still overflows,
     // collapse remaining tool_result texts to a single-line omission marker.
     if left > 0 {
         exhausted.clear();
-        page_plain_pass(view, &mut left, &mut changed, &mut exhausted, 180, 0, true, true, true, MAX_PASSES);
+        page_plain_pass(view, &mut left, &mut changed, &mut exhausted, 180, 0, true, true, true, false, MAX_PASSES);
     }
 
     // Pass 3: if plain text alone cannot satisfy the window and media eviction is enabled, replace
@@ -52,6 +71,7 @@ fn page_plain_pass(
     skip_anchor: bool,
     tool_results_only: bool,
     allow_stub: bool,
+    skip_person: bool,
     max_passes: usize,
 ) {
     let start = usize::from(skip_anchor && view.len() > 1);
@@ -62,6 +82,9 @@ fn page_plain_pass(
         work!(PageCalls, 1);
         let mut best: Option<(usize, Vec<usize>, usize)> = None;
         for (i, m) in view.iter().enumerate().skip(start) {
+            if skip_person && json::is_person(m) {
+                continue;
+            }
             let mut visit = |path: &[usize], n: usize| {
                 work!(PageByte, n);
                 if n >= min_chars && best.as_ref().is_none_or(|b| n > b.2) && !exhausted.contains(&(i, path.to_vec())) {

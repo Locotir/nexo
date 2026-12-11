@@ -408,6 +408,66 @@ mod edit_state_tests {
     }
 
     #[test]
+    fn a_shell_head_or_symbol_read_does_not_supersede_the_full_read() {
+        for (name, input) in [
+            ("bash", json!({"command": "head -5 a.rs"})),
+            ("bash", json!({"command": "grep -n fn a.rs"})),
+            ("bash", json!({"command": "cat a.rs | tail -3"})),
+            ("read", json!({"path": "a.rs", "symbol": "a"})),
+        ] {
+            let mut engine = MaskingEngine::new(Config::parse("mode=mask;recall=0").unwrap());
+            let msgs = vec![
+                json!({"role": "user", "content": "go"}),
+                call("c1", "read", json!({"path": "a.rs"})),
+                result("c1", "fn a() {}\nfn b() {}", false),
+                call("c2", name, input.clone()),
+                result("c2", "fn a() {}", false),
+                json!({"role": "assistant", "content": "done"}),
+            ];
+            engine.sync_with_prefix(&msgs, 0);
+            let st = engine.state.files.status_of("a.rs", 2, 0, false);
+            assert!(matches!(st, state::ReadStatus::Current), "{input}: {st:?}");
+        }
+    }
+
+    #[test]
+    fn building_a_message_with_stubs_matches_replacing_them_in_a_clone() {
+        let msg = json!({"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "a", "content": "big body", "is_error": false},
+            {"type": "text", "text": "note"},
+            {"type": "tool_result", "tool_use_id": "b"},
+            {"type": "tool_result", "tool_use_id": "c", "content": "kept"},
+        ], "extra": 1});
+        let swap = |bi: usize, _: &Value| (bi != 3 && bi != 1).then(|| format!("stub {bi}"));
+        let mut want = msg.clone();
+        for (bi, b) in want["content"].as_array_mut().unwrap().iter_mut().enumerate() {
+            if let Some(t) = swap(bi, b) {
+                set_tool_result_text(b, t);
+            }
+        }
+        let (got, changed) = clone_with_results(&msg, swap);
+        assert!(changed);
+        assert_eq!(serde_json::to_string(&got).unwrap(), serde_json::to_string(&want).unwrap());
+        assert!(!clone_with_results(&msg, |_, _| None).1);
+    }
+
+    #[test]
+    fn a_shell_cat_of_the_whole_file_still_supersedes_the_older_read() {
+        let mut engine = MaskingEngine::new(Config::parse("mode=mask;recall=0").unwrap());
+        let msgs = vec![
+            json!({"role": "user", "content": "go"}),
+            call("c1", "read", json!({"path": "a.rs"})),
+            result("c1", "fn a() {}", false),
+            call("c2", "bash", json!({"command": "cat a.rs"})),
+            result("c2", "fn a() {}", false),
+            json!({"role": "assistant", "content": "done"}),
+        ];
+        engine.sync_with_prefix(&msgs, 0);
+        let st = engine.state.files.status_of("a.rs", 2, 0, false);
+        assert!(matches!(st, state::ReadStatus::SupersededByRead(4)), "{st:?}");
+    }
+
+    #[test]
     fn a_recall_finds_its_output_through_the_index() {
         let mut engine = MaskingEngine::new(Config::parse("mode=mask;recall=0").unwrap());
         let msgs = vec![

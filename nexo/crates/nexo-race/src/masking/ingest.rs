@@ -216,7 +216,9 @@ impl MaskingEngine {
                                     }
                                     let printed = tools::printed_files(cmd);
                                     if printed.len() == 1 {
-                                        self.state.files.record_read(&printed[0], mi, bi, false);
+                                        // `head`, `sed -n`, `grep` or a filter after the print show only a part
+                                        let part = tools::shell_part(cmd, &printed[0]).is_some();
+                                        self.state.files.record_read(&printed[0], mi, bi, part);
                                     }
                                 }
                             }

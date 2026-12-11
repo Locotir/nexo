@@ -149,6 +149,40 @@ fn tool_result_body(b: &Value) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(joined)
 }
 
+/// `msg` cloned with the `content` of each block that `swap` names set to the text it gives, without copying the replaced bodies. Whether any block changed.
+fn clone_with_results(msg: &Value, swap: impl Fn(usize, &Value) -> Option<String>) -> (Value, bool) {
+    let (Some(obj), Some(arr)) = (msg.as_object(), msg.get("content").and_then(Value::as_array)) else {
+        return (msg.clone(), false);
+    };
+    let mut changed = false;
+    let mut out = serde_json::Map::with_capacity(obj.len());
+    for (k, v) in obj {
+        if k != "content" {
+            out.insert(k.clone(), v.clone());
+            continue;
+        }
+        let blocks = arr
+            .iter()
+            .enumerate()
+            .map(|(bi, b)| match (swap(bi, b), b.as_object()) {
+                (Some(text), Some(bo)) => {
+                    changed = true;
+                    let mut nb = serde_json::Map::with_capacity(bo.len() + 1);
+                    for (bk, bv) in bo {
+                        nb.insert(bk.clone(), if bk == "content" { Value::Null } else { bv.clone() });
+                    }
+                    nb.insert("content".into(), Value::String(text));
+                    Value::Object(nb)
+                }
+                _ => b.clone(),
+            })
+            .collect();
+        out.insert(k.clone(), Value::Array(blocks));
+    }
+    (Value::Object(out), changed)
+}
+
+#[cfg(test)]
 fn set_tool_result_text(b: &mut Value, replacement: String) {
     if let Some(obj) = b.as_object_mut() {
         obj.insert("content".into(), Value::String(replacement));

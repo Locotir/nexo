@@ -53,7 +53,7 @@ static SYM_DECL: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SYM_KV_NUM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"\b([A-Za-z_][A-Za-z0-9_.-]{1,28})\s*(?:=|:)\s*(-?\d+(?:[.,]\d+)?%?|0x[0-9a-fA-F]{2,16}|[A-Z][A-Z0-9_]{2,24})\b",
+        r"\b([A-Za-z_][A-Za-z0-9_.-]{1,28})\s*(?:=|:)\s*(-?\d+(?:[.,]\d+)?%|(?:-?\d+(?:[.,]\d+)?|0x[0-9a-fA-F]{2,16}|[A-Z][A-Z0-9_]{2,24})\b)",
     )
     .unwrap()
 });
@@ -336,6 +336,14 @@ mod tests {
         let f = shell_fail(Kind::Exec, false, &body).unwrap();
         assert!(f.line.as_ref().unwrap().chars().count() <= HEADLINE_CHARS);
         assert_eq!(f.exit, Some(2));
+    }
+
+    #[test]
+    fn a_percentage_keeps_its_percent_sign() {
+        let body = "header line\nfailure_rate = 15% of the runs\nshare: 7.5% here\nfooter line";
+        let desc = symbolic_facts(body).expect("should extract middle facts").describe();
+        assert!(desc.contains("failure_rate=15%"), "{desc}");
+        assert!(desc.contains("share=7.5%"), "{desc}");
     }
 
     #[test]

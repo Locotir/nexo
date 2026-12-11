@@ -55,6 +55,14 @@ fn kinds() {
 }
 
 #[test]
+fn a_symbol_read_is_a_partial_read() {
+    let args = json!({"path": "a.rs", "symbol": "Engine::run"});
+    assert!(partial_read("read", Some(&args)));
+    assert_eq!(read_part("read", Some(&args)).as_deref(), Some("the item Engine::run"));
+    assert!(!partial_read("read", Some(&json!({"path": "a.rs"}))));
+}
+
+#[test]
 fn an_editor_view_is_a_read() {
     let view = json!({"command": "view", "path": "a.rs", "view_range": [1, 20]});
     assert_eq!(classify("str_replace_based_edit_tool", Some(&view)).0, Kind::Read);

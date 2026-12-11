@@ -1,6 +1,16 @@
 use super::*;
 
 #[test]
+fn paging_takes_tool_output_before_the_persons_instructions() {
+    let person = json!({"role":"user", "content":"keep this instruction ".repeat(800)});
+    let result = json!({"role":"user", "content":[{"type":"tool_result", "tool_use_id":"c1", "content":"log row\n".repeat(1500)}]});
+    let mut view = vec![json!({"role":"user", "content":"start"}), person.clone(), result];
+    assert_eq!(page(&mut view, 1500), vec![2]);
+    assert_eq!(view[1], person);
+    assert!(view[2].to_string().contains("left out here"));
+}
+
+#[test]
 fn paging_preserves_user_text_with_image_or_document() {
     for kind in ["image", "document"] {
         let message = json!({"role":"user", "content":[
