@@ -205,6 +205,14 @@ impl AnyBrowser {
         }
     }
 
+    /// The version of the nexo extension the person's browser runs (empty when it did not say); `None` for nexo's own.
+    pub fn extension_version(&self) -> Option<&str> {
+        match self {
+            AnyBrowser::Headless(_) => None,
+            AnyBrowser::Real(r) => Some(&r.info().ext),
+        }
+    }
+
     /// Every tab of the person's browser (see [`RelayBrowser::all_tabs`]); nexo's own browser has only its tabs.
     pub async fn all_tabs(&self) -> Result<Vec<AnyTab>> {
         match self {

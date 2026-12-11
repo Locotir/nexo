@@ -160,6 +160,14 @@ pub struct Places {
     pub registry: bool,
 }
 
+/// The version in the manifest of the extension this nexo carries.
+pub fn extension_version() -> String {
+    serde_json::from_str::<serde_json::Value>(EXTENSION_FILES[0].1)
+        .ok()
+        .and_then(|m| m.get("version").and_then(|v| v.as_str()).map(str::to_string))
+        .unwrap_or_default()
+}
+
 /// The folder the extension's files are written to.
 pub fn extension_dir() -> PathBuf {
     nexo_core::paths::data_dir().join("chrome-extension")

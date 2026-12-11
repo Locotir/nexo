@@ -104,7 +104,25 @@ fn list(found: &[BrowserEntry], bad: &[(String, String)], current: Option<&AnyBr
 /// What the model is told when it starts using the person's browser: the one moment it needs these rules, so they
 /// are not in the tool text every request carries.
 fn joined(b: &AnyBrowser) -> String {
-    joined_text(&b.describe())
+    let text = joined_text(&b.describe());
+    match b.extension_version().and_then(|v| stale_extension(v, &super::chrome_setup::extension_version())) {
+        Some(note) => format!("{text}\n{note}"),
+        None => text,
+    }
+}
+
+/// A warning when the browser runs another version of the extension than this nexo carries: reloading it on
+/// chrome://extensions only reads the files on disk again, so old files keep the old code (and its bugs).
+fn stale_extension(running: &str, carried: &str) -> Option<String> {
+    if running == carried || carried.is_empty() {
+        return None;
+    }
+    let running = if running.is_empty() { "an older version".to_string() } else { format!("version {running}") };
+    Some(format!(
+        "Warning: this browser runs the nexo extension {running}, but this nexo carries {carried}, so its fixes are \
+         missing. Tell the person: press s in nexo's /chrome view to rewrite the extension files, then Reload the \
+         extension on chrome://extensions."
+    ))
 }
 
 fn joined_text(describe: &str) -> String {
@@ -214,6 +232,18 @@ mod tests {
         ] {
             assert!(text.contains(want), "{want} missing from {text}");
         }
+    }
+
+    #[test]
+    fn an_extension_older_than_this_nexo_is_reported() {
+        assert_eq!(stale_extension("0.3.2", "0.3.2"), None);
+        let note = stale_extension("0.3.1", "0.3.2").unwrap();
+        assert!(note.contains("version 0.3.1") && note.contains("carries 0.3.2"), "{note}");
+        assert!(note.contains("/chrome") && note.contains("Reload"), "{note}");
+        assert!(stale_extension("", "0.3.2").unwrap().contains("an older version"));
+        // the version this nexo carries is the one in its manifest
+        let m: serde_json::Value = serde_json::from_str(super::super::chrome_setup::EXTENSION_FILES[0].1).unwrap();
+        assert_eq!(super::super::chrome_setup::extension_version(), m["version"].as_str().unwrap());
     }
 
     #[test]
