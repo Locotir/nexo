@@ -185,6 +185,25 @@ async fn the_real_extension_connects_without_prompt_and_drives_its_own_tabs() {
     assert!(other_tabs[0].url.contains("second-session"), "{other_tabs:?}");
     other.close().await.unwrap();
 
+    // The tab the closed session left in the nexo group is adopted, and its browser tab id names it.
+    until("the closed session's tab to be adopted", || async {
+        browser.tabs().await.unwrap().iter().any(|t| t.url.contains("second-session"))
+    })
+    .await;
+    let worker = targets(&cdp)
+        .await
+        .into_iter()
+        .find(|t| t.1 == "service_worker" && t.2.contains(EXTENSION_ID))
+        .expect("the extension's service worker");
+    let ws = attach(&cdp, &worker.0).await;
+    let left = eval(&cdp, &ws, "chrome.tabs.query({}).then(ts => ts.find(t => t.url.includes('second-session')).id)")
+        .await
+        .as_u64()
+        .unwrap();
+    browser.tab_switch(left as usize).await.unwrap();
+    assert!(browser.eval("location.search").await.unwrap().contains("second-session"));
+    browser.tab_switch(0).await.unwrap();
+
     // It drives a page of its own, in a tab group named nexo, and the person's tab stays out of it.
     browser.navigate(&format!("{base}/")).await.unwrap();
     assert!(browser.read_text(None).await.unwrap().contains("Hello relay"));

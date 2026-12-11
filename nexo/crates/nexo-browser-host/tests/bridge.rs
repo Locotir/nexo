@@ -23,6 +23,8 @@ struct Ext {
     seen: Mutex<Vec<Value>>,
     allow: AtomicBool,
     next_tab: AtomicI64,
+    /// Tabs of the "nexo" tab group nobody opened in this run (an earlier session did).
+    grouped: Mutex<Vec<i64>>,
     /// Messages to push to the host on the extension's initiative (CDP events, a tab opened by a page).
     push: mpsc::UnboundedSender<Value>,
 }
@@ -55,8 +57,13 @@ fn spawn_ext(
     allow: bool,
 ) -> (Arc<Ext>, JoinHandle<()>) {
     let (push, mut pushed) = mpsc::unbounded_channel();
-    let ext =
-        Arc::new(Ext { seen: Mutex::default(), allow: AtomicBool::new(allow), next_tab: AtomicI64::new(1), push });
+    let ext = Arc::new(Ext {
+        seen: Mutex::default(),
+        allow: AtomicBool::new(allow),
+        next_tab: AtomicI64::new(1),
+        grouped: Mutex::default(),
+        push,
+    });
     let log = ext.clone();
     let id = id.to_string();
     let task = tokio::spawn(async move {
@@ -85,7 +92,17 @@ fn spawn_ext(
                         "tabs.create" => json!({"tab": log.next_tab.fetch_add(1, Ordering::SeqCst)}),
                         // Every tab ever made, whoever owns it: the host must not pass on the ones that are not the session's.
                         "tabs.list" => {
-                            json!({"tabs": (1..log.next_tab.load(Ordering::SeqCst)).map(|n| json!({"tab": n, "url": "about:blank"})).collect::<Vec<_>>()})
+                            let mut tabs: Vec<Value> = (1..log.next_tab.load(Ordering::SeqCst))
+                                .map(|n| json!({"tab": n, "url": "about:blank"}))
+                                .collect();
+                            tabs.extend(
+                                log.grouped
+                                    .lock()
+                                    .unwrap()
+                                    .iter()
+                                    .map(|n| json!({"tab": n, "url": "https://example.com", "group": true})),
+                            );
+                            json!({"tabs": tabs})
                         }
                         "tabs.close" => json!({"tab": msg["p"]["tab"]}),
                         "cdp" if msg["p"]["method"] == "Big.result" => json!({"data": "z".repeat(3_000_000)}),
@@ -264,6 +281,31 @@ async fn two_sessions_never_see_each_others_tabs_or_events() {
     r.ext.push.send(json!({"t": "ev", "tab": 51, "m": "Nexo.tabOpened", "p": {"opener": 777}})).unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(remote(a.request("cdp", json!({"tab": 51, "method": "x"}), WAIT).await.unwrap_err()).contains("not one of"));
+}
+
+#[tokio::test]
+async fn tabs_of_the_nexo_group_are_adopted_by_the_first_session_that_lists_them() {
+    let r = rig(true).await;
+    let (a, b) = (agent(&r, "a").await, agent(&r, "b").await);
+    a.consent().await.unwrap();
+    b.consent().await.unwrap();
+    // Before anyone lists them, nobody owns them.
+    r.ext.grouped.lock().unwrap().push(845);
+    assert!(remote(a.request("tabs.activate", json!({"tab": 845}), WAIT).await.unwrap_err()).contains("not one of"));
+    let listed =
+        |v: Value| v["tabs"].as_array().unwrap().iter().map(|t| t["tab"].as_i64().unwrap()).collect::<Vec<_>>();
+    assert_eq!(listed(a.request("tabs.list", json!({}), WAIT).await.unwrap()), vec![845]);
+    a.request("tabs.activate", json!({"tab": 845}), WAIT).await.unwrap();
+    a.request("cdp", json!({"tab": 845, "method": "x"}), WAIT).await.unwrap();
+    // Already A's: B neither lists nor reaches it.
+    assert!(listed(b.request("tabs.list", json!({}), WAIT).await.unwrap()).is_empty());
+    assert!(
+        remote(b.request("cdp", json!({"tab": 845, "method": "x"}), WAIT).await.unwrap_err()).contains("not one of")
+    );
+    // A tab outside the group is still nobody's.
+    assert!(
+        remote(a.request("cdp", json!({"tab": 846, "method": "x"}), WAIT).await.unwrap_err()).contains("not one of")
+    );
 }
 
 #[tokio::test]

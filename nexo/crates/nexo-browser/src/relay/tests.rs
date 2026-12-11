@@ -18,3 +18,14 @@ fn exceptions_read_the_description_first() {
     assert_eq!(exception_text(&d), "Error: boom\n    at x");
     assert_eq!(exception_text(&json!({"text": "Uncaught"})), "Uncaught");
 }
+
+#[test]
+fn a_tab_is_named_by_index_or_by_id() {
+    let tabs = [845_983_272, 12];
+    assert_eq!(tabs::pick(&tabs, 0), Some(845_983_272));
+    assert_eq!(tabs::pick(&tabs, 1), Some(12));
+    assert_eq!(tabs::pick(&tabs, 12), Some(12));
+    assert_eq!(tabs::pick(&tabs, 845_983_272), Some(845_983_272));
+    assert_eq!(tabs::pick(&tabs, 2), None);
+    assert_eq!(tabs::pick(&tabs, 777), None);
+}

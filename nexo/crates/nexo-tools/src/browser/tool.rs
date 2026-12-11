@@ -48,7 +48,7 @@ impl Tool for BrowserTool {
                     "option": {"type": "string", "description": "select: option text or value."},
                     "checked": {"type": "boolean", "description": "set_checkbox: tick or untick."},
                     "keys": {"type": "string", "description": "press: \"Enter\", \"Ctrl+A\", \"Tab Tab Enter\"."},
-                    "to": {"type": "string", "description": "scroll: up, down, top, bottom or a target. resize: 1280x720. click_xy, double_click, right_click, hover_xy: 120,300. drag: X1,Y1,X2,Y2. scroll_xy: X,Y,DX,DY. tab_switch, tab_close: tab number. close_tabs: tab ids from all_tabs, e.g. 812,815. network: request number for details."},
+                    "to": {"type": "string", "description": "scroll: up, down, top, bottom or a target. resize: 1280x720. click_xy, double_click, right_click, hover_xy: 120,300. drag: X1,Y1,X2,Y2. scroll_xy: X,Y,DX,DY. tab_switch, tab_close: tab number, or the id all_tabs gives a tab of the nexo group. close_tabs: tab ids from all_tabs, e.g. 812,815. network: request number for details."},
                     "modifiers": {"type": "string", "description": "click_xy, double_click, right_click, drag: ctrl, shift, alt, meta joined by +."},
                     "selector": {"type": "string", "description": "read_text: only this part (CSS). wait: what to wait for. console, network: regex filter."},
                     "filter": {"type": "string", "enum": ["all", "interactive"], "description": "read_page: default all."},

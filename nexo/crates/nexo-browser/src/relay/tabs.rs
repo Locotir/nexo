@@ -90,8 +90,7 @@ impl RelayBrowser {
 
     /// The tabs nexo opened, in order, with the active one flagged.
     pub async fn tabs(&self) -> Result<Vec<TabInfo>> {
-        let listed = self.listed().await?;
-        self.reconcile(&listed);
+        let listed = self.refresh().await?;
         let (order, current) = {
             let st = lock(&self.inner.state);
             (st.tabs.clone(), st.current)
@@ -111,8 +110,18 @@ impl RelayBrowser {
         self.open_tab(url).await
     }
 
+    /// The tab `n` names: its index in `tabs`, or its id from `all_tabs` when it is one of the session's tabs (the
+    /// list is asked again first, so the tabs of the "nexo" group are adopted).
+    async fn named(&self, n: usize) -> Result<i64> {
+        if let Some(tab) = pick(&lock(&self.inner.state).tabs, n) {
+            return Ok(tab);
+        }
+        self.refresh().await?;
+        pick(&lock(&self.inner.state).tabs, n).ok_or_else(|| bad_index(n))
+    }
+
     pub async fn tab_switch(&self, index: usize) -> Result<()> {
-        let tab = lock(&self.inner.state).tabs.get(index).copied().ok_or_else(|| bad_index(index))?;
+        let tab = self.named(index).await?;
         self.inner.req("tabs.activate", json!({"tab": tab})).await?;
         lock(&self.inner.state).current = Some(tab);
         Ok(())
@@ -120,7 +129,7 @@ impl RelayBrowser {
 
     /// Closes a tab nexo opened. Closing the last one leaves the session without a tab (`tab_new` opens another).
     pub async fn tab_close(&self, index: usize) -> Result<()> {
-        let tab = lock(&self.inner.state).tabs.get(index).copied().ok_or_else(|| bad_index(index))?;
+        let tab = self.named(index).await?;
         self.inner.req("tabs.close", json!({"tab": tab})).await?;
         let mut st = lock(&self.inner.state);
         let was = st.tabs.iter().position(|t| *t == tab).unwrap_or(0);
@@ -182,6 +191,11 @@ impl RelayBrowser {
     pub async fn resize(&self, width: u32, height: u32) -> Result<()> {
         self.inner.req("window.resize", json!({"tab": self.tab()?, "width": width, "height": height})).await.map(drop)
     }
+}
+
+/// The tab `n` names in `tabs`: an index first, else a tab id.
+pub(crate) fn pick(tabs: &[i64], n: usize) -> Option<i64> {
+    tabs.get(n).copied().or_else(|| i64::try_from(n).ok().filter(|id| tabs.contains(id)))
 }
 
 /// The list `tabs.all` answers, skipping entries without an id.

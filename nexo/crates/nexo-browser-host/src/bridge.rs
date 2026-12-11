@@ -182,12 +182,15 @@ fn from_extension(s: &Arc<Shared>, msg: Value) {
                             }
                         }
                         "tabs.list" => {
-                            // The extension lists the session's tabs; the host does not trust it to be exact.
+                            // The extension lists the session's tabs; the host does not trust it to be exact. A tab
+                            // of the "nexo" tab group that no session owns (an earlier session opened it) is adopted.
                             if let Some(list) = r.get_mut("tabs").and_then(Value::as_array_mut) {
                                 list.retain(|t| {
-                                    t.get("tab")
-                                        .and_then(Value::as_i64)
-                                        .is_some_and(|n| st.owners.get(&n) == Some(&sid))
+                                    let Some(n) = t.get("tab").and_then(Value::as_i64) else { return false };
+                                    if t.get("group").and_then(Value::as_bool) == Some(true) {
+                                        st.owners.entry(n).or_insert_with(|| sid.clone());
+                                    }
+                                    st.owners.get(&n) == Some(&sid)
                                 });
                             }
                         }

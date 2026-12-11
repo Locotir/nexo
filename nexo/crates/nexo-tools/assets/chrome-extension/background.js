@@ -287,7 +287,7 @@ async function onRequest(msg) {
       case "tabs.create":
         return ok(await createTab(sid, s));
       case "tabs.list":
-        return ok({ tabs: await listTabs(s) });
+        return ok({ tabs: await listTabs(sid, s) });
       case "tabs.activate":
         // The only request that brings a tab to the front: the agent asked for it (tab_switch).
         await chrome.tabs.update(p.tab, { active: true });
@@ -342,12 +342,28 @@ async function createTab(sid, s) {
   return { tab: tab.id };
 }
 
-async function listTabs(s) {
+// The tabs of the "nexo" group that no live session owns (nexo opened them earlier, or the person put them there)
+// become this session's. Returns the ids of the "nexo" groups.
+async function adoptGroup(sid, s) {
+  const groups = await chrome.tabGroups.query({ title: GROUP_TITLE }).catch(() => []);
+  for (const g of groups) {
+    const tabs = await chrome.tabs.query({ groupId: g.id }).catch(() => []);
+    for (const t of tabs) {
+      if (s.tabs.size >= MAX_TABS) break;
+      if (tabOwner.has(t.id) || INTERNAL.test(t.url || t.pendingUrl || "")) continue;
+      own(sid, s, t.id);
+    }
+  }
+  return new Set(groups.map((g) => g.id));
+}
+
+async function listTabs(sid, s) {
+  const groups = await adoptGroup(sid, s);
   const list = [];
   for (const id of s.tabs) {
     try {
       const t = await chrome.tabs.get(id);
-      list.push({ tab: id, title: text(t.title, 300), url: text(t.url || t.pendingUrl, 2000), active: Boolean(t.active), untouched: s.blanks.has(id) && t.url === "about:blank" && (!t.pendingUrl || t.pendingUrl === "about:blank") });
+      list.push({ tab: id, title: text(t.title, 300), url: text(t.url || t.pendingUrl, 2000), active: Boolean(t.active), group: groups.has(t.groupId), untouched: s.blanks.has(id) && t.url === "about:blank" && (!t.pendingUrl || t.pendingUrl === "about:blank") });
     } catch (e) {
       /* closed meanwhile */
     }

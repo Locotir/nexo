@@ -347,12 +347,18 @@ impl RelayBrowser {
     }
 
     async fn adopt_existing(&self) -> Result<()> {
+        self.refresh().await.map(drop)
+    }
+
+    /// Asks the browser for the session's tabs (the extension adopts the unowned tabs of the "nexo" group) and turns
+    /// on the events of the ones new to this session.
+    async fn refresh(&self) -> Result<Vec<(i64, String, String, bool)>> {
         let listed = self.listed().await?;
-        for tab in listed.iter().map(|t| t.0) {
-            self.inner.enable(tab).await?;
+        for tab in self.reconcile(&listed) {
+            // An adopted tab may refuse the debugger; it fails when used, not here.
+            let _ = self.inner.enable(tab).await;
         }
-        self.reconcile(&listed);
-        Ok(())
+        Ok(listed)
     }
 
     /// The session's tabs as the extension lists them: id, title, url, whether it is the window's selected tab.
@@ -377,30 +383,33 @@ impl RelayBrowser {
             .unwrap_or_default())
     }
 
-    /// Brings the local tab order in line with the browser's list: new ones are appended, gone ones dropped.
-    fn reconcile(&self, listed: &[(i64, String, String, bool)]) {
+    /// Brings the local tab order in line with the browser's list: new ones are appended (and returned), gone ones
+    /// dropped.
+    fn reconcile(&self, listed: &[(i64, String, String, bool)]) -> Vec<i64> {
         let mut st = lock(&self.inner.state);
         let live: HashSet<i64> = listed.iter().map(|t| t.0).collect();
         let gone: Vec<i64> = st.tabs.iter().copied().filter(|t| !live.contains(t)).collect();
         for tab in gone {
             forget(&mut st, tab);
         }
+        let mut new = Vec::new();
         for (tab, _, _, _) in listed {
             if !st.tabs.contains(tab) {
                 st.tabs.push(*tab);
+                new.push(*tab);
             }
         }
         if st.current.is_none_or(|c| !st.tabs.contains(&c)) {
             st.current = st.tabs.first().copied();
         }
+        new
     }
 
     /// A new tab in nexo's tab group, made nexo's current one; returns its index. It opens in the background: the
     /// person's browser shows a tab only when the agent asks (`tab_switch`).
     async fn open_tab(&self, url: &str) -> Result<usize> {
         if url != "about:blank" {
-            let listed = self.listed().await?;
-            self.reconcile(&listed);
+            let listed = self.refresh().await?;
             if let Some((tab, _, _, _)) =
                 listed.iter().find(|(_, _, url, untouched)| *untouched && url == "about:blank")
             {
