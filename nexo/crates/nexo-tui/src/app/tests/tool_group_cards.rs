@@ -234,6 +234,23 @@ fn a_head_never_ends_in_a_separator_and_an_ellipsis_or_a_cut_figure() {
 }
 
 #[test]
+fn a_head_with_a_tab_an_emoji_and_a_selector_keeps_the_mark_at_the_edge() {
+    use crate::render::wrap::width;
+    use unicode_width::UnicodeWidthChar;
+    let theme = Theme::dark();
+    for w in 40..=60 {
+        let mut l =
+            Line::from(vec![Span::raw("✓ "), Span::raw("sh  echo\tdone 🚀 ⚠\u{FE0F} ok\nnext"), Span::raw("  4ms")]);
+        mark_head(&mut l, CallMark::Sent, None, w, &theme);
+        let t: String = l.spans.iter().map(|s| s.content.to_string()).collect();
+        // what the terminal draws, one character at a time, is the width the layout counted
+        let cells: usize = t.chars().map(|c| c.width().unwrap_or(0)).sum();
+        assert!(t.ends_with("● sent") && width(&t) == w && cells == w, "{w}: {t:?}");
+        assert!(!t.contains(['\t', '\n', '\u{FE0F}']), "{t:?}");
+    }
+}
+
+#[test]
 fn an_update_shows_its_card_once_and_a_later_check_only_when_more_came_out() {
     let (mut a, _rx) = app();
     let cards = |a: &App| a.blocks.iter().filter(|b| matches!(b, Block::Update { .. })).count();
@@ -630,11 +647,12 @@ fn live_turn_replaces_single_folded_line_with_latest_description_until_reply() {
     assert!(!a.hidden(c1) && !a.hidden(c2));
 }
 
-/// One model message asks three calls: each keeps one row in sight from its start to its result, in the
-/// order asked, though they finish backwards; the skipped one says so, apart from a failure, and a reopened
-/// session shows the same. Statuses and order come only from engine events, nothing rendered by hand.
+/// One model message asks three calls: they fold into one group line like calls of separate messages, in
+/// the order asked, though they finish backwards; only a call still waiting to start stays in sight. The
+/// skipped one says so, apart from a failure, and a reopened session shows the same. Statuses and order come
+/// only from engine events, nothing rendered by hand.
 #[test]
-fn calls_of_one_message_stay_one_row_each_in_order_live_and_replayed() {
+fn calls_of_one_message_fold_into_one_group_in_order_live_and_replayed() {
     use nexo_core::message::{Message, Part, Role};
     let collision = "not run: the call before it in this message failed. Read its result, then send this call again if it is still wanted.";
     let failed = ToolOutput::error(collision);
@@ -672,8 +690,8 @@ fn calls_of_one_message_stay_one_row_each_in_order_live_and_replayed() {
     assert_eq!(
         live,
         vec![
-            ("k1".into(), ToolStatus::Running, false),
-            ("k2".into(), ToolStatus::Running, false),
+            ("k1".into(), ToolStatus::Running, true),
+            ("k2".into(), ToolStatus::Running, true),
             ("k3".into(), ToolStatus::Pending, false),
         ]
     );
@@ -682,12 +700,12 @@ fn calls_of_one_message_stay_one_row_each_in_order_live_and_replayed() {
     a.handle_agent(AgentEvent::ToolDone { id: "k2".into(), output: failed.clone(), elapsed_ms: 4 });
     a.handle_agent(AgentEvent::ToolDone { id: "k1".into(), output: ToolOutput::ok("one"), elapsed_ms: 9 });
     let done = vec![
-        ("k1".to_string(), ToolStatus::Done, false),
-        ("k2".to_string(), ToolStatus::Failed, false),
-        ("k3".to_string(), ToolStatus::Skipped, false),
+        ("k1".to_string(), ToolStatus::Done, true),
+        ("k2".to_string(), ToolStatus::Failed, true),
+        ("k3".to_string(), ToolStatus::Skipped, true),
     ];
     assert_eq!(rows(&a), done);
-    assert_eq!(shown_groups(&a), 0, "no head repeating the rows");
+    assert_eq!(shown_groups(&a), 1, "one folded line stands for the three calls");
     let k3 = a.tool_index("k3").unwrap();
     assert!(head(&mut a, k3).contains("not run"), "{}", head(&mut a, k3));
     let k2 = a.tool_index("k2").unwrap();
@@ -702,7 +720,7 @@ fn calls_of_one_message_stay_one_row_each_in_order_live_and_replayed() {
     r.handle_agent(AgentEvent::ToolDone { id: "k3".into(), output: skipped, elapsed_ms: 0 });
     r.handle_agent(AgentEvent::History { index: 2, message: results.clone() });
     assert_eq!(rows(&r), done);
-    assert_eq!(shown_groups(&r), 0);
+    assert_eq!(shown_groups(&r), 1);
 
     // An old session with only the messages has no evidence for either error being a skip.
     let (mut old, _rx) = bare();
@@ -734,4 +752,39 @@ fn calls_from_separate_messages_still_fold_into_one_group() {
     let g = a.blocks.iter().position(|b| matches!(b, Block::Group { .. })).unwrap();
     assert!(!a.hidden(g));
     assert!(a.hidden(a.tool_index("n1").unwrap()) && a.hidden(a.tool_index("n2").unwrap()));
+}
+
+/// Consecutive calls, live: the one folded line shows the latest call in place of the one before, the
+/// calls stay out of sight, and opening the line shows every call.
+#[test]
+fn consecutive_calls_fold_into_one_line_that_shows_the_latest_call() {
+    let (mut a, _rx) = bare();
+    a.push(Block::User { text: "who am i".into(), at: None });
+    a.handle_agent(AgentEvent::TurnStart { turn: 1 });
+    let calls = [("w1", "ls -la"), ("w2", "whoami"), ("w3", "id -un")];
+    for (id, cmd) in calls {
+        a.handle_agent(AgentEvent::AssistantDone {
+            message: nexo_core::message::Message::new(
+                nexo_core::message::Role::Assistant,
+                vec![nexo_core::message::Part::tool_call(id, "bash", serde_json::json!({"command": cmd}))],
+            ),
+        });
+        a.handle_agent(AgentEvent::ToolCall {
+            id: id.into(),
+            name: "bash".into(),
+            args: serde_json::json!({"command": cmd}),
+            summary: format!("bash: {cmd}"),
+        });
+        a.handle_agent(AgentEvent::ToolStart { id: id.into() });
+        a.handle_agent(AgentEvent::ToolDone { id: id.into(), output: ToolOutput::ok("x"), elapsed_ms: 1 });
+    }
+    assert_eq!(groups(&a), 1);
+    let g = a.blocks.iter().position(|b| matches!(b, Block::Group { .. })).unwrap();
+    assert!(matches!(a.blocks[g], Block::Group { folded: true, .. }));
+    let shown = (0..a.blocks.len()).filter(|&i| matches!(a.blocks[i], Block::Tool { .. }) && !a.hidden(i)).count();
+    assert_eq!(shown, 0, "no call has a row of its own while the group is folded");
+    let line = head(&mut a, g);
+    assert!(line.contains("id -un") && !line.contains("whoami") && !line.contains("ls -la"), "{line}");
+    a.toggle_group(g);
+    assert!(calls.iter().all(|(id, _)| !a.hidden(a.tool_index(id).unwrap())));
 }

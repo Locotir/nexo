@@ -163,10 +163,9 @@ impl App {
                     }
                     v
                 }
-                Block::Tool { id, name, args, status, output, folded: true, .. }
+                Block::Tool { name, args, status, output, folded: true, .. }
                     if self.busy
                         && self.group_of(i).is_none()
-                        && !self.batch_ids.contains(id)
                         && !matches!(
                             status,
                             ToolStatus::Pending | ToolStatus::Failed | ToolStatus::Denied | ToolStatus::Skipped

@@ -143,18 +143,6 @@ impl App {
     }
 
     /// The group block that block `i` belongs to.
-    /// The calls of one model message, when there are two or more, stay one row each from their start
-    /// to their result (live and replayed alike); a lone call groups as before.
-    pub(super) fn note_batch(&mut self, m: &nexo_core::message::Message) {
-        if m.tool_calls().nth(1).is_some() {
-            self.batch_ids.extend(m.tool_calls().map(|(id, _, _)| id.to_string()));
-        }
-    }
-
-    fn in_batch(&self, b: &Block) -> bool {
-        matches!(b, Block::Tool { id, .. } if self.batch_ids.contains(id))
-    }
-
     pub(super) fn group_of(&self, i: usize) -> Option<usize> {
         let back = self.looks.get(i)?.group_back?;
         i.checked_sub(back as usize).filter(|m| matches!(self.blocks.get(*m), Some(Block::Group { .. })))
@@ -187,20 +175,9 @@ impl App {
                 return true;
             }
         }
-        // a folded group made only of batched calls: their own rows say it all, its head would repeat them
-        if let Some(Block::Group { folded: true, len }) = self.blocks.get(i) {
-            let mut tools =
-                self.blocks[i + 1..].iter().take(*len).filter(|b| matches!(b, Block::Tool { .. })).peekable();
-            if tools.peek().is_some() && tools.all(|b| self.in_batch(b)) {
-                return true;
-            }
-        }
         match self.group_of(i) {
             Some(m) => {
                 if !matches!(self.blocks[m], Block::Group { folded: true, .. }) {
-                    return false;
-                }
-                if self.in_batch(&self.blocks[i]) {
                     return false;
                 }
                 let live_kept = match &self.blocks[i] {

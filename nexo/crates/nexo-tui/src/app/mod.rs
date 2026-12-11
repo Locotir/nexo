@@ -149,8 +149,6 @@ pub struct App {
     race_items: Vec<nexo_core::agent::RaceItem>,
     race_request: u64,
     history_blocks: std::collections::HashMap<usize, usize>,
-    /// Calls asked together in one model message (two or more): each keeps its own row in sight.
-    batch_ids: std::collections::HashSet<String>,
     /// `/diff`: the full-screen change viewer, when open.
     pub diffview: Option<crate::diffview::DiffView>,
     pending_permissions: VecDeque<PermissionRequest>,

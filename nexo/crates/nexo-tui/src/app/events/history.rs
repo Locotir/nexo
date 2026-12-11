@@ -292,7 +292,6 @@ impl App {
                 }
             }
             Role::Assistant => {
-                self.note_batch(&m);
                 for p in m.content {
                     match p {
                         Part::Text { text } => {

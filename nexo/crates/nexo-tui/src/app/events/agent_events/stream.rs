@@ -244,7 +244,6 @@ impl App {
     }
 
     pub(super) fn on_assistant_done(&mut self, message: Message) {
-        self.note_batch(&message);
         let streamed_text = matches!(self.blocks.last(), Some(Block::Assistant { .. }))
             || self
                 .blocks

@@ -39,7 +39,6 @@ impl App {
             race_items: Vec::new(),
             race_request: 0,
             history_blocks: Default::default(),
-            batch_ids: Default::default(),
             diffview: None,
             pending_permissions: VecDeque::new(),
             pending_questions: VecDeque::new(),
@@ -267,7 +266,6 @@ impl App {
     pub fn clear_transcript(&mut self) {
         self.race_items.clear();
         self.history_blocks.clear();
-        self.batch_ids.clear();
         self.race_request = self.race_request.wrapping_add(1);
         self.suggestion = None;
         self.words.clear();

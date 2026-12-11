@@ -26,6 +26,15 @@ pub(super) fn mark_head(head: &mut Line<'static>, m: CallMark, cost: Option<f64>
     };
     // the mark wins over the end of a long head: the command is cut with an ellipsis, never below this
     const HEAD_KEEP: usize = 16;
+    // the padding is counted from the head's width: anything the terminal draws at another width than the
+    // layout counts (a tab, a line break from a command, a joiner or a presentation selector) would push the
+    // mark a column off, and the cell the terminal wrote but the layout never owned stays on screen
+    for sp in &mut head.spans {
+        if sp.content.chars().any(|c| crate::render::wrap::unsafe_char(c) || c == '\n') {
+            let flat = crate::render::wrap::clean(&sp.content).replace('\n', " ");
+            sp.content = flat.into();
+        }
+    }
     let used: usize = head.spans.iter().map(|s| width(&s.content)).sum();
     // Estimated base-input cost, never an attributed cache discount or billed amount.
     let priced = cost.map(|c| format!("{word} ~{c:.5} $"));
