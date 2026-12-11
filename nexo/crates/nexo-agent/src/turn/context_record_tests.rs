@@ -2181,3 +2181,82 @@ async fn image_recovery_cannot_resurrect_more_text_than_the_selected_view() {
     assert_eq!(st.history[1], omitted, "raw history is untouched");
     std::env::remove_var("NEXO_DATA_DIR");
 }
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn automatic_goal_board_keeps_offered_tools_and_task_schema_byte_identical() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    // Register the real project tools and a `task`-shaped tool wired to `st.mounted_mirror`.
+    let mirror = st.mounted_mirror.clone();
+    st.tools.add(Arc::new(crate::project_tool::ProjectBoardTool::new(mirror.clone())));
+    st.tools.add(Arc::new(crate::project_tool::ProjectKnowledgeTool::new(mirror.clone())));
+    struct FakeTask(crate::project_tool::MountedProjects);
+    #[async_trait::async_trait]
+    impl nexo_core::Tool for FakeTask {
+        fn name(&self) -> &str {
+            "task"
+        }
+        fn spec(&self) -> nexo_core::provider::ToolSpec {
+            let mut props = serde_json::json!({"prompt": {"type": "string"}});
+            if !self.0.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+                props["project"] = serde_json::json!({"type": "string"});
+                props["node_id"] = serde_json::json!({"type": "string"});
+            }
+            nexo_core::provider::ToolSpec {
+                name: "task".into(),
+                description: "worker".into(),
+                parameters: serde_json::json!({"type": "object", "properties": props}),
+            }
+        }
+        fn kind(&self) -> nexo_core::ToolKind {
+            nexo_core::ToolKind::Read
+        }
+        fn summary(&self, _: &serde_json::Value) -> String {
+            "task".into()
+        }
+        async fn run(&self, _: serde_json::Value, _: &nexo_core::ToolContext) -> nexo_core::ToolOutput {
+            nexo_core::ToolOutput::ok("ok")
+        }
+    }
+    st.tools.add(Arc::new(FakeTask(mirror)));
+    let before = serde_json::to_string(&start::offered(&st)).unwrap();
+    assert!(!before.contains("project_board") && !before.contains("project_knowledge"));
+    // Simulate automatic goal-board mounting (`project_sync.rs`): mounted_projects and mounted_mirror
+    // hold the automatic slug, and the session carries an automatic project_goal binding.
+    st.mounted_projects.push("work".into());
+    *st.mounted_mirror.lock().unwrap_or_else(|e| e.into_inner()) = vec!["work".into()];
+    let sid = st.session.id().to_string();
+    st.session
+        .record_project_goal(crate::project_sync::Binding {
+            session: sid,
+            started_ms: 1,
+            goal: "finish work".into(),
+            project: "work".into(),
+            node: "goal-1".into(),
+            automatic: true,
+        })
+        .unwrap();
+    let during_auto = start::offered(&st);
+    assert_eq!(
+        serde_json::to_string(&during_auto).unwrap(),
+        before,
+        "automatic goal board must not mutate offered tools or task schema mid-session"
+    );
+    assert!(!during_auto.iter().any(|t| matches!(t.name.as_str(), "project_board" | "project_knowledge")));
+    let task_auto = during_auto.iter().find(|t| t.name == "task").expect("task tool offered");
+    let props_auto = task_auto.parameters.get("properties").and_then(serde_json::Value::as_object).unwrap();
+    assert!(!props_auto.contains_key("project") && !props_auto.contains_key("node_id"));
+    // Mounting an explicit detached project still exposes project tools and task bindings.
+    st.mounted_projects.push("explicit-proj".into());
+    *st.mounted_mirror.lock().unwrap_or_else(|e| e.into_inner()) = st.mounted_projects.clone();
+    let with_explicit = start::offered(&st);
+    assert!(with_explicit.iter().any(|t| t.name == "project_board"));
+    assert!(with_explicit.iter().any(|t| t.name == "project_knowledge"));
+    let task_exp = with_explicit.iter().find(|t| t.name == "task").expect("task tool offered");
+    let props_exp = task_exp.parameters.get("properties").and_then(serde_json::Value::as_object).unwrap();
+    assert!(props_exp.contains_key("project") && props_exp.contains_key("node_id"));
+    std::env::remove_var("NEXO_DATA_DIR");
+}

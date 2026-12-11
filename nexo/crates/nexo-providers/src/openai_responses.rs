@@ -159,23 +159,24 @@ impl OpenAiResponses {
         body
     }
 
-    /// The request headers: the protocol's, and on a ChatGPT login the ones Codex sends to tie the
-    /// request to its conversation (`session-id`, `thread-id`, `x-client-request-id`), which that
-    /// backend routes its cache by. A header set in the provider's config wins.
+    /// The request headers: the protocol's, and on a ChatGPT login the session and sticky routing
+    /// headers (`session_id`, `session-id`, `thread-id`, `x-client-request-id`, and the backend's
+    /// latest `x-codex-turn-state` when seen for this session) so consecutive calls stay pinned to
+    /// the same KV-cache replica. A header set in the provider's config wins.
     pub fn request_headers(cfg: &ProviderConfig, key: Option<&str>, req: &ModelRequest) -> reqwest::header::HeaderMap {
         let mut h = OpenAiChat::headers(cfg, key);
-        if let Some("codex") = cfg.login.as_deref() {
-            let salt = req.cache_salt.as_deref().filter(|s| !s.is_empty());
-            let routed = match (req.session_id.as_deref(), salt) {
-                (Some(id), Some(s)) => Some(format!("{id}:{s}")),
-                (Some(id), None) => Some(id.to_string()),
-                (None, Some(s)) => Some(s.to_string()),
-                (None, None) => None,
-            };
-            if let Some(v) = routed.as_deref().and_then(|id| reqwest::header::HeaderValue::from_str(id).ok()) {
-                for name in ["session-id", "thread-id", "x-client-request-id"] {
+        if let Some(routed) = codex_route_key(cfg, req) {
+            if let Ok(v) = reqwest::header::HeaderValue::from_str(&routed) {
+                for name in ["session_id", "session-id", "thread-id", "x-client-request-id"] {
                     if !h.contains_key(name) {
                         h.insert(reqwest::header::HeaderName::from_static(name), v.clone());
+                    }
+                }
+            }
+            if !h.contains_key(TURN_STATE_HEADER) {
+                if let Some(state) = lookup_turn_state(&routed) {
+                    if let Ok(v) = reqwest::header::HeaderValue::from_str(&state) {
+                        h.insert(reqwest::header::HeaderName::from_static(TURN_STATE_HEADER), v);
                     }
                 }
             }
@@ -208,6 +209,48 @@ fn reasons_by_default(cfg: &ProviderConfig, model: &str, catalogue: Option<&Cata
     catalogue.and_then(|c| c.lookup(preset, model)).and_then(|e| e.reasoning) == Some(true)
 }
 
+/// Sticky KV-cache replica routing token returned by the ChatGPT Codex backend.
+const TURN_STATE_HEADER: &str = "x-codex-turn-state";
+const MAX_TURN_STATES: usize = 64;
+const MAX_TURN_STATE_BYTES: usize = 4096;
+
+static TURN_STATES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+fn codex_route_key(cfg: &ProviderConfig, req: &ModelRequest) -> Option<String> {
+    if cfg.login.as_deref() != Some("codex") {
+        return None;
+    }
+    let salt = req.cache_salt.as_deref().filter(|s| !s.is_empty());
+    match (req.session_id.as_deref(), salt) {
+        (Some(id), Some(s)) => Some(format!("{id}:{s}")),
+        (Some(id), None) => Some(id.to_string()),
+        (None, Some(s)) => Some(s.to_string()),
+        (None, None) => None,
+    }
+}
+
+fn lookup_turn_state(route_key: &str) -> Option<String> {
+    let states = TURN_STATES.lock().unwrap_or_else(|e| e.into_inner());
+    states.iter().rev().find(|(k, _)| k == route_key).map(|(_, v)| v.clone())
+}
+
+fn save_turn_state(route_key: &str, headers: &reqwest::header::HeaderMap) {
+    let Some(val) = headers.get(TURN_STATE_HEADER).and_then(|v| v.to_str().ok()).map(str::trim) else {
+        return;
+    };
+    if val.is_empty() || val.len() > MAX_TURN_STATE_BYTES || reqwest::header::HeaderValue::from_str(val).is_err() {
+        return;
+    }
+    let mut states = TURN_STATES.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pos) = states.iter().position(|(k, _)| k == route_key) {
+        states.remove(pos);
+    }
+    if states.len() >= MAX_TURN_STATES {
+        states.remove(0);
+    }
+    states.push((route_key.to_string(), val.to_string()));
+}
+
 /// On by default only where the field is known to be accepted (OpenAI itself and a ChatGPT login);
 /// `extra.prompt_cache_key` turns it on or off for any other server.
 fn cache_key_allowed(cfg: &ProviderConfig) -> bool {
@@ -228,8 +271,16 @@ impl Protocol for OpenAiResponses {
     ) -> Result<EventStream, ProviderError> {
         http::check_auth_headers(cfg, key)?;
         let json = Self::postable(cfg, req)?;
-        let body =
-            http::post_stream(&Self::url(cfg), Self::request_headers(cfg, key, req), &json, cfg.idle_timeout()).await?;
+        let (body, resp_headers) = http::post_stream_with_headers(
+            &Self::url(cfg),
+            Self::request_headers(cfg, key, req),
+            &json,
+            cfg.idle_timeout(),
+        )
+        .await?;
+        if let Some(route_key) = codex_route_key(cfg, req) {
+            save_turn_state(&route_key, &resp_headers);
+        }
         Ok(Self::parse(http::sse(body)))
     }
 

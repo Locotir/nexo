@@ -139,16 +139,68 @@ fn a_chatgpt_login_sends_the_session_headers_codex_sends() {
     let mut cfg = ProviderConfig::new(ID, "https://chatgpt.com/backend-api/codex", None);
     cfg.login = Some("codex".into());
     let h = OpenAiResponses::request_headers(&cfg, Some("tok"), &with_session("s-1"));
-    for name in ["session-id", "thread-id", "x-client-request-id"] {
+    for name in ["session_id", "session-id", "thread-id", "x-client-request-id"] {
         assert_eq!(h[name], "s-1", "{name}");
     }
     let h2 = OpenAiResponses::request_headers(&cfg, Some("tok"), &with_session("s-2"));
+    assert_ne!(h["session_id"], h2["session_id"]);
     assert_ne!(h["session-id"], h2["session-id"]);
     // a config header wins, and a provider that is not a ChatGPT login gets none
     cfg.headers.insert("session-id".into(), "mine".into());
-    assert_eq!(OpenAiResponses::request_headers(&cfg, None, &with_session("s-1"))["session-id"], "mine");
+    cfg.headers.insert("session_id".into(), "mine_u".into());
+    let overridden = OpenAiResponses::request_headers(&cfg, None, &with_session("s-1"));
+    assert_eq!(overridden["session-id"], "mine");
+    assert_eq!(overridden["session_id"], "mine_u");
     let plain = ProviderConfig::new(ID, "https://api.openai.com/v1", None);
     assert!(OpenAiResponses::request_headers(&plain, None, &with_session("s-1")).get("session-id").is_none());
+    assert!(OpenAiResponses::request_headers(&plain, None, &with_session("s-1")).get("session_id").is_none());
+}
+
+#[tokio::test]
+async fn chatgpt_login_captures_and_echoes_sticky_turn_state_per_session() {
+    use futures::StreamExt;
+    let server = httpmock::MockServer::start_async().await;
+    let sse = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":2}}}\n\n";
+    let first = server
+        .mock_async(|when, then| {
+            when.method(httpmock::Method::POST)
+                .path("/responses")
+                .header("session_id", "sticky-sess-a")
+                .header_missing("x-codex-turn-state");
+            then.status(200)
+                .header("content-type", "text/event-stream")
+                .header("x-codex-turn-state", "ts-token-1")
+                .body(sse);
+        })
+        .await;
+    let second = server
+        .mock_async(|when, then| {
+            when.method(httpmock::Method::POST)
+                .path("/responses")
+                .header("session_id", "sticky-sess-a")
+                .header("x-codex-turn-state", "ts-token-1");
+            then.status(200)
+                .header("content-type", "text/event-stream")
+                .header("x-codex-turn-state", "ts-token-2")
+                .body(sse);
+        })
+        .await;
+    let mut cfg = ProviderConfig::new(ID, &server.base_url(), None);
+    cfg.login = Some("codex".into());
+    cfg.extra.insert("versionless".into(), toml::Value::Boolean(true));
+    let req_a = with_session("sticky-sess-a");
+    let mut stream = OpenAiResponses.stream(&cfg, Some("tok"), &req_a).await.unwrap();
+    while stream.next().await.is_some() {}
+    first.assert_async().await;
+    // Different session does not inherit sticky-sess-a's turn state.
+    assert!(OpenAiResponses::request_headers(&cfg, Some("tok"), &with_session("sticky-sess-b"))
+        .get("x-codex-turn-state")
+        .is_none());
+    // Same session echoes ts-token-1 and updates to ts-token-2.
+    let mut stream = OpenAiResponses.stream(&cfg, Some("tok"), &req_a).await.unwrap();
+    while stream.next().await.is_some() {}
+    second.assert_async().await;
+    assert_eq!(OpenAiResponses::request_headers(&cfg, Some("tok"), &req_a)["x-codex-turn-state"], "ts-token-2");
 }
 
 #[test]
@@ -280,6 +332,33 @@ fn reasoning_before_the_latest_person_message_is_not_sent_and_the_current_turns_
     // a first request has only its own turn: everything stays
     let first = OpenAiResponses::body(&cfg, &ModelRequest::new("gpt-5", "", two_person_requests()[..3].to_vec()));
     assert_eq!(kinds(&first), ["message", "reasoning:rs_old", "call:c1", "function_call_output"]);
+    // a standalone [background jobs ended] notice mid-turn does not start a new person turn or strip prior reasoning
+    let mut mid_turn = two_person_requests()[..3].to_vec();
+    mid_turn.push(Message::user("[background jobs ended]\n- job 1 sub-agent \"audit\" done (reported)"));
+    mid_turn.push(Message::new(
+        Role::Assistant,
+        vec![think("rs_mid"), Part::tool_call("c2", "read", json!({"path": "b"}))],
+    ));
+    mid_turn.push(Message::tool_results(vec![Part::tool_result("c2", "two", false)]));
+    let after_job = OpenAiResponses::body(&cfg, &ModelRequest::new("gpt-5", "", mid_turn));
+    assert_eq!(
+        kinds(&after_job),
+        [
+            "message",
+            "reasoning:rs_old",
+            "call:c1",
+            "function_call_output",
+            "message",
+            "reasoning:rs_mid",
+            "call:c2",
+            "function_call_output"
+        ]
+    );
+    assert_eq!(
+        after_job["input"].as_array().unwrap()[..4],
+        first["input"].as_array().unwrap()[..4],
+        "wire prefix before job report stays byte-identical"
+    );
 }
 
 #[test]

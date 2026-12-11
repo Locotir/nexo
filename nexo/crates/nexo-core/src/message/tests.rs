@@ -42,8 +42,18 @@ fn opaque_reasoning_counts_only_after_the_latest_person_message() {
     assert_eq!(estimate_tokens(&two), estimate_tokens(&two_small), "an earlier turn's reasoning is free");
     // a tool result with text next to it is not the person's message
     assert!(!Message::new(Role::User, vec![Part::tool_result("c", "ok", false), Part::text("note")]).is_person());
+    // a standalone [background jobs ended] harness notice is not a person turn, while one carrying
+    // [the person's message] is
+    let job_only = Message::user("[background jobs ended]\n- job 1 done (reported)");
+    assert!(!job_only.is_person());
+    let job_with_person =
+        Message::user(format!("[background jobs ended]\n- job 1 done\n\n{}\nnow continue", crate::agent::PERSON_MARK));
+    assert!(job_with_person.is_person());
     assert!(Message::user("x").is_person() && !think(1).is_person() && !result().is_person());
     assert_eq!(latest_person(&two), Some(3));
+    let mut with_job = turn(4000);
+    with_job.push(job_only);
+    assert_eq!(latest_person(&with_job), Some(0));
 }
 
 #[test]

@@ -167,6 +167,16 @@ pub async fn post_stream(
     body: &Value,
     idle: Option<Duration>,
 ) -> Result<BodyStream, ProviderError> {
+    post_stream_with_headers(url, headers, body, idle).await.map(|(body, _)| body)
+}
+
+/// Like [`post_stream`], also returning the HTTP response headers (for sticky session/turn routing headers).
+pub async fn post_stream_with_headers(
+    url: &str,
+    headers: HeaderMap,
+    body: &Value,
+    idle: Option<Duration>,
+) -> Result<(BodyStream, HeaderMap), ProviderError> {
     let mut wire = crate::wire::begin(url, &headers, body);
     let sending = stream_client()?.post(url).headers(headers).json(body).send();
     let resp = match idle {
@@ -188,11 +198,12 @@ pub async fn post_stream(
     if let Some(w) = wire.as_mut() {
         w.status(resp.status().as_u16());
     }
+    let resp_headers = resp.headers().clone();
     // the plan figures ride on every response, an error one (the limit reached) included
-    crate::usage::record_headers(url, resp.headers());
+    crate::usage::record_headers(url, &resp_headers);
     let status = resp.status().as_u16();
     if !(200..300).contains(&status) {
-        let header_retry = retry_after_headers(resp.headers());
+        let header_retry = retry_after_headers(&resp_headers);
         // a gateway that sends the status and then stalls the body is still told by its status, and the
         // call ends at the provider's limit like any other quiet one
         let text = match idle {
@@ -212,10 +223,11 @@ pub async fn post_stream(
         Some(w) => w.tee(body),
         None => body,
     };
-    Ok(match idle {
+    let stream = match idle {
         Some(limit) => within(body, limit),
         None => body,
-    })
+    };
+    Ok((stream, resp_headers))
 }
 
 fn quiet(limit: Duration, what: &str) -> ProviderError {

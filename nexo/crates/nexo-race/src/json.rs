@@ -117,17 +117,33 @@ pub fn has_reasoning_block(m: &Value) -> bool {
     m.get("content").and_then(Value::as_array).is_some_and(|a| in_parts(a))
 }
 
-/// Whether `m` is something the person said: a user message with text and no tool result.
+/// Whether a user-role text is purely a harness-injected `[background jobs ended]` notice with no
+/// person message following it (matching `nexo_core::Message::is_person`).
+fn is_jobs_notice_only(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    trimmed.starts_with("[background jobs ended]") && !trimmed.lines().any(|line| line == crate::msg::PERSON_MARK)
+}
+
+/// Whether `m` is something the person said: a user message with text or media and no tool result,
+/// excluding standalone `[background jobs ended]` harness notices.
 pub fn is_person(m: &Value) -> bool {
     if m.get("role").and_then(Value::as_str) != Some("user") {
         return false;
     }
     match m.get("content") {
-        Some(Value::String(_)) => true,
+        Some(Value::String(s)) => !is_jobs_notice_only(s),
         Some(Value::Array(a)) => {
             let is =
                 |b: &Value, names: &[&str]| b.get("type").and_then(Value::as_str).is_some_and(|t| names.contains(&t));
-            a.iter().any(|b| is(b, &["text", "image", "audio"])) && !a.iter().any(|b| is(b, &["tool_result"]))
+            if a.iter().any(|b| is(b, &["tool_result"])) {
+                return false;
+            }
+            if a.iter().any(|b| is(b, &["image", "audio"])) {
+                return true;
+            }
+            a.iter().any(|b| {
+                is(b, &["text"]) && b.get("text").and_then(Value::as_str).is_some_and(|t| !is_jobs_notice_only(t))
+            })
         }
         _ => false,
     }
@@ -343,6 +359,14 @@ mod tests {
         assert_eq!(opaque_tokens(&json!({"role": "user", "content": "hi"})), 0);
         assert!(is_person(&json!({"role": "user", "content": "hi"})));
         assert!(is_person(&json!({"role": "user", "content": [{"type": "text", "text": "hi"}]})));
+        assert!(!is_person(&json!({"role": "user", "content": "[background jobs ended]\n- job 1 done"})));
+        assert!(!is_person(
+            &json!({"role": "user", "content": [{"type": "text", "text": "[background jobs ended]\n- job 1 done"}]})
+        ));
+        assert!(is_person(&json!({"role": "user", "content": format!(
+            "[background jobs ended]\n- job 1 done\n\n{}\ncontinue",
+            crate::msg::PERSON_MARK
+        )})));
         assert!(!is_person(
             &json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c", "content": "x"}]})
         ));

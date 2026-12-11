@@ -116,8 +116,8 @@ pub(super) const ALL: &[Builtin] = &[
    - Define verifiable exit criteria (what observable check proves done), non-negotiable constraints/negative rules ("do not touch X"), and 3-6 sequential milestones.
    - For work expected to exceed ~5 turns or touch multiple areas, create/update a compact state file on disk (e.g. `.nexo-plan.md` or user-specified path, kept untracked/cleaned up unless requested) with four sections: `Goal & Exit Criteria`, `Pinned Constraints`, `Dead Ends (do not retry)`, and `Milestones & Next Action`.
 2. Execute with isolation and bounded concurrency:
-   - Delegate independent research or disjoint write-scopes via `task` workers with explicit budgets and disjoint file ownership; never let two parallel workers edit the same file.
-   - Track every background job through completion or explicit cancellation; verify subagent outputs against files/tests rather than trusting summaries.
+   - Delegate via `task` only when genuinely independent heavy slices justify worker overhead; handle small or sequential exploration/edits directly. Give workers explicit budgets and disjoint file ownership; never let two parallel workers edit the same file.
+   - Track every background job through completion or explicit cancellation using `jobs` (never poll with shell `sleep`); verify subagent outputs against files/tests rather than trusting summaries.
 3. Anti-drift and loop-breaker rules:
    - Re-read `Pinned Constraints` before every major edit or milestone handoff.
    - No-progress breaker: if 3 consecutive attempts fail to move the failure signal or produce a file/test delta, stop retrying the same tactic, log the dead end on disk, and pivot strategy or escalate the blocker.

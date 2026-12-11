@@ -184,6 +184,9 @@ pub(in crate::turn) fn offered(st: &State) -> Vec<nexo_core::provider::ToolSpec>
     // curator, so that a comparison measures the view alone)
     let curator = st.policy.recall();
     let window = window_of(&st.limits);
+    // Automatic goal-board bookkeeping is presentation-only; keep tool list and `task` schema
+    // byte-identical unless an explicit detached project is mounted.
+    let has_prompt_projects = !prompt_projects(st).is_empty();
     // in a small window the MCP tools are held to their share of this model's window
     let compact = prompt::is_compact(window);
     let specs = st.tools.specs_unlocked(compact, compact.then(|| nexo_core::tool::mcp_share(window)), &st.unlocked);
@@ -192,6 +195,12 @@ pub(in crate::turn) fn offered(st: &State) -> Vec<nexo_core::provider::ToolSpec>
         .map(|mut s| {
             if s.name == "task" {
                 s.description.push_str(&st.task_context);
+                if !has_prompt_projects {
+                    if let Some(props) = s.parameters.get_mut("properties").and_then(Value::as_object_mut) {
+                        props.remove("project");
+                        props.remove("node_id");
+                    }
+                }
             }
             s
         })
@@ -201,8 +210,7 @@ pub(in crate::turn) fn offered(st: &State) -> Vec<nexo_core::provider::ToolSpec>
                 && (st.tools.get("ultracode_execute").is_none() || super::tools::ultracode_planning_tool(&s.name))
                 && (curator || s.name != "recall")
                 && s.name != "goal_brief"
-                && (!st.mounted_projects.is_empty()
-                    || !matches!(s.name.as_str(), "project_board" | "project_knowledge"))
+                && (has_prompt_projects || !matches!(s.name.as_str(), "project_board" | "project_knowledge"))
         })
         .collect()
 }

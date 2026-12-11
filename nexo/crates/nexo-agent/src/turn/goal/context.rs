@@ -75,7 +75,7 @@ pub(in crate::turn) fn project_note(st: &State) -> Option<String> {
 }
 
 /// Automatic board bookkeeping is presentation-only, never additional model context.
-fn prompt_projects(st: &State) -> Vec<String> {
+pub(in crate::turn) fn prompt_projects(st: &State) -> Vec<String> {
     let automatic = st.session.project_goal().filter(|binding| binding.automatic).map(|binding| &binding.project);
     st.mounted_projects.iter().filter(|slug| Some(*slug) != automatic).cloned().collect()
 }

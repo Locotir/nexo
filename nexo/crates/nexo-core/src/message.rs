@@ -198,13 +198,25 @@ impl Message {
     }
 
     /// Whether this is something the person said: a user message with text or a picture and no tool
-    /// result. A turn is everything after the latest one; the opaque reasoning of earlier turns is
-    /// not sent back (see [`latest_person`]).
+    /// result. Standalone `[background jobs ended]` harness notices carry no words from the person
+    /// (a person message that also carries ended jobs puts `PERSON_MARK` on its own line before their
+    /// words) and must not start a new turn or strip earlier opaque reasoning.
     pub fn is_person(&self) -> bool {
-        self.role == Role::User
-            && self.content.iter().any(|p| matches!(p, Part::Text { .. } | Part::Image { .. }))
-            && !self.content.iter().any(Part::is_tool_result)
+        if self.role != Role::User || self.content.iter().any(Part::is_tool_result) {
+            return false;
+        }
+        if self.content.iter().any(|p| matches!(p, Part::Image { .. })) {
+            return true;
+        }
+        self.content.iter().any(|p| matches!(p, Part::Text { text } if !is_jobs_notice_only(text)))
     }
+}
+
+/// Whether a user-role text block is purely a harness-injected `[background jobs ended]` notice with
+/// no person message following it.
+fn is_jobs_notice_only(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    trimmed.starts_with("[background jobs ended]") && !trimmed.lines().any(|line| line == crate::agent::PERSON_MARK)
 }
 
 /// The index of the latest message the person wrote (see [`Message::is_person`]).
