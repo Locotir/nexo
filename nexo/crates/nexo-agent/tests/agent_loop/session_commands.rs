@@ -26,6 +26,7 @@ async fn attachments_shell_model_and_clear() {
                     | AgentEvent::Effort { .. }
                     | AgentEvent::ContextMap { .. }
                     | AgentEvent::Curated { .. }
+                    | AgentEvent::ModelsListed { .. }
             )
         })
         .collect();
@@ -68,10 +69,11 @@ async fn attachments_shell_model_and_clear() {
                     | AgentEvent::Effort { .. }
                     | AgentEvent::ContextMap { .. }
                     | AgentEvent::Curated { .. }
+                    | AgentEvent::ModelsListed { .. }
             )
         })
         .collect();
-    assert!(matches!(evs[0], AgentEvent::History { index: 0, .. }), "a cleared history starts over");
+    assert!(matches!(evs[0], AgentEvent::History { index: 0, .. }), "a cleared history starts over: {evs:?}");
     r.stop().await;
 }
 

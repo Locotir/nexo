@@ -264,7 +264,7 @@ async fn codex_empty_catalog_reports_fallback_or_error() {
         .mock_async(|when, then| {
             when.method(GET)
                 .path("/models")
-                .query_param("client_version", "0.172.0")
+                .query_param("client_version", CODEX_CATALOG_CLIENT_VERSION)
                 .header("authorization", "Bearer synthetic")
                 .header("chatgpt-account-id", "test-account");
             then.status(200).json_body(json!({"models": []}));

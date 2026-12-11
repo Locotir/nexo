@@ -44,13 +44,13 @@ pub fn anthropic_models(body: &Value) -> Vec<ModelInfo> {
 
 pub(crate) const CODEX_EMPTY_CATALOG: &str = "Codex model catalog returned no usable models";
 
-// The catalogue is keyed to Codex CLI compatibility, not the package version.
-fn codex_catalog_version() -> &'static str {
-    "0.172.0"
-}
+/// High semver sentinel sent as `client_version` to Codex's `/models` endpoint so newly
+/// released models gated behind `minimal_client_version` are discovered automatically
+/// without hardcoding model names or chasing CLI patch versions.
+pub const CODEX_CATALOG_CLIENT_VERSION: &str = "99.0.0";
 
 pub(crate) fn codex_catalog_url(base: &str) -> String {
-    format!("{}/models?client_version={}", base.trim_end_matches('/'), codex_catalog_version())
+    format!("{}/models?client_version={}", base.trim_end_matches('/'), CODEX_CATALOG_CLIENT_VERSION)
 }
 
 /// Codex catalog names are not OpenAI `/models` ids. Keep exact effort names,

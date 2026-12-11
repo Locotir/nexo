@@ -236,7 +236,14 @@ fn data_dir() -> PathBuf {
     let d = DIR.get_or_init(|| {
         // the scratch folder a bash call without a session gets lives until the process exits too
         scratch::at_exit(|| nexo_tools::bash::wipe_tmp(""));
-        scratch::until_exit(test_tmpdir().unwrap())
+        let dir = scratch::until_exit(test_tmpdir().unwrap());
+        // Keep agent_loop tests hermetic: a fresh empty models.json marks the catalogue non-stale so
+        // `spawn_catalogue_fill` never races tests with live HTTPS requests to models.dev (which on
+        // slower Windows runners can emit an unexpected `ModelsListed` mid-turn).
+        let cache = dir.join("cache");
+        let _ = std::fs::create_dir_all(&cache);
+        let _ = std::fs::write(cache.join("models.json"), "{}");
+        dir
     });
     std::env::set_var("NEXO_DATA_DIR", d);
     std::env::set_var("NEXO_CONFIG_DIR", d);

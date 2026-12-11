@@ -421,10 +421,11 @@ pub(super) fn spawn_model_lists(state: &Shared) {
     spawn_model_lists_within(state, nexo_providers::modellist::TTL, Duration::from_secs(8));
 }
 
-/// Opening the interface: refreshes ready providers whose cached vendor list is older than [`modellist::TTL`]
-/// (12 h + per-provider jitter), each with a 10 s limit in a task of its own. A failure keeps the old cache.
+/// Opening the interface: every ready provider is asked for its live model list again regardless of
+/// cache age, each with a 10 s limit in a task of its own (startup never waits for it). A failure
+/// keeps the old cache.
 pub(super) fn spawn_startup_model_refresh(state: &Shared) {
-    spawn_model_lists_within(state, nexo_providers::modellist::TTL, STARTUP_REFRESH_LIMIT);
+    spawn_model_lists_within(state, Duration::ZERO, STARTUP_REFRESH_LIMIT);
 }
 
 /// For local model servers (`Ollama`, `llama.cpp`, `LM Studio`), probes the live loaded context window

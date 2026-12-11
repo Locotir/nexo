@@ -308,7 +308,7 @@ mod catalogue_tests {
         let server = httpmock::MockServer::start_async().await;
         let mock = server
             .mock_async(|when, then| {
-                when.path("/models").query_param("client_version", "0.172.0");
+                when.path("/models").query_param("client_version", crate::probe::CODEX_CATALOG_CLIENT_VERSION);
                 then.status(200).json_body(json!({"models": []}));
             })
             .await;
@@ -326,7 +326,7 @@ mod catalogue_tests {
             .mock_async(|when, then| {
                 when.method(httpmock::Method::GET)
                     .path("/backend-api/codex/models")
-                    .query_param("client_version", "0.172.0")
+                    .query_param("client_version", crate::probe::CODEX_CATALOG_CLIENT_VERSION)
                     .header("authorization", "Bearer synthetic")
                     .header("chatgpt-account-id", "test-account");
                 then.status(200).json_body(json!({"models":[{

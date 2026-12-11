@@ -410,7 +410,9 @@ mod reasoning;
 #[cfg(test)]
 mod tests;
 
-pub use catalog::{anthropic_models, codex_models, copilot_models, openai_models, xai_models};
+pub use catalog::{
+    anthropic_models, codex_models, copilot_models, openai_models, xai_models, CODEX_CATALOG_CLIENT_VERSION,
+};
 pub(crate) use catalog::{codex_catalog_url, CODEX_EMPTY_CATALOG};
 use catalog::{gemini_models, lmstudio_info, u32_of};
 pub use details::{after_first_request, model_details, probe_local_loaded};
