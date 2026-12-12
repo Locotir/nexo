@@ -1,6 +1,7 @@
 //! The terminal's own side of the interface: the thread that reads its events, the hangup
 //! signals, the bell and desktop notification, and the external editor.
 
+use std::io::Write as _;
 use std::time::Duration;
 
 use crate::trace;
@@ -231,7 +232,11 @@ pub(crate) fn edit_file(path: &std::path::Path) -> anyhow::Result<()> {
         // the screen is the terminal's own while the editor runs: say where nexo went and how to return
         let name =
             std::path::Path::new(bin).file_name().map_or_else(|| bin.clone(), |n| n.to_string_lossy().into_owned());
-        println!("nexo: opening {} in {name}; save and quit {name} to come back", path.display());
+        let _ = writeln!(
+            std::io::stdout(),
+            "nexo: opening {} in {name}; save and quit {name} to come back",
+            path.display()
+        );
         let status = std::process::Command::new(nexo_core::shell::program(bin)).args(args).arg(path).status();
         match status {
             Ok(s) if s.success() => return Ok(()),

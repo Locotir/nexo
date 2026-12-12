@@ -1,5 +1,6 @@
 //! The run loop: takes the terminal until the person quits or the agent shuts down.
 
+use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 use nexo_core::agent::AgentHandle;
@@ -349,10 +350,10 @@ pub async fn run_with_configured_providers(
     drop(term);
     let hint = app.resume_hint();
     if let Some(text) = dump {
-        println!("{text}");
+        let _ = writeln!(std::io::stdout(), "{text}");
     }
     if let Some(h) = hint {
-        println!("{h}");
+        let _ = writeln!(std::io::stdout(), "{h}");
     }
     Ok(())
 }

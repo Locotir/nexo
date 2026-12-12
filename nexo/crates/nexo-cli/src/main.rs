@@ -2,6 +2,29 @@
 //! and the agent together and hands them to the TUI or runs one request
 //! headlessly.
 
+// A terminal can disappear while we report the very error that ended the TUI.
+// Keep diagnostics best effort and preserve the CLI's exit status for a closed pipe.
+macro_rules! eprintln {
+    () => { eprintln!("") };
+    ($($arg:tt)*) => {{ use std::io::Write as _; let _ = writeln!(std::io::stderr(), $($arg)*); }};
+}
+macro_rules! eprint {
+    ($($arg:tt)*) => {{ use std::io::Write as _; let _ = write!(std::io::stderr(), $($arg)*); }};
+}
+macro_rules! print {
+    ($($arg:tt)*) => {{ use std::io::Write as _; $crate::output(write!(std::io::stdout(), $($arg)*)); }};
+}
+macro_rules! println {
+    () => { println!("") };
+    ($($arg:tt)*) => {{ use std::io::Write as _; $crate::output(writeln!(std::io::stdout(), $($arg)*)); }};
+}
+
+fn output(result: std::io::Result<()>) {
+    if matches!(result, Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe) {
+        std::process::exit(141);
+    }
+}
+
 mod account;
 mod acp;
 mod antigravity;
