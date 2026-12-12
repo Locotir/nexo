@@ -62,6 +62,9 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(async move {
         // Keep the input receiver and sender alive while continuously producing events.
         let _ends = ends;
+        if std::env::var_os("PTY_IDLE").is_some() {
+            return std::future::pending::<()>().await;
+        }
         events.send(AgentEvent::TurnStart { turn: 1 }).unwrap();
         let mut next_context = Instant::now() + Duration::from_secs(1);
         let (mut view, mut history) = (4000, 8000);

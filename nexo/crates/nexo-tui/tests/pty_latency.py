@@ -4,6 +4,7 @@
 From the workspace root (with dependencies already cached for --offline):
 Build: CARGO_BUILD_JOBS=2 CARGO_TARGET_DIR=target nice cargo build --offline --locked -p nexo-tui --example pty_latency
 Run: nice python3 crates/nexo-tui/tests/pty_latency.py target/debug/examples/pty_latency
+Set PTY_KEYS=1 for individual key acknowledgements instead of paste and mouse.
 Measures paste and SGR mouse-motion injection -> Python recognition of the synchronized frame showing
 its marker / changed link style, including decoding, cell reconstruction and marker-search overhead;
 not pure TUI, frame-receipt or physical display latency. Reconstructs terminal
@@ -328,6 +329,20 @@ def run(binary, blocks, animations):
                         raise AssertionError('terminal frame exceeds 8 MiB')
         try:
             frame_until('PTY_FIXTURE_READY')
+            if os.getenv('PTY_KEYS'):
+                # Wait for the first live status update; exclude terminal startup probes.
+                frame_until(predicate=lambda: "race +600" in "".join(screen.cells[-1]))
+                times = []
+                for i in range(500):
+                    marker = 'Z' if i % 2 == 0 else 'Q'
+                    started = time.monotonic_ns()
+                    os.write(master, marker.encode())
+                    ended = frame_until(predicate=lambda: any(marker in row for row in screen.cells[-5:-1]))
+                    times.append((ended - started) / 1e6)
+                    os.write(master, b'\x7f')
+                    frame_until(predicate=lambda: not any(marker in row for row in screen.cells[-5:-1]))
+                report('key', times, blocks, animations)
+                return
             # Only the last row is the status bar, not the draft or transcript.
             # Both signs must actually be drawn, with the known effort chip, before timing.
             for sign in ('+', '-'):

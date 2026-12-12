@@ -26,6 +26,7 @@ pub enum Cue {
     ToolFailed,
     UserSent,
     UserQueued,
+    Thinking,
     Streaming,
     TurnDone,
     TurnCancelled,
@@ -60,7 +61,8 @@ impl crate::app::App {
     pub(crate) fn pulse_for(&mut self, ev: &nexo_core::agent::AgentEvent) {
         use nexo_core::agent::{AgentEvent as E, TurnEnd};
         let cue = match ev {
-            E::TextDelta { .. } | E::ReasoningDelta { .. } => Cue::Streaming,
+            E::ReasoningDelta { .. } => Cue::Thinking,
+            E::TextDelta { .. } => Cue::Streaming,
             E::ToolCall { name, .. } if name == "skill" => Cue::SkillLoaded,
             E::ToolCall { .. } => Cue::ToolStarted,
             E::ToolDone { output, .. } if output.is_error => Cue::ToolFailed,
@@ -116,17 +118,18 @@ const fn fx(cue: Cue, shape: Shape, tone: Tone, ms: u64, peak: f32, gap_ms: u64,
 }
 
 /// Every event and its pulse. One row per `Cue`, in the order of the enum.
-pub const TABLE: [Effect; 14] = [
+pub const TABLE: [Effect; 15] = [
     fx(Cue::SubLaunched, Shape::Split, Tone::Accent2, 900, 0.95, 0, false),
     fx(Cue::SubDone, Shape::Merge, Tone::Success, 800, 0.9, 0, false),
     fx(Cue::SubFailed, Shape::Merge, Tone::Error, 900, 0.95, 0, false),
     fx(Cue::SkillLoaded, Shape::Ripple { at: 15 }, Tone::Warn, 800, 0.85, 0, true),
     fx(Cue::ToolStarted, Shape::Run { rev: false, width: 10.0 }, Tone::Accent, 600, 0.9, 80, true),
     fx(Cue::ToolProgress, Shape::Ripple { at: 85 }, Tone::Info, 350, 0.7, 800, true),
-    fx(Cue::ToolAnswered, Shape::Run { rev: true, width: 7.0 }, Tone::Info, 500, 0.8, 80, true),
-    fx(Cue::ToolFailed, Shape::Flash, Tone::Error, 700, 0.7, 0, true),
+    fx(Cue::ToolAnswered, Shape::Run { rev: true, width: 7.0 }, Tone::Success, 500, 0.8, 80, true),
+    fx(Cue::ToolFailed, Shape::Run { rev: true, width: 12.0 }, Tone::Error, 700, 0.8, 80, true),
     fx(Cue::UserSent, Shape::Ripple { at: 90 }, Tone::Accent2, 750, 0.9, 0, false),
     fx(Cue::UserQueued, Shape::Ripple { at: 90 }, Tone::Warn, 750, 0.8, 0, false),
+    fx(Cue::Thinking, Shape::Merge, Tone::Info, 750, 0.42, 1000, true),
     fx(Cue::Streaming, Shape::Run { rev: false, width: 5.0 }, Tone::Accent2, 380, 0.6, 260, true),
     fx(Cue::TurnDone, Shape::Flash, Tone::Success, 700, 0.5, 0, false),
     fx(Cue::TurnCancelled, Shape::Flash, Tone::Warn, 600, 0.5, 0, false),
@@ -198,14 +201,30 @@ impl Pulses {
             let row = c.row();
             let ms = now.saturating_duration_since(*t).as_millis() as u64;
             if ms < row.ms {
-                act[m] = (row, ms as f32 / row.ms as f32);
+                let mut t = ms as f32 / row.ms as f32;
+                if matches!(c, Cue::SubDone | Cue::SubFailed) {
+                    // Ease into the meeting point before the two trails disappear.
+                    t *= 1.5 - 0.5 * t;
+                }
+                act[m] = (row, t);
                 m += 1;
             }
         }
         if m == 0 {
             return;
         }
-        for x in 0..n {
+        // A lone streaming pulse only touches a handful of cells even on a wide terminal.
+        let mut range = 0..n;
+        if m == 1 {
+            let (row, t) = act[0];
+            if let Shape::Run { rev, width } = row.shape {
+                let head = t * (n as f32 + width);
+                let start = (head - width) as usize;
+                let end = n.min(head.ceil() as usize);
+                range = if rev { n - end..n - start } else { start..end };
+            }
+        }
+        for x in range {
             let Some(cell) = buf.cell_mut((area.x + x as u16, area.y)) else { continue };
             if cell.symbol() != "─" {
                 continue;
@@ -379,6 +398,30 @@ mod tests {
 
     fn theme() -> Theme {
         Theme::pick("dark")
+    }
+
+    #[test]
+    fn a_single_trail_matches_a_full_scan_in_both_directions() {
+        let now = Instant::now();
+        let th = theme();
+        for cue in [Cue::Streaming, Cue::ToolFailed] {
+            let mut p = Pulses::default();
+            p.push(cue, now);
+            let row = cue.row();
+            for ms in (0..row.ms).step_by(7) {
+                let (mut b, area) = rule(79);
+                let mut expected = b.clone();
+                for x in 0..79 {
+                    let cell = &mut expected[(x, 0)];
+                    let k = level(row.shape, x as f32 + 0.5, 79.0, ms as f32 / row.ms as f32) * row.peak;
+                    if k > 0.01 {
+                        cell.fg = fade(&th, cell.fg, tone(&th, row.tone), k);
+                    }
+                }
+                p.paint(&mut b, area, &th, at(now, ms));
+                assert_eq!(b, expected);
+            }
+        }
     }
 
     #[test]
