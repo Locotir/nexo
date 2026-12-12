@@ -175,7 +175,7 @@ impl App {
             }
             let tool_start = next_scan_from.min(start).min(self.blocks.len());
             for i in tool_start..self.blocks.len() {
-                if !matches!(self.blocks[i], Block::Tool { .. } | Block::Group { .. }) {
+                if !matches!(self.blocks[i], Block::Tool { .. } | Block::Group { .. } | Block::Agent(_)) {
                     continue;
                 }
                 let is_live = match self.blocks[i] {

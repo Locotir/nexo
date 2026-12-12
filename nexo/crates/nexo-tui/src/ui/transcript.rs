@@ -83,10 +83,29 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
         let j = line - off;
         let mut l = if j < n { app.lines(bi, text_w)[j].clone() } else { Line::default() };
         // the first line in sight of a card whose head scrolled away shows the head instead
-        if line == scroll && j > 0 && j + 1 < n && sticky(&app.blocks[bi]) {
+        let sticky_head = line == scroll && j > 0 && j + 1 < n && sticky(&app.blocks[bi]);
+        if sticky_head {
             l = app.lines(bi, text_w)[0].clone().patch_style(Style::default().bg(theme.bg_alt));
         }
-        let t = app.fade(bi);
+        let mut t = app.fade(bi);
+        if on && j < n {
+            if j == 0 || sticky_head {
+                if let Some((position, colour)) = app.handoff(bi, now) {
+                    // Travel between the chat margin and the agent's target, never through a badge.
+                    let x = position * l.width().min(26) as f32;
+                    let mut col = 0;
+                    for span in &mut l.spans {
+                        let start = col;
+                        col += span.width();
+                        if span.style.bg.is_none() && start as f32 <= x + 2.0 && col as f32 >= x - 2.0 {
+                            span.style = span.style.fg(colour);
+                        }
+                    }
+                }
+            } else {
+                t = t.min(app.output_fade(bi, now));
+            }
+        }
         if t < 1.0 && !theme.mono {
             l = fade_in(l, &theme, t);
             if on && matches!(app.blocks[bi], crate::render::blocks::Block::User { .. }) {

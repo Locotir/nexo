@@ -551,3 +551,58 @@ fn live_agent_tick_keeps_height_but_repaints_face_on_run_and_task_card() {
         }
     }
 }
+
+#[test]
+fn handoff_and_output_frames() {
+    let (mut a, _rx) = bare();
+    a.opts.animations = true;
+    let start = Instant::now();
+    a.fx.clock = Some(start);
+    let mut launch = running("launch");
+    if let Block::Tool { name, .. } = &mut launch {
+        *name = "task".into();
+    }
+    a.push(launch);
+    let mut run = info("launch#7", "survey parser", SubState::Attached);
+    run.provider = Some("mock".into());
+    run.model = Some("model".into());
+    run.started_ms = nexo_core::mailbox::now_ms() as u64;
+    a.handle_agent(AgentEvent::SubState { info: run.clone() });
+    for (phase, offset, duration, key) in [
+        ("spawn", 0, FADE_MS, "explore"),
+        ("report", 500, crate::motion::RAIL_MS, "explore"),
+        ("output", 1000, crate::fx_stream::INK_MS, "result123"),
+    ] {
+        a.fx.clock = Some(start + Duration::from_millis(offset));
+        if phase == "report" {
+            run.state = SubState::Ok;
+            run.ended_ms = Some(run.started_ms + 500);
+            a.handle_agent(AgentEvent::SubState { info: run.clone() });
+        } else if phase == "output" {
+            a.push(running("check"));
+            a.tick_frame(false);
+            a.handle_agent(AgentEvent::ToolDone {
+                id: "check".into(),
+                output: ToolOutput::ok("result123\nmore"),
+                elapsed_ms: 20,
+            });
+            if let Some(Block::Tool { folded, .. }) = a.blocks.last_mut() {
+                *folded = false;
+            }
+        }
+        let mut last = None;
+        for ms in [0, duration / 2, duration] {
+            a.fx.clock = Some(start + Duration::from_millis(offset + ms));
+            a.tick_frame(false);
+            let buf = buf_of(&mut a, 96, 24);
+            let rows = crate::ui::rows_of(&buf);
+            let y = rows.iter().position(|r| r.contains(key)).unwrap_or_else(|| panic!("{rows:?}"));
+            let row = &rows[y];
+            let paint: Vec<_> = (0..60).map(|x| buf[(x, y as u16)].fg).collect();
+            let changes: Vec<_> = paint.iter().enumerate().filter(|(i, c)| *i == 0 || paint[*i - 1] != **c).collect();
+            println!("{phase} {ms}ms {} {changes:?}", row.trim_end());
+            assert_ne!(last.as_ref(), Some(&paint));
+            last = Some(paint);
+        }
+    }
+}

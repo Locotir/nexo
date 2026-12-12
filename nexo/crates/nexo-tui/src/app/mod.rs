@@ -511,7 +511,7 @@ struct Look {
     born: Option<Instant>,
     /// When it last opened, and how many lines it had before.
     opened: Option<(Instant, usize)>,
-    /// When a tool card stopped running, and whether it was running at the last tick.
+    /// When a tool card or agent stopped running, and whether it was running at the last tick.
     done_at: Option<Instant>,
     was_live: bool,
     /// Wrapped rows known to contain no link, relative to this cached render (end exclusive).

@@ -80,6 +80,37 @@ impl App {
         (ms < crate::render::markdown::SWEEP_MS).then_some(ms)
     }
 
+    /// The task header shows its first run, even when the registry row is hidden.
+    pub(crate) fn handoff(&self, i: usize, now: Instant) -> Option<(f32, ratatui::style::Color)> {
+        use nexo_core::subs::SubState;
+        let i = match &self.blocks[i] {
+            Block::Agent(_) => i,
+            Block::Tool { id, name, .. } if name == "task" => *self.tasks.by_call.get(id)?.first()?,
+            _ => return None,
+        };
+        let Block::Agent(run) = &self.blocks[i] else { return None };
+        let look = &self.looks[i];
+        let (at, colour) = match run.state {
+            SubState::Ok => (look.done_at?, self.theme.success),
+            SubState::Failed => (look.done_at?, self.theme.error),
+            SubState::Killed => return None,
+            _ => (look.born?, self.theme.accent2),
+        };
+        let duration = if run.running { FADE_MS } else { crate::motion::RAIL_MS };
+        let t = now.saturating_duration_since(at).as_millis() as f32 / duration as f32;
+        (t < 1.0).then_some((if run.running { t } else { 1.0 - t }, colour))
+    }
+
+    /// Output arrives later than its header. A replay has no live-to-done transition.
+    pub(crate) fn output_fade(&self, i: usize, now: Instant) -> f32 {
+        match (&self.blocks[i], self.looks[i].done_at) {
+            (Block::Tool { output: Some(_), .. }, Some(at)) => {
+                now.saturating_duration_since(at).as_millis() as f32 / crate::fx_stream::INK_MS as f32
+            }
+            _ => 1.0,
+        }
+    }
+
     /// How far block `i` has faded in (1 once it is settled).
     pub fn fade(&self, i: usize) -> f32 {
         match self.looks.get(i).and_then(|l| l.born) {
