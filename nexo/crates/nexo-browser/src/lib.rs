@@ -133,32 +133,6 @@ pub struct Browser {
     headless: bool,
 }
 
-#[cfg(target_os = "linux")]
-static LAUNCHER: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-
-/// Call before starting the CLI runtime. chromiumoxide owns the spawn, so use the
-/// same executable as a trampoline to arm the death signal before Chrome starts.
-#[cfg(target_os = "linux")]
-pub fn init_launcher() {
-    use std::os::unix::process::CommandExt;
-    LAUNCHER.get_or_init(|| ());
-    let Ok(parent) = std::env::var("NEXO_CHROME_PARENT") else { return };
-    let Some(exe) = std::env::var_os("NEXO_CHROME_EXEC") else { return };
-    // SAFETY: integer-only prctl operation. Check the parent after arming to
-    // cover death between spawn and prctl, including during browser startup.
-    let armed = unsafe {
-        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) == 0 && Some(libc::getppid()) == parent.parse().ok()
-    };
-    if armed {
-        let _ = std::process::Command::new(exe)
-            .env_remove("NEXO_CHROME_PARENT")
-            .env_remove("NEXO_CHROME_EXEC")
-            .args(std::env::args_os().skip(1))
-            .exec();
-    }
-    std::process::exit(1);
-}
-
 impl Browser {
     pub async fn launch(opts: LaunchOptions) -> Result<Browser> {
         let exe = profile::resolve_executable(opts.executable)?;
@@ -175,13 +149,6 @@ impl Browser {
                 .window_size(width, height)
                 .viewport(None)
                 .launch_timeout(platform::LAUNCH_TIMEOUT);
-            #[cfg(target_os = "linux")]
-            if LAUNCHER.get().is_some() {
-                cfg = cfg
-                    .chrome_executable("/proc/self/exe")
-                    .env("NEXO_CHROME_PARENT", std::process::id().to_string())
-                    .env("NEXO_CHROME_EXEC", exe.to_str().ok_or_else(|| Error::BadExecutable(exe.clone()))?);
-            }
             if no_sandbox {
                 cfg = cfg.no_sandbox();
             }

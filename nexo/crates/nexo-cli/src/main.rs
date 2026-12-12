@@ -99,8 +99,6 @@ fn run_browser_host() -> i32 {
 }
 
 fn main() {
-    #[cfg(target_os = "linux")]
-    nexo_browser::init_launcher();
     #[cfg(windows)]
     update::fix_store_start_folder();
     if browser_host_mode() {
