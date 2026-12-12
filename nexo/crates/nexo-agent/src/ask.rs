@@ -389,6 +389,10 @@ fetches run (writes and commands are refused). Find out what the work needs, ask
 theirs (ask_user), then call exit_plan with the plan in markdown: the steps, the files each one touches, how the \
 result will be checked. Do not start the work before the plan is approved.";
 
+/// Said once in the system prompt of a run nobody watches (outside plan mode, whose own directive says it).
+pub const HEADLESS_DIRECTIVE: &str = "Nobody can answer questions in this run: where a choice is open, take the most \
+reasonable one, finish the work and say what you chose.";
+
 /// Plan mode in a run nobody watches: nobody can answer questions, so the model decides.
 pub const PLAN_DIRECTIVE_HEADLESS: &str = "Plan mode is on. Explore and think; change nothing: only reads, searches \
 and page fetches run (writes and commands are refused). Nobody can answer questions in this run: where a choice is \

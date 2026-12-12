@@ -107,6 +107,10 @@ async fn a_failed_view_marks_the_usage_line_of_that_call_only() {
 }
 
 async fn runtime_in(d: &Path) -> Runtime {
+    runtime_with(d, None).await
+}
+
+async fn runtime_with(d: &Path, gate: Option<Arc<dyn PermissionGate>>) -> Runtime {
     std::env::set_var("NEXO_DATA_DIR", d);
     std::env::set_var("NEXO_MACHINE_MAP", "0");
     let mut config = Config::default();
@@ -127,7 +131,7 @@ async fn runtime_in(d: &Path) -> Runtime {
         tools: ToolSet::new(),
         client: Arc::new(Idle),
         resume: None,
-        gate: None,
+        gate,
         mail: None,
         mcp: None,
         model_pinned: false,
@@ -2258,5 +2262,36 @@ async fn automatic_goal_board_keeps_offered_tools_and_task_schema_byte_identical
     let task_exp = with_explicit.iter().find(|t| t.name == "task").expect("task tool offered");
     let props_exp = task_exp.parameters.get("properties").and_then(serde_json::Value::as_object).unwrap();
     assert!(props_exp.contains_key("project") && props_exp.contains_key("node_id"));
+    std::env::remove_var("NEXO_DATA_DIR");
+}
+
+/// A gate that refuses everything, as a headless run's does.
+struct Refuse;
+
+#[async_trait::async_trait]
+impl PermissionGate for Refuse {
+    async fn ask(&self, _: PermissionRequest) -> PermissionDecision {
+        PermissionDecision::Deny { reason: None }
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn only_a_headless_run_is_told_nobody_can_answer() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let interactive = runtime_in(d.path()).await;
+    let (system, again) = {
+        let st = interactive.state.lock().await;
+        (st.system.clone(), full_system(&st))
+    };
+    assert!(!system.contains(crate::ask::HEADLESS_DIRECTIVE), "{system}");
+    assert!(!system.contains("Nobody can answer"), "{system}");
+    assert_eq!(system, again);
+    let headless = runtime_with(d.path(), Some(Arc::new(Refuse))).await;
+    let st = headless.state.lock().await;
+    assert_eq!(st.system.matches(crate::ask::HEADLESS_DIRECTIVE).count(), 1, "{}", st.system);
+    // the same text every round: the cached prefix holds
+    assert_eq!(st.system, full_system(&st));
     std::env::remove_var("NEXO_DATA_DIR");
 }

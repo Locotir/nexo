@@ -22,6 +22,9 @@ pub(in crate::turn) fn full_system(st: &State) -> String {
             None => crate::ask::PLAN_DIRECTIVE_HEADLESS,
         };
         base = format!("{base}\n\n{directive}");
+    } else if st.alone {
+        // stable for the run, so the cached prefix holds; an interactive session's prompt is unchanged
+        base = format!("{base}\n\n{}", crate::ask::HEADLESS_DIRECTIVE);
     }
     if let Some(work) = super::super::work::coordinator_prompt(&prompt_projects(st)) {
         base = format!("{base}\n\n{work}");
