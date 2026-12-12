@@ -16,6 +16,13 @@ pub const MAX_WAIT_S: u64 = 600;
 
 pub struct Jobs;
 
+fn job_id(args: &Value) -> Option<u32> {
+    match args.get("id")? {
+        Value::String(s) => s.trim().parse().ok(),
+        n => u32::try_from(n.as_u64()?).ok(),
+    }
+}
+
 fn row(j: &JobInfo) -> String {
     let kind = match j.kind {
         JobKind::Shell => "shell",
@@ -79,8 +86,8 @@ impl Tool for Jobs {
     }
 
     fn summary_live(&self, args: &Value, jobs: &nexo_core::jobs::Jobs) -> String {
-        let id = int_arg(args, "id");
-        let job = id.and_then(|i| jobs.get(i as u32));
+        let id = job_id(args);
+        let job = id.and_then(|i| jobs.get(i));
         let (Some(id), Some(job)) = (id, job) else { return self.summary(args) };
         // what the job is: a shell command, or a sub-agent by its task
         let what = one_line(&job.label, 48);
@@ -100,7 +107,7 @@ impl Tool for Jobs {
 
     async fn run(&self, args: Value, ctx: &ToolContext) -> ToolOutput {
         let action = str_arg(&args, "action").unwrap_or("list");
-        let id = int_arg(&args, "id").map(|i| i as u32);
+        let id = job_id(&args);
         match (action, id) {
             ("list", _) => {
                 let all = ctx.jobs.list();
@@ -193,6 +200,14 @@ impl Tool for Jobs {
 mod tests {
     use super::*;
     use crate::bash::Bash;
+
+    #[test]
+    fn job_ids_never_wrap_or_round() {
+        for id in [json!(-1), json!(4294967297u64), json!("4294967297"), json!(1.5)] {
+            assert_eq!(job_id(&json!({"id": id})), None);
+        }
+        assert_eq!(job_id(&json!({"id": "4294967295"})), Some(u32::MAX));
+    }
 
     #[test]
     fn a_wait_on_a_job_names_the_job_and_says_how_long_it_may_wait() {
