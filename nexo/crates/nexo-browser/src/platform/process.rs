@@ -3,9 +3,12 @@
 //! chromiumoxide kills the main browser process when its handle is dropped, but not when nexo itself dies
 //! without running destructors (a crash, a `taskkill`, closing the console), and it never touches the helper
 //! processes. On Windows the browser is therefore put in a job object that kills everything in it when its
-//! handle closes, which the OS does when nexo exits however it exits. On Linux and macOS nothing more is done
-//! there: the helpers exit with the main browser process, but after a `kill -9` of nexo the browser itself keeps
-//! running, and a kept profile stays locked until it is closed (the next launch then says which browser holds it).
+//! handle closes, which the OS does when nexo exits however it exits. On Linux a small watcher shell holds the
+//! read end of a pipe only nexo writes to; when nexo is gone without a clean close (a `kill -9` included) the pipe
+//! ends, and the watcher kills every process on the profile and deletes a throwaway profile. A parent-death signal
+//! would not do: it fires when the spawning thread exits, and the browser is spawned from a runtime worker that can
+//! be retired. On macOS nothing more is done: after a `kill -9` of nexo the browser itself keeps running, and a
+//! kept profile stays locked until it is closed (the next launch then says which browser holds it).
 //!
 //! The browser binaries are GUI-subsystem programs (`chrome.exe`, `msedge.exe`, `brave.exe`), so launching
 //! them never opens a console window; nothing in this crate starts a console program.
@@ -19,6 +22,9 @@ pub struct ProcessGuard {
     #[cfg(unix)]
     /// Browser main PID; sent SIGTERM if dropped without a clean `Browser::close`.
     pid: Option<i32>,
+    #[cfg(target_os = "linux")]
+    /// Held for its Drop: ends the browser when nexo is gone, see [`ProcessGuard::watch`].
+    watcher: Option<watcher::Watcher>,
 }
 
 impl ProcessGuard {
@@ -31,7 +37,11 @@ impl ProcessGuard {
         }
         #[cfg(unix)]
         {
-            ProcessGuard { pid: pid.and_then(|p| i32::try_from(p).ok()).filter(|&p| p > 1) }
+            ProcessGuard {
+                pid: pid.and_then(|p| i32::try_from(p).ok()).filter(|&p| p > 1),
+                #[cfg(target_os = "linux")]
+                watcher: None,
+            }
         }
         #[cfg(not(any(windows, unix)))]
         {
@@ -40,11 +50,29 @@ impl ProcessGuard {
         }
     }
 
+    /// On Linux, ends every process on the profile `dir`, and deletes `dir` when `remove`, once this guard is
+    /// dropped without [`ProcessGuard::disarm`] or nexo dies without dropping it. Failing to start the watcher
+    /// is not an error: the browser then only dies with its handle. Elsewhere it does nothing.
+    pub fn watch(&mut self, dir: &std::path::Path, remove: bool) {
+        #[cfg(target_os = "linux")]
+        {
+            self.watcher = watcher::Watcher::start(dir, remove);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (dir, remove);
+    }
+
     /// Marks the browser as already cleanly closed so Unix `Drop` does not signal a reused PID.
     pub fn disarm(&mut self) {
         #[cfg(unix)]
         {
             self.pid = None;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if let Some(w) = self.watcher.take() {
+                w.disarm();
+            }
         }
     }
 
@@ -69,6 +97,69 @@ impl Drop for ProcessGuard {
             // SAFETY: sends SIGTERM to the launched Chromium child pid when Browser is dropped unclosed.
             unsafe {
                 libc::kill(pid, libc::SIGTERM);
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod watcher {
+    use std::io::Write;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Child, ChildStdin, Command, Stdio};
+
+    /// `$1` the profile, `$2` 1 to delete it. A line on stdin is a clean close; the end of stdin without one means
+    /// nexo is gone: kill whatever has exactly `--user-data-dir=$1` (as `holders` matches) until nothing does.
+    const SCRIPT: &str = r#"read -r x && exit 0
+n="--user-data-dir=$1"
+for t in 1 2 3 4 5 6 7 8 9 10; do
+  p=$(ps -axww -o pid=,args= | N="$n" awk '{ s = $0; n = ENVIRON["N"]; while ((i = index(s, n)) > 0) { c = substr(s, i + length(n), 1); if (c == "" || c == " ") { print $1; next } s = substr(s, i + 1) } }')
+  [ -z "$p" ] && break
+  kill -KILL $p 2>/dev/null
+  sleep 0.2
+done
+[ "$2" = 1 ] && rm -rf -- "$1"
+"#;
+
+    /// The watcher process and the write end of its stdin, which no other process holds (std pipes are close-on-exec).
+    #[derive(Debug)]
+    pub struct Watcher {
+        child: Option<Child>,
+        stdin: Option<ChildStdin>,
+    }
+
+    impl Watcher {
+        pub fn start(dir: &std::path::Path, remove: bool) -> Option<Watcher> {
+            let mut child = Command::new("/bin/sh")
+                .args(["-c", SCRIPT, "nexo-browser-watch"])
+                .arg(dir)
+                .arg(if remove { "1" } else { "0" })
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .current_dir("/")
+                // its own process group: a Ctrl-C, Ctrl-Z or hangup of the terminal must not end it before nexo
+                .process_group(0)
+                .spawn()
+                .ok()?;
+            let stdin = child.stdin.take();
+            Some(Watcher { child: Some(child), stdin })
+        }
+
+        /// The browser was closed cleanly: the watcher exits without touching anything.
+        pub fn disarm(mut self) {
+            if let Some(mut s) = self.stdin.take() {
+                let _ = s.write_all(b"\n");
+            }
+        }
+    }
+
+    impl Drop for Watcher {
+        fn drop(&mut self) {
+            drop(self.stdin.take());
+            if let Some(mut child) = self.child.take() {
+                // reaped off this thread, so dropping never waits for the cleanup
+                let _ = std::thread::Builder::new().name("nexo-browser-watch".into()).spawn(move || child.wait());
             }
         }
     }
@@ -349,6 +440,53 @@ mod tests {
     #[test]
     fn adopting_nothing_is_harmless() {
         assert!(!ProcessGuard::adopt(None).contained());
+    }
+
+    #[cfg(target_os = "linux")]
+    mod watch {
+        use super::super::*;
+        use std::process::{Child, Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        /// A stand-in browser on `dir`: a shell whose arguments name that profile, blocked reading a pipe.
+        fn fake_browser(dir: &std::path::Path) -> Child {
+            Command::new("/bin/sh")
+                .args(["-c", "read -r x", "fake-browser"])
+                .arg(format!("--user-data-dir={}", dir.display()))
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap()
+        }
+
+        #[test]
+        fn a_guard_gone_without_a_clean_close_ends_the_browser_and_deletes_its_profile() {
+            let dir = tempfile::tempdir().unwrap().keep();
+            let mut browser = fake_browser(&dir);
+            let mut guard = ProcessGuard::adopt(None);
+            guard.watch(&dir, true);
+            // the watcher's pipe ends here exactly as it does when nexo is killed
+            drop(guard);
+            let start = Instant::now();
+            while browser.try_wait().unwrap().is_none() || dir.exists() {
+                assert!(start.elapsed() < Duration::from_secs(10), "the browser or its profile outlived the guard");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+
+        #[test]
+        fn a_disarmed_guard_leaves_the_browser_and_its_profile_alone() {
+            let d = tempfile::tempdir().unwrap();
+            let mut browser = fake_browser(d.path());
+            let mut guard = ProcessGuard::adopt(None);
+            guard.watch(d.path(), true);
+            guard.disarm();
+            drop(guard);
+            std::thread::sleep(Duration::from_millis(500));
+            let alive = browser.try_wait().unwrap().is_none();
+            let _ = browser.kill();
+            let _ = browser.wait();
+            assert!(alive && d.path().exists());
+        }
     }
 
     #[cfg(windows)]

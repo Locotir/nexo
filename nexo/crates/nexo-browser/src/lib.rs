@@ -168,7 +168,8 @@ impl Browser {
             }
             Err(e) => return Err(e.into()),
         };
-        let guard = platform::ProcessGuard::adopt(chrome.get_mut_child().and_then(|c| c.as_mut_inner().id()));
+        let mut guard = platform::ProcessGuard::adopt(chrome.get_mut_child().and_then(|c| c.as_mut_inner().id()));
+        guard.watch(&dir, profile.is_some());
         // The event stream must be polled before the first command or every command hangs.
         let handler = tokio::spawn(async move { while events.next().await.is_some() {} });
         let buffers = events::Buffers::default();
