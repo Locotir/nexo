@@ -186,10 +186,8 @@ impl Tool for Jobs {
                 Some(j) if !j.status.running() => {
                     ToolOutput::ok(format!("job {id} had already ended: {}", j.status.word()))
                 }
-                Some(_) => {
-                    ctx.jobs.kill(id);
-                    ToolOutput::ok(format!("job {id} stopped"))
-                }
+                Some(_) if ctx.jobs.kill(id) => ToolOutput::ok(format!("job {id} stopped")),
+                Some(_) => ToolOutput::error(format!("jobs: job {id} ended before it could be stopped")),
             },
             (other, _) => ToolOutput::error(format!("jobs: unknown action `{other}` (list, output or kill)")),
         }
