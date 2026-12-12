@@ -238,7 +238,9 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
             Modal::Jobs(v) => {
                 let title;
                 let lines;
-                (title, lines, pinned, job_rows, job_at) = v.modal_body(inner_w, &theme);
+                // the room under the border and the keys
+                let rows = usize::from(max_h.saturating_sub(4));
+                (title, lines, pinned, job_rows, job_at) = v.modal_body(inner_w, rows, &theme);
                 (title, lines, None)
             }
             Modal::Mcp(v) => {

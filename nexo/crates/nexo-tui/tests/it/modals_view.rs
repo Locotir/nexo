@@ -470,3 +470,50 @@ fn esc_on_the_session_picker_leaves_nothing_of_it_on_screen() {
         assert!(!shut.contains("Sessions"), "animations={animations}\n{shut}");
     }
 }
+
+/// The jobs window takes the height of the screen: it is measured again once the output comes in (the agent
+/// answers after the window opens), and a taller screen shows more lines of each job's output.
+#[test]
+fn the_jobs_window_grows_with_the_screen_once_the_output_comes_in() {
+    use nexo_core::jobs::{JobInfo, JobKind, JobStatus, JobTail};
+    let open = |h: u16| {
+        let mut a = app();
+        let job = |id| JobInfo {
+            id,
+            kind: JobKind::Shell,
+            label: format!("make target{id}"),
+            status: JobStatus::Running,
+            elapsed_ms: 5_000,
+            lines: 40,
+            held: false,
+        };
+        a.handle_agent(AgentEvent::Jobs { jobs: (1..=3).map(job).collect() });
+        a.run_command(nexo_tui::commands::Command::Jobs(None));
+        draw(&mut a, 100, h);
+        let text = |id| (1..=40).map(|k| format!("out{id} line {k}")).collect::<Vec<_>>().join("\n");
+        a.handle_agent(AgentEvent::JobTails {
+            tails: (1..=3).map(|id| JobTail { id, ended_ago_ms: None, text: text(id) }).collect(),
+        });
+        a
+    };
+    let mut seen = Vec::new();
+    for h in [24u16, 40, 60] {
+        let mut a = open(h);
+        let rows = draw(&mut a, 100, h);
+        let n = rows.iter().filter(|r| r.contains(" line ")).count();
+        let t = std::time::Instant::now();
+        for _ in 0..50 {
+            draw(&mut a, 100, h);
+        }
+        eprintln!("jobs window at 100x{h}: {n} output rows, {} us a frame", t.elapsed().as_micros() / 50);
+        // the draft and the state line stay in sight
+        assert!(!rows[usize::from(h) - 1].trim().is_empty(), "{}", rows.join("\n"));
+        seen.push(n);
+    }
+    assert!(seen[0] >= 6, "each job keeps two lines of output on a 24-row screen: {seen:?}");
+    assert!(seen[0] < seen[1] && seen[1] < seen[2], "a taller screen shows more: {seen:?}");
+    // small screens still draw
+    for (w, h) in [(30, 8), (44, 12)] {
+        draw(&mut open(h), w, h);
+    }
+}

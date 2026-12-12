@@ -1301,7 +1301,11 @@ fn the_jobs_window_lists_running_then_ended_jobs_with_their_output_and_opens_one
             JobTail {
                 id: 1,
                 ended_ago_ms: Some(90_000),
-                text: "running 2 tests\ntest a ... ok\ntest b ... FAILED".into(),
+                // longer than the most a job shows in the list (the window grows with the screen)
+                text: format!(
+                    "running 2 tests\n{}test b ... FAILED",
+                    (1..=14).map(|k| format!("test a{k} ... ok\n")).collect::<String>()
+                ),
             },
             JobTail { id: 2, ended_ago_ms: None, text: "ready on :3000".into() },
             JobTail { id: 3, ended_ago_ms: Some(5_000), text: "built".into() },

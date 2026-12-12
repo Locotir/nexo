@@ -13,8 +13,9 @@ use crate::modal::ModalOut;
 use crate::render::wrap::{truncate, width};
 use crate::theme::Theme;
 
-/// Lines of output each job shows in the list.
+/// Lines of output each job shows in the list, at the least and at the most (a tall screen gives more).
 const PREVIEW: usize = 2;
+const PREVIEW_MAX: usize = 12;
 /// How often the open window asks for the output again.
 const REFRESH: Duration = Duration::from_millis(1000);
 
@@ -253,6 +254,18 @@ impl JobsView {
     /// The body at `w` columns: the lines, the line each job's row starts at (the list) and the line
     /// to keep in sight.
     pub fn lines(&self, w: usize, theme: &Theme) -> (Vec<Line<'static>>, Vec<usize>, usize) {
+        self.lines_in(w, 0, theme)
+    }
+
+    /// Output lines each job shows in the list when `rows` rows are free: the jobs share the room, each
+    /// keeping its head row (and the ended ones their heading and gap).
+    fn preview(&self, rows: usize) -> usize {
+        let n = self.len().max(1);
+        (rows.saturating_sub(n + 2) / n).clamp(PREVIEW, PREVIEW_MAX)
+    }
+
+    /// [`Self::lines`] for a window with `rows` rows for its body.
+    fn lines_in(&self, w: usize, rows: usize, theme: &Theme) -> (Vec<Line<'static>>, Vec<usize>, usize) {
         if self.is_empty() {
             let empty = vec![
                 Line::from(Span::styled("⚙", theme.dim2())).centered(),
@@ -276,6 +289,7 @@ impl JobsView {
         let mut lines = Vec::new();
         let mut starts = Vec::new();
         let mut ended_header = false;
+        let preview = self.preview(rows);
         for (i, j) in self.order().into_iter().enumerate() {
             if !self.monitors && !j.status.running() && !ended_header {
                 if i > 0 {
@@ -290,7 +304,7 @@ impl JobsView {
             lines.push(row);
             let tail = self.tail(j.id).map(|t| t.text.as_str()).unwrap_or("");
             let all: Vec<&str> = tail.lines().filter(|l| !l.trim().is_empty()).collect();
-            for l in &all[all.len().saturating_sub(PREVIEW)..] {
+            for l in &all[all.len().saturating_sub(preview)..] {
                 let text = truncate(&l.replace('\t', "    "), w.saturating_sub(6));
                 lines.push(Line::from(Span::styled(format!("      {text}"), theme.dim())));
             }
@@ -387,13 +401,14 @@ fn status_text(j: &JobInfo, tail: Option<&JobTail>) -> String {
 
 impl JobsView {
     /// What the dialog draws for this view: title, body lines, the rows pinned under it, the line
-    /// each job starts at and the one to keep in sight.
+    /// each job starts at and the one to keep in sight. `rows`: the most the body can take on this screen.
     pub(crate) fn modal_body(
         &self,
         inner_w: usize,
+        rows: usize,
         theme: &Theme,
     ) -> (String, Vec<Line<'static>>, Vec<Line<'static>>, Vec<usize>, usize) {
-        let (lines, starts, at) = self.lines(inner_w, theme);
+        let (lines, starts, at) = self.lines_in(inner_w, rows, theme);
         let job_rows = starts;
         let job_at = at;
         let pinned = vec![Line::default(), self.keys(inner_w, theme)];
@@ -404,7 +419,7 @@ impl JobsView {
     pub(crate) fn modal_scroll(&mut self, job_at: usize, body_h: usize, body_len: usize) -> usize {
         if !self.detail {
             // the selected job and its lines stay in view
-            let end = job_at + 1 + 2;
+            let end = job_at + 1 + self.preview(body_h);
             self.scroll = end.saturating_sub(body_h);
         }
         self.scroll = self.scroll.min(body_len.saturating_sub(body_h));
@@ -413,7 +428,8 @@ impl JobsView {
 
     /// What makes this dialog the same dialog from frame to frame.
     pub(crate) fn size_hash(&self, h: &mut impl std::hash::Hasher) {
-        std::hash::Hash::hash(&(7u8, self.is_empty()), h)
+        // the output comes in after the window opens, and an opened job reads its own: each takes its height
+        std::hash::Hash::hash(&(7u8, self.is_empty(), self.detail, self.tails.is_empty()), h)
     }
 }
 
