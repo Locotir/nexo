@@ -214,7 +214,7 @@ pub(super) const ALL: &[Builtin] = &[
     },
     Builtin {
         name: "documents",
-        description: "Create, edit or extract PDF, DOCX, XLSX, PPTX, CSV or Markdown files programmatically while preserving structure, formulas and layout via rendered visual checks. Not for app UIs (unslop).",
+        description: "Create or edit document files (PDF, DOCX, XLSX, PPTX, CSV or Markdown) as the deliverable. Not for writing code that reads CSV or other data files.",
         body: r##"Contract: inspect source structure first, edit programmatically without corrupting hidden metadata/formulas, and verify both machine integrity and visually rendered pages/slides.
 
 1. Inspect before modifying: check format, encoding/BOM, line endings (preserve CRLF/LF), tracked changes, macros, formulas, fonts, and embedded objects. Always preserve original source files or work on an explicit target path.
