@@ -70,7 +70,9 @@ impl Browser {
             }
             (page, t.active())
         };
-        page.close().await?;
+        // Page.close runs beforeunload and can wait indefinitely for a human.
+        use chromiumoxide::cdp::browser_protocol::target::CloseTargetParams;
+        self.chrome.execute(CloseTargetParams::new(page.target_id().clone())).await?;
         next.bring_to_front().await?;
         Ok(())
     }

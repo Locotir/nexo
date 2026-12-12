@@ -303,10 +303,12 @@ async fn history_reload_and_tabs() {
     assert_eq!(tabs.len(), 2);
     assert!(tabs[1].active && !tabs[0].active && tabs[1].url == one);
     assert_eq!(browser.read_text(Some("#p")).await.unwrap(), "page one");
+    browser.click_xy(10.0, 10.0, Modifiers::default()).await.unwrap();
+    browser.eval("window.onbeforeunload = () => true; true").await.unwrap();
     browser.tab_switch(0).await.unwrap();
     assert_eq!(browser.read_text(Some("#p")).await.unwrap(), "page two");
     assert!(matches!(browser.tab_switch(5).await, Err(Error::Unusable { .. })));
-    browser.tab_close(1).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), browser.tab_close(1)).await.unwrap().unwrap();
     assert_eq!(browser.tabs().await.unwrap().len(), 1);
     assert!(matches!(browser.tab_close(0).await, Err(Error::Unusable { .. })));
     assert_eq!(browser.read_text(Some("#p")).await.unwrap(), "page two");
