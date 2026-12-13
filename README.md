@@ -63,6 +63,8 @@ Each call then gets one fresh tail at the very end: the exact lines from hidden 
 curl -fsSL https://raw.githubusercontent.com/Locotir/nexo/main/install.sh | sh
 ```
 
+**Arch Linux (AUR)**: install [`nexo-bin`](https://aur.archlinux.org/packages/nexo-bin) with an AUR helper, for example `yay -S nexo-bin`. Update it with your package manager rather than `nexo update`.
+
 **Windows** (PowerShell, to `%LOCALAPPDATA%\Programs\nexo`):
 
 ```powershell
@@ -83,7 +85,7 @@ nexo checks for a newer release in the background; `nexo update` installs it. Tu
 
 For the shell installer, remove `~/.local/bin/nexo` (or `nexo` in `NEXO_INSTALL_DIR`) and remove the lines marked `# nexo` from your shell startup files. Remove `~/.config/fish/conf.d/nexo.fish` if the installer created it.
 For the Windows installer, remove `%LOCALAPPDATA%\Programs\nexo` (or the folder set by `NEXO_INSTALL_DIR`) and remove that folder from your user PATH in Windows environment settings.
-For package installs, run `brew uninstall nexo`, `scoop uninstall nexo`, or `cargo uninstall nexo-cli`, respectively.
+For AUR installs, run `sudo pacman -R nexo-bin`. For other package installs, run `brew uninstall nexo`, `scoop uninstall nexo`, or `cargo uninstall nexo-cli`, respectively.
 The installers may also install Rust and C/C++ build tools when building from source. Remove those separately if no longer needed.
 To remove settings, credentials, sessions and cache, delete `~/.nexo` (`%USERPROFILE%\.nexo` on Windows), and any custom `NEXO_CONFIG_DIR`, `NEXO_DATA_DIR`, `NEXO_CACHE_DIR` or `NEXO_AUTH_FILE` paths. Project `.nexo` folders can contain settings and worktrees; inspect them before removal.
 
