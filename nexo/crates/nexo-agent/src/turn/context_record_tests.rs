@@ -1681,14 +1681,15 @@ async fn anthropic_historical_signed_thinking_evicted_before_window_fit() {
     let old_img =
         Part::Image { source: nexo_core::message::ImageSource::Url { url: "https://example.invalid/shot.png".into() } };
     let mut history = vec![anchor.clone(), Message::new(Role::User, vec![Part::text("early shot"), old_img])];
-    // 14 historical Claude Opus 5.5 turns each carrying ~22 KB of signed thinking (~308 KB > 120k window).
+    // 14 historical Claude Opus 5.5 turns each carrying ~88 KB of signed thinking: ~22k tokens each at the four
+    // characters a token Anthropic's own thinking counts at, ~308k in all against a 120k window.
     for i in 0..14 {
         history.push(Message::new(
             Role::Assistant,
             vec![
                 Part::Reasoning {
-                    text: format!("thought {i}: {}", "t".repeat(10_000)),
-                    signature: Some("S".repeat(12_000)),
+                    text: format!("thought {i}: {}", "t".repeat(40_000)),
+                    signature: Some("S".repeat(48_000)),
                     encrypted: None,
                     model: Some("claude-opus-5-5".into()),
                 },
