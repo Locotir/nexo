@@ -113,6 +113,117 @@ pub fn unsafe_char(c: char) -> bool {
         )
 }
 
+/// The code points whose width moved after the Unicode tables the layout counts with (15.1, the
+/// `unicode-width` that ratatui pins) up to Unicode 17: first, last, and the width a terminal on the
+/// newer tables draws them at. The I Ching trigrams (U+2630 and the rest) became wide in Unicode 16:
+/// a terminal draws two cells where the layout counted one, every later cell of the row lands one
+/// column right, the last one wraps onto the next row, and the cells the frame diff never rewrites
+/// stay on screen (a doubled letter, a time with a stray digit, old pieces of the scrollbar).
+const MOVED: &[(char, char, u8)] = &[
+    ('\u{0897}', '\u{0897}', 0),
+    ('\u{1715}', '\u{1715}', 0),
+    ('\u{1734}', '\u{1734}', 0),
+    ('\u{1ACF}', '\u{1ADD}', 0),
+    ('\u{1AE0}', '\u{1AEB}', 0),
+    ('\u{1B44}', '\u{1B44}', 0),
+    ('\u{1BAA}', '\u{1BAA}', 0),
+    ('\u{1BF2}', '\u{1BF3}', 0),
+    ('\u{2630}', '\u{2637}', 2),
+    ('\u{268A}', '\u{268F}', 2),
+    ('\u{31E4}', '\u{31E5}', 2),
+    ('\u{4DC0}', '\u{4DFF}', 2),
+    ('\u{A953}', '\u{A953}', 0),
+    ('\u{A9C0}', '\u{A9C0}', 0),
+    ('\u{10D69}', '\u{10D6D}', 0),
+    ('\u{10EFA}', '\u{10EFC}', 0),
+    ('\u{111C0}', '\u{111C0}', 0),
+    ('\u{11235}', '\u{11235}', 0),
+    ('\u{1134D}', '\u{1134D}', 0),
+    ('\u{113B8}', '\u{113B8}', 0),
+    ('\u{113BB}', '\u{113C0}', 0),
+    ('\u{113C2}', '\u{113C2}', 0),
+    ('\u{113C5}', '\u{113C5}', 0),
+    ('\u{113C7}', '\u{113C9}', 0),
+    ('\u{113CE}', '\u{113D2}', 0),
+    ('\u{113E1}', '\u{113E2}', 0),
+    ('\u{116B6}', '\u{116B6}', 0),
+    ('\u{1171E}', '\u{1171E}', 1),
+    ('\u{1193D}', '\u{1193D}', 0),
+    ('\u{11A3A}', '\u{11A3A}', 1),
+    ('\u{11B60}', '\u{11B60}', 0),
+    ('\u{11B62}', '\u{11B64}', 0),
+    ('\u{11B66}', '\u{11B66}', 0),
+    ('\u{11F41}', '\u{11F41}', 0),
+    ('\u{11F5A}', '\u{11F5A}', 0),
+    ('\u{1611E}', '\u{16129}', 0),
+    ('\u{1612D}', '\u{1612F}', 0),
+    ('\u{16FF0}', '\u{16FF1}', 0),
+    ('\u{16FF2}', '\u{16FF6}', 2),
+    ('\u{187F8}', '\u{187FF}', 2),
+    ('\u{18CFF}', '\u{18CFF}', 2),
+    ('\u{18D09}', '\u{18D1E}', 2),
+    ('\u{18D80}', '\u{18DF2}', 2),
+    ('\u{1D166}', '\u{1D166}', 0),
+    ('\u{1D16D}', '\u{1D16D}', 0),
+    ('\u{1D300}', '\u{1D356}', 2),
+    ('\u{1D360}', '\u{1D376}', 2),
+    ('\u{1E5EE}', '\u{1E5EF}', 0),
+    ('\u{1E6E3}', '\u{1E6E3}', 0),
+    ('\u{1E6E6}', '\u{1E6E6}', 0),
+    ('\u{1E6EE}', '\u{1E6EF}', 0),
+    ('\u{1E6F5}', '\u{1E6F5}', 0),
+    ('\u{1F6D8}', '\u{1F6D8}', 2),
+    ('\u{1FA89}', '\u{1FA8A}', 2),
+    ('\u{1FA8E}', '\u{1FA8F}', 2),
+    ('\u{1FABE}', '\u{1FABE}', 2),
+    ('\u{1FAC6}', '\u{1FAC6}', 2),
+    ('\u{1FAC8}', '\u{1FAC8}', 2),
+    ('\u{1FACD}', '\u{1FACD}', 2),
+    ('\u{1FADC}', '\u{1FADC}', 2),
+    ('\u{1FADF}', '\u{1FADF}', 2),
+    ('\u{1FAE9}', '\u{1FAEA}', 2),
+    ('\u{1FAEF}', '\u{1FAEF}', 2),
+];
+
+/// The width a terminal on newer Unicode tables draws `c` at, when it is not the width the layout counts.
+pub fn moved_width(c: char) -> Option<usize> {
+    if c < '\u{0897}' {
+        return None;
+    }
+    let i = MOVED.partition_point(|&(_, last, _)| last < c);
+    MOVED.get(i).filter(|&&(first, _, _)| first <= c).map(|&(_, _, w)| usize::from(w))
+}
+
+/// `s` with each code point whose width moved (see [`moved_width`]) drawn as what every table
+/// counts at the layout's width: a narrow glyph of the same family for one that grew wide, a space
+/// for a mark that became zero-width, nothing for one that was zero-width. None when nothing moved.
+pub fn steady(s: &str) -> Option<String> {
+    if !s.chars().any(|c| moved_width(c).is_some()) {
+        return None;
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if moved_width(c).is_none() {
+            out.push(c);
+            continue;
+        }
+        match unicode_width::UnicodeWidthChar::width(c).unwrap_or(0) {
+            0 => {}
+            1 => out.push(match (c, moved_width(c)) {
+                (_, Some(0)) => ' ',
+                // trigrams, hexagrams and the Tai Xuan Jing tetragrams: stacked lines
+                ('\u{2630}'..='\u{2637}' | '\u{4DC0}'..='\u{4DFF}' | '\u{1D300}'..='\u{1D356}', _) => '≡',
+                ('\u{268A}'..='\u{268B}', _) => '-',
+                ('\u{268C}'..='\u{268F}', _) => '=',
+                ('\u{1D360}'..='\u{1D376}', _) => '|',
+                _ => '▯',
+            }),
+            w => out.extend(std::iter::repeat_n(' ', w)),
+        }
+    }
+    Some(out)
+}
+
 /// `s` on one line: cleaned, and its line breaks as spaces. For labels and names that a bar or a
 /// table draws in a single row.
 pub fn one_line(s: &str) -> String {
@@ -428,6 +539,50 @@ mod tests {
         assert_eq!(strip_escapes("\x1b]8;;http://x\x07link\x1b]8;;\x1b\\"), "link");
         assert_eq!(strip_escapes("a\x07b\x00c\x7fd"), "abcd");
         assert_eq!(strip_escapes("a\r\nb\rc\n"), "a\nb\nc\n");
+    }
+
+    #[test]
+    fn a_moved_code_point_keeps_the_layouts_width_under_every_table() {
+        use unicode_width::UnicodeWidthChar;
+        assert_eq!(moved_width('\u{2630}'), Some(2), "Unicode 16 draws the trigram wide");
+        assert_eq!(moved_width('\u{2261}'), None);
+        assert_eq!(moved_width('a'), None);
+        assert!(MOVED.windows(2).all(|p| p[0].1 < p[1].0) && MOVED.iter().all(|r| r.0 <= r.1), "sorted, disjoint");
+        assert_eq!(steady("\u{2630} Plan 8/13").as_deref(), Some("≡ Plan 8/13"));
+        assert_eq!(steady("plain ─ text"), None);
+        for &(first, last, _) in MOVED {
+            for c in (first..=last).filter(|c| UnicodeWidthChar::width(*c).is_some()) {
+                let t = steady(&c.to_string()).unwrap();
+                assert_eq!(width(&t), UnicodeWidthChar::width(c).unwrap(), "{c:?} keeps the layout's width");
+                assert!(t.chars().all(|d| moved_width(d).is_none()), "{c:?} becomes {t:?}, a glyph that did not move");
+            }
+        }
+    }
+
+    /// Every glyph the interface draws itself is as wide under the layout's tables as under a
+    /// terminal on Unicode 16 or 17: a trigram once shifted every row that showed the plan.
+    #[test]
+    fn no_glyph_in_the_source_changed_width_after_unicode_15() {
+        fn walk(dir: &std::path::Path, bad: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, bad);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let text = std::fs::read_to_string(&p).unwrap();
+                    for (i, line) in text.lines().enumerate() {
+                        for c in line.chars().filter(|c| moved_width(*c).is_some()) {
+                            bad.push(format!("{}:{} {c:?}", p.display(), i + 1));
+                        }
+                    }
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut bad = Vec::new();
+        walk(&root.join("src"), &mut bad);
+        walk(&root.join("tests"), &mut bad);
+        assert!(bad.is_empty(), "glyphs a newer terminal draws at another width: {bad:#?}");
     }
 
     #[test]

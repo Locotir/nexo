@@ -290,6 +290,8 @@ fn regional_letter(c: char) -> Option<char> {
 /// The last line of defence: a cell whose text would move the cursor, ring, recolour or draw
 /// differently from the layout (a tab, an escape, a line break, a joiner, a direction override)
 /// shows a space instead. Every text is cleaned where it arrives; this catches the one that was not.
+/// A code point whose width moved in newer Unicode tables (a trigram such as U+2630 from a message or a
+/// tool) is drawn as a glyph every table counts at the layout's width.
 pub fn scrub(buf: &mut ratatui::buffer::Buffer) {
     for cell in buf.content.iter_mut() {
         let s = cell.symbol();
@@ -299,6 +301,8 @@ pub fn scrub(buf: &mut ratatui::buffer::Buffer) {
         }
         if s.chars().any(crate::render::wrap::unsafe_char) {
             cell.set_symbol(" ");
+        } else if let Some(t) = crate::render::wrap::steady(s) {
+            cell.set_symbol(if t.is_empty() { " " } else { &t });
         } else if s.chars().any(|c| regional_letter(c).is_some()) {
             // a flag the layout counts as two cells and some terminals draw as four: its letters, same width
             let letters: String = s.chars().map(|c| regional_letter(c).unwrap_or(c)).collect();

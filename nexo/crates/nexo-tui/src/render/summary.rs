@@ -117,8 +117,8 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "todo",
-        icon: "☰",
-        mark: "☰",
+        icon: "≣",
+        mark: "≣",
         role: MarkRole::Accent,
         matches: |t| t == "todo",
         head: |t, a| plan_head(t, a).or(Some("Plan".into())),
@@ -486,7 +486,7 @@ mod tests {
         use serde_json::json;
         let cases = [
             ("ask_user", json!({"question":"Tabs?"}), "Asked you: Tabs?", "↳"),
-            ("todo", json!({"items":[{"text":"a","status":"done"},{"text":"b"}]}), "Plan 1/2", "☰"),
+            ("todo", json!({"items":[{"text":"a","status":"done"},{"text":"b"}]}), "Plan 1/2", "≣"),
             ("task", json!({"description":"map it"}), "Sub-agent: map it", "✓"),
             ("jobs", json!({"action":"output","id":3}), "Job 3 · output", "●"),
             ("skill", json!({"name":"pdf"}), "Skill: pdf", "✦"),

@@ -28,6 +28,7 @@ mod modals_view;
 mod model_groups;
 mod motion;
 mod mouse_edges;
+mod moved_width;
 mod narrow;
 mod nocolor;
 mod panel;
