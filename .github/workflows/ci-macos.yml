@@ -1,0 +1,65 @@
+name: ci-macos
+
+# Keep both test shards visible (including failures) without tying publication to the hosted Mac queue.
+# Only ci.yml gates publication; release.yml still builds and signs both Mac binaries and install.yml tests them.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  COLORTERM: truecolor
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  nexo:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-latest-1/2, partition: "hash:1/2" }
+          - { name: macos-latest-2/2, partition: "hash:2/2" }
+    name: nexo (${{ matrix.name }})
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: nexo
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@nextest
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: nexo
+          shared-key: ci-test-macos-latest
+      - name: install Intel Rust target for the macOS tests
+        run: rustup target add x86_64-apple-darwin
+      # This test otherwise returns success when rustc cannot build its sample. Require one executed test and no skip.
+      - name: verify the Rust overview test actually runs on macOS
+        if: matrix.name == 'macos-latest-1/2'
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p nexo-bin --lib tests_map::overview_follows_a_rust_program_to_its_own_main -- --exact --nocapture 2>&1 | tee /tmp/nexo-rust-overview-test.log
+          grep -F '1 passed; 0 failed' /tmp/nexo-rust-overview-test.log
+          ! grep -F 'skipped: rustc does not build an x86-64 program here' /tmp/nexo-rust-overview-test.log
+      - name: run tests (nextest, macOS)
+        shell: bash
+        run: |
+          cargo build --locked -p nexo-dbg --example dbg_target
+          cargo nextest run --workspace --bins --lib --tests --locked --no-fail-fast --status-level leak --final-status-level slow --partition "${{ matrix.partition }}"
+      - name: clippy (macos)
+        if: matrix.name == 'macos-latest-1/2'
+        run: cargo clippy --workspace --locked --all-targets --keep-going -- -D warnings
+      - name: the Intel Mac build still compiles (the release builds it natively)
+        if: (success() || failure()) && matrix.name == 'macos-latest-2/2'
+        run: cargo check --workspace --locked --target x86_64-apple-darwin
