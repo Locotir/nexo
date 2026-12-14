@@ -453,8 +453,7 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
                 // persists `tok_ratio` for `-c` resumes without waiting for a second round.
                 if !estimated {
                     st.policy.usage(call.cache_read, call.total_input());
-                    let est_for_ratio = fixed_tokens(&req.system, &req.tools)
-                        .saturating_add(nexo_core::message::estimate_tokens(&req.messages));
+                    let est_for_ratio = window_fit::text_estimate(&req, &cfg.protocol);
                     st.tok_ratio = learn_ratio(st.tok_ratio, est_for_ratio, call.total_input());
                     st.last_call = Some(call);
                 }

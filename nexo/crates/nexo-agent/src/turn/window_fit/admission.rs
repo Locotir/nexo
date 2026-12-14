@@ -31,6 +31,12 @@ pub(super) fn anthropic_thinking(p: &Part, protocol: &str, model: &str) -> bool 
     protocol == "anthropic" && matches!(p, Part::Reasoning { .. }) && !p.is_foreign_reasoning(model)
 }
 
+/// Both adapters drop foreign reasoning. Anthropic also drops unsigned thinking entirely.
+fn omitted(p: &Part, protocol: &str, model: &str) -> bool {
+    (matches!(protocol, "anthropic" | "openai-responses") && p.is_foreign_reasoning(model))
+        || (protocol == "anthropic" && matches!(p, Part::Reasoning { signature: None, .. }))
+}
+
 /// The top-level parts of message `i` the protocol sends with their opaque data.
 fn sent_parts<'a>(
     m: &'a Message,
@@ -46,7 +52,7 @@ fn sent_parts<'a>(
                 && i < turn
                 && matches!(p, Part::Reasoning { .. } | Part::RedactedReasoning { .. }))
         })
-        .filter(move |p| !matches!(protocol, "anthropic" | "openai-responses") || !p.is_foreign_reasoning(model))
+        .filter(move |p| !omitted(p, protocol, model))
 }
 
 pub(super) fn message_opaque_reserve(m: &Message, i: usize, turn: usize, protocol: &str, model: &str) -> u64 {
@@ -62,8 +68,15 @@ pub(super) fn message_opaque_reserve(m: &Message, i: usize, turn: usize, protoco
 /// Whether message `i` sends opaque reasoning at all, reserved byte for byte or (Anthropic's own thinking) counted
 /// as text: a learned prose ratio below one discounts neither.
 fn message_sends_opaque(m: &Message, i: usize, turn: usize, protocol: &str, model: &str) -> bool {
-    has_reasoning_part(&m.content)
-        && sent_parts(m, i, turn, protocol, model).any(|p| part_opaque_reserve(std::slice::from_ref(p)) > 0)
+    fn opaque(p: &Part) -> bool {
+        match p {
+            Part::Reasoning { signature, encrypted, .. } => signature.is_some() || encrypted.is_some(),
+            Part::RedactedReasoning { .. } => true,
+            Part::ToolResult { content, .. } => content.iter().any(opaque),
+            _ => false,
+        }
+    }
+    sent_parts(m, i, turn, protocol, model).any(opaque)
 }
 
 /// [`message_sends_opaque`] of any message of a request.
@@ -72,17 +85,14 @@ pub(super) fn sends_opaque(messages: &[Message], protocol: &str, model: &str) ->
     messages.iter().enumerate().any(|(i, m)| message_sends_opaque(m, i, turn, protocol, model))
 }
 
-/// The opaque data (signature, encrypted) of the top-level reasoning in `m` at four characters a token: what
+/// The signatures of top-level thinking in `m` at four characters a token: what
 /// Anthropic's thinking blocks before the latest person message add to a request beyond their text.
 fn thinking_opaque_tokens(m: &Message) -> u64 {
     let chars: usize = m
         .content
         .iter()
         .map(|p| match p {
-            Part::Reasoning { signature, encrypted, .. } => {
-                signature.as_ref().map_or(0, |s| s.chars().count())
-                    + encrypted.as_ref().map_or(0, |s| s.chars().count())
-            }
+            Part::Reasoning { signature: Some(s), .. } => s.chars().count(),
             _ => 0,
         })
         .sum();
@@ -104,10 +114,9 @@ pub(super) fn message_reasoning_generic_extra(m: &Message, i: usize, from: usize
     if !has_reasoning_part(&m.content) {
         return 0;
     }
-    let filter_foreign = matches!(protocol, "anthropic" | "openai-responses");
     let mut extra = 0u64;
     for p in &m.content {
-        if filter_foreign && p.is_foreign_reasoning(model) {
+        if omitted(p, protocol, model) {
             continue;
         }
         match p {
@@ -115,8 +124,10 @@ pub(super) fn message_reasoning_generic_extra(m: &Message, i: usize, from: usize
                 extra = extra.saturating_add(text.chars().count() as u64 / 4);
                 // Anthropic sends its own thinking back with every message, not only after the person's newest
                 if i >= from || protocol == "anthropic" {
-                    let op_chars = signature.as_ref().map_or(0, |s| s.chars().count())
-                        + encrypted.as_ref().map_or(0, |s| s.chars().count());
+                    let mut op_chars = signature.as_ref().map_or(0, |s| s.chars().count());
+                    if protocol != "anthropic" {
+                        op_chars += encrypted.as_ref().map_or(0, |s| s.chars().count());
+                    }
                     extra = extra.saturating_add(op_chars as u64 / 4);
                 }
             }
@@ -197,32 +208,38 @@ pub(super) fn message_generic_admission_tokens(
     protocol: &str,
     model: &str,
 ) -> u64 {
-    if matches!(protocol, "anthropic" | "openai-responses") {
-        let filtered;
-        let message = if message.content.iter().any(|p| p.is_foreign_reasoning(model)) {
-            filtered = Message {
-                role: message.role,
-                content: message.content.iter().filter(|p| !p.is_foreign_reasoning(model)).cloned().collect(),
-            };
-            &filtered
-        } else {
-            message
-        };
-        nexo_core::message::message_tokens(message).saturating_add(if i >= from {
-            nexo_core::message::reasoning_tokens(message)
-        } else if protocol == "anthropic" {
-            // its own thinking goes back with every message, signature and all (foreign blocks are filtered above)
-            thinking_opaque_tokens(message)
-        } else {
-            0
-        })
+    let filtered;
+    let message = if matches!(protocol, "anthropic" | "openai-responses")
+        && message.content.iter().any(|p| {
+            omitted(p, protocol, model)
+                || (protocol == "anthropic" && matches!(p, Part::Reasoning { encrypted: Some(_), .. }))
+        }) {
+        let content = message
+            .content
+            .iter()
+            .filter(|p| !omitted(p, protocol, model))
+            .map(|p| match p {
+                Part::Reasoning { text, signature, model, .. } if protocol == "anthropic" => Part::Reasoning {
+                    text: text.clone(),
+                    signature: signature.clone(),
+                    model: model.clone(),
+                    encrypted: None,
+                },
+                _ => p.clone(),
+            })
+            .collect();
+        filtered = Message { role: message.role, content };
+        &filtered
     } else {
-        nexo_core::message::message_tokens(message).saturating_add(if i >= from {
-            nexo_core::message::reasoning_tokens(message)
-        } else {
-            0
-        })
-    }
+        message
+    };
+    nexo_core::message::message_tokens(message).saturating_add(if i >= from {
+        nexo_core::message::reasoning_tokens(message)
+    } else if protocol == "anthropic" {
+        thinking_opaque_tokens(message)
+    } else {
+        0
+    })
 }
 
 pub(super) fn generic_admission_tokens(messages: &[Message], protocol: &str, model: &str) -> u64 {

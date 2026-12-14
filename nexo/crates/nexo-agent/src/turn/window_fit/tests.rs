@@ -65,6 +65,34 @@ mod opaque_tests {
         assert!(admission_tokens(&current, "openai-responses", "m") > 272_000);
     }
 
+    #[test]
+    fn anthropic_does_not_charge_unsigned_thinking_or_encrypted_fields() {
+        let answer = Part::text("answer");
+        let unsigned = Part::Reasoning {
+            text: "ignored".repeat(1_000),
+            signature: None,
+            encrypted: Some("e".repeat(8_000)),
+            model: None,
+        };
+        let signed = |encrypted| Part::Reasoning {
+            text: "sent".repeat(100),
+            signature: Some("s".repeat(2_000)),
+            encrypted,
+            model: None,
+        };
+        for historical in [false, true] {
+            let cost = |content| {
+                let mut messages = vec![Message::new(Role::Assistant, content)];
+                if historical {
+                    messages.push(Message::user("next"));
+                }
+                (admission_tokens(&messages, "anthropic", "m"), message_overheads(&messages, "anthropic", "m", None))
+            };
+            assert_eq!(cost(vec![answer.clone(), unsigned.clone()]), cost(vec![answer.clone()]));
+            assert_eq!(cost(vec![signed(Some("e".repeat(8_000)))]), cost(vec![signed(None)]));
+        }
+    }
+
     /// A long run on Anthropic: 44 rounds since the person's message, each with 2.5 KB of signed thinking, the shape
     /// of a session that measured 77k tokens at the provider and was refused as 211k for a 200k window.
     #[test]
@@ -103,6 +131,10 @@ mod opaque_tests {
         let (extra, opaque) = message_overheads(&later, "anthropic", "m", Some(0.5));
         assert!(opaque);
         assert!(extra.iter().sum::<u64>() >= 44 * 2_500 / 4, "the curator counts text and signature");
+        // If the provider agrees with the fit estimate, learning must not inflate the next fit.
+        let req = ModelRequest::new("m", "", later);
+        let real = admission_tokens(&req.messages, "anthropic", "m");
+        assert_eq!(learn_ratio(None, text_estimate(&req, "anthropic"), real), Some(1.0));
     }
 }
 

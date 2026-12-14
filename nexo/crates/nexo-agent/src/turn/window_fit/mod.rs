@@ -375,6 +375,12 @@ fn wire_fit(window: u64, used: u64, reply: u32, tries: u32, shrink: u64, refused
     }
 }
 
+/// Learn and apply the provider ratio on the same text estimate, including historical thinking
+/// signatures on Anthropic. Byte-for-byte reserves are not text and do not go through this ratio.
+pub(super) fn text_estimate(req: &ModelRequest, protocol: &str) -> u64 {
+    fixed_tokens(&req.system, &req.tools).saturating_add(generic_admission_tokens(&req.messages, protocol, &req.model))
+}
+
 /// Silent optional calls use a clone of the last request with new messages. The old ceiling
 /// cannot be reused: skip the optional call if its own reply no longer fits.
 pub(super) fn side_fits(st: &State, req: &mut ModelRequest) -> bool {
@@ -384,11 +390,7 @@ pub(super) fn side_fits(st: &State, req: &mut ModelRequest) -> bool {
     };
     let (_, provider, _) = st.target.get();
     let op = opaque_reserve(&req.messages, &provider.protocol, &req.model);
-    let est = fixed_tokens(&req.system, &req.tools).saturating_add(generic_admission_tokens(
-        &req.messages,
-        &provider.protocol,
-        &req.model,
-    ));
+    let est = text_estimate(req, &provider.protocol);
     let ratio = fit_ratio(st.tok_ratio, w).map(|r| {
         if op > 0
             || sends_opaque(&req.messages, &provider.protocol, &req.model)
