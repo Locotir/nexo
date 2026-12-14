@@ -279,14 +279,6 @@ fn draw_all(f: &mut Frame, app: &mut App) {
     app.dirty = false;
 }
 
-/// The regional indicators, two of which draw a flag. The layout counts a flag as two cells, but many terminals
-/// draw each letter as a wide glyph of its own: four cells, so the second spills into cells the next frame does
-/// not write, and stays on screen there. Drawn cells spell them out as capital letters ("ES"); the text itself
-/// (the draft, the transcript) keeps the flag.
-fn regional_letter(c: char) -> Option<char> {
-    ('\u{1F1E6}'..='\u{1F1FF}').contains(&c).then(|| char::from(b'A' + (u32::from(c) - 0x1F1E6) as u8))
-}
-
 /// The last line of defence: a cell whose text would move the cursor, ring, recolour or draw
 /// differently from the layout (a tab, an escape, a line break, a joiner, a direction override)
 /// shows a space instead. Every text is cleaned where it arrives; this catches the one that was not.
@@ -303,10 +295,6 @@ pub fn scrub(buf: &mut ratatui::buffer::Buffer) {
             cell.set_symbol(" ");
         } else if let Some(t) = crate::render::wrap::steady(s) {
             cell.set_symbol(if t.is_empty() { " " } else { &t });
-        } else if s.chars().any(|c| regional_letter(c).is_some()) {
-            // a flag the layout counts as two cells and some terminals draw as four: its letters, same width
-            let letters: String = s.chars().map(|c| regional_letter(c).unwrap_or(c)).collect();
-            cell.set_symbol(&letters);
         }
     }
 }
@@ -433,6 +421,14 @@ mod tests {
             ["a", "ES", " ", "b", "Z", " "],
             "no regional indicator is left for a terminal to draw wider"
         );
+    }
+
+    #[test]
+    fn a_moved_mark_does_not_disable_flag_folding_in_the_same_cell() {
+        let mut buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 4, 1));
+        buf[(0, 0)].set_symbol("\u{1F1EA}\u{1F1F8}\u{0897}");
+        super::scrub(&mut buf);
+        assert_eq!(buf[(0, 0)].symbol(), "ES ");
     }
 
     #[test]

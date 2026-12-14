@@ -113,6 +113,14 @@ pub fn unsafe_char(c: char) -> bool {
         )
 }
 
+/// The regional indicators, two of which draw a flag. The layout counts a flag as two cells, but many terminals
+/// draw each letter as a wide glyph of its own: four cells, so the second spills into cells the next frame does
+/// not write, and stays on screen there. Drawn cells spell them out as capital letters ("ES"); the text itself
+/// (the draft, the transcript) keeps the flag.
+fn regional_letter(c: char) -> Option<char> {
+    ('\u{1F1E6}'..='\u{1F1FF}').contains(&c).then(|| char::from(b'A' + (u32::from(c) - 0x1F1E6) as u8))
+}
+
 /// The code points whose width moved after the Unicode tables the layout counts with (15.1, the
 /// `unicode-width` that ratatui pins) up to Unicode 17: first, last, and the width a terminal on the
 /// newer tables draws them at. The I Ching trigrams (U+2630 and the rest) became wide in Unicode 16:
@@ -186,8 +194,9 @@ const MOVED: &[(char, char, u8)] = &[
 ];
 
 /// The width a terminal on newer Unicode tables draws `c` at, when it is not the width the layout counts.
-pub fn moved_width(c: char) -> Option<usize> {
-    if c < '\u{0897}' {
+fn moved_width(c: char) -> Option<usize> {
+    // ASCII, common punctuation and the box-drawing characters on every frame need no search.
+    if c < '\u{0897}' || ('\u{1BF4}'..'\u{2630}').contains(&c) {
         return None;
     }
     let i = MOVED.partition_point(|&(_, last, _)| last < c);
@@ -196,21 +205,21 @@ pub fn moved_width(c: char) -> Option<usize> {
 
 /// `s` with each code point whose width moved (see [`moved_width`]) drawn as what every table
 /// counts at the layout's width: a narrow glyph of the same family for one that grew wide, a space
-/// for a mark that became zero-width, nothing for one that was zero-width. None when nothing moved.
-pub fn steady(s: &str) -> Option<String> {
-    if !s.chars().any(|c| moved_width(c).is_some()) {
+/// for a mark that became zero-width, nothing for one that was zero-width. Flag letters are folded in the same pass.
+pub(crate) fn steady(s: &str) -> Option<String> {
+    if !s.chars().any(|c| regional_letter(c).is_some() || moved_width(c).is_some()) {
         return None;
     }
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
-        if moved_width(c).is_none() {
-            out.push(c);
+        let Some(new_width) = moved_width(c) else {
+            out.push(regional_letter(c).unwrap_or(c));
             continue;
-        }
+        };
         match unicode_width::UnicodeWidthChar::width(c).unwrap_or(0) {
             0 => {}
-            1 => out.push(match (c, moved_width(c)) {
-                (_, Some(0)) => ' ',
+            1 => out.push(match (c, new_width) {
+                (_, 0) => ' ',
                 // trigrams, hexagrams and the Tai Xuan Jing tetragrams: stacked lines
                 ('\u{2630}'..='\u{2637}' | '\u{4DC0}'..='\u{4DFF}' | '\u{1D300}'..='\u{1D356}', _) => '≡',
                 ('\u{268A}'..='\u{268B}', _) => '-',

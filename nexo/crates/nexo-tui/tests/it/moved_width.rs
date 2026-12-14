@@ -7,9 +7,10 @@ use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use nexo_core::agent::{AgentEvent, TurnEnd};
+use nexo_core::agent::{AgentCommand, AgentEvent, CommandRx, TurnEnd};
 use nexo_core::message::Message;
 use nexo_core::tool::{TodoItem, TodoStatus, ToolDisplay, ToolOutput};
+use nexo_tui::select::{Pos, Selection};
 use nexo_tui::{draw_frame, App, TuiOptions};
 use ratatui::backend::{Backend, WindowSize};
 use ratatui::buffer::{Buffer, Cell};
@@ -148,9 +149,8 @@ impl Backend for Screen {
     }
 }
 
-fn app() -> App {
+fn app() -> (App, CommandRx) {
     let (tx, rx) = mpsc::unbounded_channel();
-    std::mem::forget(rx);
     let opts = TuiOptions {
         cwd: PathBuf::from("/tmp/project"),
         provider: "deepseek".into(),
@@ -170,7 +170,7 @@ fn app() -> App {
     });
     a.fx.wall = Some("08:42".into());
     a.drop_banner();
-    a
+    (a, rx)
 }
 
 /// What the screen shows matches the frame, cell by cell, and the scrollbar column holds only the
@@ -190,7 +190,7 @@ fn check(t: &Terminal<Screen>, a: &App, when: &str) {
 
 #[test]
 fn a_trigram_in_a_message_or_the_plan_shifts_nothing_and_leaves_the_scrollbar_clean() {
-    let mut a = app();
+    let (mut a, mut rx) = app();
     for i in 0..30 {
         a.handle_agent(AgentEvent::History { index: i, message: Message::user(format!("line {i}")) });
     }
@@ -198,7 +198,12 @@ fn a_trigram_in_a_message_or_the_plan_shifts_nothing_and_leaves_the_scrollbar_cl
     a.fx.clock = Some(t0);
     let pasted = "\u{2630} Plan 8/13 · ≈$0.1158 API ▸ what is left?";
     a.input.set_text(pasted);
+    let mut t = Terminal::new(Screen::new(80, 20)).unwrap();
+    draw_frame(&mut t, &mut a).unwrap();
+    assert_eq!(a.input.text(), pasted);
     a.submit();
+    assert!(std::iter::from_fn(|| rx.try_recv().ok())
+        .any(|cmd| matches!(cmd, AgentCommand::Submit { text, .. } if text == pasted)));
     a.handle_agent(AgentEvent::History { index: 30, message: Message::user(pasted) });
     a.handle_agent(AgentEvent::TurnStart { turn: 1 });
     a.handle_agent(AgentEvent::ToolCall {
@@ -211,18 +216,17 @@ fn a_trigram_in_a_message_or_the_plan_shifts_nothing_and_leaves_the_scrollbar_cl
         id: "t1".into(),
         output: ToolOutput::ok("2 tasks").with_display(ToolDisplay::Todo {
             items: vec![
-                TodoItem { text: "read the test".into(), status: TodoStatus::Done },
+                TodoItem { text: "read the test \u{268A}".into(), status: TodoStatus::Done },
                 TodoItem { text: "fix it".into(), status: TodoStatus::Pending },
             ],
         }),
         elapsed_ms: 1,
     });
-    a.handle_agent(AgentEvent::TextDelta { text: "Two left.".into() });
+    a.handle_agent(AgentEvent::TextDelta { text: "Two left. \u{4DC0}".into() });
     a.fx.clock = Some(t0 + Duration::from_secs(4));
-    a.handle_agent(AgentEvent::AssistantDone { message: Message::assistant("Two left.") });
+    a.handle_agent(AgentEvent::AssistantDone { message: Message::assistant("Two left. \u{4DC0}") });
     a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
 
-    let mut t = Terminal::new(Screen::new(80, 20)).unwrap();
     draw_frame(&mut t, &mut a).unwrap();
     check(&t, &a, "at the end");
     let bar_x = a.transcript_bar.expect("the transcript scrolls").x as usize;
@@ -233,6 +237,12 @@ fn a_trigram_in_a_message_or_the_plan_shifts_nothing_and_leaves_the_scrollbar_cl
         .expect("the message is on screen");
     assert!(row.trim_end().ends_with("08:42"), "the time keeps its place: {row:?}");
     assert!(!row.contains("Plann"), "{row:?}");
+    let line = (0..a.total_lines).find(|&i| a.line_text(i).is_some_and(|s| s.contains("Plan 8/13"))).unwrap();
+    let mut selection = Selection::new(Pos { line, col: 0 });
+    selection.head.col = 79;
+    a.selection = Some(selection);
+    assert!(a.selection_text().unwrap().contains(pasted), "copy uses the original transcript");
+    a.selection = None;
     for (step, delta) in [-3, -5, -8, 4, 6, 20].into_iter().enumerate() {
         a.scroll_by(delta);
         draw_frame(&mut t, &mut a).unwrap();
