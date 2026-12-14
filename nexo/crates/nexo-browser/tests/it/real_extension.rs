@@ -300,7 +300,7 @@ async fn the_real_extension_connects_without_prompt_and_drives_its_own_tabs() {
         .expect("the extension's service worker");
     let ws = attach(cdp, &worker.0).await;
     let groups = eval(cdp, &ws, "chrome.tabGroups.query({}).then(gs => gs.map(g => g.title + ':' + g.color))").await;
-    assert_eq!(groups, json!(["nexo:blue"]));
+    assert_eq!(groups, json!(["nexo:cyan"]));
 
     // Scripts run in the page, and the browser's own pages are off limits.
     assert_eq!(browser.eval("1 + 1").await.unwrap(), "2");
@@ -353,9 +353,12 @@ async fn a_cursor_shows_where_nexo_points_and_goes_with_the_session() {
     browser.navigate(&format!("http://127.0.0.1:{port}/?cursor")).await.unwrap();
     let page = page_session(&rig.cdp, "?cursor").await;
     // A site may already use those IDs. Neither drawing nor cleanup may touch the site's elements.
-    let ids = "['nexo-cursor', 'nexo-focus']";
-    let setup =
-        format!("{ids}.forEach(id => document.body.append(Object.assign(document.createElement('i'), {{id}})))");
+    let ids = "['nexo-cursor', 'nexo-focus', 'nexo-frame']";
+    let setup = format!(
+        "{ids}.forEach(id => document.body.append(Object.assign(document.createElement('i'), {{id}}))); \
+         document.head.append(Object.assign(document.createElement('style'), \
+         {{textContent: 'html > div[data-nexo-frame] {{ pointer-events: auto !important }}'}}))"
+    );
     eval(&rig.cdp, &page, &setup).await;
     let cursor = r#"(() => { const el = document.querySelector('[data-nexo-cursor]'); if (!el) return null;
       const s = getComputedStyle(el); return [s.position, s.pointerEvents, s.zIndex, el.style.transform]; })()"#;
@@ -368,6 +371,11 @@ async fn a_cursor_shows_where_nexo_points_and_goes_with_the_session() {
         eval(&rig.cdp, &page, cursor).await == json!(["fixed", "none", "2147483646", "translate3d(40px, 50px, 0px)"])
     })
     .await;
+    // The frame still lets clicks through when a site's styles try to override it.
+    let frame = "(() => { const el = document.querySelector('[data-nexo-frame]'); if (!el) return null;
+      const s = getComputedStyle(el); return el.inert && s.position === 'fixed' && s.pointerEvents === 'none'
+        && s.boxShadow.includes('20, 184, 166') && document.elementFromPoint(1, 1) !== el; })()";
+    until("the frame on the page nexo works on", || async { eval(&rig.cdp, &page, frame).await == json!(true) }).await;
     // It is never what a click lands on.
     let hit = "!document.elementFromPoint(45, 55)?.closest('[data-nexo-cursor]')";
     assert_eq!(eval(&rig.cdp, &page, hit).await, json!(true));
@@ -397,6 +405,30 @@ async fn a_cursor_shows_where_nexo_points_and_goes_with_the_session() {
     until("the cursor to go with the session", || async { eval(&rig.cdp, &page, cursor).await == Value::Null }).await;
     let intact = format!("{ids}.every(id => document.getElementById(id)?.tagName === 'I')");
     assert_eq!(eval(&rig.cdp, &page, &intact).await, json!(true));
+    until("the frame to go with it", || async { eval(&rig.cdp, &page, frame).await == Value::Null }).await;
+    server.abort();
+}
+
+#[tokio::test]
+#[ignore = "starts a headless Chrome and needs the host program built; see the file header"]
+async fn a_frame_expires_if_chrome_detaches_before_cleanup() {
+    let Some(rig) = start(&extension()).await else { return };
+    let browser = RelayBrowser::connect(&rig.dirs, None, "detach-test").await.unwrap();
+    let (port, server) = serve().await;
+    browser.navigate(&format!("http://127.0.0.1:{port}/?detach")).await.unwrap();
+    let page = page_session(&rig.cdp, "?detach").await;
+    let frame = "!!document.querySelector('[data-nexo-frame]')";
+    until("the frame", || async { eval(&rig.cdp, &page, frame).await == json!(true) }).await;
+    let worker = targets(&rig.cdp)
+        .await
+        .into_iter()
+        .find(|t| t.1 == "service_worker" && t.2.contains(EXTENSION_ID))
+        .expect("the extension's service worker");
+    let ws = attach(&rig.cdp, &worker.0).await;
+    // Detach directly, without running the extension's cleanup. Chrome no longer accepts commands on this tab.
+    let detach = "chrome.debugger.detach({tabId: [...attached][0]}).then(() => true)";
+    assert_eq!(eval(&rig.cdp, &ws, detach).await, json!(true));
+    until("the detached page to unframe itself", || async { eval(&rig.cdp, &page, frame).await == json!(false) }).await;
     server.abort();
 }
 

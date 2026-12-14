@@ -104,6 +104,12 @@ pub enum ToolDisplay {
     /// The `browsers` action of the `browser` tool found no browser of the person's with the nexo extension
     /// (the interface points them at `/chrome`).
     NoBrowser,
+    /// The person's browser runs an older nexo extension than this nexo carries and did not reload it by itself: the
+    /// interface tells the person how to reload it, since only they can.
+    OldExtension {
+        running: String,
+        carried: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

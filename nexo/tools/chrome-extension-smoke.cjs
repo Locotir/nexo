@@ -9,9 +9,10 @@ const { test } = require('node:test');
 function worker() {
   const event = () => ({ addListener() {} });
   const sent = [];
+  const heard = {};
   const chrome = {
     tabs: { onCreated: event(), onRemoved: event(), onUpdated: event() },
-    debugger: { onEvent: event(), onDetach: event() },
+    debugger: { onEvent: { addListener(f) { heard.event = f; } }, onDetach: { addListener(f) { heard.detach = f; } } },
     alarms: { create() {}, onAlarm: event() },
     runtime: { onStartup: event(), onInstalled: event() },
     action: {
@@ -19,7 +20,11 @@ function worker() {
       setBadgeBackgroundColor: async () => {}, setTitle: async () => {},
     },
   };
-  const ctx = vm.createContext({ chrome, console, out: sent });
+  // Drive worker timers explicitly, including the case where a cancelled renewal was already queued.
+  const timers = new Set();
+  const ctx = vm.createContext({ chrome, console, out: sent, heard, timers,
+    setTimeout(f) { timers.add(f); return f; }, clearTimeout(f) { timers.delete(f); },
+  });
   const source = fs.readFileSync(path.join(__dirname, '../crates/nexo-tools/assets/chrome-extension/background.js'), 'utf8');
   // Suppress only startup, which would connect a native host. Fail loudly if its shape changes.
   assert(source.endsWith('sweep().finally(connect);\n'));
@@ -124,4 +129,90 @@ test('keys, typed text and a fill bring the cursor to the focused field, after t
   assert.deepEqual(Array.from(run('order')), ['Input.dispatchMouseEvent', 'point']);
   // Any other unknown domain is still refused.
   await assert.rejects(run(`command({tab: 7, method: 'Nexo.other', params: {}})`), /does not send/);
+});
+
+test('a turquoise frame marks the page nexo works on, again after a navigation, and goes when nexo lets go', async () => {
+  const { run } = worker();
+  run(`
+    globalThis.order = [];
+    chrome.debugger.sendCommand = async (target, method, params) => {
+      order.push(method === 'Runtime.evaluate' && params.expression.includes('placeFrame') ? 'frame'
+        : method === 'Runtime.evaluate' && params.expression.includes('nexo-frame') ? 'unframe' : method);
+      return {};
+    };
+    chrome.debugger.detach = async () => { order.push('detach'); };
+    attached.add(7); tabOwner.set(7, 's');
+  `);
+  const frames = () => Array.from(run('order')).filter((m) => m === 'frame').length;
+  await run(`command({tab: 7, method: 'Input.dispatchMouseEvent', params: {type: 'mouseMoved', x: 5, y: 6}})`);
+  await run(`command({tab: 7, method: 'Input.dispatchMouseEvent', params: {type: 'mousePressed', x: 5, y: 6}})`);
+  assert.equal(frames(), 1, 'drawn once per page');
+  // a subframe changes nothing; the top page moving on draws it again on the new page
+  run(`heard.event({tabId: 7}, 'Page.frameNavigated', {frame: {id: 'f', parentId: 'top'}})`);
+  run(`heard.event({tabId: 7}, 'Page.domContentEventFired', {})`);
+  assert.equal(frames(), 1);
+  run(`heard.event({tabId: 7}, 'Page.frameNavigated', {frame: {id: 'top'}})`);
+  run(`heard.event({tabId: 7}, 'Page.domContentEventFired', {})`);
+  assert.equal(frames(), 2);
+  // The actual release path clears the frame before detaching, even without any input on the new page.
+  run('release(7)');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(Array.from(run('order')).slice(-2), ['unframe', 'detach']);
+  assert.equal(run('framed.has(7) || timers.size > 0'), false);
+});
+
+test('Cancel lets the frame expire in the page, without trying to attach or send another command', async () => {
+  const { run } = worker();
+  run(`
+    openSession('s', 'test'); own('s', sessions.get('s'), 7); attached.add(7);
+    globalThis.calls = [];
+    chrome.debugger.sendCommand = async (target, method, params) => { calls.push(params.expression); };
+    showFrame(7);
+  `);
+  await new Promise(resolve => setImmediate(resolve));
+  // Run the expression actually sent to the page. A renewal must reuse the element and replace its expiry.
+  const children = [];
+  const document = {
+    documentElement: {append(el) { children.push(el); el.isConnected = true; }},
+    querySelector: (q) => q.includes('data-nexo-frame') ? children[0] : null,
+    createElement: () => ({style: {}, setAttribute() {}, remove() { children.pop(); }}),
+  };
+  const expiry = new Set();
+  const draw = () => vm.runInNewContext(run('calls.at(-1)'), { document,
+    setTimeout(f) { expiry.add(f); return f; }, clearTimeout(f) { expiry.delete(f); },
+  });
+  draw();
+  assert.equal(children.length, 1);
+  assert.equal(children[0].inert, true);
+  assert.match(children[0].style.cssText, /pointer-events:none!important/);
+  assert.match(children[0].style.cssText, /inset 0 0 0 3px rgba\(20,184,166/);
+  assert.equal(children[0].textContent, undefined);
+  run('globalThis.tick = [...timers][0]; timers.delete(tick); tick()');
+  await new Promise(resolve => setImmediate(resolve));
+  draw();
+  assert.equal(children.length, 1);
+  assert.equal(expiry.size, 1);
+  run(`heard.detach({tabId: 7}, 'canceled_by_user'); tick()`);
+  assert.equal(run('timers.size'), 0);
+  assert.equal(run('calls.length'), 2);
+  [...expiry][0]();
+  assert.equal(children.length, 0);
+});
+
+test('a host update asks an older extension to reload once, not on every connection', async () => {
+  const { run } = worker();
+  const { version } = JSON.parse(fs.readFileSync(path.join(__dirname, '../crates/nexo-tools/assets/chrome-extension/manifest.json'), 'utf8'));
+  assert.notEqual(version, '0.3.4');
+  run(`
+    globalThis.reloads = 0;
+    chrome.runtime.getManifest = () => ({version: '0.3.4'});
+    chrome.runtime.reload = () => { reloads++; };
+    const saved = {};
+    chrome.storage = {local: {get: async () => saved, set: async v => Object.assign(saved, v)}};
+  `);
+  for (const v of ['0.3.4', version, version]) {
+    run(`onHost({t:'reload', version:${JSON.stringify(v)}})`);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(run('reloads'), v === version ? 1 : 0);
+  }
 });

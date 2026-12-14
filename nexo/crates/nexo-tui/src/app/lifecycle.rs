@@ -197,6 +197,7 @@ impl App {
             todo_done_live: false,
             todo_area: Rect::default(),
             todo_shown: false,
+            old_extension_told: HashSet::new(),
             goal: None,
             goal_round_said: None,
             goal_log: Default::default(),

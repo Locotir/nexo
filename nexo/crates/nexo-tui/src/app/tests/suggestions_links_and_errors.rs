@@ -408,3 +408,51 @@ fn an_error_saved_by_an_older_nexo_loads_as_a_card_that_opens_to_all_of_its_text
     assert!(all.contains("No such file or directory") && all.contains("PATH was /usr/bin:/bin"), "{open:?}");
     assert_eq!(a.blocks[i].copy_text().unwrap().lines().count(), 3, "copy gets the text once");
 }
+
+#[test]
+fn an_old_browser_extension_is_told_to_the_person_once_with_the_step_that_reloads_it() {
+    let (mut a, _rx) = app();
+    let joined = |a: &mut App, id: &str, replayed: bool| {
+        a.handle_agent(AgentEvent::ToolCall {
+            id: id.into(),
+            name: "browser".into(),
+            args: serde_json::json!({"action": "select_browser"}),
+            summary: "select_browser".into(),
+        });
+        if !replayed {
+            a.handle_agent(AgentEvent::ToolStart { id: id.into() });
+        }
+        let display = ToolDisplay::OldExtension { running: "0.3.2".into(), carried: "0.3.5".into() };
+        a.handle_agent(AgentEvent::ToolDone {
+            id: id.into(),
+            output: ToolOutput::ok("using").with_display(display),
+            elapsed_ms: 1,
+        });
+    };
+    let told = |a: &App| {
+        a.blocks
+            .iter()
+            .filter(|b| matches!(b, Block::Notice { level: Level::Warn, text } if text.contains("chrome://extensions")))
+            .count()
+    };
+    let switch = |a: &mut App, id: &str| {
+        a.handle_agent(AgentEvent::SessionChanged { session_id: id.into(), title: String::new() });
+    };
+    switch(&mut a, "first");
+    // a replayed call never ran: nothing to tell
+    joined(&mut a, "r1", true);
+    assert_eq!(told(&a), 0);
+    joined(&mut a, "b1", false);
+    let Some(Block::Notice { text, .. }) = a.blocks.last() else { panic!("no notice") };
+    assert!(text.contains("0.3.2") && text.contains("0.3.5") && text.contains("Reload"), "{text}");
+    assert_eq!(text.lines().count(), 1, "{text}");
+    // said once per session
+    joined(&mut a, "b2", false);
+    assert_eq!(told(&a), 1);
+    switch(&mut a, "second");
+    joined(&mut a, "b3", false);
+    assert_eq!(told(&a), 2);
+    switch(&mut a, "first");
+    joined(&mut a, "b4", false);
+    assert_eq!(told(&a), 2, "returning to the first session must not repeat its warning");
+}

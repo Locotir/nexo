@@ -1,6 +1,6 @@
 //! The state of the interface and what the agent's events do to it.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -428,6 +428,8 @@ pub struct App {
     pub todo_area: Rect,
     /// The to-do list is on screen this frame (the strip or the side panel): the status bar does not repeat its count.
     pub todo_shown: bool,
+    /// Sessions in which we already told the person how to reload their browser extension.
+    old_extension_told: HashSet<Option<String>>,
     /// The goal in force: its text, rounds and state.
     pub goal: Option<Goal>,
     /// What the goal has done so far (both wordings, stops, steps, spend), for its window.

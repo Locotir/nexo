@@ -224,11 +224,20 @@ impl App {
             };
             self.flash(&said);
         }
-        // `browsers` found none of the person's: say how to connect one (not for a replayed call, which
-        // never started)
-        let no_browser = matches!(output.display, ToolDisplay::NoBrowser)
-            && self.tool_index(&id).is_some_and(|i| matches!(&self.blocks[i], Block::Tool { started: Some(_), .. }));
-        if let Some(i) = self.tool_index(&id) {
+        // A replayed call never started: neither browser notice belongs in a replay.
+        let tool = self.tool_index(&id);
+        let started = tool.is_some_and(|i| matches!(&self.blocks[i], Block::Tool { started: Some(_), .. }));
+        let no_browser = started && matches!(output.display, ToolDisplay::NoBrowser);
+        let old_extension = match &output.display {
+            ToolDisplay::OldExtension { running, carried }
+                if started && self.old_extension_told.insert(self.session_id.clone()) =>
+            {
+                let running = if running.is_empty() { "old" } else { running };
+                Some(format!("Extension {running} → {carried}: chrome://extensions → nexo → Reload"))
+            }
+            _ => None,
+        };
+        if let Some(i) = tool {
             if let Block::Tool { status, output: o, elapsed_ms: e, .. } = &mut self.blocks[i] {
                 *status = status_of(&output);
                 self.words.feed(&output.content, crate::complete::Src::Other);
@@ -240,6 +249,9 @@ impl App {
         }
         if no_browser {
             self.notice(Level::Info, "Your browser is not connected: /chrome sets it up");
+        }
+        if let Some(text) = old_extension {
+            self.notice(Level::Warn, text);
         }
     }
 

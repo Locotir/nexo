@@ -101,13 +101,16 @@ fn list(found: &[BrowserEntry], bad: &[(String, String)], current: Option<&AnyBr
     lines.join("\n")
 }
 
-/// What the model is told when it starts using the person's browser: the one moment it needs these rules, so they
-/// are not in the tool text every request carries.
-fn joined(b: &AnyBrowser) -> String {
-    let text = joined_text(&b.describe());
-    match b.extension_version().and_then(|v| stale_extension(v, &super::chrome_setup::extension_version())) {
-        Some(note) => format!("{text}\n{note}"),
-        None => text,
+/// Reusing a live connection skips the introduction, not the warning: the person in this session may never
+/// have seen it. Headless browsers have no extension.
+fn selection(describe: &str, already: bool, running: Option<&str>) -> ToolOutput {
+    let text = if already { format!("already using {describe}") } else { joined_text(describe) };
+    let Some(running) = running else { return ToolOutput::ok(text) };
+    let carried = super::chrome_setup::extension_version();
+    match stale_extension(running, &carried) {
+        Some(note) => ToolOutput::ok(format!("{text}\n{note}"))
+            .with_display(ToolDisplay::OldExtension { running: running.to_string(), carried }),
+        None => ToolOutput::ok(text),
     }
 }
 
@@ -120,7 +123,7 @@ fn stale_extension(running: &str, carried: &str) -> Option<String> {
     let running = if running.is_empty() { "an older version".to_string() } else { format!("version {running}") };
     Some(format!(
         "Warning: this browser runs the nexo extension {running}, but this nexo carries {carried}, so its fixes are \
-         missing. Tell the person: press s in nexo's /chrome view to rewrite the extension files, then Reload the \
+         missing. If needed, press s in nexo's /chrome view to rewrite the extension files, then Reload the \
          extension on chrome://extensions."
     ))
 }
@@ -155,7 +158,7 @@ async fn ask(id: Option<&str>, cwd: &Path) -> Result<AnyBrowser, String> {
 async fn select(id: &str, guard: &mut Option<AnyBrowser>, cwd: &Path) -> ToolOutput {
     if let Some(b) = guard.as_ref().filter(|b| b.id() == id) {
         if b.is_alive().await {
-            return ToolOutput::ok(format!("already using {}", b.describe()));
+            return selection(&b.describe(), true, b.extension_version());
         }
     }
     if id == HEADLESS {
@@ -170,9 +173,9 @@ async fn select(id: &str, guard: &mut Option<AnyBrowser>, cwd: &Path) -> ToolOut
     }
     match ask(Some(id), cwd).await {
         Ok(b) => {
-            let text = joined(&b);
+            let out = selection(&b.describe(), false, b.extension_version());
             replace(guard, b).await;
-            ToolOutput::ok(text)
+            out
         }
         Err(e) => ToolOutput::error(format!("browser select_browser: {e}")),
     }
@@ -181,9 +184,9 @@ async fn select(id: &str, guard: &mut Option<AnyBrowser>, cwd: &Path) -> ToolOut
 async fn switch(guard: &mut Option<AnyBrowser>, cwd: &Path) -> ToolOutput {
     match ask(None, cwd).await {
         Ok(b) => {
-            let text = joined(&b);
+            let out = selection(&b.describe(), false, b.extension_version());
             replace(guard, b).await;
-            ToolOutput::ok(text)
+            out
         }
         Err(e) => ToolOutput::error(format!("browser switch_browser: {e}")),
     }
@@ -231,6 +234,22 @@ mod tests {
             "`close`",
         ] {
             assert!(text.contains(want), "{want} missing from {text}");
+        }
+    }
+
+    #[test]
+    fn selecting_an_already_connected_browser_still_warns_the_person() {
+        let current = super::super::chrome_setup::extension_version();
+        for already in [false, true] {
+            let out = selection("Chrome", already, Some("0.3.2"));
+            assert_eq!(out.content.starts_with("already using Chrome"), already);
+            assert!(out.content.contains("Reload"));
+            assert_eq!(out.display, ToolDisplay::OldExtension { running: "0.3.2".into(), carried: current.clone() });
+        }
+        for running in [None, Some(current.as_str())] {
+            let out = selection("Chrome", true, running);
+            assert_eq!(out.content, "already using Chrome");
+            assert_eq!(out.display, ToolDisplay::Plain);
         }
     }
 

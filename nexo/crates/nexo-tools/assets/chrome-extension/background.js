@@ -2,7 +2,8 @@
 // new sessions access, and opens tabs for that session
 // (in a "nexo" tab group), attach Chrome's debugger to them and relay raw DevTools commands and events.
 //
-// Visible control: Chrome's own "started debugging this browser" bar, the "nexo" tab group and the toolbar badge.
+// Visible control: Chrome's own "started debugging this browser" bar, the cyan "nexo" tab group, the toolbar badge
+// and a turquoise frame inside the page nexo works on.
 // The host checks consent and tab ownership too; everything is checked again here, so neither end has to be trusted.
 "use strict";
 
@@ -61,6 +62,8 @@ const dialogs = new Set(); // tab ids with an alert, confirm or prompt open
 const cursors = new Map(); // tab id -> { at: "x,y" shown or on its way, next: [x, y] | [] (the focus) | null, busy }
 // Not a DevTools command: nexo filled a field and asks for the cursor there. Answered at once, drawn after.
 const POINT_AT_FOCUS = "Nexo.pointAtFocus";
+const framed = new Map(); // tab id -> renewal for the current page only
+const FRAME_MS = 2000;
 
 const text = (v, max) => String(v === undefined || v === null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max);
 
@@ -486,12 +489,16 @@ async function command(p) {
   }
   const params = p.params && typeof p.params === "object" ? p.params : {};
   if (method === "Page.navigate" && params.url !== "about:blank") sessions.get(tabOwner.get(p.tab))?.blanks.delete(p.tab);
-  if (method === "Page.captureScreenshot" || method === "Page.startScreencast") return picture(p.tab, method, params);
+  if (method === "Page.captureScreenshot" || method === "Page.startScreencast") {
+    showFrame(p.tab);
+    return picture(p.tab, method, params);
+  }
   const run = chrome.debugger.sendCommand({ tabId: p.tab }, method, params);
   // The input goes first; the cursor follows it and is never waited for: to the point of a mouse event, or to the
   // field that has the focus when keys or text go in (looked up after a key's release too, where a Tab lands).
   if (method === "Input.dispatchMouseEvent" && Number.isFinite(params.x) && Number.isFinite(params.y)) showCursor(p.tab, params.x, params.y);
   else if (method === "Input.insertText" || method === "Input.dispatchKeyEvent") showCursor(p.tab);
+  showFrame(p.tab);
   const result = await run;
   return result === undefined ? {} : result;
 }
@@ -580,6 +587,68 @@ function placeAtFocus(place) {
   setTimeout(() => ring.remove(), 900);
 }
 
+// Runs in the page. A site may style every div or use the id nexo-frame. Never take input or change its nodes.
+// Normally hideCursor removes the frame immediately. If Chrome detaches first (Cancel), we must not reattach
+// just to clean up: the page removes our marks itself when the worker stops renewing them.
+function removeMarks() {
+  const key = Symbol.for("nexo-frame");
+  const el = document[key];
+  if (el) {
+    clearTimeout(el.nexoExpiry);
+    delete document[key];
+    el.remove();
+  }
+  const cursor = document.querySelector("[data-nexo-cursor]");
+  if (cursor?.nexoAt) {
+    cursor.remove();
+    document.querySelector("[data-nexo-focus]")?.remove();
+  }
+}
+
+function placeFrame(lifetime, remove) {
+  if (!document.documentElement) return;
+  const key = Symbol.for("nexo-frame");
+  let el = document[key];
+  if (!el?.isConnected) {
+    el = document.createElement("div");
+    el.setAttribute("data-nexo-frame", "");
+    el.setAttribute("aria-hidden", "true");
+    el.inert = true;
+    el.style.cssText = "all:initial!important;position:fixed!important;inset:0!important;pointer-events:none!important;" +
+      "z-index:2147483644!important;box-shadow:inset 0 0 0 3px rgba(20,184,166,.9),inset 0 0 16px 2px rgba(45,212,191,.35)!important";
+    document.documentElement.append(el);
+    document[key] = el;
+  }
+  clearTimeout(el.nexoExpiry);
+  el.nexoExpiry = setTimeout(() => {
+    if (document[key] === el) remove();
+  }, lifetime);
+}
+
+// One renewal per page, independent of input rate. No overlapping requests if the page stalls or shows a dialog.
+function showFrame(tab) {
+  if (framed.has(tab) || !attached.has(tab) || !tabOwner.has(tab)) return;
+  const page = {};
+  framed.set(tab, page);
+  const expression = `(${placeFrame})(${2 * FRAME_MS}, ${removeMarks})`;
+  const renew = () => {
+    if (framed.get(tab) !== page) return;
+    chrome.debugger.sendCommand({ tabId: tab }, "Runtime.evaluate", { expression }).then(() => {
+      if (framed.get(tab) === page) page.timer = setTimeout(renew, FRAME_MS);
+    }, () => {
+      if (framed.get(tab) === page) stopFrame(tab);
+    });
+  };
+  renew();
+}
+
+function stopFrame(tab) {
+  const page = framed.get(tab);
+  if (!page) return false;
+  clearTimeout(page.timer);
+  return framed.delete(tab);
+}
+
 // One cursor update in flight per tab; the moves of a drag that come meanwhile collapse into the last one. Without
 // a point it goes to the field that has the focus, looked up again each time (a Tab moves it).
 function showCursor(tab, x, y) {
@@ -611,10 +680,11 @@ function pointAtFocus(tab) {
   return {};
 }
 
-// Takes the cursor off the page before the debugger lets go of it; resolves either way.
+// Takes the cursor and the frame off the page before the debugger lets go of it; resolves either way.
 function hideCursor(tab) {
-  if (!cursors.delete(tab)) return Promise.resolve();
-  const expression = 'document.querySelector("[data-nexo-cursor]")?.remove(); document.querySelector("[data-nexo-focus]")?.remove()';
+  const hadFrame = stopFrame(tab);
+  if (!cursors.delete(tab) && !hadFrame) return Promise.resolve();
+  const expression = `(${removeMarks})()`;
   return chrome.debugger.sendCommand({ tabId: tab }, "Runtime.evaluate", { expression }).catch(() => {});
 }
 
@@ -692,9 +762,11 @@ function groupTab(tab) {
       const found = await chrome.tabGroups.query({ windowId: tab.windowId, title: GROUP_TITLE });
       if (found.length) {
         await chrome.tabs.group({ tabIds: [tab.id], groupId: found[0].id });
+        // a group an older nexo made blue turns cyan, the colour of the frame on its pages
+        if (found[0].color !== "cyan") await chrome.tabGroups.update(found[0].id, { color: "cyan" });
       } else {
         const groupId = await chrome.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
-        await chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: "blue" });
+        await chrome.tabGroups.update(groupId, { title: GROUP_TITLE, color: "cyan" });
       }
     })
     .catch(() => {
@@ -732,6 +804,7 @@ chrome.tabs.onRemoved.addListener((tab) => {
   attached.delete(tab);
   dialogs.delete(tab);
   cursors.delete(tab);
+  stopFrame(tab);
   release(tab);
   send({ t: "ev", tab, m: "Nexo.tabClosed", p: {} });
   paint();
@@ -743,6 +816,9 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   if (method === "Page.javascriptDialogClosed" || method === "Page.frameNavigated") dialogs.delete(tab);
   // A new page has no cursor yet: the next action draws it again, even at the same spot.
   if (method === "Page.frameNavigated" && cursors.has(tab)) cursors.get(tab).at = "";
+  // and no frame: the next command draws it, or the new page's first load event when the page moved on its own
+  if (method === "Page.frameNavigated" && params && params.frame && !params.frame.parentId) stopFrame(tab);
+  if (method === "Page.domContentEventFired") showFrame(tab);
   if (tab === undefined || !tabOwner.has(tab) || !FORWARD.has(method)) return;
   send({ t: "ev", tab, m: method, p: scrub(method, params) });
 });
@@ -752,6 +828,7 @@ chrome.debugger.onDetach.addListener((source, reason) => {
   if (tab === undefined) return;
   attached.delete(tab);
   cursors.delete(tab);
+  stopFrame(tab);
   const sid = tabOwner.get(tab);
   if (sid === undefined) return;
   lost.set(tab, reason);

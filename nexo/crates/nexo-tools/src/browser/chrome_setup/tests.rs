@@ -296,4 +296,20 @@ fn the_cursor_never_takes_input_or_layout_and_never_holds_up_the_action() {
     // letting go of a tab takes the cursor away first
     let detach = &background[background.find("function detach(").unwrap()..];
     assert!(detach[..detach.find("\n}\n").unwrap()].contains("hideCursor(tab)"));
+    // the page nexo works on wears a turquoise frame that is never hit and goes with the cursor
+    let frame = &background[background.find("function placeFrame").unwrap()..];
+    let frame = &frame[..frame.find("\n}\n").unwrap()];
+    for want in [
+        "position:fixed!important",
+        "inset:0!important",
+        "pointer-events:none!important",
+        "rgba(20,184,166",
+        "aria-hidden",
+        "el.inert = true",
+    ] {
+        assert!(frame.contains(want), "{want} missing from placeFrame()");
+    }
+    let hide = &background[background.find("function hideCursor(").unwrap()..];
+    assert!(hide[..hide.find("\n}\n").unwrap()].contains("removeMarks"));
+    assert!(background.contains(r#"color: "cyan""#), "the nexo tab group is cyan, like the frame");
 }
