@@ -40,6 +40,29 @@ impl App {
             h => h as usize,
         };
         let reach = 3 * h;
+        // a resumed history above the view holds blocks never wrapped, counted as one line each: three
+        // screens of those would wrap a long stretch at once. Walk out from the view by real heights instead,
+        // so a scroll up wraps only the few blocks it brings within reach, and no pass covers the whole history.
+        if let (Some(bi), true) = (anchor, self.lazy_history) {
+            let row = |a: &mut Self, i: usize| match i < a.inline_flushed || a.hidden(i) {
+                true => 0,
+                false => {
+                    let n = a.height(i, width);
+                    n + a.gap_after(i, n)
+                }
+            };
+            let (mut lo, mut rows) = (bi, 0);
+            while lo > self.inline_flushed && rows < reach {
+                lo -= 1;
+                rows += row(self, lo);
+            }
+            let (mut hi, mut rows) = (bi, 0);
+            while hi < self.blocks.len() && rows <= h + reach {
+                rows += row(self, hi);
+                hi += 1;
+            }
+            return (lo, hi);
+        }
         if anchor.is_none() && self.follow && self.lazy_history {
             let mut rows = 0;
             let mut lo = self.blocks.len();
@@ -389,6 +412,7 @@ impl App {
             };
             (bi, self.scroll.saturating_sub(self.offsets[bi]))
         });
+        let rewrapped = width != self.last_width;
         self.last_width = width;
         // a call that finished inside a folded group leaves the view: its group takes the selection
         if let Some(m) = self.selected.filter(|s| self.hidden(*s)).and_then(|s| self.group_of(s)) {
@@ -467,8 +491,13 @@ impl App {
             let landed = (top + j).min(end.saturating_sub(1).max(top));
             // the view lands at once: no glide across a re-wrapped text. A text that kept its place has
             // nothing to land, and the glide of a scroll the person just made runs on.
-            if landed != std::mem::replace(&mut self.scroll, landed) {
+            // Blocks measured above the view at the same width only move the text under it: the glide
+            // moves with it and runs on, so a scroll up over a resumed history does not stop at each one.
+            let was = std::mem::replace(&mut self.scroll, landed);
+            if landed != was && rewrapped {
                 self.scroll_fx.snap(landed as f64);
+            } else if landed != was {
+                self.scroll_fx.shift(landed as f64 - was as f64);
             }
         }
         self.near = Some(((width, self.scroll, self.blocks.len()), range));

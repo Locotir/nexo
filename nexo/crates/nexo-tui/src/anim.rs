@@ -80,6 +80,13 @@ impl Tween {
         self.start = Some(now);
     }
 
+    /// Moves the whole glide by `by` lines: where it started and where it goes, so it runs on over
+    /// text that grew or shrank above it.
+    pub fn shift(&mut self, by: f64) {
+        self.from += by;
+        self.to += by;
+    }
+
     /// Be at `value` at once.
     pub fn snap(&mut self, value: f64) {
         self.from = value;

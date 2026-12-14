@@ -661,3 +661,150 @@ fn running_subagent_beats_on_lazy_history_keep_layout_stable_and_track_task_card
     a.handle_agent(AgentEvent::SubState { info: mk_info(SubState::Ok) });
     assert!(a.hidden(last_card), "completed task card must fold back into its group");
 }
+
+/// A resumed long session like a day of work (thousands of messages: markdown, tables, code, folded
+/// tool groups, long sub-agent reports, wide glyphs), scrolled from the end to the top by wheel ticks
+/// of 3 lines, one every 16 ms, and back down. Prints per direction the frame time (tick and draw)
+/// p50/p95/p99/max, the bytes written to the terminal per frame, and the wheel frames after which the
+/// glide had stopped (a layout cut it short). `NEXO_SCROLL_TURNS` sets the size (4 messages a turn).
+#[test]
+#[ignore = "manual latency measurement"]
+fn scroll_long_resumed_history_measurement() {
+    use nexo_core::agent::AgentEvent;
+    use nexo_core::message::{Message, Part, Role};
+    use nexo_core::stream::Usage;
+    use ratatui::backend::CrosstermBackend;
+    use ratatui::{Terminal, TerminalOptions, Viewport};
+    // counts what the backend writes to the terminal
+    struct Sink(std::rc::Rc<std::cell::Cell<usize>>);
+    impl std::io::Write for Sink {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.set(self.0.get() + b.len());
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    type Term = Terminal<CrosstermBackend<Sink>>;
+    let written = std::rc::Rc::new(std::cell::Cell::new(0));
+    let turns: usize = std::env::var("NEXO_SCROLL_TURNS").ok().and_then(|v| v.parse().ok()).unwrap_or(2000);
+    let report = |i: usize| {
+        (0..60)
+            .map(|k| format!("- step {k} of report {i}: checked `src/app/mod.rs:{k}` \u{2630} 世界 ✓ and **moved on**"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let (mut a, _rx) = bare();
+    a.opts.animations = true;
+    a.opts.group_tools = true;
+    let mut clock = Clock::now();
+    a.fx.clock = Some(clock);
+    a.handle_agent(AgentEvent::HistoryCleared);
+    a.handle_agent(AgentEvent::HistoryReplay { total: turns * 4, history_tokens: None });
+    let mut index = 0;
+    let mut push = |a: &mut App, message: Message| {
+        a.handle_agent(AgentEvent::History { index, message });
+        index += 1;
+    };
+    for i in 0..turns {
+        push(&mut a, Message::user(format!("question {i}: how does this work? 你好 👩\u{200d}💻")));
+        let (c1, c2) = (format!("c{i}a"), format!("c{i}b"));
+        let task = i % 5 == 0;
+        let calls = if task {
+            vec![Part::tool_call(c1.clone(), "task", serde_json::json!({ "prompt": format!("inspect part {i}") }))]
+        } else {
+            vec![
+                Part::tool_call(c1.clone(), "bash", serde_json::json!({ "command": format!("rg -n term{i} src") })),
+                Part::tool_call(c2.clone(), "read", serde_json::json!({ "path": format!("src/file{i}.rs") })),
+            ]
+        };
+        push(&mut a, Message::new(Role::Assistant, calls));
+        let results = if task {
+            vec![Part::tool_result(c1, report(i), false)]
+        } else {
+            vec![
+                Part::tool_result(c1, "src/a.rs:1: one\nsrc/b.rs:2: two", false),
+                Part::tool_result(c2, "fn main() {}\n", false),
+            ]
+        };
+        push(&mut a, Message::tool_results(results));
+        let body = if i % 3 == 0 { HEAVY } else { TEXT };
+        push(&mut a, Message::assistant(format!("Answer {i}. \u{2630} {body}")));
+    }
+    a.handle_agent(AgentEvent::Usage {
+        turn: Usage::default(),
+        call: Usage::default(),
+        session: Usage::default(),
+        cost_usd: 0.0,
+    });
+    let area = ratatui::layout::Rect::new(0, 0, 120, 40);
+    let mut t: Term = Terminal::with_options(
+        CrosstermBackend::new(Sink(written.clone())),
+        TerminalOptions { viewport: Viewport::Fixed(area) },
+    )
+    .unwrap();
+    // one frame 16 ms after the last: the tick and the draw, timed, and the bytes they wrote
+    let mut step = |t: &mut Term, a: &mut App| -> (f64, usize) {
+        clock += std::time::Duration::from_millis(16);
+        a.fx.clock = Some(clock);
+        let start = Clock::now();
+        a.tick_frame(false);
+        crate::draw_frame(t, a).unwrap();
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        let bytes = written.replace(0);
+        (ms, bytes)
+    };
+    // the completion index of the replayed words fills in idle frames right after a resume: done
+    // first, so the scroll is measured alone
+    a.words.flush();
+    for _ in 0..10 {
+        step(&mut t, &mut a);
+    }
+    eprintln!("BENCH scroll setup: blocks={} lines={}", a.blocks.len(), a.total_lines);
+    let max_steps: usize = std::env::var("NEXO_SCROLL_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(200_000);
+    for up in [true, false] {
+        let (mut ms, mut bytes, mut cut) = (Vec::new(), Vec::new(), 0);
+        let h = a.transcript_area.height as usize;
+        loop {
+            let done = if up { a.scroll == 0 } else { a.follow || a.scroll >= a.max_scroll(h) };
+            if done || ms.len() >= max_steps {
+                break;
+            }
+            a.scroll_by(if up { -3 } else { 3 });
+            let (m, b) = step(&mut t, &mut a);
+            ms.push(m);
+            bytes.push(b);
+            if !a.scroll_fx.is_moving(a.now()) {
+                cut += 1;
+            }
+        }
+        // let the last glide land
+        for _ in 0..20 {
+            step(&mut t, &mut a);
+        }
+        let mut slow: Vec<(usize, f64)> = ms.iter().copied().enumerate().collect();
+        slow.sort_by(|x, y| y.1.total_cmp(&x.1));
+        let slow: Vec<String> = slow.iter().take(5).map(|(i, m)| format!("#{i}={m:.1}")).collect();
+        eprintln!("BENCH scroll slowest frames: {}", slow.join(" "));
+        ms.sort_by(f64::total_cmp);
+        bytes.sort_unstable();
+        let q = |p: f64| ((ms.len().max(1) - 1) as f64 * p) as usize;
+        let mean = bytes.iter().sum::<usize>() / bytes.len().max(1);
+        eprintln!(
+            "BENCH scroll {}: frames={} p50={:.3}ms p95={:.3}ms p99={:.3}ms max={:.3}ms bytes p50={} p95={} max={} mean={} glide_cut={} lines={}",
+            if up { "up" } else { "down" },
+            ms.len(),
+            ms[q(0.5)],
+            ms[q(0.95)],
+            ms[q(0.99)],
+            ms[q(1.0)],
+            bytes[q(0.5)],
+            bytes[q(0.95)],
+            bytes[q(1.0)],
+            mean,
+            cut,
+            a.total_lines,
+        );
+    }
+}

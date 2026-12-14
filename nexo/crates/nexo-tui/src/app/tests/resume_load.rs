@@ -170,3 +170,26 @@ fn highlighter_warms_off_the_ui_thread() {
     let lines = crate::render::code::highlight("fn main() {}\n", "rust", &crate::theme::Theme::nexo());
     assert!(!lines.is_empty());
 }
+
+/// A wheel scroll up a resumed history glides on: the blocks it brings near the view are wrapped
+/// a few at a time and grow above it, and the text under the reader moves with them instead of the
+/// glide stopping at each one.
+#[test]
+fn a_scroll_up_a_resumed_history_glides_on() {
+    let (mut a, _rx) = replay(1200);
+    replay_tail(&mut a, 1200);
+    a.opts.animations = true;
+    let mut clock = a.now();
+    a.fx.clock = Some(clock);
+    let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    draw_frame(&mut t, &mut a).unwrap();
+    for step in 0..300 {
+        a.scroll_by(-3);
+        clock += std::time::Duration::from_millis(16);
+        a.fx.clock = Some(clock);
+        draw_frame(&mut t, &mut a).unwrap();
+        assert!(a.scroll_fx.is_moving(a.now()), "the glide stopped at step {step}");
+    }
+    let wrapped = a.cache.iter().filter(|c| c.as_ref().is_some_and(|c| c.2.is_some())).count();
+    assert!(wrapped < 200, "{wrapped} blocks hold lines; only those near the view should");
+}
