@@ -201,6 +201,9 @@ pub fn verify(
         if !allowed {
             return Err(format!("node is {}; only a reported (review) node can be verified", n.status.as_str()));
         }
+        if let Some(code) = ev.exit.filter(|&c| ok && c != 0) {
+            return Err(format!("evidence exit {code} is not 0; a failed check must be verified with ok=false"));
+        }
         ev.text = clamp_text(&ev.text, EVIDENCE_MAX_CHARS);
         ev.verified = Some(ok);
         if ev.at == 0 {

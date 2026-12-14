@@ -46,6 +46,7 @@ impl ProjectStore {
             let mut p = self.load_unlocked(&slug)?;
             let now = now_unix_secs();
             if let Some(ref target) = supersedes {
+                ensure_not_replaced(&p, target, "")?;
                 if let Some(old) = p.knowledge.iter_mut().find(|k| &k.id == target) {
                     old.status = KnowledgeStatus::Superseded;
                     old.updated_at = now;
@@ -90,6 +91,7 @@ impl ProjectStore {
                 .supersedes
                 .clone();
             if let Some(ref old_id) = target_sup {
+                ensure_not_replaced(&p, old_id, entry_id)?;
                 if let Some(old) = p.knowledge.iter_mut().find(|k| &k.id == old_id) {
                     old.status = KnowledgeStatus::Superseded;
                     old.updated_at = now;
@@ -127,6 +129,18 @@ impl ProjectStore {
             self.bump_seq_and_log(&slug, "knowledge_superseded", Some(entry_id.to_string()), None)?;
             Ok(out)
         })
+    }
+}
+
+/// A card has at most one active replacement: refuse a second card (other than `except`) superseding `target`.
+fn ensure_not_replaced(p: &Project, target: &str, except: &str) -> Result<(), String> {
+    match p
+        .knowledge
+        .iter()
+        .find(|k| k.id != except && k.status == KnowledgeStatus::Active && k.supersedes.as_deref() == Some(target))
+    {
+        Some(k) => Err(format!("knowledge entry {target:?} is already superseded by active entry {:?}", k.id)),
+        None => Ok(()),
     }
 }
 

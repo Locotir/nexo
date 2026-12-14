@@ -231,3 +231,35 @@ fn touch_and_heartbeat_updates_activity_and_extends_lease_in_one_write() {
     assert!(node.heartbeat_at.is_some());
     assert!(node.lease.as_ref().unwrap().until > 1);
 }
+
+#[test]
+fn a_superseded_card_cannot_get_a_second_active_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ProjectStore::open(dir.path());
+    store.create_project("demo", "Demo", "Goal").unwrap();
+    let human = |title: &str, sup: Option<String>| {
+        store.add_human_knowledge("demo", KnowledgeKind::Rule, title, "body", vec![], sup)
+    };
+    let old = human("Old rule", None).unwrap();
+    let first = human("First replacement", Some(old.id.clone())).unwrap();
+    assert!(human("Second replacement", Some(old.id.clone())).is_err());
+
+    let prop = KnowledgeProposal {
+        kind: KnowledgeKind::Rule,
+        title: "Agent replacement".into(),
+        body: "other body".into(),
+        tags: vec![],
+        supersedes: Some(old.id.clone()),
+    };
+    let out = store.consolidate_proposals("demo", None, "agent:w", &[prop]).unwrap();
+    assert!(store.approve_knowledge("demo", &out.added_proposed[0]).is_err());
+
+    let p = store.load("demo").unwrap();
+    let active: Vec<_> = p
+        .knowledge
+        .iter()
+        .filter(|k| k.status == KnowledgeStatus::Active && k.supersedes.as_deref() == Some(old.id.as_str()))
+        .map(|k| k.id.as_str())
+        .collect();
+    assert_eq!(active, vec![first.id.as_str()]);
+}

@@ -53,6 +53,19 @@ fn verify_fail_retries_then_fails() {
 }
 
 #[test]
+fn verify_ok_with_nonzero_exit_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, slug) = run(dir.path(), &[plan("a", &[])]);
+    let l = claim(&store, &slug, "a", "w").unwrap();
+    settle(&store, &slug, "a", &l.token, &report(NodeStatus::Done), vec![]).unwrap();
+    let ev = Evidence { kind: EvidenceKind::Test, text: "1 failed".into(), exit: Some(101), ..Default::default() };
+    assert!(verify(&store, &slug, "a", true, ev).is_err());
+    assert_eq!(store.load(&slug).unwrap().node("a").unwrap().status, NodeStatus::Review);
+    let ev = Evidence { kind: EvidenceKind::Test, text: "ok".into(), exit: Some(0), ..Default::default() };
+    assert_eq!(verify(&store, &slug, "a", true, ev).unwrap().status, NodeStatus::Done);
+}
+
+#[test]
 fn stale_token_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let (store, slug) = run(dir.path(), &[plan("a", &[])]);
