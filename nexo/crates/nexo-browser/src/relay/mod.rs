@@ -125,6 +125,25 @@ struct State {
     sink: Option<Sink>,
 }
 
+/// Leave permission lasts only for the close request, even if its future is cancelled.
+struct Closing<'a> {
+    state: &'a Mutex<State>,
+    tab: i64,
+}
+
+fn begin_close(state: &Mutex<State>, tab: i64) -> Result<Closing<'_>> {
+    if !lock(state).closing.insert(tab) {
+        return Err(Error::Page(format!("tab {tab} is already closing")));
+    }
+    Ok(Closing { state, tab })
+}
+
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        lock(self.state).closing.remove(&self.tab);
+    }
+}
+
 struct Inner {
     client: Client,
     buffers: Buffers,

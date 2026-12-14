@@ -20,6 +20,21 @@ fn exceptions_read_the_description_first() {
 }
 
 #[test]
+fn cancelling_a_close_revokes_only_its_own_leave_permission() {
+    use futures::FutureExt;
+    let state = Mutex::new(State::default());
+    let _other = begin_close(&state, 8).unwrap();
+    let close = async {
+        let _closing = begin_close(&state, 7).unwrap();
+        assert!(begin_close(&state, 7).is_err());
+        assert!(lock(&state).closing.contains(&7));
+        std::future::pending::<()>().await;
+    };
+    assert!(close.now_or_never().is_none()); // polls once, then drops the pending request
+    assert_eq!(lock(&state).closing, HashSet::from([8]));
+}
+
+#[test]
 fn only_a_tab_being_closed_leaves_past_its_beforeunload_prompt() {
     assert!(accepts("beforeunload", true));
     assert!(!accepts("beforeunload", false));

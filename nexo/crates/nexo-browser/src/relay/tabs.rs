@@ -132,10 +132,10 @@ impl RelayBrowser {
         let tab = self.named(index).await?;
         // The prompt reaches nexo only through the Page domain, which an adopted tab gets on first use.
         let _ = self.inner.enable(tab).await;
-        lock(&self.inner.state).closing.insert(tab);
-        let closed = self.inner.req("tabs.close", json!({"tab": tab})).await;
-        lock(&self.inner.state).closing.remove(&tab);
-        closed?;
+        {
+            let _closing = begin_close(&self.inner.state, tab)?;
+            self.inner.req("tabs.close", json!({"tab": tab})).await?;
+        }
         let mut st = lock(&self.inner.state);
         let was = st.tabs.iter().position(|t| *t == tab).unwrap_or(0);
         forget(&mut st, tab);
