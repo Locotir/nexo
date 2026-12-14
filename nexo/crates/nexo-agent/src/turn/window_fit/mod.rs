@@ -97,7 +97,7 @@ pub(super) async fn fit(
     // above 1:1 by a text ratio > 1.0.
     let ratio_for = |ms: &[Message]| {
         fit_ratio(learned_ratio, window).map(|r| {
-            if opaque(ms) > 0 || ms.iter().any(|m| contains_images(&m.content)) {
+            if sends_opaque(ms, &provider.protocol, &req.model) || ms.iter().any(|m| contains_images(&m.content)) {
                 r.max(1.0)
             } else {
                 r
@@ -390,7 +390,10 @@ pub(super) fn side_fits(st: &State, req: &mut ModelRequest) -> bool {
         &req.model,
     ));
     let ratio = fit_ratio(st.tok_ratio, w).map(|r| {
-        if op > 0 || req.messages.iter().any(|m| contains_images(&m.content)) {
+        if op > 0
+            || sends_opaque(&req.messages, &provider.protocol, &req.model)
+            || req.messages.iter().any(|m| contains_images(&m.content))
+        {
             r.max(1.0)
         } else {
             r

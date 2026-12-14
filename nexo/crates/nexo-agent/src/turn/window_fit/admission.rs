@@ -23,20 +23,70 @@ pub(super) fn part_opaque_reserve(ps: &[Part]) -> u64 {
         .fold(0, u64::saturating_add)
 }
 
-pub(super) fn message_opaque_reserve(m: &Message, i: usize, turn: usize, protocol: &str, model: &str) -> u64 {
-    if !has_reasoning_part(&m.content) {
-        return 0;
-    }
+/// Whether `p` is a thinking block of this model as Anthropic takes it back: its text and signature go in every
+/// request, and the provider counts them as it counts text, so the generic estimate holds them through the ratio
+/// learned from its counts. A byte-for-byte reserve on top put a long run's thinking at about three times what the
+/// provider counted, and refused requests that took 40 % of the window.
+pub(super) fn anthropic_thinking(p: &Part, protocol: &str, model: &str) -> bool {
+    protocol == "anthropic" && matches!(p, Part::Reasoning { .. }) && !p.is_foreign_reasoning(model)
+}
+
+/// The top-level parts of message `i` the protocol sends with their opaque data.
+fn sent_parts<'a>(
+    m: &'a Message,
+    i: usize,
+    turn: usize,
+    protocol: &'a str,
+    model: &'a str,
+) -> impl Iterator<Item = &'a Part> + 'a {
     m.content
         .iter()
-        .filter(|p| {
+        .filter(move |p| {
             !(protocol == "openai-responses"
                 && i < turn
                 && matches!(p, Part::Reasoning { .. } | Part::RedactedReasoning { .. }))
         })
-        .filter(|p| !matches!(protocol, "anthropic" | "openai-responses") || !p.is_foreign_reasoning(model))
+        .filter(move |p| !matches!(protocol, "anthropic" | "openai-responses") || !p.is_foreign_reasoning(model))
+}
+
+pub(super) fn message_opaque_reserve(m: &Message, i: usize, turn: usize, protocol: &str, model: &str) -> u64 {
+    if !has_reasoning_part(&m.content) {
+        return 0;
+    }
+    sent_parts(m, i, turn, protocol, model)
+        .filter(|p| !anthropic_thinking(p, protocol, model))
         .map(|p| part_opaque_reserve(std::slice::from_ref(p)))
         .fold(0, u64::saturating_add)
+}
+
+/// Whether message `i` sends opaque reasoning at all, reserved byte for byte or (Anthropic's own thinking) counted
+/// as text: a learned prose ratio below one discounts neither.
+fn message_sends_opaque(m: &Message, i: usize, turn: usize, protocol: &str, model: &str) -> bool {
+    has_reasoning_part(&m.content)
+        && sent_parts(m, i, turn, protocol, model).any(|p| part_opaque_reserve(std::slice::from_ref(p)) > 0)
+}
+
+/// [`message_sends_opaque`] of any message of a request.
+pub(super) fn sends_opaque(messages: &[Message], protocol: &str, model: &str) -> bool {
+    let turn = nexo_core::message::latest_person(messages).unwrap_or(0);
+    messages.iter().enumerate().any(|(i, m)| message_sends_opaque(m, i, turn, protocol, model))
+}
+
+/// The opaque data (signature, encrypted) of the top-level reasoning in `m` at four characters a token: what
+/// Anthropic's thinking blocks before the latest person message add to a request beyond their text.
+fn thinking_opaque_tokens(m: &Message) -> u64 {
+    let chars: usize = m
+        .content
+        .iter()
+        .map(|p| match p {
+            Part::Reasoning { signature, encrypted, .. } => {
+                signature.as_ref().map_or(0, |s| s.chars().count())
+                    + encrypted.as_ref().map_or(0, |s| s.chars().count())
+            }
+            _ => 0,
+        })
+        .sum();
+    chars as u64 / 4
 }
 
 pub(super) fn nested_reasoning_text_tokens(parts: &[Part]) -> u64 {
@@ -63,7 +113,8 @@ pub(super) fn message_reasoning_generic_extra(m: &Message, i: usize, from: usize
         match p {
             Part::Reasoning { text, signature, encrypted, .. } => {
                 extra = extra.saturating_add(text.chars().count() as u64 / 4);
-                if i >= from {
+                // Anthropic sends its own thinking back with every message, not only after the person's newest
+                if i >= from || protocol == "anthropic" {
                     let op_chars = signature.as_ref().map_or(0, |s| s.chars().count())
                         + encrypted.as_ref().map_or(0, |s| s.chars().count());
                     extra = extra.saturating_add(op_chars as u64 / 4);
@@ -85,8 +136,9 @@ pub(super) fn message_reasoning_generic_extra(m: &Message, i: usize, from: usize
 
 /// Per-message extra admission tokens (in RACE's estimated-token space) that `window_fit` charges
 /// beyond RACE's `est()` — specifically visible thinking text and 1-byte/token opaque reserves for
-/// every reasoning block this `(protocol, model)` actually transmits. Returns `(per_message_extra,
-/// has_any_opaque_reserve)` so the caller can also clamp low learned prose ratios to `>= 1.0`.
+/// every reasoning block this `(protocol, model)` actually transmits (Anthropic's own thinking at four
+/// characters a token, see [`anthropic_thinking`]). Returns `(per_message_extra, sends_opaque)` so
+/// the caller can also clamp low learned prose ratios to `>= 1.0`.
 pub(crate) fn message_overheads(
     messages: &[Message],
     protocol: &str,
@@ -99,7 +151,7 @@ pub(crate) fn message_overheads(
     let mut any_opaque = false;
     for (i, m) in messages.iter().enumerate() {
         let op = message_opaque_reserve(m, i, turn, protocol, model);
-        any_opaque |= op > 0;
+        any_opaque |= op > 0 || message_sends_opaque(m, i, turn, protocol, model);
         ops.push(op);
     }
     let r = learned_ratio.map(|r| if any_opaque { r.max(1.0) } else { r }).unwrap_or(1.0).max(1.0);
@@ -124,9 +176,10 @@ pub(crate) fn message_overheads(
 /// other protocols may send it. This deliberately double-counts visible reasoning
 /// and any opaque data already included in the generic estimate. It also counts
 /// JSON escaping (not just Unicode scalar count), signatures and encrypted data,
-/// except top-level foreign blocks that Anthropic and Responses unconditionally omit.
+/// except top-level foreign blocks that Anthropic and Responses unconditionally omit, and
+/// Anthropic's own top-level thinking, which the generic estimate counts as text ([`anthropic_thinking`]).
 /// Nested blocks stay conservative: result_text can transmit their readable text.
-/// Other protocols and untagged legacy blocks retain the full reserve. No field is changed.
+/// Other protocols, and untagged legacy blocks outside Anthropic, retain the full reserve. No field is changed.
 /// This is a conservative admission heuristic, not a provider token-count API.
 pub(super) fn opaque_reserve(messages: &[Message], protocol: &str, model: &str) -> u64 {
     let turn = nexo_core::message::latest_person(messages).unwrap_or(0);
@@ -157,6 +210,9 @@ pub(super) fn message_generic_admission_tokens(
         };
         nexo_core::message::message_tokens(message).saturating_add(if i >= from {
             nexo_core::message::reasoning_tokens(message)
+        } else if protocol == "anthropic" {
+            // its own thinking goes back with every message, signature and all (foreign blocks are filtered above)
+            thinking_opaque_tokens(message)
         } else {
             0
         })

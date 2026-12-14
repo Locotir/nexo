@@ -56,12 +56,53 @@ mod opaque_tests {
         println!("session-shaped admission before={before} after={after}");
         assert!(before > 272_000 && after < 272_000);
         assert_eq!(opaque_reserve(&history, "openai-responses", "m"), 0);
-        assert!(opaque_reserve(&history, "anthropic", "m") > 188_423);
+        // Anthropic never sends a block without a signature, and counts its own thinking as text
+        assert_eq!(opaque_reserve(&history, "anthropic", "m"), 0);
         assert!(opaque_reserve(&history, "gemini", "m") > 188_423);
         let mut current = history;
         current.push(Message { role: Role::Assistant, content: vec![opaque] });
         assert!(opaque_reserve(&current, "openai-responses", "m") > 188_423);
         assert!(admission_tokens(&current, "openai-responses", "m") > 272_000);
+    }
+
+    /// A long run on Anthropic: 44 rounds since the person's message, each with 2.5 KB of signed thinking, the shape
+    /// of a session that measured 77k tokens at the provider and was refused as 211k for a 200k window.
+    #[test]
+    fn anthropic_thinking_counts_as_text_not_byte_for_byte() {
+        let round = |n: usize| {
+            [
+                Message {
+                    role: Role::Assistant,
+                    content: vec![
+                        Part::Reasoning {
+                            text: "t".repeat(1_200),
+                            signature: Some("S".repeat(1_300)),
+                            encrypted: None,
+                            model: Some("m".into()),
+                        },
+                        Part::tool_call(format!("c{n}"), "read", serde_json::json!({})),
+                    ],
+                },
+                Message::tool_results(vec![Part::tool_result(format!("c{n}"), "ok", false)]),
+            ]
+        };
+        let mut run = vec![Message::user("do the task")];
+        run.extend((0..44).flat_map(round));
+        let bytes = 44 * 2_500;
+        assert_eq!(opaque_reserve(&run, "anthropic", "m"), 0);
+        let admitted = admission_tokens(&run, "anthropic", "m");
+        assert!(admitted >= bytes / 4 && admitted < bytes / 2, "{admitted} tokens for {bytes} bytes of thinking");
+        // still sent: a learned prose ratio below one does not discount it
+        assert!(sends_opaque(&run, "anthropic", "m"));
+        // the same blocks elsewhere keep the byte-for-byte reserve
+        assert!(opaque_reserve(&run, "gemini", "m") > bytes);
+        // after the person's next message the thinking still goes back, signature and all
+        let mut later = run.clone();
+        later.push(Message::user("next"));
+        assert!(admission_tokens(&later, "anthropic", "m") >= admitted);
+        let (extra, opaque) = message_overheads(&later, "anthropic", "m", Some(0.5));
+        assert!(opaque);
+        assert!(extra.iter().sum::<u64>() >= 44 * 2_500 / 4, "the curator counts text and signature");
     }
 }
 

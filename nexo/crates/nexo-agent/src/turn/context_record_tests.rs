@@ -935,7 +935,8 @@ async fn admission_opaque_side_fits_exception_boundaries() {
         st.target.set(name, provider, "active-model-not-request-model");
         for kind in ["foreign", "foreign-redacted", "own", "legacy", "nested-foreign", "mixed"] {
             for large in [false, true] {
-                let payload = "opaque_".repeat(if large { 400 } else { 1 });
+                // large is over the window even at four characters a token, the rate Anthropic's own thinking counts at
+                let payload = "opaque_".repeat(if large { 2_000 } else { 1 });
                 let foreign = Part::Reasoning {
                     text: "foreign text".into(),
                     signature: Some(payload.clone()),
