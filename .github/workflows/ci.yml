@@ -64,6 +64,13 @@ jobs:
         with:
           workspaces: nexo
           shared-key: ci-test-${{ matrix.os }}
+      # rust-cache keeps dependencies; sccache can also reuse unchanged workspace crates across checkouts.
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      - name: use sccache
+        shell: bash
+        run: |
+          echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+          echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
       - name: pre-push checker regression tests (no compilation)
         if: matrix.os == 'ubuntu-latest'
         run: |
