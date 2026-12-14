@@ -193,3 +193,24 @@ fn a_scroll_up_a_resumed_history_glides_on() {
     let wrapped = a.cache.iter().filter(|c| c.as_ref().is_some_and(|c| c.2.is_some())).count();
     assert!(wrapped < 200, "{wrapped} blocks hold lines; only those near the view should");
 }
+
+#[test]
+fn a_view_near_the_end_of_a_tall_block_wraps_the_blocks_below_it() {
+    let (mut a, _rx) = replay(0);
+    let first = a.blocks.len();
+    let tall = "one paragraph\n\n".repeat(300);
+    a.handle_agent(AgentEvent::History { index: 0, message: Message::assistant(tall) });
+    for index in 1..300 {
+        a.handle_agent(AgentEvent::History { index, message: Message::assistant("next\n\nparagraph") });
+    }
+    replay_tail(&mut a, 300);
+    a.transcript_area.height = 30;
+    // The tall block has been measured, its neighbour is still a placeholder.
+    let height = a.height(first, 100);
+    assert!(height > 4 * 30);
+    a.layout(100);
+    assert!(a.cache[first + 1].is_none());
+    a.scroll_by(height as i32 - 2);
+    a.layout(100);
+    assert!(a.cache[first + 1].is_some(), "the next block is in view, not an estimated row");
+}

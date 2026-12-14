@@ -28,9 +28,9 @@ impl App {
     }
 
     /// The blocks `lo..hi` to wrap for real after the width changed to `width`: those within three
-    /// screens of the view, found from the estimated heights of all. `anchor` is the block at the top of
-    /// the view, none when it follows the end.
-    fn near_view(&mut self, width: usize, anchor: Option<usize>) -> (usize, usize) {
+    /// screens of the view. `anchor` is the block and the line in it at the top of the view, none
+    /// when it follows the end.
+    fn near_view(&mut self, width: usize, anchor: Option<(usize, usize)>) -> (usize, usize) {
         #[cfg(test)]
         {
             self.near_runs += 1;
@@ -43,7 +43,7 @@ impl App {
         // a resumed history above the view holds blocks never wrapped, counted as one line each: three
         // screens of those would wrap a long stretch at once. Walk out from the view by real heights instead,
         // so a scroll up wraps only the few blocks it brings within reach, and no pass covers the whole history.
-        if let (Some(bi), true) = (anchor, self.lazy_history) {
+        if let (Some((bi, line)), true) = (anchor, self.lazy_history) {
             let row = |a: &mut Self, i: usize| match i < a.inline_flushed || a.hidden(i) {
                 true => 0,
                 false => {
@@ -58,7 +58,9 @@ impl App {
             }
             let (mut hi, mut rows) = (bi, 0);
             while hi < self.blocks.len() && rows <= h + reach {
-                rows += row(self, hi);
+                // A tall block can start many screens above the view. Count only its remaining rows.
+                let n = row(self, hi);
+                rows += if hi == bi { n.saturating_sub(line) } else { n };
                 hi += 1;
             }
             return (lo, hi);
@@ -83,7 +85,7 @@ impl App {
             }
         }
         let top = match anchor {
-            Some(bi) => starts[bi],
+            Some((bi, _)) => starts[bi],
             None => off.saturating_sub(h),
         };
         let lo = starts.partition_point(|o| *o < top.saturating_sub(reach)).saturating_sub(1);
@@ -422,7 +424,7 @@ impl App {
         // width implies. Only the blocks near the view are then wrapped for real, so dragging the edge of
         // the window does not render a long history at every width it passes through.
         let (lo, hi) = match (stale, self.estimated, self.near) {
-            (true, _, _) => self.near_view(width, anchor.map(|(bi, _)| bi)),
+            (true, _, _) => self.near_view(width, anchor),
             (false, true, Some((_, range))) => range,
             _ => (0, self.blocks.len()),
         };

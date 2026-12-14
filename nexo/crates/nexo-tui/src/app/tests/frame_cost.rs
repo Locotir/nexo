@@ -779,9 +779,10 @@ fn scroll_long_resumed_history_measurement() {
                 cut += 1;
             }
         }
-        // let the last glide land
+        // Count everything written, including the last glide landing after the wheel stopped.
+        let mut total = bytes.iter().sum::<usize>();
         for _ in 0..20 {
-            step(&mut t, &mut a);
+            total += step(&mut t, &mut a).1;
         }
         let mut slow: Vec<(usize, f64)> = ms.iter().copied().enumerate().collect();
         slow.sort_by(|x, y| y.1.total_cmp(&x.1));
@@ -792,7 +793,7 @@ fn scroll_long_resumed_history_measurement() {
         let q = |p: f64| ((ms.len().max(1) - 1) as f64 * p) as usize;
         let mean = bytes.iter().sum::<usize>() / bytes.len().max(1);
         eprintln!(
-            "BENCH scroll {}: frames={} p50={:.3}ms p95={:.3}ms p99={:.3}ms max={:.3}ms bytes p50={} p95={} max={} mean={} glide_cut={} lines={}",
+            "BENCH scroll {}: frames={} p50={:.3}ms p95={:.3}ms p99={:.3}ms max={:.3}ms bytes p50={} p95={} max={} mean={} total={total} glide_cut={} lines={}",
             if up { "up" } else { "down" },
             ms.len(),
             ms[q(0.5)],
