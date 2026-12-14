@@ -95,3 +95,33 @@ test('session release removes only never-navigated blank tabs', async () => {
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(Array.from(run('removed')), [1]);
 });
+
+test('keys, typed text and a fill bring the cursor to the focused field, after the input and never awaited', async () => {
+  const { run } = worker();
+  run(`
+    globalThis.order = [];
+    chrome.debugger.sendCommand = async (target, method, params) => {
+      order.push(method === 'Runtime.evaluate' ? (params.expression.includes('placeAtFocus') ? 'focus' : 'point') : method);
+      return {};
+    };
+    attached.add(7);
+  `);
+  for (const [method, params] of [['Input.insertText', {text: 'a'}], ['Input.dispatchKeyEvent', {type: 'keyUp', key: 'Tab'}]]) {
+    run('order.length = 0');
+    await run(`command({tab: 7, method: '${method}', params: ${JSON.stringify(params)}})`);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(Array.from(run('order')), [method, 'focus']);
+  }
+  // Not a DevTools command: answered at once, nothing but the drawing reaches the page.
+  run('order.length = 0');
+  assert.deepEqual({ ...await run(`command({tab: 7, method: POINT_AT_FOCUS, params: {}})`) }, {});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(Array.from(run('order')), ['focus']);
+  // A pointer event still goes to its own point.
+  run('order.length = 0');
+  await run(`command({tab: 7, method: 'Input.dispatchMouseEvent', params: {type: 'mouseMoved', x: 5, y: 6}})`);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(Array.from(run('order')), ['Input.dispatchMouseEvent', 'point']);
+  // Any other unknown domain is still refused.
+  await assert.rejects(run(`command({tab: 7, method: 'Nexo.other', params: {}})`), /does not send/);
+});

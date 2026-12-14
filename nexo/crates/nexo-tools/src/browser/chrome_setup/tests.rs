@@ -282,6 +282,17 @@ fn the_cursor_never_takes_input_or_layout_and_never_holds_up_the_action() {
     let cmd = &cmd[..cmd.find("\n}\n").unwrap()];
     let (send, show) = (cmd.find("sendCommand({ tabId: p.tab }, method").unwrap(), cmd.find("showCursor(").unwrap());
     assert!(send < show && !cmd.contains("await showCursor"), "{cmd}");
+    // keys and typed text bring it to the focused field the same way
+    for input in ["Input.insertText", "Input.dispatchKeyEvent"] {
+        assert!(cmd[send..].contains(input), "{input} does not move the cursor");
+    }
+    // the field it points at gets a short ring drawn over the page, never a style of the page's own
+    let focus = &background[background.find("function placeAtFocus").unwrap()..];
+    let focus = &focus[..focus.find("\n}\n").unwrap()];
+    for want in ["shadowRoot", "position:fixed", "pointer-events:none", "prefers-reduced-motion", "ring.remove()"] {
+        assert!(focus.contains(want), "{want} missing from placeAtFocus()");
+    }
+    assert!(!focus.contains(".focus(") && !focus.contains("el.style"), "placeAtFocus() must not touch the page");
     // letting go of a tab takes the cursor away first
     let detach = &background[background.find("function detach(").unwrap()..];
     assert!(detach[..detach.find("\n}\n").unwrap()].contains("hideCursor(tab)"));

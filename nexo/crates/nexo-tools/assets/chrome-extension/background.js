@@ -58,7 +58,9 @@ const attaching = new Map(); // tab id -> promise of a running attach
 const lost = new Map(); // tab id -> why the debugger let go (never re-attached behind the person's back)
 const partial = new Map(); // cid -> { n, parts, got }: host messages arriving in slices
 const dialogs = new Set(); // tab ids with an alert, confirm or prompt open
-const cursors = new Map(); // tab id -> { at: "x,y" shown or on its way, next: [x, y] | null, busy }
+const cursors = new Map(); // tab id -> { at: "x,y" shown or on its way, next: [x, y] | [] (the focus) | null, busy }
+// Not a DevTools command: nexo filled a field and asks for the cursor there. Answered at once, drawn after.
+const POINT_AT_FOCUS = "Nexo.pointAtFocus";
 
 const text = (v, max) => String(v === undefined || v === null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max);
 
@@ -475,6 +477,7 @@ async function resize(p) {
 // One DevTools command for one of the session's tabs.
 async function command(p) {
   const method = typeof p.method === "string" ? p.method : "";
+  if (method === POINT_AT_FOCUS) return pointAtFocus(p.tab);
   const bad = refuse(method, p.params);
   if (bad) throw new Error(bad);
   if (!attached.has(p.tab)) {
@@ -485,8 +488,10 @@ async function command(p) {
   if (method === "Page.navigate" && params.url !== "about:blank") sessions.get(tabOwner.get(p.tab))?.blanks.delete(p.tab);
   if (method === "Page.captureScreenshot" || method === "Page.startScreencast") return picture(p.tab, method, params);
   const run = chrome.debugger.sendCommand({ tabId: p.tab }, method, params);
-  // The input goes first; the cursor follows it and is never waited for.
+  // The input goes first; the cursor follows it and is never waited for: to the point of a mouse event, or to the
+  // field that has the focus when keys or text go in (looked up after a key's release too, where a Tab lands).
   if (method === "Input.dispatchMouseEvent" && Number.isFinite(params.x) && Number.isFinite(params.y)) showCursor(p.tab, params.x, params.y);
+  else if (method === "Input.insertText" || method === "Input.dispatchKeyEvent") showCursor(p.tab);
   const result = await run;
   return result === undefined ? {} : result;
 }
@@ -497,10 +502,10 @@ async function command(p) {
 // outside the layout; it goes away with the page or when nexo lets go of the tab.
 function placeCursor(x, y) {
   const at = (p) => "translate3d(" + p[0] + "px," + p[1] + "px,0)";
-  let el = document.getElementById("nexo-cursor");
+  let el = document.querySelector("[data-nexo-cursor]");
   if (!el) {
     el = document.createElement("div");
-    el.id = "nexo-cursor";
+    el.setAttribute("data-nexo-cursor", "");
     el.setAttribute("aria-hidden", "true");
     el.style.cssText = "all:initial;position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483646;contain:layout style;will-change:transform";
     const ns = "http://www.w3.org/2000/svg";
@@ -531,20 +536,67 @@ function placeCursor(x, y) {
   });
 }
 
-// One cursor update in flight per tab; the moves of a drag that come meanwhile collapse into the last one.
+// Runs in the page: the cursor goes to the field that has the focus (inside open shadow roots and same-origin
+// frames; a cross-origin frame is pointed at as a whole). A field it was not on yet gets a short ring around it,
+// drawn over the page like the cursor, so the page's own styles are never touched. Nothing has the focus: no move.
+function placeAtFocus(place) {
+  let el = document.activeElement;
+  let dx = 0;
+  let dy = 0;
+  for (;;) {
+    if (el && el.shadowRoot && el.shadowRoot.activeElement) {
+      el = el.shadowRoot.activeElement;
+      continue;
+    }
+    let inner = null;
+    try {
+      inner = el && (el.tagName === "IFRAME" || el.tagName === "FRAME") ? el.contentDocument?.activeElement : null;
+    } catch (e) { /* another origin */ }
+    if (!inner || inner === inner.ownerDocument.body) break;
+    const f = el.getBoundingClientRect();
+    dx += f.left + el.clientLeft;
+    dy += f.top + el.clientTop;
+    el = inner;
+  }
+  if (!el || el === document.body || el === document.documentElement) return;
+  const r = el.getBoundingClientRect();
+  if (!r.width && !r.height) return;
+  const x = Math.min(Math.max(dx + r.left + Math.min(16, r.width / 2), 1), innerWidth - 1);
+  const y = Math.min(Math.max(dy + r.top + Math.min(16, r.height / 2), 1), innerHeight - 1);
+  place(x, y);
+  const cursor = document.querySelector("[data-nexo-cursor]");
+  if (!cursor || cursor.nexoField === el) return;
+  cursor.nexoField = el;
+  document.querySelector("[data-nexo-focus]")?.remove();
+  const ring = document.createElement("div");
+  ring.setAttribute("data-nexo-focus", "");
+  ring.setAttribute("aria-hidden", "true");
+  ring.style.cssText = "all:initial;position:fixed;pointer-events:none;z-index:2147483645;box-sizing:border-box;border:2px solid #2563eb;border-radius:4px;" +
+    "left:" + (dx + r.left - 3) + "px;top:" + (dy + r.top - 3) + "px;width:" + (r.width + 6) + "px;height:" + (r.height + 6) + "px";
+  document.documentElement.append(ring);
+  if (ring.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    ring.animate([{ opacity: 1 }, { opacity: 1, offset: 0.6 }, { opacity: 0 }], { duration: 900, easing: "ease-out" });
+  }
+  setTimeout(() => ring.remove(), 900);
+}
+
+// One cursor update in flight per tab; the moves of a drag that come meanwhile collapse into the last one. Without
+// a point it goes to the field that has the focus, looked up again each time (a Tab moves it).
 function showCursor(tab, x, y) {
-  const key = x + "," + y;
+  const key = x === undefined ? "" : x + "," + y;
   let c = cursors.get(tab);
   if (!c) cursors.set(tab, (c = { at: "", next: null, busy: false }));
-  if (c.at === key) return;
+  if (key && c.at === key) return;
   c.at = key;
-  c.next = [x, y];
+  c.next = key ? [x, y] : [];
   if (c.busy) return;
   c.busy = true;
   const step = () => {
-    const [px, py] = c.next;
+    const at = c.next;
     c.next = null;
-    const expression = "(" + placeCursor + ")(" + px + "," + py + ")";
+    const expression = at.length
+      ? "(" + placeCursor + ")(" + at[0] + "," + at[1] + ")"
+      : "(" + placeAtFocus + ")(" + placeCursor + ")";
     chrome.debugger.sendCommand({ tabId: tab }, "Runtime.evaluate", { expression }).catch(() => {}).finally(() => {
       if (c.next && attached.has(tab)) step();
       else c.busy = false;
@@ -553,10 +605,16 @@ function showCursor(tab, x, y) {
   step();
 }
 
+// nexo filled a field: the cursor goes there. Answered at once; a tab nexo does not hold yet is left alone.
+function pointAtFocus(tab) {
+  if (attached.has(tab)) showCursor(tab);
+  return {};
+}
+
 // Takes the cursor off the page before the debugger lets go of it; resolves either way.
 function hideCursor(tab) {
   if (!cursors.delete(tab)) return Promise.resolve();
-  const expression = 'document.getElementById("nexo-cursor")?.remove()';
+  const expression = 'document.querySelector("[data-nexo-cursor]")?.remove(); document.querySelector("[data-nexo-focus]")?.remove()';
   return chrome.debugger.sendCommand({ tabId: tab }, "Runtime.evaluate", { expression }).catch(() => {});
 }
 
@@ -683,7 +741,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
   const tab = source.tabId;
   if (method === "Page.javascriptDialogOpening") dialogs.add(tab);
   if (method === "Page.javascriptDialogClosed" || method === "Page.frameNavigated") dialogs.delete(tab);
-  // A new page has no cursor yet: the next pointer action draws it again, even at the same spot.
+  // A new page has no cursor yet: the next action draws it again, even at the same spot.
   if (method === "Page.frameNavigated" && cursors.has(tab)) cursors.get(tab).at = "";
   if (tab === undefined || !tabOwner.has(tab) || !FORWARD.has(method)) return;
   send({ t: "ev", tab, m: method, p: scrub(method, params) });

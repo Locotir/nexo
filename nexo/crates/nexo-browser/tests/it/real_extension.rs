@@ -352,7 +352,12 @@ async fn a_cursor_shows_where_nexo_points_and_goes_with_the_session() {
     let (port, server) = serve().await;
     browser.navigate(&format!("http://127.0.0.1:{port}/?cursor")).await.unwrap();
     let page = page_session(&rig.cdp, "?cursor").await;
-    let cursor = r#"(() => { const el = document.getElementById('nexo-cursor'); if (!el) return null;
+    // A site may already use those IDs. Neither drawing nor cleanup may touch the site's elements.
+    let ids = "['nexo-cursor', 'nexo-focus']";
+    let setup =
+        format!("{ids}.forEach(id => document.body.append(Object.assign(document.createElement('i'), {{id}})))");
+    eval(&rig.cdp, &page, &setup).await;
+    let cursor = r#"(() => { const el = document.querySelector('[data-nexo-cursor]'); if (!el) return null;
       const s = getComputedStyle(el); return [s.position, s.pointerEvents, s.zIndex, el.style.transform]; })()"#;
     assert_eq!(eval(&rig.cdp, &page, cursor).await, Value::Null, "no cursor before nexo points anywhere");
 
@@ -364,11 +369,34 @@ async fn a_cursor_shows_where_nexo_points_and_goes_with_the_session() {
     })
     .await;
     // It is never what a click lands on.
-    let hit = "document.elementFromPoint(45, 55)?.id !== 'nexo-cursor' && !document.elementFromPoint(45, 55)?.closest('#nexo-cursor')";
+    let hit = "!document.elementFromPoint(45, 55)?.closest('[data-nexo-cursor]')";
     assert_eq!(eval(&rig.cdp, &page, hit).await, json!(true));
+
+    // A fill and typed text bring it to the field, with a short ring around it; the values still go in.
+    let on_field = "(() => { const c = document.querySelector('[data-nexo-cursor]'); const r = document.getElementById('name').getBoundingClientRect();
+      return !!c && !!c.nexoAt && Math.abs(c.nexoAt[0] - r.left - Math.min(16, r.width / 2)) < 1
+        && Math.abs(c.nexoAt[1] - r.top - Math.min(16, r.height / 2)) < 1; })()";
+    let ring = "!!document.querySelector('[data-nexo-focus]')";
+    browser.fill("Full name", "Ada").await.unwrap();
+    // the ring lasts under a second, so both are read in the same look
+    let both = format!("[{on_field}, {ring}]");
+    until("the cursor and a ring on the filled field", || async {
+        eval(&rig.cdp, &page, &both).await == json!([true, true])
+    })
+    .await;
+    // moved away without taking the focus, then typing brings it back
+    browser.hover_xy(40.0, 50.0).await.unwrap();
+    until("the cursor away", || async { eval(&rig.cdp, &page, on_field).await == json!(false) }).await;
+    browser.type_text("!").await.unwrap();
+    until("the cursor back on the focused field", || async { eval(&rig.cdp, &page, on_field).await == json!(true) })
+        .await;
+    assert_eq!(eval(&rig.cdp, &page, "document.getElementById('name').value").await, json!("Ada!"));
+    until("the ring to fade", || async { eval(&rig.cdp, &page, ring).await == json!(false) }).await;
 
     browser.close().await.unwrap();
     until("the cursor to go with the session", || async { eval(&rig.cdp, &page, cursor).await == Value::Null }).await;
+    let intact = format!("{ids}.every(id => document.getElementById(id)?.tagName === 'I')");
+    assert_eq!(eval(&rig.cdp, &page, &intact).await, json!(true));
     server.abort();
 }
 

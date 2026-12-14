@@ -271,7 +271,17 @@ impl RelayBrowser {
     /// Runs one verb of `act.js` over `(target, value)` pairs in a single page call.
     async fn act(&self, op: &str, items: &[(&str, &str)]) -> Result<Vec<crate::Outcome>> {
         let js = format!("({ACT_JS})({}, {})", serde_json::to_string(op)?, serde_json::to_string(items)?);
-        Ok(serde_json::from_str(&self.inner.eval_string(self.tab()?, &js).await?)?)
+        let tab = self.tab()?;
+        let outcomes: Vec<crate::Outcome> = serde_json::from_str(&self.inner.eval_string(tab, &js).await?)?;
+        if op == "fill" && outcomes.iter().any(|o| o.ok) {
+            // A hint for the tab we filled. Never wait for the drawing or try to attach again for it.
+            let inner = Arc::clone(&self.inner);
+            tokio::spawn(async move {
+                let hint = json!({"tab": tab, "method": "Nexo.pointAtFocus", "params": {}});
+                let _ = inner.req("cdp", hint).await;
+            });
+        }
+        Ok(outcomes)
     }
 
     async fn act_one(&self, op: &str, target: &str, value: &str) -> Result<()> {

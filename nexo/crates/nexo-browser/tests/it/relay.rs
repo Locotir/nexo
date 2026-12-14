@@ -43,6 +43,7 @@ struct Fake {
     allow: AtomicBool,
     /// `cdp` requests that reached Chrome.
     reached: AtomicUsize,
+    hints: AtomicUsize,
     consents: AtomicUsize,
     /// `tabs.activate` requests: the only thing that brings a tab to the front of the person's browser.
     activations: AtomicUsize,
@@ -193,6 +194,11 @@ impl Fake {
                 let _ = self.out.send(json!({"t": "consent_result", "sid": msg["sid"], "ok": ok, "why": why}));
             }
             Some("req") => {
+                // Leave the cursor unanswered. Neither kind of fill should wait for this reply.
+                if msg["m"] == "cdp" && msg["p"]["method"] == "Nexo.pointAtFocus" {
+                    self.hints.fetch_add(1, Ordering::SeqCst);
+                    return;
+                }
                 let reply = match self.request(msg["m"].as_str().unwrap_or(""), &msg["p"]).await {
                     Ok(r) => json!({"t": "res", "sid": msg["sid"], "id": msg["id"], "r": r}),
                     Err(e) => json!({"t": "res", "sid": msg["sid"], "id": msg["id"], "e": e}),
@@ -259,6 +265,7 @@ async fn rig(allow: bool) -> Option<Rig> {
         out,
         allow: AtomicBool::new(allow),
         reached: AtomicUsize::new(0),
+        hints: AtomicUsize::new(0),
         consents: AtomicUsize::new(0),
         activations: AtomicUsize::new(0),
     });
@@ -378,12 +385,14 @@ async fn drives_the_page_and_keeps_to_its_own_tabs() {
     // The snapshot has refs, and the verbs take them.
     let snap = b.snapshot().await.unwrap().render();
     assert!(snap.contains("button \"Send\"") && snap.contains("button \"Hit me\""), "{snap}");
-    b.fill("Full name", "Ada").await.unwrap();
+    tokio::time::timeout(WAIT, b.fill("Full name", "Ada")).await.unwrap().unwrap();
     b.select("#color", "Green").await.unwrap();
     b.set_checkbox("#agree", true).await.unwrap();
     b.click("Send").await.unwrap();
     assert_eq!(b.read_text(Some("#out")).await.unwrap(), "sent Ada/g/true");
-    let report = b.fill_batch(&[("#name", "Grace"), ("#ghost", "x")]).await.unwrap();
+    let fields = [("#name", "Grace"), ("#ghost", "x")];
+    let report = tokio::time::timeout(WAIT, b.fill_batch(&fields)).await.unwrap().unwrap();
+    until("two focus hints", || async { rig.fake.hints.load(Ordering::SeqCst) == 2 }).await;
     assert_eq!((report.filled.len(), report.missing.len()), (1, 1), "{report:?}");
 
     // Clicks land where the element is, including after it was scrolled to.
