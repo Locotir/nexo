@@ -130,7 +130,12 @@ impl RelayBrowser {
     /// Closes a tab nexo opened. Closing the last one leaves the session without a tab (`tab_new` opens another).
     pub async fn tab_close(&self, index: usize) -> Result<()> {
         let tab = self.named(index).await?;
-        self.inner.req("tabs.close", json!({"tab": tab})).await?;
+        // The prompt reaches nexo only through the Page domain, which an adopted tab gets on first use.
+        let _ = self.inner.enable(tab).await;
+        lock(&self.inner.state).closing.insert(tab);
+        let closed = self.inner.req("tabs.close", json!({"tab": tab})).await;
+        lock(&self.inner.state).closing.remove(&tab);
+        closed?;
         let mut st = lock(&self.inner.state);
         let was = st.tabs.iter().position(|t| *t == tab).unwrap_or(0);
         forget(&mut st, tab);

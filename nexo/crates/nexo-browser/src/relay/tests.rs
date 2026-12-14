@@ -20,6 +20,16 @@ fn exceptions_read_the_description_first() {
 }
 
 #[test]
+fn only_a_tab_being_closed_leaves_past_its_beforeunload_prompt() {
+    assert!(accepts("beforeunload", true));
+    assert!(!accepts("beforeunload", false));
+    assert!(accepts("alert", false));
+    for kind in ["confirm", "prompt"] {
+        assert!(!accepts(kind, true) && !accepts(kind, false));
+    }
+}
+
+#[test]
 fn a_tab_is_named_by_index_or_by_id() {
     let tabs = [845_983_272, 12];
     assert_eq!(tabs::pick(&tabs, 0), Some(845_983_272));

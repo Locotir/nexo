@@ -120,6 +120,8 @@ struct State {
     /// Tabs whose event domains are on. An adopted tab gets them (and the debugger) only when first used, so joining
     /// a browser with a full "nexo" group attaches nothing up front.
     enabled: HashSet<i64>,
+    /// Tabs `tab_close` is closing: their "leave this site?" prompt is answered Leave.
+    closing: HashSet<i64>,
     sink: Option<Sink>,
 }
 
@@ -250,9 +252,8 @@ async fn handle(inner: &Arc<Inner>, ev: Event) {
         }
         "Page.javascriptDialogOpening" => {
             inner.buffers.ingest(tab, &ev.method, &ev.params);
-            // A dialog blocks the page until somebody answers; nobody is watching, so it is closed the safe way:
-            // an alert only has OK, anything else is cancelled.
-            let accept = str_of(&ev.params, "type") == "alert";
+            let closing = lock(&inner.state).closing.contains(&tab);
+            let accept = accepts(str_of(&ev.params, "type"), closing);
             let inner = Arc::clone(inner);
             tokio::spawn(async move {
                 let _ = inner.cdp(tab, "Page.handleJavaScriptDialog", json!({"accept": accept})).await;
@@ -285,6 +286,12 @@ async fn handle(inner: &Arc<Inner>, ev: Event) {
             inner.buffers.ingest(tab, method, &ev.params);
         }
     }
+}
+
+/// A dialog blocks the page until somebody answers; nobody is watching, so it is closed the safe way: an alert only
+/// has OK, and anything else is cancelled, except the "leave this site?" prompt of a tab nexo was told to close.
+fn accepts(kind: &str, closing: bool) -> bool {
+    kind == "alert" || (kind == "beforeunload" && closing)
 }
 
 fn forget(st: &mut State, tab: i64) {
