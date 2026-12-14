@@ -251,6 +251,11 @@ fn a_superseded_card_cannot_get_a_second_active_replacement() {
         tags: vec![],
         supersedes: Some(old.id.clone()),
     };
+    assert!(store.approve_knowledge("demo", &old.id).is_err());
+    let rev = store.load("demo").unwrap().rev;
+    let fresh = KnowledgeProposal { title: "Unrelated".into(), supersedes: None, ..prop.clone() };
+    assert!(store.consolidate_proposals("demo", None, "human", &[fresh, prop.clone()]).is_err());
+    assert_eq!(store.load("demo").unwrap().rev, rev, "a conflict must not partially commit the batch");
     let out = store.consolidate_proposals("demo", None, "agent:w", &[prop]).unwrap();
     assert!(store.approve_knowledge("demo", &out.added_proposed[0]).is_err());
 

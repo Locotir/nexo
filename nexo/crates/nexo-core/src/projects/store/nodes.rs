@@ -266,7 +266,7 @@ impl ProjectStore {
             node.rev = node.rev.saturating_add(1);
             let out_node = node.clone();
 
-            let scribe = consolidate_in_project(&mut p, Some(node_id), author, &report.knowledge_proposals, now);
+            let scribe = consolidate_in_project(&mut p, Some(node_id), author, &report.knowledge_proposals, now)?;
             p.updated_at = now;
             p.rev = p.rev.saturating_add(1);
             self.save_unlocked(&p)?;

@@ -15,7 +15,7 @@ impl ProjectStore {
         self.with_lock(|| {
             let mut p = self.load_unlocked(&slug)?;
             let now = now_unix_secs();
-            let outcome = consolidate_in_project(&mut p, source_node, author, proposals, now);
+            let outcome = consolidate_in_project(&mut p, source_node, author, proposals, now)?;
             if !outcome.added_active.is_empty() || !outcome.added_proposed.is_empty() {
                 p.updated_at = now;
                 p.rev = p.rev.saturating_add(1);
@@ -46,7 +46,7 @@ impl ProjectStore {
             let mut p = self.load_unlocked(&slug)?;
             let now = now_unix_secs();
             if let Some(ref target) = supersedes {
-                ensure_not_replaced(&p, target, "")?;
+                ensure_not_replaced(&p, target)?;
                 if let Some(old) = p.knowledge.iter_mut().find(|k| &k.id == target) {
                     old.status = KnowledgeStatus::Superseded;
                     old.updated_at = now;
@@ -83,16 +83,17 @@ impl ProjectStore {
         self.with_lock(|| {
             let mut p = self.load_unlocked(&slug)?;
             let now = now_unix_secs();
-            let target_sup = p
-                .knowledge
-                .iter()
-                .find(|k| k.id == entry_id)
-                .ok_or_else(|| format!("knowledge entry {entry_id:?} not found in {slug:?}"))?
-                .supersedes
-                .clone();
-            if let Some(ref old_id) = target_sup {
-                ensure_not_replaced(&p, old_id, entry_id)?;
-                if let Some(old) = p.knowledge.iter_mut().find(|k| &k.id == old_id) {
+            let entry = p
+                .knowledge_entry(entry_id)
+                .ok_or_else(|| format!("knowledge entry {entry_id:?} not found in {slug:?}"))?;
+            match entry.status {
+                KnowledgeStatus::Active => return Ok(entry.clone()),
+                KnowledgeStatus::Superseded => return Err(format!("knowledge entry {entry_id:?} is superseded")),
+                KnowledgeStatus::Proposed => {}
+            }
+            if let Some(old_id) = entry.supersedes.clone() {
+                ensure_not_replaced(&p, &old_id)?;
+                if let Some(old) = p.knowledge.iter_mut().find(|k| k.id == old_id) {
                     old.status = KnowledgeStatus::Superseded;
                     old.updated_at = now;
                 }
@@ -132,13 +133,9 @@ impl ProjectStore {
     }
 }
 
-/// A card has at most one active replacement: refuse a second card (other than `except`) superseding `target`.
-fn ensure_not_replaced(p: &Project, target: &str, except: &str) -> Result<(), String> {
-    match p
-        .knowledge
-        .iter()
-        .find(|k| k.id != except && k.status == KnowledgeStatus::Active && k.supersedes.as_deref() == Some(target))
-    {
+/// A card has at most one active replacement.
+fn ensure_not_replaced(p: &Project, target: &str) -> Result<(), String> {
+    match p.knowledge.iter().find(|k| k.status == KnowledgeStatus::Active && k.supersedes.as_deref() == Some(target)) {
         Some(k) => Err(format!("knowledge entry {target:?} is already superseded by active entry {:?}", k.id)),
         None => Ok(()),
     }
@@ -157,7 +154,7 @@ pub(super) fn consolidate_in_project(
     author: &str,
     proposals: &[KnowledgeProposal],
     now: u64,
-) -> ScribeOutcome {
+) -> Result<ScribeOutcome, String> {
     let mut outcome = ScribeOutcome::default();
     let is_human = author == "human";
     for prop in proposals {
@@ -188,6 +185,7 @@ pub(super) fn consolidate_in_project(
         let status = if auto_active { KnowledgeStatus::Active } else { KnowledgeStatus::Proposed };
         if auto_active {
             if let Some(ref old_id) = supersedes {
+                ensure_not_replaced(p, old_id)?;
                 if let Some(old) = p.knowledge.iter_mut().find(|k| &k.id == old_id) {
                     old.status = KnowledgeStatus::Superseded;
                     old.updated_at = now;
@@ -216,7 +214,7 @@ pub(super) fn consolidate_in_project(
             outcome.added_proposed.push(id);
         }
     }
-    outcome
+    Ok(outcome)
 }
 
 fn clean_tags(tags: Vec<String>) -> Vec<String> {
