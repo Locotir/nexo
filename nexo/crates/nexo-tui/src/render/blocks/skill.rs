@@ -12,6 +12,14 @@ pub(super) fn card(b: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: &mut
         ToolStatus::Denied => ("error · denied", "⊘", theme.warn),
         ToolStatus::Skipped => ("not run", "–", theme.dim2),
     };
+    // loaded and folded, the skill's mark is its kind's icon in the configured mode (`*` in ascii), as a
+    // folded tool row's is; the other states keep their status glyph
+    let icon = match crate::render::summary::kind_of("skill") {
+        Some(k) if *folded && *status == ToolStatus::Done => {
+            crate::render::summary::icon(k, crate::icons::resolve_from(o.icons, false))
+        }
+        _ => icon,
+    };
     let name = args.get("name").and_then(Value::as_str).unwrap_or("Unknown");
     // Do not let a tool argument create extra transcript rows or terminal controls.
     let name: String = name.chars().filter(|c| !c.is_control()).take(160).collect();
@@ -124,6 +132,19 @@ mod tests {
             }
             assert!(b.render(80, &theme, opts()).len() > 1);
         }
+    }
+
+    #[test]
+    fn a_loaded_folded_skill_wears_its_icon_in_each_mode() {
+        use nexo_core::config::IconMode as M;
+        let theme = Theme::dark();
+        let row = |status, icons| markdown::text_of(&skill(status).render(80, &theme, RenderOpts { icons, ..opts() })[0]);
+        assert!(row(ToolStatus::Done, M::Ascii).starts_with("▸ * Skill · Verify"), "{}", row(ToolStatus::Done, M::Ascii));
+        assert!(row(ToolStatus::Done, M::Unicode).starts_with("▸ ✦ Skill"));
+        assert!(row(ToolStatus::Done, M::Nerd).starts_with("▸ \u{f0d0} Skill"));
+        // the other states keep their status glyph
+        assert!(row(ToolStatus::Failed, M::Ascii).starts_with("▸ ✗ Skill"));
+        assert!(row(ToolStatus::Running, M::Ascii).starts_with("▸ ✦ Skill"));
     }
 
     #[test]
