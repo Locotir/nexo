@@ -434,8 +434,9 @@ fn program_word_on(cmd: &str, windows: bool) -> Option<(usize, usize, String)> {
 }
 
 /// A command with its program word replaced by the program's Nerd Font glyph: `Some((glyph, rest))`
-/// when the program leads the command, `Some(("", command))` with the glyph in place of the program
-/// when a prefix (`sudo`, `VAR=val`) comes first, and `None` when no known program is found.
+/// when the program leads the command, `Some(("", text))` when a prefix (`sudo`, `VAR=val`) comes
+/// first, `text` being the command with the glyph where the program was, and `None` when no known
+/// program is found or the command is in doubt.
 pub fn nerd_command(cmd: &str) -> Option<(&'static str, String)> {
     let (s, e, word) = program_word(cmd)?;
     let prog = program_of(&word)?;
