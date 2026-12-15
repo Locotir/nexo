@@ -161,7 +161,7 @@ impl App {
                         .iter()
                         .any(|b| matches!(b, Block::Assistant { text, .. } if !text.trim().is_empty()));
                     let live_headline = *folded && self.busy && i >= turn_start && !has_reply && !own_row;
-                    let head = crate::render::group::header_with(
+                    let (head, swaps) = crate::render::group::header_swaps(
                         &self.blocks[i + 1..end],
                         *folded,
                         self.spinner,
@@ -176,6 +176,7 @@ impl App {
                         },
                     );
                     let mut head = head;
+                    meta.swaps = swaps;
                     if self.fx_on() && self.blocks[i + 1..end].iter().any(Block::is_live) {
                         crate::render::group::breathe(&mut head, self.spinner, &self.theme);
                     }

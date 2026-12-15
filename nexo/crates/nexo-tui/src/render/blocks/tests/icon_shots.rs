@@ -106,3 +106,45 @@ fn a_copy_of_a_folded_head_gives_the_words_never_the_glyph() {
     // a kind's icon alone stands for no words
     assert_eq!(copy(web, IconMode::Unicode, 0, 0), "");
 }
+
+/// The head of a folded group during the turn leads with its last call's icon; a copy of it gives the
+/// call's words as the call's own row does, at any width.
+#[test]
+fn a_copy_of_a_folded_group_head_gives_the_words_never_the_glyph() {
+    use crate::render::group::{header_swaps, HeadTail};
+    use crate::select::{LineInfo, Pos, Selection};
+    let theme = Theme::mono();
+    let all = usize::MAX - 1;
+    let copy = |cmd: &str, mode: IconMode, w: usize, from: usize, to: usize| {
+        let members = [
+            call("bash", "bash: ls", serde_json::json!({"command": "ls"})),
+            call("bash", &format!("bash: {cmd}"), serde_json::json!({"command": cmd})),
+        ];
+        let tail = HeadTail { show_call: true, live_headline: true, spend: "", icons: mode };
+        let (line, swaps) = header_swaps(&members, true, 0, w, &theme, nexo_core::config::Detail::Full, tail);
+        let info = LineInfo {
+            text: crate::render::markdown::text_of(&line),
+            swaps: swaps.iter().map(|s| (s.col as usize, s.cols as usize, s.text.clone())).collect(),
+            ..Default::default()
+        };
+        let mut sel = Selection::new(Pos { line: 0, col: from });
+        sel.head = Pos { line: 0, col: to };
+        (info.text.clone(), sel.extract_clean(&[info]))
+    };
+    for w in [80, 20] {
+        for mode in [IconMode::Unicode, IconMode::Nerd, IconMode::Ascii] {
+            for cmd in
+                ["python3 tool.py", "sudo nice -n 19 cargo build --locked", "python3 test_of_the_long_arguments.py"]
+            {
+                let (shown, copied) = copy(cmd, mode, w, 0, all);
+                assert_eq!(copied, cmd, "{w} {mode:?}: {shown}");
+            }
+        }
+    }
+    // nerd: the glyph alone is the program, at 80 and 20 columns
+    for w in [80, 20] {
+        let (shown, glyph) = copy("python3 tool.py", IconMode::Nerd, w, 0, 0);
+        assert!(shown.starts_with('\u{e73c}'), "{w}: {shown}");
+        assert_eq!(glyph, "python3", "{w}");
+    }
+}

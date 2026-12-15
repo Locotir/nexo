@@ -497,6 +497,21 @@ pub fn header_with(
     detail: nexo_core::config::Detail,
     tail: HeadTail,
 ) -> Line<'static> {
+    header_swaps(members, folded, spinner, w, theme, detail, tail).0
+}
+
+/// [`header_with`] and what a copy of the line takes instead of the screen: when the live headline
+/// leads with a finished call's icon, the swaps of [`super::summary::lead_swaps`] give back the call's
+/// words (`python3 tool.py`), never the glyph; otherwise none.
+pub fn header_swaps(
+    members: &[Block],
+    folded: bool,
+    spinner: usize,
+    w: usize,
+    theme: &Theme,
+    detail: nexo_core::config::Detail,
+    tail: HeadTail,
+) -> (Line<'static>, Vec<crate::regions::Swap>) {
     let HeadTail { show_call, live_headline, spend, icons } = tail;
     let quiet = detail == nexo_core::config::Detail::Quiet;
     let (mut failed, mut denied, mut skipped, mut live) = (0usize, 0usize, 0usize, false);
@@ -553,6 +568,8 @@ pub fn header_with(
     if folded && live_headline {
         if let Some((headline, last_status, last_name, is_command)) = latest_call_label(members) {
             // a finished call leads with the same icon and text as its own folded row
+            let original = headline.clone();
+            let mut led = false;
             let (live_icon, live_style, headline) = if live {
                 (crate::fx::spinner::CALL.on_beat(spinner, crate::ascii::wanted()), theme.style(theme.accent), headline)
             } else {
@@ -560,6 +577,7 @@ pub fn header_with(
                 let lead = matches!(last_status, ToolStatus::Done)
                     .then(|| super::summary::folded_lead(&last_name, mark, &headline, is_command, icons))
                     .flatten();
+                led = lead.is_some();
                 match lead {
                     Some((glyph, text)) => (glyph, style, text),
                     None => (mark, style, headline),
@@ -580,7 +598,10 @@ pub fn header_with(
                 spans.push(Span::styled(sp.to_string(), theme.dim()));
             }
             spans.push(Span::styled(chevron, theme.dim()));
-            return Line::from(spans);
+            let line = Line::from(spans);
+            // a copy of the head gets the call's words, as from the call's own folded row
+            let swaps = if led { super::summary::lead_swaps(&line, &original, is_command) } else { Vec::new() };
+            return (line, swaps);
         }
     }
     let totals = edit_totals(members);
@@ -635,7 +656,7 @@ pub fn header_with(
         spans.push(Span::styled(stamp, theme.dim()));
     }
     spans.push(Span::styled(chevron, theme.dim()));
-    Line::from(spans)
+    (Line::from(spans), Vec::new())
 }
 
 #[cfg(test)]
