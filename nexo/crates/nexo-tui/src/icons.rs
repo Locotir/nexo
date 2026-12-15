@@ -2,9 +2,11 @@
 //! `auto` resolves once: plain ASCII where the locale is not UTF-8 or on the legacy Windows console,
 //! Unicode symbols elsewhere. Nerd Font glyphs are drawn only when the person asks for them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use nexo_core::config::IconMode;
 
@@ -48,7 +50,23 @@ pub const PROGRAMS: &[Program] = &[
 
 /// The program a bare file name stands for: `python3.13` and `py` are python.
 fn by_name(file: &str) -> Option<&'static Program> {
-    let file = file.strip_suffix(".exe").unwrap_or(file);
+    by_name_on(file, cfg!(windows))
+}
+
+/// The same, with Windows' reading (names in any case) asked for or not; `.exe` goes in any case.
+fn by_name_on(file: &str, windows: bool) -> Option<&'static Program> {
+    let lower;
+    let file = if windows {
+        lower = file.to_ascii_lowercase();
+        lower.as_str()
+    } else {
+        file
+    };
+    let n = file.len();
+    let file = match file.get(n.saturating_sub(4)..) {
+        Some(ext) if n > 4 && ext.eq_ignore_ascii_case(".exe") => &file[..n - 4],
+        _ => file,
+    };
     let python = file == "py"
         || file == "python"
         || file.strip_prefix("python").is_some_and(|v| {
@@ -60,21 +78,109 @@ fn by_name(file: &str) -> Option<&'static Program> {
     PROGRAMS.iter().find(|p| p.name == file)
 }
 
-fn file_name(p: &Path) -> Option<&str> {
-    p.file_name().and_then(|f| f.to_str())
+/// The last part of a command word, with `/` and `\` both taken as separators (a Windows path is
+/// read the same on any host).
+fn file_name(word: &str) -> Option<&str> {
+    word.rsplit(['/', '\\']).next().filter(|f| !f.is_empty())
 }
 
-/// The word found on `PATH` (or as written, when it has a slash), followed through one symlink.
-fn resolve_path(word: &str, path_var: &str) -> Option<PathBuf> {
-    let found = if word.contains('/') || word.contains('\\') {
-        Some(PathBuf::from(word))
-    } else {
-        std::env::split_paths(path_var).map(|d| d.join(word)).find(|p| p.is_file())
-    }?;
-    match std::fs::read_link(&found) {
-        Ok(t) if t.is_absolute() => Some(t),
-        Ok(t) => Some(found.parent().map_or(t.clone(), |d| d.join(t))),
-        Err(_) => Some(found),
+/// Whether the file at `p` may be run: a file, and on Unix one with an execute bit.
+fn runnable(p: &Path) -> bool {
+    let Ok(m) = std::fs::metadata(p) else { return false };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        m.is_file() && m.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        m.is_file()
+    }
+}
+
+/// The extensions Windows runs a bare name with, as `nexo_core::shell::find_program` tries them.
+const WINDOWS_EXTS: &[&str] = &["", ".exe", ".cmd", ".bat"];
+
+/// The word found on `PATH` (or as written, when it has a separator): every PATH entry is tried,
+/// one that is not UTF-8 too, and an empty one is not taken as the working directory.
+fn find_on(word: &str, path_var: &OsStr, exts: &[&str]) -> Option<PathBuf> {
+    if word.contains(['/', '\\']) {
+        let p = PathBuf::from(word);
+        return runnable(&p).then_some(p);
+    }
+    std::env::split_paths(path_var)
+        .filter(|d| !d.as_os_str().is_empty())
+        .find_map(|d| exts.iter().map(|e| d.join(format!("{word}{e}"))).find(|p| runnable(p)))
+}
+
+/// The program the word runs: the file found, then each link it is, up to eight links and never
+/// one seen before; a relative link is read from the folder it sits in.
+fn resolve_on(word: &str, path_var: &OsStr, exts: &[&str]) -> Option<&'static Program> {
+    let mut at = find_on(word, path_var, exts)?;
+    let mut seen = vec![at.clone()];
+    loop {
+        if let Some(p) = at.to_str().and_then(file_name).and_then(by_name) {
+            return Some(p);
+        }
+        let next = std::fs::read_link(&at).ok()?;
+        let next = if next.is_absolute() { next } else { at.parent().map_or(next.clone(), |d| d.join(&next)) };
+        if seen.len() >= 8 || seen.contains(&next) {
+            return None;
+        }
+        seen.push(next.clone());
+        at = next;
+    }
+}
+
+/// [`resolve_on`] with the extensions this system runs.
+fn resolve_path(word: &str, path_var: &OsStr) -> Option<&'static Program> {
+    resolve_on(word, path_var, if cfg!(windows) { WINDOWS_EXTS } else { &[""] })
+}
+
+/// The most words the lookup remembers, the longest word it remembers, and how long it trusts what
+/// it found (a link on the PATH may be pointed elsewhere meanwhile).
+const CACHE_WORDS: usize = 256;
+const CACHE_WORD_BYTES: usize = 1024;
+const CACHE_FOR: Duration = Duration::from_secs(10);
+
+/// The programs words were found to run, for one PATH and one working directory. Only what was
+/// found is kept: a word not found is looked up again, so a program installed later is seen.
+#[derive(Default)]
+struct Found {
+    place: (OsString, PathBuf),
+    words: HashMap<String, (&'static Program, Instant)>,
+    order: VecDeque<String>,
+}
+
+impl Found {
+    /// Forgets everything when the PATH or the working directory is not the one it was filled for.
+    fn at(&mut self, place: &(OsString, PathBuf)) {
+        if self.place != *place {
+            self.place = place.clone();
+            self.words.clear();
+            self.order.clear();
+        }
+    }
+
+    fn get(&self, word: &str, now: Instant) -> Option<&'static Program> {
+        self.words.get(word).filter(|(_, at)| now.saturating_duration_since(*at) < CACHE_FOR).map(|(p, _)| *p)
+    }
+
+    fn put(&mut self, word: &str, prog: &'static Program, now: Instant) {
+        if word.len() > CACHE_WORD_BYTES {
+            return;
+        }
+        if self.words.insert(word.to_string(), (prog, now)).is_none() {
+            self.order.push_back(word.to_string());
+        }
+        while self.words.len() > CACHE_WORDS {
+            match self.order.pop_front() {
+                Some(old) => {
+                    self.words.remove(&old);
+                }
+                None => break,
+            }
+        }
     }
 }
 
@@ -83,18 +189,25 @@ pub fn program_of(word: &str) -> Option<&'static Program> {
     if word.is_empty() {
         return None;
     }
-    if let Some(p) = file_name(Path::new(word)).and_then(by_name) {
+    if let Some(p) = file_name(word).and_then(by_name) {
         return Some(p);
     }
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<&'static Program>>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<Found>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
-    if let Some(hit) = cache.lock().ok().and_then(|c| c.get(word).copied()) {
-        return hit;
-    }
-    let path_var = std::env::var("PATH").unwrap_or_default();
-    let got = resolve_path(word, &path_var).as_deref().and_then(file_name).and_then(by_name);
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    let place = (path_var, std::env::current_dir().unwrap_or_default());
+    let now = Instant::now();
     if let Ok(mut c) = cache.lock() {
-        c.insert(word.to_string(), got);
+        c.at(&place);
+        if let Some(hit) = c.get(word, now) {
+            return Some(hit);
+        }
+    }
+    // the files are read with the lock let go
+    let got = resolve_path(word, &place.0);
+    if let (Some(p), Ok(mut c)) = (got, cache.lock()) {
+        c.at(&place);
+        c.put(word, p, now);
     }
     got
 }
@@ -420,18 +533,101 @@ mod tests {
         assert_eq!(program_of("definitely-not-a-binary-q9"), None);
     }
 
+    #[cfg(unix)]
+    fn exe(p: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(p, "").unwrap();
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn a_symlink_is_followed_once() {
+    fn links_are_followed_relative_to_their_folder_and_never_in_a_circle() {
         let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("python3.13");
-        std::fs::write(&target, "").unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        exe(&dir.path().join("python3.13"));
+        // pyrun -> alias -> ../python3.13, both relative
+        std::os::unix::fs::symlink("../python3.13", bin.join("alias")).unwrap();
+        std::os::unix::fs::symlink("alias", bin.join("pyrun")).unwrap();
+        assert_eq!(resolve_path("pyrun", bin.as_os_str()).map(|p| p.name), Some("python"));
+        std::os::unix::fs::symlink("loop2", bin.join("loop1")).unwrap();
+        std::os::unix::fs::symlink("loop1", bin.join("loop2")).unwrap();
+        assert_eq!(resolve_path("loop1", bin.as_os_str()), None);
+        // a link pointed elsewhere is read again
+        exe(&dir.path().join("node"));
+        std::fs::remove_file(bin.join("pyrun")).unwrap();
+        std::os::unix::fs::symlink("../node", bin.join("pyrun")).unwrap();
+        assert_eq!(resolve_path("pyrun", bin.as_os_str()).map(|p| p.name), Some("node"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_path_needs_the_execute_bit_and_every_entry_is_tried() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("pyx"), "").unwrap(); // not executable
+        std::os::unix::fs::symlink(dir.path().join("python3"), b.join("pyx")).unwrap();
+        exe(&dir.path().join("python3"));
+        let mut path = b"/nowhere/\xff\xfe:".to_vec();
+        path.extend_from_slice(a.as_os_str().as_bytes());
+        path.push(b':');
+        path.extend_from_slice(b.as_os_str().as_bytes());
+        let path = OsStr::from_bytes(&path);
+        assert_eq!(resolve_path("pyx", path).map(|p| p.name), Some("python"));
+        assert_eq!(resolve_path("pyx", a.as_os_str()), None);
+        assert_eq!(resolve_path("pyx", OsStr::new("")), None);
+    }
+
+    #[test]
+    fn windows_names_go_in_any_case_and_bare_names_find_their_exe() {
+        assert_eq!(by_name_on("PYTHON.EXE", true).map(|p| p.name), Some("python"));
+        assert_eq!(by_name_on("Git.Exe", true).map(|p| p.name), Some("git"));
+        assert_eq!(by_name_on("python.EXE", false).map(|p| p.name), Some("python"));
+        assert_eq!(file_name(r"C:\Program Files\Python\PYTHON.EXE"), Some("PYTHON.EXE"));
+        assert_eq!(file_name("/usr/bin/node"), Some("node"));
+        let cmd = r#""C:\Program Files\Python\PYTHON.EXE" tool.py"#;
+        let (_, _, w) = program_word_on(cmd, true).unwrap();
+        assert_eq!(w, r"C:\Program Files\Python\PYTHON.EXE");
+        assert_eq!(file_name(&w).and_then(|f| by_name_on(f, true)).map(|p| p.name), Some("python"));
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("pyalias.exe");
+        std::fs::write(&p, "").unwrap();
         #[cfg(unix)]
         {
-            let link = dir.path().join("pyrun");
-            std::os::unix::fs::symlink(&target, &link).unwrap();
-            let got = resolve_path("pyrun", &dir.path().display().to_string());
-            assert_eq!(got.as_deref().and_then(file_name), Some("python3.13"));
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+        // `pyalias` finds `pyalias.exe`, which is still no program of the list
+        assert_eq!(find_on("pyalias", dir.path().as_os_str(), WINDOWS_EXTS), Some(p));
+        assert_eq!(find_on("pyalias", dir.path().as_os_str(), &[""]), None);
+    }
+
+    #[test]
+    fn the_cache_keeps_at_most_256_found_words_and_forgets_on_a_new_path() {
+        let prog = &PROGRAMS[0];
+        let now = Instant::now();
+        let mut c = Found::default();
+        let here = (OsString::from("/a"), PathBuf::from("/w"));
+        c.at(&here);
+        for i in 0..257 {
+            c.put(&format!("w{i}"), prog, now);
+        }
+        assert_eq!(c.words.len(), 256);
+        assert_eq!(c.order.len(), 256);
+        assert_eq!(c.get("w0", now), None, "the oldest goes first");
+        assert!(c.get("w256", now).is_some());
+        c.put(&"x".repeat(1025), prog, now);
+        assert_eq!(c.get(&"x".repeat(1025), now), None);
+        assert!(c.get("w256", now + CACHE_FOR).is_none(), "what was found is trusted a while only");
+        c.at(&(OsString::from("/b"), PathBuf::from("/w")));
+        assert!(c.words.is_empty());
+        c.put("w1", prog, now);
+        c.at(&(OsString::from("/b"), PathBuf::from("/elsewhere")));
+        assert!(c.words.is_empty());
     }
 
     #[test]
