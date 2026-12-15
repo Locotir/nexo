@@ -21,7 +21,11 @@ fn sample() -> Vec<Block> {
         call("web_search", "web_search: rust icons", serde_json::json!({"query": "rust icons"})),
         call("grep", "grep: fn main", serde_json::json!({"pattern": "fn main"})),
         call("bash", "bash: python3 tool.py", serde_json::json!({"command": "python3 tool.py"})),
-        call("bash", "bash: sudo nice -n 19 cargo build", serde_json::json!({"command": "sudo nice -n 19 cargo build"})),
+        call(
+            "bash",
+            "bash: sudo nice -n 19 cargo build",
+            serde_json::json!({"command": "sudo nice -n 19 cargo build"}),
+        ),
         call("edit", "edit src/lib.rs", serde_json::json!({"path": "src/lib.rs"})),
     ]
 }

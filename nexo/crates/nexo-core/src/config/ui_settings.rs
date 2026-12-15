@@ -229,9 +229,12 @@ mod icon_mode_tests {
         assert_eq!(v["icons"], "auto");
         let back: UiConfig = serde_json::from_value(v).unwrap();
         assert_eq!(back, d);
-        for (word, mode) in
-            [("auto", IconMode::Auto), ("unicode", IconMode::Unicode), ("nerd", IconMode::Nerd), ("ascii", IconMode::Ascii)]
-        {
+        for (word, mode) in [
+            ("auto", IconMode::Auto),
+            ("unicode", IconMode::Unicode),
+            ("nerd", IconMode::Nerd),
+            ("ascii", IconMode::Ascii),
+        ] {
             let ui: UiConfig = toml::from_str(&format!("icons = \"{word}\"")).unwrap();
             assert_eq!(ui.icons, mode);
         }

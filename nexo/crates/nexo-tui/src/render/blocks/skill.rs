@@ -138,8 +138,13 @@ mod tests {
     fn a_loaded_folded_skill_wears_its_icon_in_each_mode() {
         use nexo_core::config::IconMode as M;
         let theme = Theme::dark();
-        let row = |status, icons| markdown::text_of(&skill(status).render(80, &theme, RenderOpts { icons, ..opts() })[0]);
-        assert!(row(ToolStatus::Done, M::Ascii).starts_with("▸ * Skill · Verify"), "{}", row(ToolStatus::Done, M::Ascii));
+        let row =
+            |status, icons| markdown::text_of(&skill(status).render(80, &theme, RenderOpts { icons, ..opts() })[0]);
+        assert!(
+            row(ToolStatus::Done, M::Ascii).starts_with("▸ * Skill · Verify"),
+            "{}",
+            row(ToolStatus::Done, M::Ascii)
+        );
         assert!(row(ToolStatus::Done, M::Unicode).starts_with("▸ ✦ Skill"));
         assert!(row(ToolStatus::Done, M::Nerd).starts_with("▸ \u{f0d0} Skill"));
         // the other states keep their status glyph
