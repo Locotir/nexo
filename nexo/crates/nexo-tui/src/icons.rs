@@ -397,6 +397,11 @@ fn program_word_on(cmd: &str, windows: bool) -> Option<(usize, usize, String)> {
             return None;
         }
         let Some(p) = prefix(&w.text) else {
+            // cmd.exe keeps a single quote as a letter and PowerShell opens a quote with it, so on
+            // Windows the words in front of the program are in doubt once one appears there
+            if windows && cmd[..w.end].contains('\'') {
+                return None;
+            }
             return Some((w.start, w.end, w.text.clone()));
         };
         let name = w.text.as_str();
@@ -505,6 +510,17 @@ mod tests {
             assert_eq!(word(cmd), None, "{cmd}");
         }
         assert_eq!(nerd_command("A='a python3 b' true"), None);
+    }
+
+    #[test]
+    fn on_windows_a_single_quote_before_the_program_is_a_doubt() {
+        let win = |cmd: &str| program_word_on(cmd, true).map(|(s, e, _)| cmd[s..e].to_string());
+        assert_eq!(win("A='a python3 b' true"), None);
+        assert_eq!(win("A='a python3 b' git status"), None);
+        assert_eq!(win("'python3' tool.py"), None);
+        assert_eq!(win("python3 'tool.py'").as_deref(), Some("python3"));
+        assert_eq!(win("git commit -m 'a b'").as_deref(), Some("git"));
+        assert_eq!(win("A=\"a python3 b\" git status").as_deref(), Some("git"));
     }
 
     #[test]
