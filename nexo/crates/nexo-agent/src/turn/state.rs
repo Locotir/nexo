@@ -65,6 +65,9 @@ pub(super) struct State {
     pub(super) turn_words_tokens: u64,
     /// The request in progress is in `history`: a turn stopped before that has no request to say was stopped.
     pub(super) request_in: bool,
+    /// The `/loop` prompt whose run the message being added comes from: the session records it with the message
+    /// so a resume draws it as the loop's, not the person's. Set only around that one append.
+    pub(super) loop_mark: Option<u64>,
     pub(super) turns: u32,
     /// The goal the agent keeps working towards, and the continuation round in progress.
     pub(super) goal: Option<String>,

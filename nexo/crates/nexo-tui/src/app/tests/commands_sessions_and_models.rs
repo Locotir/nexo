@@ -843,3 +843,23 @@ fn a_bare_model_name_typed_before_the_full_list_comes_goes_to_the_provider_whose
     let sent = drain(&mut rx);
     assert!(sent.iter().any(|c| matches!(c, AgentCommand::SetModel { provider: None, .. })), "{sent:?}");
 }
+
+#[test]
+fn a_loop_preparing_while_idle_keeps_the_work_line_ticking() {
+    use crate::frame::Load;
+    use nexo_core::agent::LoopPhase;
+    let (mut a, _rx) = app();
+    a.opts.animations = false;
+    a.fx.clock = Some(a.opened);
+    assert!(!a.busy);
+    assert_eq!(a.load(), Load::Idle, "nothing runs: the clock rests");
+    a.handle_agent(AgentEvent::Loop { id: 4, phase: LoopPhase::Preparing });
+    assert_eq!(a.activity().as_deref(), Some("Loop #4: running submit hooks"));
+    assert_eq!(a.load(), Load::Second, "the work line counts while the hooks run, like a turn");
+    a.dirty = false;
+    a.tick();
+    assert!(a.dirty, "each tick redraws the work line while the hooks run");
+    a.handle_agent(AgentEvent::Loop { id: 4, phase: LoopPhase::Dropped });
+    assert_eq!(a.activity(), None);
+    assert_eq!(a.load(), Load::Idle, "a dropped preparation lets the clock rest again");
+}

@@ -661,3 +661,41 @@ async fn monitor_output_survives_pending_hook_and_is_delivered_after_cancel() {
     std::fs::write(d.path().join("finish"), "").unwrap();
     r.stop().await;
 }
+
+// A resumed session draws a loop's prompt as the loop's, and the person's words as theirs: the mark is in the file.
+#[tokio::test]
+async fn resume_brings_back_the_loop_mark_and_not_on_the_persons_words() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![Reply::Events(text("done")), Reply::Events(text("ok"))]);
+    let mut r = start(client.clone(), config(PermissionMode::Auto), None, d.path()).await;
+    let sid = match r.next().await {
+        AgentEvent::Ready { session_id, .. } => session_id,
+        e => panic!("{e:?}"),
+    };
+    r.send(loop_cmd("60s looped chores"));
+    r.turn().await;
+    r.send(AgentCommand::Submit { text: "typed by hand".into(), attachments: vec![] });
+    r.turn().await;
+    // what the model was sent is the same message a person's would be: the mark is display only
+    let sent = client.requests()[1].messages.iter().map(|m| m.text()).collect::<Vec<_>>().join("\n");
+    assert!(sent.contains("looped chores") && !sent.contains("loop #"), "{sent}");
+    r.send(AgentCommand::Clear);
+    r.until(|e| matches!(e, AgentEvent::SessionChanged { .. })).await;
+    r.send(AgentCommand::Resume { id: sid });
+    let events =
+        r.until(|e| matches!(e, AgentEvent::History { message, .. } if message.text().contains("typed by hand"))).await;
+    let replay = events.iter().rposition(|e| matches!(e, AgentEvent::HistoryReplay { .. })).unwrap();
+    let after: Vec<&AgentEvent> = events[replay..]
+        .iter()
+        .filter(|e| match e {
+            AgentEvent::Loop { .. } => true,
+            AgentEvent::History { message, .. } => message.role == nexo_core::message::Role::User,
+            _ => false,
+        })
+        .collect();
+    assert_eq!(after.len(), 3, "{after:?}");
+    assert!(matches!(after[0], AgentEvent::Loop { id: 1, phase: LoopPhase::Running }), "{after:?}");
+    assert!(matches!(after[1], AgentEvent::History { message, .. } if message.text().contains("looped chores")));
+    assert!(matches!(after[2], AgentEvent::History { message, .. } if message.text().contains("typed by hand")));
+    r.stop().await;
+}

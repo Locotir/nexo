@@ -222,6 +222,7 @@ impl Runtime {
             person_at: 0,
             turn_words_tokens: 0,
             request_in: false,
+            loop_mark: None,
             turns: 0,
             goal_log,
             goal_cost0: cost,

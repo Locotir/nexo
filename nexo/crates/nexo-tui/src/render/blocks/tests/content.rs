@@ -324,3 +324,26 @@ fn diff_cards_show_counts_and_user_lines_carry_the_bar() {
     assert_eq!(fmt_k(3_100_000_000), "3.10B");
     assert_eq!(fmt_ms(61_000), "1m01s");
 }
+
+#[test]
+fn a_loop_message_wears_the_loops_colour_and_number_and_the_persons_wears_theirs() {
+    let th = Theme::nexo();
+    let fg = |l: &Line, s: &str| l.spans.iter().find(|sp| sp.content.contains(s)).and_then(|sp| sp.style.fg);
+    let bg = |l: &Line| l.spans.first().and_then(|sp| sp.style.bg);
+    let looped = Block::User { text: "check the queue".into(), at: None, looped: Some(7) }.render(60, &th, opts());
+    let t = texts(&looped);
+    assert!(t[0].contains("loop #7"), "a header names the loop: {t:?}");
+    assert!(t[1].contains("check the queue"), "{t:?}");
+    for l in &looped {
+        assert_eq!(fg(l, "▌"), Some(th.accent2), "the rail is the loop's colour: {t:?}");
+        assert_eq!(bg(l), th.band_of(th.accent2).bg, "on a band of the loop's colour");
+    }
+    assert_eq!(fg(&looped[0], "loop #7"), Some(th.accent2));
+    let person = Block::User { text: "check the queue".into(), at: None, looped: None }.render(60, &th, opts());
+    let p = texts(&person);
+    assert_eq!(p.len(), 1, "no header on the person's words: {p:?}");
+    assert!(!p[0].contains("loop"), "{p:?}");
+    assert_eq!(fg(&person[0], "▌"), Some(th.user), "the person's own rail");
+    assert_eq!(bg(&person[0]), th.user_band().bg);
+    assert_ne!(th.user, th.accent2, "the two rails differ in the nexo theme");
+}

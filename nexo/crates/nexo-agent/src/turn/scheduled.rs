@@ -168,7 +168,8 @@ async fn admit(rt: &mut Runtime) {
     // says it again; the preparation shown while the hooks ran ends here.
     emit(&rt.events, AgentEvent::Loop { id: p.id, phase: LoopPhase::Running });
     rt.turn = Some(
-        begin_scheduled_turn(&rt.state, p.prompt, p.person, rt.cancel.child_token(), p.outcome.unwrap().context).await,
+        begin_scheduled_turn(&rt.state, p.prompt, p.person, p.id, rt.cancel.child_token(), p.outcome.unwrap().context)
+            .await,
     );
     rt.loops.running = Some(p.id);
 }

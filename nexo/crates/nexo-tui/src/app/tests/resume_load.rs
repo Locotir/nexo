@@ -214,3 +214,27 @@ fn a_view_near_the_end_of_a_tall_block_wraps_the_blocks_below_it() {
     a.layout(100);
     assert!(a.cache[first + 1].is_some(), "the next block is in view, not an estimated row");
 }
+
+// The agent replays a `/loop` prompt's mark before its message: a resumed session draws it as the loop's, and the
+// person's words after it with their own rail.
+#[test]
+fn a_resumed_loop_prompt_keeps_its_mark_and_the_person_keeps_theirs() {
+    let (mut a, _rx) = bare();
+    a.handle_agent(AgentEvent::HistoryCleared);
+    a.handle_agent(AgentEvent::HistoryReplay { total: 4, history_tokens: None });
+    a.handle_agent(AgentEvent::Loop { id: 2, phase: nexo_core::agent::LoopPhase::Running });
+    a.handle_agent(AgentEvent::History { index: 0, message: Message::user("looped chores") });
+    a.handle_agent(AgentEvent::History { index: 1, message: Message::assistant("done") });
+    a.handle_agent(AgentEvent::History { index: 2, message: Message::user("typed by hand") });
+    a.handle_agent(AgentEvent::History { index: 3, message: Message::assistant("ok") });
+    let users: Vec<(String, Option<u64>)> = a
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            Block::User { text, looped, .. } => Some((text.clone(), *looped)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(users, [("looped chores".to_string(), Some(2)), ("typed by hand".to_string(), None)]);
+    assert_eq!(a.activity(), None, "a replayed mark leaves no preparation behind");
+}

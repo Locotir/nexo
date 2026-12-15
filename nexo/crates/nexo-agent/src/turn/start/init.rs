@@ -109,6 +109,7 @@ pub(in crate::turn) async fn begin_scheduled_turn(
     state: &Shared,
     text: String,
     person: bool,
+    looped: u64,
     cancel: CancellationToken,
     hook_context: Vec<String>,
 ) -> JoinHandle<TurnResult> {
@@ -123,6 +124,7 @@ pub(in crate::turn) async fn begin_scheduled_turn(
             untrusted: false,
             hook_context,
             run_prompt_hook: false,
+            looped: Some(looped),
         },
         cancel,
     )
@@ -149,6 +151,7 @@ pub(in crate::turn) async fn start_hooked_prompt(
             untrusted: false,
             hook_context: Vec::new(),
             run_prompt_hook: true,
+            looped: None,
         },
         cancel,
     )
@@ -174,6 +177,7 @@ pub(in crate::turn) async fn start_turn(
             untrusted: false,
             hook_context: Vec::new(),
             run_prompt_hook: false,
+            looped: None,
         },
         cancel,
     )
@@ -197,6 +201,7 @@ pub(in crate::turn) async fn start_monitor_turn(
             untrusted: true,
             hook_context: Vec::new(),
             run_prompt_hook: false,
+            looped: None,
         },
         cancel,
     )
@@ -218,6 +223,8 @@ pub(in crate::turn) struct TurnInput {
     untrusted: bool,
     hook_context: Vec<String>,
     run_prompt_hook: bool,
+    /// The `/loop` prompt this run comes from (None: anything else); the session records it with the message.
+    looped: Option<u64>,
 }
 
 pub(in crate::turn) async fn begin_turn(
@@ -303,8 +310,17 @@ async fn return_cancelled_to_inbox(
 
 /// What `begin_turn` does before the turn's rounds: the message the model reads, in the history.
 async fn prepare_turn(state: &Shared, input: TurnInput, cancel: &CancellationToken) -> PrepOutcome {
-    let TurnInput { text, attachments, person, ultracode, mut item, untrusted, mut hook_context, run_prompt_hook } =
-        input;
+    let TurnInput {
+        text,
+        attachments,
+        person,
+        ultracode,
+        mut item,
+        untrusted,
+        mut hook_context,
+        run_prompt_hook,
+        looped,
+    } = input;
     let typed = text.clone();
     if run_prompt_hook {
         let o = fire_cancellable(state, "user_prompt_submit", None, serde_json::json!({"prompt": &text}), cancel).await;
@@ -594,6 +610,7 @@ async fn prepare_turn(state: &Shared, input: TurnInput, cancel: &CancellationTok
         if let Some((Some(line), _)) = &clock {
             first.push(line.clone());
         }
+        st.loop_mark = looped;
         if person {
             if !push_user_checked(
                 &mut st,
@@ -625,6 +642,7 @@ async fn prepare_turn(state: &Shared, input: TurnInput, cancel: &CancellationTok
                 return PrepOutcome::Cancelled;
             }
         }
+        st.loop_mark = None;
         st.request_in = true;
         if let Some((_, reply)) = item.as_mut().and_then(|i| i.directed.take()) {
             reply.resolve(nexo_core::agent::DirectedResult::Accepted);

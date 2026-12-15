@@ -16,7 +16,7 @@ impl Block {
                 // never read as the person's own
                 let rail = if looped.is_some() { theme.accent2 } else { theme.user };
                 let bar = Span::styled("▌ ", theme.style(rail));
-                let (mut lines, mut conts) = wrap_plain_ex(text, w, Style::default(), &[bar.clone()]);
+                let (mut lines, mut conts) = wrap_plain_ex(text, w, Style::default(), std::slice::from_ref(&bar));
                 if let Some(id) = looped {
                     let topic = notice::LOOP;
                     let head = format!("{} {} #{id}", topic.icon, topic.label);

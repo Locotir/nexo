@@ -152,6 +152,10 @@ enum Line {
         index: usize,
         ts: String,
         message: Message,
+        /// The `/loop` prompt that sent this message, not the person (display only: the model is sent the same
+        /// message). Old files and the person's messages have none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        looped: Option<u64>,
     },
     ToolOutput {
         call_id: String,
@@ -276,6 +280,8 @@ pub struct Session {
     /// When each message was written, parallel to `messages`: a rewrite of the file keeps the time a message was
     /// said instead of stamping it with the time of the rewrite.
     stamps: Vec<String>,
+    /// The `/loop` prompt that sent each message, parallel to `messages` (None: the person, or not a prompt).
+    marks: Vec<Option<u64>>,
     outputs: BTreeMap<String, ToolOutput>,
     usage: Usage,
     last_main_usage: Usage,

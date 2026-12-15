@@ -8,13 +8,14 @@ impl Session {
     /// were spent. When the file cannot be rewritten, memory is left as it was, matching the file.
     pub fn rewind(&mut self, keep: usize) -> anyhow::Result<()> {
         let keep = keep.min(self.messages.len());
-        let (messages, stamps, outputs, stop) =
-            (self.messages.clone(), self.stamps.clone(), self.outputs.clone(), self.stop.clone());
+        let (messages, stamps, marks, outputs, stop) =
+            (self.messages.clone(), self.stamps.clone(), self.marks.clone(), self.outputs.clone(), self.stop.clone());
         // a list set by a call that goes is not the one the kept messages leave
         let list_dropped = self.messages[keep..].iter().any(|m| m.tool_calls().any(|(_, name, _)| name == "todo"));
         self.stop = self.stop_at(keep);
         self.messages.truncate(keep);
         self.stamps.truncate(keep);
+        self.marks.truncate(keep);
         let ids: std::collections::BTreeSet<String> =
             self.messages.iter().flat_map(|m| m.tool_calls().map(|(id, _, _)| id.to_string())).collect();
         self.outputs.retain(|id, _| ids.contains(id));
@@ -22,7 +23,8 @@ impl Session {
         self.track(&done);
         // a file replaced but not opened again holds the kept messages: memory stays as they are
         if done.as_ref().is_err_and(|e| !e.is::<NotReopened>()) {
-            (self.messages, self.stamps, self.outputs, self.stop) = (messages, stamps, outputs, stop);
+            (self.messages, self.stamps, self.marks, self.outputs, self.stop) =
+                (messages, stamps, marks, outputs, stop);
             self.meta.messages = self.messages.len();
         }
         if list_dropped && (done.is_ok() || done.as_ref().is_err_and(|e| e.is::<NotReopened>())) {
@@ -77,7 +79,8 @@ impl Session {
                     serde_json::to_string(&Line::Message {
                         index,
                         ts: self.stamps.get(index).cloned().unwrap_or_else(now),
-                        message: m.clone()
+                        message: m.clone(),
+                        looped: self.looped(index),
                     })?
                 )?;
                 for (id, _, _) in m.tool_calls() {
@@ -210,7 +213,7 @@ impl Session {
             e
         };
         for (i, m) in self.messages[..keep].iter().enumerate() {
-            f.append_at(m, self.stamps.get(i).cloned().unwrap_or_else(now))?;
+            f.append_marked(m, self.stamps.get(i).cloned().unwrap_or_else(now), self.looped(i))?;
             for (id, _, _) in m.tool_calls() {
                 if let Some(out) = self.outputs.get(id) {
                     f.hold_output(id, out); // written with the result that answers it, below

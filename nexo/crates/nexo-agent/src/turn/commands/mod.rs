@@ -15,6 +15,10 @@ pub(super) use shared::*;
 pub(super) fn replay_history(events: &EventTx, session: &Session, tools: &ToolSet, history_tokens: u64) {
     emit(events, AgentEvent::HistoryReplay { total: session.messages().len(), history_tokens: Some(history_tokens) });
     for (index, m) in session.messages().iter().enumerate() {
+        // a `/loop` prompt's message comes back with its mark, not as the person's
+        if let Some(id) = session.looped(index) {
+            emit(events, AgentEvent::Loop { id, phase: LoopPhase::Running });
+        }
         emit(events, AgentEvent::History { index, message: m.clone() });
         if m.role == Role::Assistant {
             for (id, name, args) in m.tool_calls() {

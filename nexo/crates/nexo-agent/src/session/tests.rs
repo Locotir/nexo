@@ -1066,7 +1066,7 @@ fn a_taker_that_ended_before_the_next_write_is_noticed_in_the_file() {
     let p = s.path().to_path_buf();
     // another nexo took the idle lock over, wrote, and ended, removing its lock
     let mut f = OpenOptions::new().append(true).open(&p).unwrap();
-    write_line(&mut f, &Line::Message { index: 1, ts: now(), message: Message::user("theirs") }).unwrap();
+    write_line(&mut f, &Line::Message { index: 1, ts: now(), message: Message::user("theirs"), looped: None }).unwrap();
     std::fs::remove_file(&lock).unwrap();
     let e = s.append(&Message::user("mine")).unwrap_err().to_string();
     assert!(e.contains("taken over"), "{e}");
@@ -2258,9 +2258,13 @@ fn a_reader_waits_for_a_whole_append_and_stale_handles_cannot_rewrite_or_append(
     let mut stale = Session::open_path(s.path()).unwrap();
     let lock = transaction::acquire(s.path()).unwrap();
     let path = s.path().to_path_buf();
-    let bytes =
-        serde_json::to_vec(&Line::Message { index: 1, ts: now(), message: Message::assistant("x".repeat(16384)) })
-            .unwrap();
+    let bytes = serde_json::to_vec(&Line::Message {
+        index: 1,
+        ts: now(),
+        message: Message::assistant("x".repeat(16384)),
+        looped: None,
+    })
+    .unwrap();
     s.file.as_mut().unwrap().write_all(&bytes[..4096]).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
@@ -2328,4 +2332,40 @@ fn last_main_usage_survives_side_calls_resume_and_rewrite() {
     s.reset_with(&[Message::user("go")]).unwrap();
     let back = Session::open_path(s.path()).unwrap();
     assert_eq!(back.last_main_usage(), main);
+}
+
+#[test]
+fn a_loop_mark_is_kept_by_the_file_a_rewrite_and_a_fork_and_an_old_line_is_the_persons() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::create_in(d.path(), Path::new("/p"), "mock", "m").unwrap();
+    s.append(&Message::user("mine")).unwrap();
+    s.append_looped(&Message::user("the loop's"), Some(3)).unwrap();
+    s.append(&Message::assistant("done")).unwrap();
+    let text = std::fs::read_to_string(s.path()).unwrap();
+    assert_eq!(text.matches("\"looped\"").count(), 1, "only the loop's line carries the field: {text}");
+    let marks = |s: &Session| (0..s.messages().len()).map(|i| s.looped(i)).collect::<Vec<_>>();
+    assert_eq!(marks(&Session::open_path(s.path()).unwrap()), [None, Some(3), None]);
+    // a line written before the field existed loads as the person's
+    let old = serde_json::json!({"type": "message", "index": 0, "ts": now(), "message": Message::user("old words")});
+    let parsed: Line = serde_json::from_value(old).unwrap();
+    assert!(matches!(parsed, Line::Message { looped: None, .. }));
+    let mut f = OpenOptions::new().append(true).open(s.path()).unwrap();
+    let line = format!(
+        "{{\"type\":\"message\",\"index\":3,\"ts\":\"{}\",\"message\":{}}}\n",
+        now(),
+        serde_json::to_string(&Message::user("x")).unwrap()
+    );
+    f.write_all(line.as_bytes()).unwrap();
+    drop(f);
+    let reopened = Session::open_path(s.path()).unwrap();
+    assert_eq!(marks(&reopened), [None, Some(3), None, None]);
+    // a compaction that keeps the tail keeps its marks; a fork copies them
+    let tail: Vec<Message> = reopened.messages()[1..].to_vec();
+    let mut s = reopened;
+    let mut kept = vec![Message::user("summary")];
+    kept.extend(tail);
+    s.reset_with(&kept).unwrap();
+    assert_eq!(marks(&Session::open_path(s.path()).unwrap()), [None, Some(3), None, None]);
+    let f = s.fork(2).unwrap();
+    assert_eq!(marks(&Session::open_path(f.path()).unwrap()), [None, Some(3)]);
 }

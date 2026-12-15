@@ -98,6 +98,8 @@ pub(in crate::turn) fn push_user_checked(
         parts.extend(images);
         Message::new(Role::User, parts)
     };
+    // taken whatever happens next: a mark never outlives the message it was set for
+    let looped = st.loop_mark.take();
     if !may_incorporate(guard) {
         return false;
     }
@@ -107,7 +109,7 @@ pub(in crate::turn) fn push_user_checked(
         st.reads.attached(path, &bytes, header);
     }
     let previous_title = st.session.meta().title.clone();
-    let _ = st.session.append(&m);
+    let _ = st.session.append_looped(&m, looped);
     if st.session.meta().title != previous_title {
         emit(
             &st.events,

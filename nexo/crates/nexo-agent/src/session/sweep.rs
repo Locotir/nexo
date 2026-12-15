@@ -272,7 +272,8 @@ mod tests {
         let mut with_message_text = line(with_message);
         with_message_text.push_str(&format!(
             "{}\n",
-            serde_json::to_string(&Line::Message { index: 0, ts: now(), message: Message::user("hi") }).unwrap()
+            serde_json::to_string(&Line::Message { index: 0, ts: now(), message: Message::user("hi"), looped: None })
+                .unwrap()
         ));
         write_aged(&path(with_message), &with_message_text, 2 * DAY);
         let mut titled = line(with_title);

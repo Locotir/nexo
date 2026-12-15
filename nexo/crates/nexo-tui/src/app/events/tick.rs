@@ -278,7 +278,8 @@ impl App {
         self.moving = any;
         if any
             || self.resume_load.is_some()
-            || (repaint && (live || self.busy || self.job_chips_live() || self.context_wait))
+            || (repaint
+                && (live || self.busy || self.loop_prep.is_some() || self.job_chips_live() || self.context_wait))
         {
             self.dirty = true;
         }
@@ -307,8 +308,9 @@ impl App {
             Load::Motion
         } else if self.beat_needed() {
             Load::Beat
-        } else if self.busy || self.job_chips_live() {
-            // Only the waiting line is alive: its cells change on the displayed second.
+        } else if self.busy || self.loop_prep.is_some() || self.job_chips_live() {
+            // Only the waiting line is alive (a turn, or a loop's submit hooks before one): its cells change on
+            // the displayed second.
             Load::Second
         } else {
             Load::Idle

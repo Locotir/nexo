@@ -53,6 +53,11 @@ impl Session {
         &self.messages
     }
 
+    /// The `/loop` prompt that sent message `index`, when one did (not the person).
+    pub fn looped(&self, index: usize) -> Option<u64> {
+        self.marks.get(index).copied().flatten()
+    }
+
     pub fn outputs(&self) -> &BTreeMap<String, ToolOutput> {
         &self.outputs
     }
@@ -165,11 +170,21 @@ impl Session {
         self.append_at(m, now())
     }
 
+    /// [`Session::append`] for the message a run of `/loop` prompt `looped` sent (None: the person's, or none's).
+    pub fn append_looped(&mut self, m: &Message, looped: Option<u64>) -> anyhow::Result<()> {
+        self.append_marked(m, now(), looped)
+    }
+
     /// [`Session::append`] for a message said at `ts`: a fork keeps the times of the messages it copies.
     pub(super) fn append_at(&mut self, m: &Message, ts: String) -> anyhow::Result<()> {
+        self.append_marked(m, ts, None)
+    }
+
+    pub(super) fn append_marked(&mut self, m: &Message, ts: String, looped: Option<u64>) -> anyhow::Result<()> {
         let index = self.messages.len();
         self.messages.push(m.clone());
         self.stamps.push(ts.clone());
+        self.marks.push(looped);
         self.meta.messages = self.messages.len();
         // the request that carries the stop line takes it
         if self.stop.as_deref().is_some_and(|l| m.text().starts_with(l)) {
@@ -178,7 +193,7 @@ impl Session {
         // Write the message line before any held bare tool_output lines referencing its text,
         // and persist message + held outputs + initial title in one buffered write and sync.
         let mut batch = Vec::new();
-        batch.push(Line::Message { index, ts, message: m.clone() });
+        batch.push(Line::Message { index, ts, message: m.clone(), looped });
         self.collect_held_for(m, &mut batch);
         if self.meta.title.is_empty() && m.role == Role::User && !m.is_tool_results() {
             let t = title_of_message(&m.text());
@@ -491,15 +506,17 @@ impl Session {
                 }
             })
             .collect();
+        let marks = (0..len).map(|i| if len - i <= kept { self.looped(old_len - (len - i)) } else { None }).collect();
         let old = std::mem::replace(&mut self.messages, messages.to_vec());
         let old_stamps = std::mem::replace(&mut self.stamps, stamps);
+        let old_marks = std::mem::replace(&mut self.marks, marks);
         let done = self.rewrite();
         self.track(&done);
         // as in `rewind`: when the file was not replaced, memory keeps matching it. The tool outputs are not
         // touched by a rewrite (`rewind` is what prunes them), so only the messages go back: copying every
         // output on each compaction to restore what never changed was wasted memory.
         if done.as_ref().is_err_and(|e| !e.is::<NotReopened>()) {
-            (self.messages, self.stamps) = (old, old_stamps);
+            (self.messages, self.stamps, self.marks) = (old, old_stamps, old_marks);
             self.meta.messages = self.messages.len();
         }
         done

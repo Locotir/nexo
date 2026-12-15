@@ -53,6 +53,7 @@ impl Session {
             path,
             messages: Vec::new(),
             stamps: Vec::new(),
+            marks: Vec::new(),
             outputs: BTreeMap::new(),
             usage: Usage::default(),
             last_main_usage: Usage::default(),
@@ -108,6 +109,7 @@ impl Session {
             path: PathBuf::new(),
             messages: Vec::new(),
             stamps: Vec::new(),
+            marks: Vec::new(),
             outputs: BTreeMap::new(),
             usage: Usage::default(),
             last_main_usage: Usage::default(),
@@ -172,6 +174,7 @@ impl Session {
         };
         let mut messages = Vec::new();
         let mut stamps: Vec<String> = Vec::new();
+        let mut marks: Vec<Option<u64>> = Vec::new();
         let mut outputs = BTreeMap::new();
         let mut usage = Usage::default();
         let mut last_main_usage = Usage::default();
@@ -271,12 +274,13 @@ impl Session {
                     cost += cost_usd;
                 }
                 Parsed::Line(line) => match *line {
-                    Line::Message { message, ts, .. } => {
+                    Line::Message { message, ts, looped, .. } => {
                         // the request that carried the stop line took it
                         if stop.as_deref().is_some_and(|l| message.text().starts_with(l)) {
                             stop = None;
                         }
                         stamps.push(ts);
+                        marks.push(looped);
                         messages.push(message)
                     }
                     Line::Stop { line, .. } => stop = Some(line),
@@ -337,6 +341,7 @@ impl Session {
                         fill_bare(&mut outputs, std::mem::take(&mut bare), &messages);
                         messages.clear();
                         stamps.clear();
+                        marks.clear();
                         stop = None;
                     }
                     Line::Headless => meta.headless = true,
@@ -360,6 +365,7 @@ impl Session {
             path: path.to_path_buf(),
             messages,
             stamps,
+            marks,
             outputs,
             usage,
             last_main_usage,
