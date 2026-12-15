@@ -373,8 +373,9 @@ pub(crate) fn clean_call_label(
 }
 
 /// The latest call's clean single-line label and status: prefers the most recently started running
-/// call, falling back to the last tool call in the group while the model thinks between calls.
-fn latest_call_label(members: &[Block]) -> Option<(String, ToolStatus, String)> {
+/// call, falling back to the last tool call in the group while the model thinks between calls. The
+/// last item says whether the label is a shell command as written (no description in front of it).
+fn latest_call_label(members: &[Block]) -> Option<(String, ToolStatus, String, bool)> {
     struct CallRef<'a> {
         started: &'a Option<Instant>,
         idx: usize,
@@ -406,6 +407,7 @@ fn latest_call_label(members: &[Block]) -> Option<(String, ToolStatus, String)> 
                 .unwrap_or(l),
             picked.status,
             picked.name.to_string(),
+            picked.name == "bash" && super::blocks::what_of(picked.args).is_none(),
         )
     })
 }
@@ -466,7 +468,7 @@ pub fn header_for(
         w,
         theme,
         detail,
-        HeadTail { show_call: true, live_headline: false, spend: "" },
+        HeadTail { show_call: true, live_headline: false, spend: "", icons: crate::icons::mode() },
     )
 }
 
@@ -480,6 +482,8 @@ pub struct HeadTail<'a> {
     pub live_headline: bool,
     /// What the group cost, ready to print (` · $0.0123`), or empty.
     pub spend: &'a str,
+    /// The icon mode of the folded rows, for the live headline's finished call.
+    pub icons: nexo_core::config::IconMode,
 }
 
 /// The same line; `show_call` says whether the running call is named on it. It is not when the call's
@@ -493,7 +497,7 @@ pub fn header_with(
     detail: nexo_core::config::Detail,
     tail: HeadTail,
 ) -> Line<'static> {
-    let HeadTail { show_call, live_headline, spend } = tail;
+    let HeadTail { show_call, live_headline, spend, icons } = tail;
     let quiet = detail == nexo_core::config::Detail::Quiet;
     let (mut failed, mut denied, mut skipped, mut live) = (0usize, 0usize, 0usize, false);
     for b in members {
@@ -547,15 +551,19 @@ pub fn header_with(
     // While the turn is actively working and the group is folded, replace the single line in place
     // with the latest tool call's clean description/summary rather than counts or stacked cards.
     if folded && live_headline {
-        if let Some((headline, last_status, last_name)) = latest_call_label(members) {
-            let (live_icon, live_style) = if live {
-                (crate::fx::spinner::CALL.on_beat(spinner, crate::ascii::wanted()), theme.style(theme.accent))
+        if let Some((headline, last_status, last_name, is_command)) = latest_call_label(members) {
+            // a finished call leads with the same icon and text as its own folded row
+            let (live_icon, live_style, headline) = if live {
+                (crate::fx::spinner::CALL.on_beat(spinner, crate::ascii::wanted()), theme.style(theme.accent), headline)
             } else {
                 let (mark, style) = super::summary::end_mark(&last_name, last_status, theme, false);
                 let lead = matches!(last_status, ToolStatus::Done)
-                    .then(|| super::summary::folded_lead(&last_name, mark, "", false, crate::icons::mode()))
+                    .then(|| super::summary::folded_lead(&last_name, mark, &headline, is_command, icons))
                     .flatten();
-                (lead.map_or(mark, |(glyph, _)| glyph), style)
+                match lead {
+                    Some((glyph, text)) => (glyph, style, text),
+                    None => (mark, style, headline),
+                }
             };
             let fixed = |sp: &str| 2 + width(&fails) + width(&denies) + width(sp) + width(chevron);
             let sp = if w.saturating_sub(fixed(spend)) < width(&headline).min(12) { "" } else { spend };

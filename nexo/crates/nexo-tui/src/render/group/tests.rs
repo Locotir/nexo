@@ -330,7 +330,12 @@ fn a_head_over_the_calls_own_row_keeps_only_sentence_spinner_and_time() {
     }
     let m = [a];
     let q = nexo_core::config::Detail::Quiet;
-    let tail = |show_call, spend| HeadTail { show_call, live_headline: false, spend };
+    let tail = |show_call, spend| HeadTail {
+        show_call,
+        live_headline: false,
+        spend,
+        icons: nexo_core::config::IconMode::Unicode,
+    };
     let own = text(&header_with(&m, true, 0, 100, &theme, q, tail(false, "")));
     assert!(text(&header_with(&m, true, 0, 100, &theme, q, tail(false, " · $0.0391"))).contains("$0.0391 ▸"));
     assert!(!own.contains("waiting for shell job") && !own.contains("step") && own.ends_with('▸'), "{own}");
@@ -429,4 +434,34 @@ fn a_finished_or_failed_folded_group_shows_its_mark_and_failures_at_every_width(
         assert!(t.contains("1 failed") || t.contains("✗1"), "{w}: {t}");
         assert!(t.ends_with('▸'), "{w}: {t}");
     }
+}
+
+#[test]
+fn a_folded_group_during_the_turn_leads_with_the_icon_of_its_last_call() {
+    use nexo_core::config::IconMode as M;
+    let theme = Theme::dark();
+    let bash = |args: serde_json::Value| Block::Tool {
+        id: "c".into(),
+        name: "bash".into(),
+        summary: format!("bash: {}", args["command"].as_str().unwrap()),
+        args,
+        status: ToolStatus::Done,
+        progress: vec![],
+        output: None,
+        started: None,
+        elapsed_ms: None,
+        folded: true,
+    };
+    let head = |m: &[Block], icons| {
+        let tail = HeadTail { show_call: true, live_headline: true, spend: "", icons };
+        text(&header_with(m, true, 0, 100, &theme, nexo_core::config::Detail::Full, tail))
+    };
+    let cmd = [done("read"), bash(serde_json::json!({"command": "python3 tool.py"}))];
+    // the same lead as the call's own folded row
+    assert!(head(&cmd, M::Nerd).starts_with("\u{e73c} tool.py"), "{}", head(&cmd, M::Nerd));
+    assert!(head(&cmd, M::Unicode).starts_with("▸ python3 tool.py"), "{}", head(&cmd, M::Unicode));
+    assert!(head(&cmd, M::Ascii).starts_with("> python3 tool.py"), "{}", head(&cmd, M::Ascii));
+    // a description is not a command: the shell icon, the words untouched
+    let said = [done("read"), bash(serde_json::json!({"command": "python3 tool.py", "description": "Run the tool"}))];
+    assert!(head(&said, M::Nerd).starts_with("\u{f489} Run the tool"), "{}", head(&said, M::Nerd));
 }

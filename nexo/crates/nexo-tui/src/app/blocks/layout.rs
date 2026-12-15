@@ -172,6 +172,7 @@ impl App {
                             show_call: !own_row,
                             live_headline,
                             spend: &self.spend_text(i),
+                            icons: self.opts_for(i).icons,
                         },
                     );
                     let mut head = head;
