@@ -14,6 +14,7 @@ pub(super) fn opts() -> RenderOpts {
         fx: false,
         detail: nexo_core::config::Detail::Full,
         open_cap: 0,
+        icons: nexo_core::config::IconMode::Unicode,
     }
 }
 

@@ -157,12 +157,30 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
     } else {
         ""
     };
+    // folded and finished, a known kind's icon stands for its name (`⊕ rust`, `▸ ls`; in nerd mode a
+    // shell command's program is its glyph too); the opened card and the copied text keep everything
+    let lead = if *folded && matches!(status, ToolStatus::Done) && !rest.is_empty() {
+        let is_command = name == "bash" && what.is_none();
+        crate::render::summary::folded_lead(name, icon, rest, is_command, o.icons)
+    } else {
+        None
+    };
+    let lead_text;
+    let (icon, rest) = match &lead {
+        Some((glyph, text)) => {
+            lead_text = text.clone();
+            (*glyph, lead_text.as_str())
+        }
+        None => (icon, rest),
+    };
     let mut head = vec![Span::styled(format!("{icon} "), istyle)];
     // a sub-agent shows as a small robot (plain ASCII, any terminal) that blinks while it works
     // the shell tool goes by the shell that really runs it (`sh`, `bash`, `pwsh`)
     let shell;
     let label;
-    let shown = if name == "task" {
+    let shown = if lead.is_some() {
+        ""
+    } else if name == "task" {
         head.push(Span::styled(format!("{} ", robot(running, o.spinner)), theme.style(theme.accent2)));
         "agent"
     } else if name == "bash" {
@@ -172,8 +190,10 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
         label = crate::replay::tool_label(name);
         label.as_str()
     };
-    head.push(Span::styled(shown.to_string(), Style::default().add_modifier(Modifier::BOLD)));
-    head.push(Span::raw(" "));
+    if !shown.is_empty() {
+        head.push(Span::styled(shown.to_string(), Style::default().add_modifier(Modifier::BOLD)));
+        head.push(Span::raw(" "));
+    }
     let used: usize =
         head.iter().map(|s| width(&s.content)).sum::<usize>() + width(&elapsed) + width(&stat) + width(chevron) + 2;
     head.push(Span::raw(truncate(rest, w.saturating_sub(used).max(4))));

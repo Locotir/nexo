@@ -28,6 +28,7 @@ pub mod frame_stats;
 pub mod fuzzy;
 pub mod fx;
 pub mod hints;
+pub mod icons;
 pub mod inline;
 pub mod input;
 pub mod insights;

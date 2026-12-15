@@ -235,6 +235,8 @@ pub struct RenderOpts {
     pub detail: nexo_core::config::Detail,
     /// About how many rows an opened tool card shows before it leaves the middle out (0: all of it).
     pub open_cap: usize,
+    /// `[ui] icons`, resolved: the glyph a folded, finished tool card leads with.
+    pub icons: nexo_core::config::IconMode,
 }
 
 impl Block {

@@ -79,12 +79,31 @@ pub enum MarkRole {
 /// One kind of tool call: what it is called in a folded card, its icon and how it ends.
 pub struct Kind {
     pub id: &'static str,
-    pub icon: &'static str,
+    /// The icon a folded, finished card leads with, one per `[ui] icons` mode.
+    pub icon: Icons,
     /// The glyph a finished, successful call ends with.
     pub mark: &'static str,
     pub role: MarkRole,
     matches: fn(&str) -> bool,
     head: fn(&str, &serde_json::Value) -> Option<String>,
+}
+
+/// One icon per drawing mode. Every one is a single cell wide: no emoji, no wide glyph.
+pub struct Icons {
+    pub unicode: &'static str,
+    /// A Nerd Font glyph (private use area), drawn only when `[ui] icons = "nerd"`.
+    pub nerd: &'static str,
+    pub ascii: &'static str,
+}
+
+/// The icon of a kind in a resolved mode (`auto` reads as unicode here: resolve it first).
+pub fn icon(kind: &Kind, mode: nexo_core::config::IconMode) -> &'static str {
+    use nexo_core::config::IconMode as M;
+    match mode {
+        M::Nerd => kind.icon.nerd,
+        M::Ascii => kind.icon.ascii,
+        M::Unicode | M::Auto => kind.icon.unicode,
+    }
 }
 
 fn arg<'a>(a: &'a serde_json::Value, k: &str) -> Option<&'a str> {
@@ -109,7 +128,7 @@ fn mcp_parts(tool: &str) -> Option<(&str, &str)> {
 pub const KINDS: &[Kind] = &[
     Kind {
         id: "ask_user",
-        icon: "?",
+        icon: Icons { unicode: "↳", nerd: "\u{f128}", ascii: "?" },
         mark: "↳",
         role: MarkRole::Accent,
         matches: |t| t == "ask_user",
@@ -117,7 +136,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "todo",
-        icon: "≣",
+        icon: Icons { unicode: "≣", nerd: "\u{f0ae}", ascii: "=" },
         mark: "≣",
         role: MarkRole::Accent,
         matches: |t| t == "todo",
@@ -125,7 +144,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "task",
-        icon: "⇉",
+        icon: Icons { unicode: "⇉", nerd: "\u{f0c0}", ascii: "&" },
         mark: "⇉",
         role: MarkRole::Accent,
         matches: |t| t == "task",
@@ -133,7 +152,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "jobs",
-        icon: "⚙",
+        icon: Icons { unicode: "●", nerd: "\u{f085}", ascii: "%" },
         mark: "●",
         role: MarkRole::Dim,
         matches: |t| t == "jobs",
@@ -147,7 +166,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "skill",
-        icon: "✦",
+        icon: Icons { unicode: "✦", nerd: "\u{f0d0}", ascii: "*" },
         mark: "✦",
         role: MarkRole::Accent,
         matches: |t| t == "skill",
@@ -155,7 +174,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "web_search",
-        icon: "⌕",
+        icon: Icons { unicode: "⊕", nerd: "\u{f0ac}", ascii: "@" },
         mark: "⌕",
         role: MarkRole::Dim,
         matches: |t| t == "web_search",
@@ -163,7 +182,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "web_fetch",
-        icon: "◎",
+        icon: Icons { unicode: "◎", nerd: "\u{f0ed}", ascii: "<" },
         mark: "◎",
         role: MarkRole::Dim,
         matches: |t| t == "web_fetch",
@@ -171,7 +190,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "edit",
-        icon: "✎",
+        icon: Icons { unicode: "✎", nerd: "\u{f040}", ascii: "+" },
         mark: "✎",
         role: MarkRole::Accent,
         matches: |t| t == "edit" || t == "write",
@@ -179,7 +198,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "read",
-        icon: "◉",
+        icon: Icons { unicode: "◉", nerd: "\u{f06e}", ascii: "o" },
         mark: "◉",
         role: MarkRole::Dim,
         matches: |t| t == "read",
@@ -187,7 +206,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "find",
-        icon: "⌕",
+        icon: Icons { unicode: "⌕", nerd: "\u{f002}", ascii: "/" },
         mark: "⌕",
         role: MarkRole::Dim,
         matches: |t| t == "grep" || t == "glob",
@@ -195,7 +214,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "bash",
-        icon: "▸",
+        icon: Icons { unicode: "▸", nerd: "\u{f489}", ascii: ">" },
         mark: "▸",
         role: MarkRole::Dim,
         matches: |t| t == "bash",
@@ -203,7 +222,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "mcp",
-        icon: "◈",
+        icon: Icons { unicode: "◈", nerd: "\u{f1e6}", ascii: "#" },
         mark: "◈",
         role: MarkRole::Dim,
         matches: |t| mcp_parts(t).is_some(),
@@ -211,7 +230,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "goal",
-        icon: "⚑",
+        icon: Icons { unicode: "⚑", nerd: "\u{f024}", ascii: "!" },
         mark: "⚑",
         role: MarkRole::Accent,
         matches: |t| t == "goal" || t == "goal_brief",
@@ -280,6 +299,27 @@ pub fn end_mark(
             ),
         },
     }
+}
+
+/// The lead of a finished, folded call in a resolved icon mode: its kind's icon in place of the
+/// end mark, and its text. Nerd mode also trades a shell command's program for its glyph
+/// (`python3 tool.py` -> ` tool.py`). A tool with no row, a sub-agent and a run whose tests
+/// passed (`✓`) keep their mark: `None`. Only the folded line uses this; the call keeps its text.
+pub fn folded_lead(
+    tool: &str,
+    mark: &'static str,
+    text: &str,
+    is_command: bool,
+    mode: nexo_core::config::IconMode,
+) -> Option<(&'static str, String)> {
+    let k = kind_of(tool).filter(|k| k.id != "task" && mark != "✓")?;
+    let mode = crate::icons::resolve_from(mode, false);
+    if mode == nexo_core::config::IconMode::Nerd && k.id == "bash" && is_command {
+        if let Some((lead, rest)) = crate::icons::nerd_command(text) {
+            return Some(if lead.is_empty() { (icon(k, mode), rest) } else { (lead, rest) });
+        }
+    }
+    Some((icon(k, mode), text.to_string()))
 }
 
 /// The short word a tool is counted under.
@@ -531,5 +571,51 @@ mod tests {
         assert_eq!(end_mark("mystery", S::Done, &d, false), ("✓", d.style(d.success)));
         assert!(headline("mystery", &serde_json::json!({})).is_none());
         assert!(tests_passed("test result: ok. 3 passed") && !tests_passed("1 failed, 2 passed"));
+    }
+
+    #[test]
+    fn every_icon_is_one_cell_in_every_mode() {
+        use nexo_core::config::IconMode as M;
+        use unicode_width::UnicodeWidthStr;
+        for k in KINDS {
+            for mode in [M::Auto, M::Unicode, M::Nerd, M::Ascii] {
+                let i = icon(k, mode);
+                assert_eq!(UnicodeWidthStr::width(i), 1, "{} {mode:?} {i:?}", k.id);
+                assert_eq!(i.chars().count(), 1, "{} {mode:?}", k.id);
+                assert_ne!(i, "✔");
+            }
+            assert!(k.icon.ascii.is_ascii() && !k.icon.ascii.trim().is_empty(), "{}", k.id);
+            assert!(('\u{e000}'..='\u{f8ff}').contains(&k.icon.nerd.chars().next().unwrap()), "{}", k.id);
+        }
+    }
+
+    #[test]
+    fn the_web_is_not_a_local_search() {
+        use nexo_core::config::IconMode as M;
+        let (web, find) = (kind_of("web_search").unwrap(), kind_of("grep").unwrap());
+        for mode in [M::Unicode, M::Nerd, M::Ascii] {
+            assert_ne!(icon(web, mode), icon(find, mode), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn the_folded_lead_trades_the_name_for_the_icon() {
+        use nexo_core::config::IconMode as M;
+        let lead = |tool, mark, text, cmd, mode| folded_lead(tool, mark, text, cmd, mode);
+        assert_eq!(lead("web_search", "⌕", "rust", false, M::Unicode), Some(("⊕", "rust".into())));
+        assert_eq!(lead("grep", "⌕", "fn x", false, M::Ascii), Some(("/", "fn x".into())));
+        assert_eq!(lead("bash", "▸", "python3 tool.py", true, M::Unicode), Some(("▸", "python3 tool.py".into())));
+        assert_eq!(lead("bash", "▸", "python3 tool.py", true, M::Ascii), Some((">", "python3 tool.py".into())));
+        assert_eq!(lead("bash", "▸", "python3 tool.py", true, M::Nerd), Some(("\u{e73c}", "tool.py".into())));
+        // a description is not a command: no program glyph
+        assert_eq!(lead("bash", "▸", "python3 tool.py", false, M::Nerd), Some(("\u{f489}", "python3 tool.py".into())));
+        assert_eq!(
+            lead("bash", "▸", "sudo nice -n 19 cargo build", true, M::Nerd),
+            Some(("\u{f489}", "sudo nice -n 19 \u{e7a8} build".into()))
+        );
+        // passing tests, a sub-agent and an unknown tool keep their mark
+        assert_eq!(lead("bash", "✓", "cargo test", true, M::Nerd), None);
+        assert_eq!(lead("task", "✓", "x", false, M::Unicode), None);
+        assert_eq!(lead("mystery", "✓", "x", false, M::Unicode), None);
     }
 }

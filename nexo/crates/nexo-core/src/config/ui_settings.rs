@@ -99,10 +99,23 @@ impl<'de> Deserialize<'de> for Figure {
     }
 }
 
+/// Style of tool icons in folded lines.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IconMode {
+    #[default]
+    Auto,
+    Unicode,
+    Nerd,
+    Ascii,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiConfig {
     pub theme: String,
+    /// Tool icon style.
+    pub icons: IconMode,
     pub mouse: bool,
     pub show_reasoning: bool,
     /// Lines of a tool result shown before it is folded.
@@ -175,6 +188,7 @@ impl Default for UiConfig {
     fn default() -> UiConfig {
         UiConfig {
             theme: "nexo".into(),
+            icons: IconMode::Auto,
             mouse: true,
             show_reasoning: true,
             fold_after: 12,
@@ -200,5 +214,28 @@ impl Default for UiConfig {
             suggest: true,
             hints: true,
         }
+    }
+}
+
+#[cfg(test)]
+mod icon_mode_tests {
+    use super::*;
+
+    #[test]
+    fn icons_default_to_auto_and_round_trip() {
+        let d = UiConfig::default();
+        assert_eq!(d.icons, IconMode::Auto);
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(v["icons"], "auto");
+        let back: UiConfig = serde_json::from_value(v).unwrap();
+        assert_eq!(back, d);
+        for (word, mode) in
+            [("auto", IconMode::Auto), ("unicode", IconMode::Unicode), ("nerd", IconMode::Nerd), ("ascii", IconMode::Ascii)]
+        {
+            let ui: UiConfig = toml::from_str(&format!("icons = \"{word}\"")).unwrap();
+            assert_eq!(ui.icons, mode);
+        }
+        let none: UiConfig = toml::from_str("theme = \"dark\"").unwrap();
+        assert_eq!(none.icons, IconMode::Auto);
     }
 }

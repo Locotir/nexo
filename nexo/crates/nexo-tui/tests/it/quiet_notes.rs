@@ -280,6 +280,7 @@ fn usage_rows(plan: bool, cost: f64, w: usize) -> Vec<String> {
         fx: false,
         detail: Detail::Quiet,
         open_cap: 0,
+        icons: nexo_core::config::IconMode::Unicode,
     };
     b.render(w, &nexo_tui::theme::Theme::dark(), opts)
         .iter()

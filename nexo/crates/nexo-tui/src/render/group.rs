@@ -551,7 +551,11 @@ pub fn header_with(
             let (live_icon, live_style) = if live {
                 (crate::fx::spinner::CALL.on_beat(spinner, crate::ascii::wanted()), theme.style(theme.accent))
             } else {
-                super::summary::end_mark(&last_name, last_status, theme, false)
+                let (mark, style) = super::summary::end_mark(&last_name, last_status, theme, false);
+                let lead = matches!(last_status, ToolStatus::Done)
+                    .then(|| super::summary::folded_lead(&last_name, mark, "", false, crate::icons::mode()))
+                    .flatten();
+                (lead.map_or(mark, |(glyph, _)| glyph), style)
             };
             let fixed = |sp: &str| 2 + width(&fails) + width(&denies) + width(sp) + width(chevron);
             let sp = if w.saturating_sub(fixed(spend)) < width(&headline).min(12) { "" } else { spend };

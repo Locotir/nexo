@@ -269,6 +269,7 @@ impl App {
             fx: self.fx_on(),
             detail: self.opts.detail,
             open_cap: 0,
+            icons: crate::icons::mode(),
         }
     }
 

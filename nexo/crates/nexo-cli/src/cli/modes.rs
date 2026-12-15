@@ -68,6 +68,7 @@ pub(super) async fn interactive(
     let agent_setup = setup::agent_setup_in_background(&config, &cwd, &picked, resume.clone(), mailbox.clone()).await?;
     // The rows leave out the sessions nothing was said in and the ones programs run, and put this folder's first.
     let sessions = listing.await.unwrap_or_default();
+    nexo_tui::icons::set(config.ui.icons);
     let opts = nexo_tui::TuiOptions {
         cwd: cwd.clone(),
         // nothing chosen: the interface names none and opens on the locked home
