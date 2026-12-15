@@ -16,8 +16,8 @@ fn a_tool_card_folds_after_the_limit_and_expands_on_toggle() {
         folded: true,
     };
     let t = texts(&b.render(60, &Theme::dark(), opts()));
-    let sh = nexo_core::shell::shell().label();
-    assert!(t[0].starts_with(&format!("▸ {sh} ls")), "{}", t[0]);
+    // folded and finished, the icon stands for the shell's name
+    assert!(t[0].starts_with("▸ ls"), "{}", t[0]);
     assert!(t[0].contains("1.5s"));
     assert_eq!(t.len(), 1, "a finished card folds to its head: {t:?}");
     assert!(t[0].contains("· 10 lines") && t[0].ends_with('▸'), "{}", t[0]);

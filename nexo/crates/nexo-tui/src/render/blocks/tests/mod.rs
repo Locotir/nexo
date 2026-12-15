@@ -9,3 +9,4 @@ mod content;
 mod notice_lines;
 mod notices;
 mod tools;
+mod icon_shots;

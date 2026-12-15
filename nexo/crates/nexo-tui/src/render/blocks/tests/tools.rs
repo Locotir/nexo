@@ -35,7 +35,7 @@ fn a_call_with_a_description_shows_it_as_its_head_and_the_command_under_it() {
     }
     let t = texts(&plain.render(80, &Theme::dark(), opts()));
     assert_eq!(t.len(), 1, "{t:?}");
-    assert!(t[0].contains("sh ls"), "{t:?}");
+    assert!(t[0].starts_with("▸ ls"), "{t:?}");
 }
 
 #[test]
@@ -203,7 +203,8 @@ fn a_folded_shell_card_never_shows_the_command_but_the_expanded_one_does() {
         [(ToolStatus::Running, None), (ToolStatus::Done, Some(out())), (ToolStatus::Failed, Some(out()))]
     {
         let t = texts(&bare(status, true, output).render(80, &Theme::dark(), opts()));
-        assert!(t[0].contains("sh ") && t[0].contains("cargo test"), "{t:?}");
+        // folded and finished, the icon stands for the shell's name
+        assert!(t[0].contains("cargo test") && (status == ToolStatus::Done || t[0].contains("sh ")), "{t:?}");
         assert!(t.iter().all(|l| !l.contains("└ $") && !l.contains("│ $")), "{t:?}");
         // a failure keeps its short output preview; the others are the head alone
         if status != ToolStatus::Failed {

@@ -21,7 +21,8 @@ fn the_steps_of_a_turn_sit_under_the_reply_and_one_line_steps_read_as_a_list() {
     assert_eq!(text(&mut a, 0), vec![" ▌ go"], "a margin of one column");
     assert_eq!(text(&mut a, 1), vec![" ◆ On it."]);
     let sh = nexo_core::shell::shell().label();
-    assert!(text(&mut a, 2)[0].starts_with(&format!("   ▸ {sh} run a")), "{:?}", text(&mut a, 2));
+    // folded and finished, the icon stands for the shell's name
+    assert!(text(&mut a, 2)[0].starts_with("   ▸ run a"), "{:?}", text(&mut a, 2));
     let open = text(&mut a, 3);
     assert!(open[0].starts_with(&format!("   ▸ {sh} run b")), "{open:?}");
     assert_eq!(open[1], "   │ b line 1", "the result under its call, behind a guide");
