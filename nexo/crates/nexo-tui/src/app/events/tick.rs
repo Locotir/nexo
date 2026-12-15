@@ -118,7 +118,7 @@ impl App {
                 }
                 // The live mark and blink change paint, not wrapping or height. Retain
                 // the measured height so off-screen runs need not be rendered every beat.
-                let card = self.task_card_for_run(&run.id);
+                let card = self.task_card_at(i, &run.id);
                 self.repaint_at(i);
                 if let Some(card) = card {
                     self.repaint_at(card);

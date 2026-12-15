@@ -36,7 +36,8 @@ impl TaskRows {
         }
     }
 
-    pub(super) fn add(&mut self, block: &Block, at: usize) {
+    /// Index the block and return the launch card of an agent row if it is already here.
+    pub(super) fn add(&mut self, block: &Block, at: usize) -> Option<usize> {
         match block {
             Block::Tool { name, id, .. } => {
                 self.tools.insert(id.clone(), at);
@@ -54,16 +55,19 @@ impl TaskRows {
                 self.by_run.insert(run.id.clone(), at);
                 if let Some(call) = Self::call(&run.id) {
                     self.by_call.entry(call.to_owned()).or_default().push(at);
+                    let card = self.cards.get(call).copied();
                     if run.running {
                         *self.running_by_call.entry(call.to_owned()).or_default() += 1;
-                        if let Some(&card) = self.cards.get(call) {
+                        if let Some(card) = card {
                             self.mark_running_card(card);
                         }
                     }
+                    return card;
                 }
             }
             _ => {}
         }
+        None
     }
 
     pub(super) fn set_agent_running(&mut self, run_id: &str, was_running: bool, now_running: bool) {

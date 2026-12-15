@@ -529,6 +529,8 @@ struct Look {
     stopped: Option<Instant>,
     /// How far back the group block of a call is (None: not in a group).
     group_back: Option<u32>,
+    /// How far back an agent row's task card is, when the card arrived first.
+    task_back: Option<u32>,
     /// A group's share of the session cost (dollars, or the API value on a plan).
     spent: f64,
     /// Billing basis captured when charged; None for unknown or mixed actual/API value.

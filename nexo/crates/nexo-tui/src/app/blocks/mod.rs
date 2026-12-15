@@ -26,14 +26,14 @@ impl App {
             _ => {}
         }
         let is_call = self.opts.group_tools && matches!(&b, Block::Tool { name, .. } if name != "skill");
-        self.tasks.add(&b, self.blocks.len());
+        let at = self.blocks.len();
+        let task_back = self.tasks.add(&b, at).and_then(|card| u32::try_from(at - card).ok());
         self.blocks.push(b);
         self.cache.push(None);
         let born = self.opts.animations.then(|| self.now());
-        self.looks.push(Look { born, ..Look::default() });
+        self.looks.push(Look { born, task_back, ..Look::default() });
         self.layout_ver = self.layout_ver.wrapping_add(1);
         self.dirty = true;
-        let at = self.blocks.len() - 1;
         if is_call {
             return self.join_group(at);
         }
@@ -153,6 +153,15 @@ impl App {
         self.tasks.cards.get(TaskRows::call(run_id)?).copied()
     }
 
+    /// Avoid parsing and hashing the run id on every layout and beat. A group can only be inserted
+    /// among trailing calls, never between a card and its agent row. A late card still needs the index.
+    pub(super) fn task_card_at(&self, i: usize, run_id: &str) -> Option<usize> {
+        match self.looks[i].task_back {
+            Some(back) => Some(i - back as usize),
+            None => self.task_card_for_run(run_id),
+        }
+    }
+
     /// Whether block `i` is left out of the transcript: calls inside a folded group, which the
     /// group's single live line stands for (avoiding vertical expansion while working). Pending
     /// calls awaiting user approval stay in sight with their real command.
@@ -165,7 +174,7 @@ impl App {
         // A task's card owns its run header. Keep the registry block for updates, but do not
         // announce the same launch twice. Workflow runs without a task card keep their own line.
         if let Some(Block::Agent(run)) = self.blocks.get(i) {
-            if self.task_card_for_run(&run.id).is_some_and(|card| !self.hidden(card)) {
+            if self.task_card_at(i, &run.id).is_some_and(|card| !self.hidden(card)) {
                 return true;
             }
         }

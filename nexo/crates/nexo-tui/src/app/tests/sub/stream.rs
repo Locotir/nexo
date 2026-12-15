@@ -519,6 +519,28 @@ fn indexed_task_rows_follow_group_insertion_view_switch_and_clear() {
 }
 
 #[test]
+fn an_agent_row_can_arrive_before_its_card_and_the_group_that_moves_it() {
+    let (mut a, _rx) = bare();
+    a.opts.group_tools = true;
+    let mut run = info("launch#7", "worker", SubState::Background);
+    run.provider = Some("mock".into());
+    run.model = Some("model".into());
+    a.handle_agent(AgentEvent::SubState { info: run.clone() });
+    assert!(!a.hidden(0));
+    let mut launch = running("launch");
+    if let Block::Tool { name, .. } = &mut launch {
+        *name = "task".into();
+    }
+    a.push(launch);
+    assert!(a.hidden(0));
+    a.push(running("sibling"));
+    assert!(a.hidden(0) && !a.hidden(2));
+    run.state = SubState::Ok;
+    a.handle_agent(AgentEvent::SubState { info: run });
+    assert!(!a.hidden(0) && a.hidden(2));
+}
+
+#[test]
 fn live_agent_tick_keeps_height_but_repaints_face_on_run_and_task_card() {
     for width in [20, 120] {
         let (mut a, _rx) = bare();
