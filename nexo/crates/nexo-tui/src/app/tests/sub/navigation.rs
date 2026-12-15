@@ -43,7 +43,7 @@ fn the_view_draws_the_run_with_the_blocks_of_the_main_chat() {
     }
     // the same person and reply in the main chat give the same rows
     let (mut m, _rx) = bare();
-    m.push(Block::User { text: "and the lexer?".into(), at: None });
+    m.push(Block::User { text: "and the lexer?".into(), at: None, looped: None });
     m.push(Block::Assistant {
         text: "The lexer is small.".into(),
         streaming: false,
@@ -152,7 +152,7 @@ fn enter_sends_to_that_run_only_and_a_slash_text_sends_nothing() {
 fn esc_clears_the_text_then_leaves_and_never_interrupts() {
     let (mut a, mut rx) = bare();
     for i in 0..80 {
-        a.push(Block::User { text: format!("main line {i}"), at: None });
+        a.push(Block::User { text: format!("main line {i}"), at: None, looped: None });
     }
     a.handle_agent(AgentEvent::SubState { info: info(RUN, "survey", SubState::Background) });
     frame(&mut a, 100, 30);
@@ -358,7 +358,7 @@ fn the_view_adds_no_fixed_rows() {
     for detail in [nexo_core::config::Detail::Full, nexo_core::config::Detail::Quiet] {
         let (mut a, _rx) = with_run();
         a.opts.detail = detail;
-        a.push(Block::User { text: "main".into(), at: None });
+        a.push(Block::User { text: "main".into(), at: None, looped: None });
         frame(&mut a, 100, 30);
         let (t, e) = (a.transcript_area.height, a.editor_area.height);
         a.open_sub(RUN);
@@ -427,7 +427,7 @@ fn a_paste_in_the_view_marks_the_screen_dirty_and_the_box_shows_it() {
 fn the_view_hands_nothing_to_the_inline_scrollback_and_the_main_flush_count_is_kept() {
     let (mut a, _rx) = bare();
     for i in 0..3 {
-        a.push(Block::User { text: format!("main {i}"), at: None });
+        a.push(Block::User { text: format!("main {i}"), at: None, looped: None });
     }
     a.handle_agent(AgentEvent::SubState { info: info(RUN, "survey", SubState::Background) });
     assert!(!crate::inline::take_settled(&mut a, 100).is_empty());

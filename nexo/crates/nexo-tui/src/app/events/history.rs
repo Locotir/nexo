@@ -218,8 +218,10 @@ impl App {
                     // a request nexo started echoes no send of ours: it takes no stamp and no dim line
                     let at = if !started && self.take_stamps(words) { Some(self.stamp_now()) } else { None };
                     let mut pending = if started { None } else { self.take_pending(words) };
+                    // the message a `/loop` run sends: its words wear the loop's mark, not the person's bar
+                    let mut looped = if started { None } else { self.loop_next.take() };
                     if pieces.len() == 1 && matches!(&pieces[0], Piece::Text(t) if *t == text) {
-                        self.put_user(text, at, &mut pending);
+                        self.put_user(text, at, looped, &mut pending);
                     } else if started {
                         // one dim line that says why nexo began this request, its notes folded behind it
                         let mut why = String::from("started by nexo");
@@ -277,12 +279,12 @@ impl App {
                                     self.push(Block::Notice { level: Level::Info, text });
                                 }
                                 Piece::Started(_) => {}
-                                Piece::Text(t) => self.put_user(t, at.take(), &mut pending),
+                                Piece::Text(t) => self.put_user(t, at.take(), looped.take(), &mut pending),
                             }
                         }
                         // the words were sent but the echo has none of its own: the dim line becomes the message
                         if pending.is_some() {
-                            self.put_user(words.to_string(), None, &mut pending);
+                            self.put_user(words.to_string(), None, looped.take(), &mut pending);
                         }
                         if !extra.is_empty() {
                             self.read_back = Some((index, self.blocks.len()));

@@ -60,7 +60,11 @@ fn new_app(animations: bool) -> (App, tempfile::TempDir) {
 
 fn seed_mixed_history(a: &mut App, pairs: usize) {
     for i in 0..pairs {
-        a.push(Block::User { text: format!("Turn {i}: inspect module_{i}.rs and fix warnings."), at: None });
+        a.push(Block::User {
+            text: format!("Turn {i}: inspect module_{i}.rs and fix warnings."),
+            at: None,
+            looped: None,
+        });
         let body = format!("pub fn f_{i}(x: usize) -> usize {{ x + {i} }}\n").repeat(30);
         a.push(Block::Tool {
             id: format!("hist_r_{i}"),

@@ -44,6 +44,8 @@ impl App {
             pending_questions: VecDeque::new(),
             busy: false,
             prep: None,
+            loop_prep: None,
+            loop_next: None,
             turn_started: None,
             reply_started: None,
             opened: Instant::now(),

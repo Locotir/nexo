@@ -29,6 +29,15 @@ pub enum Level {
     Error,
 }
 
+/// Where a run of a `/loop` prompt is (see `AgentEvent::Loop`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoopPhase {
+    Preparing,
+    Running,
+    Dropped,
+}
+
 pub type CommandTx = mpsc::UnboundedSender<AgentCommand>;
 pub type CommandRx = mpsc::UnboundedReceiver<AgentCommand>;
 /// Sender that also records allowed events in an ephemeral observation registry.

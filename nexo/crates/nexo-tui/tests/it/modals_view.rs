@@ -414,7 +414,7 @@ fn a_long_answer_being_written_wraps_and_its_end_stays_in_view() {
 fn the_persons_own_message_sits_on_a_band_that_reaches_the_edge() {
     use nexo_tui::render::blocks::Block;
     let mut a = app();
-    a.push(Block::User { text: "hello there".into(), at: None });
+    a.push(Block::User { text: "hello there".into(), at: None, looped: None });
     let mut t = Terminal::new(TestBackend::new(60, 16)).unwrap();
     draw_frame(&mut t, &mut a).unwrap();
     let buf = t.backend().buffer().clone();

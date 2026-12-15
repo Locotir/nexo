@@ -121,7 +121,7 @@ fn find_cell(a: &mut App, needle: &str) -> (u16, u16) {
 #[test]
 fn a_click_on_a_bare_link_opens_it_and_so_does_ctrl_click() {
     let (mut a, _rx) = bare();
-    a.push(Block::User { text: "see https://example.com/a. ok".into(), at: None });
+    a.push(Block::User { text: "see https://example.com/a. ok".into(), at: None, looped: None });
     a.transcript_area = Rect::new(0, 1, 80, 20);
     a.layout(80);
     a.settle(20);

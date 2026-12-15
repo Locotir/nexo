@@ -363,7 +363,7 @@ fn far_blocks_lose_their_lines_but_keep_their_height() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
     for i in 0..3000 {
-        a.push(Block::User { text: format!("message number {i}"), at: None });
+        a.push(Block::User { text: format!("message number {i}"), at: None, looped: None });
     }
     a.show_reasoning = true;
     screen(&mut a, 80, 24);
@@ -388,7 +388,7 @@ fn without_animations_nothing_is_born_or_opening() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
     for i in 0..3 {
-        a.push(Block::User { text: format!("m{i}"), at: None });
+        a.push(Block::User { text: format!("m{i}"), at: None, looped: None });
     }
     screen(&mut a, 80, 24);
     assert!(a.looks.iter().all(|l| l.born.is_none() && l.opened.is_none()));

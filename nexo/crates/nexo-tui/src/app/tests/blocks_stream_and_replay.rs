@@ -186,7 +186,7 @@ fn history_replays_and_attaches_results() {
 fn a_new_width_keeps_the_block_at_the_top_of_the_view() {
     let (mut a, _rx) = app();
     for i in 0..30 {
-        a.push(Block::User { text: format!("message {i} {}", "word ".repeat(30)), at: None });
+        a.push(Block::User { text: format!("message {i} {}", "word ".repeat(30)), at: None, looped: None });
     }
     a.transcript_area = Rect::new(0, 0, 80, 10);
     a.layout(79);
@@ -202,7 +202,7 @@ fn a_new_width_keeps_the_block_at_the_top_of_the_view() {
 fn layout_scroll_and_search() {
     let (mut a, _rx) = bare();
     for i in 0..50 {
-        a.push(Block::User { text: format!("message number {i}"), at: None });
+        a.push(Block::User { text: format!("message number {i}"), at: None, looped: None });
     }
     a.transcript_area = Rect::new(0, 0, 80, 10);
     a.layout(80);
@@ -213,7 +213,7 @@ fn layout_scroll_and_search() {
     a.scroll_by(-3);
     assert!(!a.follow);
     assert_eq!(a.scroll, 136);
-    a.push(Block::User { text: "late".into(), at: None });
+    a.push(Block::User { text: "late".into(), at: None, looped: None });
     a.layout(80);
     a.settle(10);
     assert_eq!(a.unseen(), 1, "one message arrived, however many rows it takes");
@@ -416,7 +416,7 @@ fn only_a_message_that_goes_back_to_a_topic_carries_a_line() {
     let (mut a, _rx) = bare();
     let users: Vec<usize> = ["fix the NAS", "and the guard", "make the ad", "back to the NAS"]
         .iter()
-        .map(|t| a.push(Block::User { text: (*t).into(), at: None }))
+        .map(|t| a.push(Block::User { text: (*t).into(), at: None, looped: None }))
         .collect();
     let zone = |l: &str| ContextZone { label: l.into(), active: true, card: false };
     let zones = vec![zone("anchor"), zone("fix the NAS"), zone("make the ad")];
@@ -482,7 +482,7 @@ fn search_index_tracks_eviction_edits_width_and_folding() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
     for i in 0..100 {
-        a.push(Block::User { text: format!("item {i} alpha beta"), at: None });
+        a.push(Block::User { text: format!("item {i} alpha beta"), at: None, looped: None });
     }
     a.transcript_area = Rect::new(0, 0, 80, 10);
     a.layout(80);
@@ -541,10 +541,10 @@ fn search_index_limits_unicode_and_large_block() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
     // U+0130 lowercases to two code points, i + combining dot.
-    a.push(Block::User { text: "İSTANBUL".into(), at: None });
-    a.push(Block::User { text: format!("{} İSTANBUL", "x".repeat(4000)), at: None });
+    a.push(Block::User { text: "İSTANBUL".into(), at: None, looped: None });
+    a.push(Block::User { text: format!("{} İSTANBUL", "x".repeat(4000)), at: None, looped: None });
     for _ in 2..8193 {
-        a.push(Block::User { text: "İSTANBUL".into(), at: None });
+        a.push(Block::User { text: "İSTANBUL".into(), at: None, looped: None });
     }
     a.transcript_area = Rect::new(0, 0, 80, 10);
     a.layout(80);
@@ -570,7 +570,7 @@ fn search_index_byte_budget_boundary() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
     for len in 1..=600 {
-        a.push(Block::User { text: format!("hit{}", "x".repeat(len)), at: None });
+        a.push(Block::User { text: format!("hit{}", "x".repeat(len)), at: None, looped: None });
     }
     a.transcript_area = Rect::new(0, 0, 1000, 10);
     a.layout(1000);

@@ -400,14 +400,21 @@ impl App {
     }
 
     /// The person's message as the agent echoed it: in the place of its dim line when there is one.
-    pub(super) fn put_user(&mut self, text: String, at: Option<String>, pending: &mut Option<usize>) {
+    /// `looped`: the `/loop` prompt that sent it, when not the person.
+    pub(super) fn put_user(
+        &mut self,
+        text: String,
+        at: Option<String>,
+        looped: Option<u64>,
+        pending: &mut Option<usize>,
+    ) {
         match pending.take() {
             Some(i) => {
-                self.blocks[i] = Block::User { text, at };
+                self.blocks[i] = Block::User { text, at, looped };
                 self.invalidate(i);
             }
             None => {
-                self.push(Block::User { text, at });
+                self.push(Block::User { text, at, looped });
             }
         }
     }

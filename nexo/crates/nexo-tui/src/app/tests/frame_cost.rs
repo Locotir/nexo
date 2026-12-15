@@ -11,7 +11,7 @@ const TEXT: &str = "A paragraph of **markdown** with `code` and a [link](https:/
 fn long_history(blocks: usize) -> App {
     let (mut a, _rx) = bare();
     for i in 0..blocks / 2 {
-        a.push(Block::User { text: format!("question {i}: how does this work?"), at: None });
+        a.push(Block::User { text: format!("question {i}: how does this work?"), at: None, looped: None });
         a.push(Block::Assistant {
             text: format!("Answer {i}. {TEXT}"),
             streaming: false,
@@ -522,7 +522,7 @@ fn heavy_session_frame_measurement() {
     for _ in 0..5 {
         let (mut a, _rx) = bare();
         for i in 0..1500 {
-            a.push(Block::User { text: format!("question {i}: how does this work?"), at: None });
+            a.push(Block::User { text: format!("question {i}: how does this work?"), at: None, looped: None });
             let body = if i % 3 == 0 { HEAVY } else { TEXT };
             a.push(Block::Assistant {
                 text: format!("Answer {i}. {body}"),

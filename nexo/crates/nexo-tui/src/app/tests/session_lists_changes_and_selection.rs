@@ -188,7 +188,7 @@ fn changed_files_add_up_newest_first() {
 fn a_drag_selects_and_a_click_toggles() {
     let (mut a, _rx) = bare();
     for i in 0..5 {
-        a.push(Block::User { text: format!("message {i}"), at: None });
+        a.push(Block::User { text: format!("message {i}"), at: None, looped: None });
     }
     let out = ToolOutput::ok((1..=10).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n"));
     a.push(Block::Tool {
@@ -246,11 +246,11 @@ fn the_arrows_walk_the_blocks_and_open_and_fold_them() {
     let (mut a, _rx) = bare();
     a.opts.group_tools = false;
     a.input.push_history("an earlier request");
-    a.push(Block::User { text: "run them".into(), at: None });
+    a.push(Block::User { text: "run them".into(), at: None, looped: None });
     for id in ["a", "b", "c"] {
         a.push(card(id, 30));
     }
-    a.push(Block::User { text: "thanks".into(), at: None });
+    a.push(Block::User { text: "thanks".into(), at: None, looped: None });
     a.transcript_area = Rect::new(0, 1, 80, 4);
     a.layout(80);
     a.settle(4);

@@ -27,6 +27,25 @@ impl App {
         }
     }
 
+    /// A run of a `/loop` prompt: its hooks start (the work line says so), or it is admitted (the message that
+    /// follows wears the loop's mark), or it is dropped (its own notice says why).
+    pub(super) fn on_loop(&mut self, id: u64, phase: nexo_core::agent::LoopPhase) {
+        use nexo_core::agent::LoopPhase;
+        match phase {
+            LoopPhase::Preparing => self.loop_prep = Some(id),
+            LoopPhase::Running => {
+                self.loop_prep = None;
+                self.loop_next = Some(id);
+            }
+            LoopPhase::Dropped => {
+                if self.loop_prep == Some(id) {
+                    self.loop_prep = None;
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
     pub(super) fn on_turn_start(&mut self) {
         // announced by `Preparing`: the clock already runs, and the agent's own `Queued` counts hold
         let announced = self.busy && self.prep.is_some();
@@ -280,6 +299,8 @@ impl App {
         self.close_streaming();
         self.busy = false;
         self.prep = None;
+        // a run that ended before its message was echoed leaves no mark for the person's next one
+        self.loop_next = None;
         // the turn used some of the plan: read it again when the last read is older than a minute
         self.quota.want.get_or_insert(crate::quota_refresh::Why::TurnEnd);
         if matches!(reason, TurnEnd::Done) {

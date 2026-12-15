@@ -58,7 +58,7 @@ fn drag_and_release_track_pointer_for_later_frames() {
     use crossterm::event::MouseButton;
     let (mut a, _rx) = bare();
     a.opts.animations = false;
-    a.push(Block::User { text: "first\nsecond".into(), at: None });
+    a.push(Block::User { text: "first\nsecond".into(), at: None, looped: None });
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
     let (x, y) = (a.transcript_area.x + 2, a.transcript_area.y);
@@ -98,7 +98,7 @@ fn assistant_reply_rows_stay_plain() {
 fn link_hover_takes_priority_over_message_hover() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
-    a.push(Block::User { text: "line one\nsee https://example.com/abc now".into(), at: None });
+    a.push(Block::User { text: "line one\nsee https://example.com/abc now".into(), at: None, looped: None });
     a.transcript_area = Rect::new(0, 1, 80, 20);
     a.layout(80);
     a.settle(20);
@@ -116,7 +116,7 @@ fn hovered_link_is_distinct_while_its_message_stays_highlighted() {
     use ratatui::style::Modifier;
     let (mut a, _rx) = bare();
     a.opts.animations = false;
-    a.push(Block::User { text: "first line\nsee https://example.com/abc now".into(), at: None });
+    a.push(Block::User { text: "first line\nsee https://example.com/abc now".into(), at: None, looped: None });
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
     let area = a.transcript_area;
@@ -138,7 +138,7 @@ fn monochrome_link_hover_differs_from_message_hover() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
     a.theme = crate::theme::Theme::mono();
-    a.push(Block::User { text: "first line\nsee https://example.com/abc now".into(), at: None });
+    a.push(Block::User { text: "first line\nsee https://example.com/abc now".into(), at: None, looped: None });
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
     let area = a.transcript_area;
@@ -159,7 +159,7 @@ fn selection_remains_visible_over_hovered_link() {
     use ratatui::style::Modifier;
     let (mut a, _rx) = bare();
     a.opts.animations = false;
-    a.push(Block::User { text: "first line\nsee https://example.com/abc now".into(), at: None });
+    a.push(Block::User { text: "first line\nsee https://example.com/abc now".into(), at: None, looped: None });
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
     let area = a.transcript_area;
@@ -183,7 +183,7 @@ fn selection_remains_visible_over_hovered_link() {
 fn selection_remains_visible_over_message_hover() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
-    a.push(Block::User { text: "first line\nsecond line".into(), at: None });
+    a.push(Block::User { text: "first line\nsecond line".into(), at: None, looped: None });
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
     let x = a.transcript_area.x + 3;
@@ -204,7 +204,7 @@ fn measure_hover_on_long_history() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
     for i in 0..3000 {
-        a.push(Block::User { text: format!("message {i} with several words\nsecond line"), at: None });
+        a.push(Block::User { text: format!("message {i} with several words\nsecond line"), at: None, looped: None });
     }
     a.transcript_area = Rect::new(0, 1, 80, 30);
     a.layout(80);
@@ -341,6 +341,7 @@ fn conversation_rows_highlight_including_pending() {
             Block::User {
                 text: "first line\nsecond line with enough words to wrap on narrow screens".into(),
                 at: None,
+                looped: None,
             },
             Block::Pending { text: "first line\nsecond line with enough words to wrap on narrow screens".into() },
         ] {
@@ -404,10 +405,13 @@ fn measure_vertical_hover_on_wrapped_paragraph() {
         let (mut a, _rx) = bare();
         a.opts.animations = false;
         for i in 0..history {
-            a.push(Block::User { text: format!("previous request {i}"), at: None });
+            a.push(Block::User { text: format!("previous request {i}"), at: None, looped: None });
         }
-        let paragraph =
-            a.push(Block::User { text: "plain text with several words and no address ".repeat(100), at: None });
+        let paragraph = a.push(Block::User {
+            text: "plain text with several words and no address ".repeat(100),
+            at: None,
+            looped: None,
+        });
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 36)).unwrap();
         term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
         a.scroll_to_line(a.offsets[paragraph], false);
@@ -460,7 +464,7 @@ fn measure_vertical_hover_on_wrapped_paragraph() {
 fn no_link_cache_covers_the_logical_line_and_resets_on_render() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
-    let paragraph = a.push(Block::User { text: "plain words without a link ".repeat(80), at: None });
+    let paragraph = a.push(Block::User { text: "plain words without a link ".repeat(80), at: None, looped: None });
     a.transcript_area = Rect::new(0, 1, 80, 40);
     a.layout(80);
     a.scroll_to_top();
@@ -500,7 +504,7 @@ fn no_link_cache_does_not_hide_adjacent_or_split_urls() {
     ] {
         let (mut a, _rx) = bare();
         a.opts.animations = false;
-        a.push(Block::User { text, at: None });
+        a.push(Block::User { text, at: None, looped: None });
         a.transcript_area = Rect::new(0, 1, 80, 40);
         a.layout(80);
         a.scroll_to_top();
@@ -519,7 +523,7 @@ fn no_link_cache_does_not_hide_adjacent_or_split_urls() {
 fn no_link_cache_keeps_single_row_scope_for_truncated_logical_lines() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
-    a.push(Block::User { text: "plain words without links ".repeat(600), at: None });
+    a.push(Block::User { text: "plain words without links ".repeat(600), at: None, looped: None });
     a.transcript_area = Rect::new(0, 1, 80, 40);
     a.layout(80);
     a.scroll_to_top();
@@ -535,7 +539,7 @@ fn no_link_cache_keeps_urls_whose_prefix_is_soft_wrapped() {
     for url in ["https://example.com/end", "WWW.example.com/end"] {
         let (mut a, _rx) = bare();
         a.opts.animations = false;
-        a.push(Block::User { text: format!("plain\n{url}"), at: None });
+        a.push(Block::User { text: format!("plain\n{url}"), at: None, looped: None });
         a.transcript_area = Rect::new(0, 1, 7, 40);
         a.layout(7);
         a.scroll_to_top();
@@ -561,6 +565,7 @@ fn no_link_cache_preserves_unicode_cells_and_urls() {
         a.push(Block::User {
             text: format!("{}\n漢字 🙂 e\u{301} {url} done", "漢字 👩‍💻 e\u{301} plain ".repeat(6)),
             at: None,
+            looped: None,
         });
         a.transcript_area = Rect::new(0, 1, width, 100);
         a.layout(width as usize);
@@ -639,10 +644,11 @@ fn no_link_cache_preserves_wrapped_markdown_label() {
 fn no_link_cache_stays_block_relative_when_previous_block_grows() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
-    let previous = a.push(Block::User { text: "short".into(), at: None });
+    let previous = a.push(Block::User { text: "short".into(), at: None, looped: None });
     let target = a.push(Block::User {
         text: format!("{}\nhttps://example.com/after-growth", "plain words ".repeat(12)),
         at: None,
+        looped: None,
     });
     a.transcript_area = Rect::new(0, 1, 30, 100);
     a.layout(30);
@@ -677,7 +683,7 @@ fn no_link_cache_scope_changes_at_exactly_64_and_65_rows() {
         let (mut a, _rx) = bare();
         a.opts.animations = false;
         // User rows reserve two cells for the bar: eight unbroken ASCII cells per row.
-        a.push(Block::User { text: "x".repeat(8 * n), at: None });
+        a.push(Block::User { text: "x".repeat(8 * n), at: None, looped: None });
         a.transcript_area = Rect::new(0, 1, 10, 100);
         a.layout(10);
         a.scroll_to_top();

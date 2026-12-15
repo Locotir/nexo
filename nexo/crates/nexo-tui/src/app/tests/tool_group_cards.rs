@@ -265,7 +265,7 @@ fn an_update_shows_its_card_once_and_a_later_check_only_when_more_came_out() {
 #[test]
 fn two_tool_calls_form_one_group_marker_and_a_single_call_does_not() {
     let (mut a, _rx) = bare();
-    a.push(Block::User { text: "go".into(), at: None });
+    a.push(Block::User { text: "go".into(), at: None, looped: None });
     let one = a.push(card("a", 2));
     assert_eq!(groups(&a), 0);
     assert_eq!(one, 1);
@@ -398,7 +398,7 @@ fn click_on_the_header_selects_then_toggles() {
 #[test]
 fn arrow_navigation_skips_hidden_members() {
     let (mut a, _rx) = bare();
-    a.push(Block::User { text: "a long\nmessage\nof lines".into(), at: None });
+    a.push(Block::User { text: "a long\nmessage\nof lines".into(), at: None, looped: None });
     a.push(card("a", 3));
     a.push(card("b", 3));
     a.push(Block::Assistant {
@@ -422,7 +422,7 @@ fn arrow_navigation_skips_hidden_members() {
 fn collapse_keeps_scroll_inside_the_transcript() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
-    a.push(Block::User { text: "go".into(), at: None });
+    a.push(Block::User { text: "go".into(), at: None, looped: None });
     for id in ["a", "b", "c", "d"] {
         a.push(card(id, 20));
     }
@@ -592,7 +592,7 @@ fn skill_history_replay_is_folded_static_and_preserves_errors() {
 #[test]
 fn live_turn_replaces_single_folded_line_with_latest_description_until_reply() {
     let (mut a, _rx) = bare();
-    a.push(Block::User { text: "check README".into(), at: None });
+    a.push(Block::User { text: "check README".into(), at: None, looped: None });
     a.handle_agent(AgentEvent::TurnStart { turn: 1 });
 
     // First call with description: single clean line (no `sh`, no `$ cmd`, no line count).
@@ -677,7 +677,7 @@ fn calls_of_one_message_fold_into_one_group_in_order_live_and_replayed() {
 
     let (mut a, _rx) = bare();
     assert!(a.opts.group_tools, "the default setting is under test");
-    a.push(Block::User { text: "go".into(), at: None });
+    a.push(Block::User { text: "go".into(), at: None, looped: None });
     a.handle_agent(AgentEvent::TurnStart { turn: 1 });
     a.handle_agent(AgentEvent::AssistantDone { message: asked.clone() });
     for (id, _, args) in asked.tool_calls() {
@@ -759,7 +759,7 @@ fn calls_from_separate_messages_still_fold_into_one_group() {
 #[test]
 fn consecutive_calls_fold_into_one_line_that_shows_the_latest_call() {
     let (mut a, _rx) = bare();
-    a.push(Block::User { text: "who am i".into(), at: None });
+    a.push(Block::User { text: "who am i".into(), at: None, looped: None });
     a.handle_agent(AgentEvent::TurnStart { turn: 1 });
     let calls = [("w1", "ls -la"), ("w2", "whoami"), ("w3", "id -un")];
     for (id, cmd) in calls {

@@ -18,7 +18,7 @@ fn working(t0: Instant) -> App {
     // the banner lights up from when the interface opened: pin that to the test clock so two apps draw alike
     a.opened = t0;
     fx_at(&mut a, t0, 0);
-    a.push(Block::User { text: "make the tests pass".into(), at: None });
+    a.push(Block::User { text: "make the tests pass".into(), at: None, looped: None });
     a.handle_agent(goal(GoalState::Active));
     a
 }
@@ -271,7 +271,7 @@ fn the_stars_go_out_once_a_message_is_sent() {
     let mut a = home(t0);
     fx_at(&mut a, t0, IN_MS + 1000);
     assert!(braille(&buf_of(&mut a, 110, 36)) > 0);
-    a.push(Block::User { text: "hello".into(), at: None });
+    a.push(Block::User { text: "hello".into(), at: None, looped: None });
     a.tick_fx();
     assert!(a.home_moving(a.now()), "the fade out wants frames");
     fx_at(&mut a, t0, IN_MS + 1000 + OUT_MS / 3);

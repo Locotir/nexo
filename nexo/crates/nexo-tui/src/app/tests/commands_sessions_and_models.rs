@@ -69,7 +69,7 @@ fn closing_on_a_session_with_a_request_says_how_to_resume_it() {
     let (mut a, _rx) = app();
     a.session_id = Some("20261108-050000-ab12".into());
     assert_eq!(a.resume_hint(), None, "nothing said, nothing to resume");
-    a.push(Block::User { text: "hi".into(), at: None });
+    a.push(Block::User { text: "hi".into(), at: None, looped: None });
     assert_eq!(a.resume_hint().as_deref(), Some("nexo --resume 20261108-050000-ab12   (or nexo -c here)"));
 }
 #[test]
@@ -567,7 +567,7 @@ fn the_model_list_marks_only_the_entry_in_use() {
 #[test]
 fn clear_leaves_an_empty_screen_with_the_welcome_and_nothing_to_rewind_to() {
     let (mut a, mut rx) = app();
-    a.push(Block::User { text: "hi".into(), at: None });
+    a.push(Block::User { text: "hi".into(), at: None, looped: None });
     a.user_messages.push((1, "hi".into()));
     a.run_command(Command::Clear);
     assert!(matches!(rx.try_recv(), Ok(AgentCommand::Clear)));
@@ -664,7 +664,7 @@ fn measure_model_switch_with_large_transcript() {
             for i in 0..count {
                 match i % 4 {
                     0 => {
-                        a.push(Block::User { text: format!("Investigate issue {i}"), at: None });
+                        a.push(Block::User { text: format!("Investigate issue {i}"), at: None, looped: None });
                     }
                     1 => {
                         a.push(Block::Assistant {
@@ -714,7 +714,7 @@ fn switching_models_preserves_original_group_billing_labels_and_scroll() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
     for i in 0..60 {
-        a.push(Block::User { text: format!("request {i}"), at: None });
+        a.push(Block::User { text: format!("request {i}"), at: None, looped: None });
     }
     let group = a.push(Block::Group { folded: true, len: 1 });
     a.push(card("grouped", 1));
@@ -750,7 +750,7 @@ fn switching_models_keeps_evicted_tool_heights_and_updates_prices_when_revisited
         a.opts.group_tools = false;
         let mut tools = Vec::new();
         for i in 0..200 {
-            a.push(Block::User { text: format!("Inspect file {i}"), at: None });
+            a.push(Block::User { text: format!("Inspect file {i}"), at: None, looped: None });
             let id = format!("read-{i}");
             let mut tool = card(&id, 100);
             if let Block::Tool { folded, .. } = &mut tool {

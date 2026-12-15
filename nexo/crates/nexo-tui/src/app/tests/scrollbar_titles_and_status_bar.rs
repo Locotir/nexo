@@ -288,7 +288,7 @@ fn unsigned_curator_does_not_gain_priority_over_the_provider_name() {
 fn the_scrollback_text_holds_every_block_wrapped_with_the_screen_gaps() {
     let (mut a, _rx) = app();
     a.push(Block::Assistant { text: "first answer".into(), streaming: false, at: None, started: None, took_ms: None });
-    a.push(Block::User { text: "a question that is long enough to wrap around".into(), at: None });
+    a.push(Block::User { text: "a question that is long enough to wrap around".into(), at: None, looped: None });
     long_answer(&mut a, 0);
     let text = crate::inline::scrollback_text(&mut a, 30);
     assert!(text.contains("first answer") && text.contains("line 59"), "{text}");

@@ -11,8 +11,8 @@ use nexo_supervise::{AgentRow, SourceKind, State};
 fn hover_multiline_message_hits_each_content_row() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
-    a.push(Block::User { text: "first line\nsecond line".into(), at: None });
-    a.push(Block::User { text: "another message".into(), at: None });
+    a.push(Block::User { text: "first line\nsecond line".into(), at: None, looped: None });
+    a.push(Block::User { text: "another message".into(), at: None, looped: None });
     a.transcript_area = Rect::new(0, 1, 80, 20);
     a.layout(80);
     a.settle(20);
@@ -28,7 +28,7 @@ fn hover_multiline_message_hits_each_content_row() {
 fn hover_multiline_message_highlights_both_rows() {
     let (mut a, _rx) = bare();
     a.opts.animations = false;
-    a.push(Block::User { text: "first line\nsecond line".into(), at: None });
+    a.push(Block::User { text: "first line\nsecond line".into(), at: None, looped: None });
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     term.draw(|f| crate::ui::draw(f, &mut a)).unwrap();
     let x = a.transcript_area.x + 2;

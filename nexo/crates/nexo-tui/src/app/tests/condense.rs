@@ -43,7 +43,7 @@ fn session(cut: bool) -> (App, Instant) {
     let t0 = a.opened + Duration::from_secs(10);
     a.show_live = true;
     fx_at(&mut a, t0 - Duration::from_secs(5), 0);
-    a.push(Block::User { text: "tidy the parser".into(), at: None });
+    a.push(Block::User { text: "tidy the parser".into(), at: None, looped: None });
     a.push(Block::Assistant {
         text: "Done: the parser reads the header once.".into(),
         streaming: false,

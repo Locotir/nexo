@@ -85,6 +85,9 @@ pub enum Block {
         text: String,
         /// `HH:MM` when the message was sent from this interface (None on a replay).
         at: Option<String>,
+        /// The `/loop` prompt that sent it (`AgentEvent::Loop`), not the person: the loop's colour and number,
+        /// not the person's bar. None on a replay, which keeps no such mark.
+        looped: Option<u64>,
     },
     /// A message just sent, shown dim until the agent echoes it back (which turns it into a `User`).
     Pending {

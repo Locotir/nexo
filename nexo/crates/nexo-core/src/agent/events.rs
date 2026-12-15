@@ -256,6 +256,13 @@ pub enum AgentEvent {
     Queued {
         pending: usize,
     },
+    /// A run of `/loop` prompt `id`: its submit hooks running (`Preparing`), its prompt admitted (`Running`: the
+    /// `History` message that follows is the loop's, not the person's), or its preparation dropped (`Dropped`: a
+    /// notice says why). Display only: the model sees the same message either way.
+    Loop {
+        id: u64,
+        phase: LoopPhase,
+    },
     /// The turn ended and nothing follows it (no queued request, goal round or job
     /// notice): the agent waits for the person. Jobs may still run: `running_jobs` counts those whose end is
     /// awaited (`Jobs::awaited`), not what a foreground command left running.

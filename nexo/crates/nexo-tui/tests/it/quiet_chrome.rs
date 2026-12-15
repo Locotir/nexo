@@ -458,7 +458,7 @@ fn the_welcome_card_gives_its_rows_to_the_conversation_once_it_starts() {
     let (mut a, _rx) = app(Detail::Full);
     let start = render(&mut a, 80, 24);
     let card_end = start.iter().position(|r| r.trim_start().starts_with('╰')).expect("the welcome card");
-    a.push(nexo_tui::render::blocks::Block::User { text: "fix the parser".into(), at: None });
+    a.push(nexo_tui::render::blocks::Block::User { text: "fix the parser".into(), at: None, looped: None });
     let rows = render(&mut a, 80, 24);
     let text = rows.join("\n");
     assert!(!text.contains("●─╮") && !text.contains("╭──"), "the card is gone after the first message\n{text}");
@@ -473,7 +473,7 @@ fn the_start_keys_never_repeat_what_the_input_box_and_the_help_row_say() {
         for detail in [Detail::Full, Detail::Quiet] {
             let (mut a, _rx) = app(detail);
             let mut seen = render(&mut a, w, h).join("\n");
-            a.push(nexo_tui::render::blocks::Block::User { text: "hi".into(), at: None });
+            a.push(nexo_tui::render::blocks::Block::User { text: "hi".into(), at: None, looped: None });
             seen.push_str(&render(&mut a, w, h).join("\n"));
             for gone in ["type to ask", "all keys and commands", "Enter sends", "ask anything · Enter"] {
                 assert!(!seen.contains(gone), "{w}x{h} {detail:?}: {gone}\n{seen}");

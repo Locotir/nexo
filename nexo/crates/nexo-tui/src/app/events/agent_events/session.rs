@@ -50,6 +50,7 @@ impl App {
 
     pub(super) fn on_history_cleared(&mut self) {
         self.prep = None;
+        (self.loop_prep, self.loop_next) = (None, None);
         // a resume that was still loading is over: the history that follows this clear is a replay
         self.resume_load = None;
         self.clear_transcript();

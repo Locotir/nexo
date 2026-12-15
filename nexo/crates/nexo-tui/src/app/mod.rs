@@ -157,6 +157,11 @@ pub struct App {
     pub busy: bool,
     /// What the agent said it is doing before the reply's first word (`AgentEvent::Preparing`).
     pub prep: Option<String>,
+    /// A `/loop` prompt whose submit hooks run (`AgentEvent::Loop` Preparing): said on the work line while no
+    /// turn runs, gone at admission or drop; never a transcript line.
+    pub loop_prep: Option<u64>,
+    /// The `/loop` prompt just admitted: the person-role message the agent echoes next is the loop's.
+    pub(crate) loop_next: Option<u64>,
     pub turn_started: Option<Instant>,
     /// When the request of the reply now streaming was sent: what a reasoning block's time counts from.
     pub(crate) reply_started: Option<Instant>,

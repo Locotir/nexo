@@ -69,7 +69,7 @@ pub(super) fn pending(loops: &Loops) -> bool {
 
 // A cancelled hook may already have performed effects. Require an explicit resume.
 pub(super) fn abandon(rt: &mut Runtime) {
-    if let Some(p) = rt.loops.pending.take() {
+    if let Some(p) = take_pending(rt) {
         if let Some(task) = rt.loops.tasks.iter_mut().find(|t| t.id == p.id) {
             task.paused = true;
             notice(
@@ -101,7 +101,7 @@ pub(super) async fn hook_done(rt: &mut Runtime, outcome: crate::hooks::Outcome) 
     // A denial is authoritative even if a human turn or inbox arrived meanwhile.
     if let Some(why) = outcome.blocked.clone() {
         let id = p.id;
-        rt.loops.pending = None;
+        take_pending(rt);
         notice(&rt.events, Level::Warn, format!("your message was not sent: a hook stopped it ({why})"));
         if let Some(task) = rt.loops.tasks.iter_mut().find(|t| t.id == id) {
             task.paused = true;
@@ -119,8 +119,15 @@ pub(super) async fn hook_done(rt: &mut Runtime, outcome: crate::hooks::Outcome) 
     // Do not announce a hypothetical wait: admission or a concrete pause follows.
 }
 
+/// Drops the preparation under way, if any; the interface stops showing it (the caller's notice says why).
+fn take_pending(rt: &mut Runtime) -> Option<Pending> {
+    let p = rt.loops.pending.take()?;
+    emit(&rt.events, AgentEvent::Loop { id: p.id, phase: LoopPhase::Dropped });
+    Some(p)
+}
+
 fn stale(rt: &mut Runtime) {
-    if let Some(p) = rt.loops.pending.take() {
+    if let Some(p) = take_pending(rt) {
         if let Some(task) = rt.loops.tasks.iter_mut().find(|t| t.id == p.id) {
             task.paused = true;
             notice(&rt.events, Level::Warn, format!(
@@ -151,11 +158,15 @@ async fn admit(rt: &mut Runtime) {
         return;
     }
     let p = rt.loops.pending.take().unwrap();
-    let Some(task) = rt.loops.tasks.iter_mut().find(|t| t.id == p.id && !t.paused) else { return };
+    let Some(task) = rt.loops.tasks.iter_mut().find(|t| t.id == p.id && !t.paused) else {
+        emit(&rt.events, AgentEvent::Loop { id: p.id, phase: LoopPhase::Dropped });
+        return;
+    };
     // Measure from admission, not hook start: a long hook cannot cause an immediate rerun.
     task.due = Instant::now() + Duration::from_secs(task.seconds);
-    // Keep the prompt in its History message only, not in a second transcript notice.
-    notice(&rt.events, Level::Info, format!("loop #{}: running scheduled prompt", p.id));
+    // One mark per run: the History message that follows wears the loop's colour and number, so no notice
+    // says it again; the preparation shown while the hooks ran ends here.
+    emit(&rt.events, AgentEvent::Loop { id: p.id, phase: LoopPhase::Running });
     rt.turn = Some(
         begin_scheduled_turn(&rt.state, p.prompt, p.person, rt.cancel.child_token(), p.outcome.unwrap().context).await,
     );
@@ -310,7 +321,7 @@ pub(super) fn command(rt: &mut Runtime, input: &str, person: bool) -> ToolOutput
                     ToolOutput::error(format!("loop #{id} not found"))
                 } else {
                     if rt.loops.pending.as_ref().is_some_and(|p| p.id == id) {
-                        rt.loops.pending = None;
+                        take_pending(rt);
                         notice(
                             &rt.events,
                             Level::Warn,
@@ -357,7 +368,7 @@ pub(super) fn command(rt: &mut Runtime, input: &str, person: bool) -> ToolOutput
 }
 
 pub(super) fn clear(rt: &mut Runtime) {
-    rt.loops.pending = None;
+    take_pending(rt);
     rt.loops.running = None;
     if !rt.loops.tasks.is_empty() {
         rt.loops.tasks.clear();
@@ -387,10 +398,11 @@ pub(super) async fn tick(rt: &mut Runtime) {
         return;
     };
     let (id, prompt, person) = (task.id, task.prompt.clone(), task.person);
-    // Hooks can take time (or block). Report preparation, not execution, and only
-    // when a submit hook is configured. The full prompt appears once on admission.
+    // Hooks can take time (or block). Report preparation, not execution, and only when a submit hook is
+    // configured: as a passing state of the interface, not a transcript line. Admission or a drop ends it; a
+    // hook that blocks or a preparation that is dropped says so in its own notice.
     if crate::hooks::listens(&config.hooks, "user_prompt_submit") {
-        notice(&rt.events, Level::Info, format!("loop #{id}: preparing scheduled prompt (submit hooks)"));
+        emit(&rt.events, AgentEvent::Loop { id, phase: LoopPhase::Preparing });
     }
     let text = prompt.clone();
     let (hooks, hook_cwd, hook_session) = (config.hooks.clone(), cwd.clone(), session.clone());

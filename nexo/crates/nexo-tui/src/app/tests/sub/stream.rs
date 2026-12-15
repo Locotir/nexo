@@ -64,7 +64,11 @@ fn a_resize_while_the_view_is_open_leaves_the_main_chat_where_a_plain_resize_wou
     let build = || {
         let (mut a, rx) = bare();
         for i in 0..80 {
-            a.push(Block::User { text: format!("main line {i} with some words to wrap around the screen"), at: None });
+            a.push(Block::User {
+                text: format!("main line {i} with some words to wrap around the screen"),
+                at: None,
+                looped: None,
+            });
         }
         a.handle_agent(AgentEvent::SubState { info: info(RUN, "survey", SubState::Background) });
         frame(&mut a, 100, 30);

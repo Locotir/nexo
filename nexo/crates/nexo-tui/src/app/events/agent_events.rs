@@ -140,6 +140,7 @@ impl App {
             AgentEvent::Trash { sessions } => self.on_trash(sessions),
             AgentEvent::MemoryShared { pending } => self.on_memory_shared(pending),
             AgentEvent::Queued { pending } => self.on_queued(pending),
+            AgentEvent::Loop { id, phase } => self.on_loop(id, phase),
             AgentEvent::Jobs { jobs } => self.on_jobs(jobs),
             AgentEvent::Monitors { ids, states } => self.on_monitor_ids(ids, states),
             AgentEvent::Chrome(info) => self.on_chrome(info),

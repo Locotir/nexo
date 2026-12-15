@@ -92,7 +92,7 @@ fn long_chat_interaction_latency() {
             last_call: None,
         }));
     }
-    a.push(Block::User { text: "plain words ".repeat(60), at: None });
+    a.push(Block::User { text: "plain words ".repeat(60), at: None, looped: None });
     let mut term = Term::new(TestBackend::new(100, 36)).unwrap();
     a.follow = true;
     draw_frame(&mut term, &mut a).unwrap();
@@ -241,11 +241,12 @@ fn multiline_selection_drag_to_frame_latency() {
         a.unlock();
         a.drop_banner();
         for i in 0..blocks {
-            a.push(Block::User { text: format!("history {i}"), at: None });
+            a.push(Block::User { text: format!("history {i}"), at: None, looped: None });
         }
         let selected = a.push(Block::User {
             text: "first selection line\nsecond selection line\nthird selection line".into(),
             at: None,
+            looped: None,
         });
         let mut term = Term::new(TestBackend::new(100, 36)).unwrap();
         a.follow = true;
@@ -316,7 +317,7 @@ fn model_limits_event_to_frame_latency() {
         for i in 0..blocks {
             match i % 3 {
                 0 => {
-                    a.push(Block::User { text: format!("history {i}"), at: None });
+                    a.push(Block::User { text: format!("history {i}"), at: None, looped: None });
                 }
                 1 => {
                     a.push(Block::Assistant {
@@ -400,7 +401,7 @@ fn skill_load_event_to_frame_latency() {
     let clock = Instant::now();
     a.fx.clock = Some(clock);
     for i in 0..CARDS {
-        a.push(Block::User { text: format!("history {i}"), at: None });
+        a.push(Block::User { text: format!("history {i}"), at: None, looped: None });
     }
     let mut term = Term::new(TestBackend::new(100, 36)).unwrap();
     a.follow = true;
@@ -444,7 +445,7 @@ fn search_edit_to_frame_latency() {
         a.drop_banner();
         for i in 0..blocks {
             let word = if i % 10 == 0 { "needlex" } else { "needle" };
-            a.push(Block::User { text: format!("history {i} {word}"), at: None });
+            a.push(Block::User { text: format!("history {i} {word}"), at: None, looped: None });
         }
         let mut term = Term::new(TestBackend::new(100, 36)).unwrap();
         draw_frame(&mut term, &mut a).unwrap();
@@ -494,7 +495,11 @@ fn long_history_resize_to_frame_latency() {
         a.unlock();
         a.drop_banner();
         for i in 0..blocks {
-            a.push(Block::User { text: format!("history {i} {}", "wrapping text ".repeat(12)), at: None });
+            a.push(Block::User {
+                text: format!("history {i} {}", "wrapping text ".repeat(12)),
+                at: None,
+                looped: None,
+            });
         }
         let mut term = Term::new(TestBackend::new(100, 36)).unwrap();
         a.follow = true;
@@ -538,7 +543,7 @@ fn long_history_stream_to_frame_latency() {
         a.unlock();
         a.drop_banner();
         for i in 0..blocks {
-            a.push(Block::User { text: format!("history {i}"), at: None });
+            a.push(Block::User { text: format!("history {i}"), at: None, looped: None });
         }
         let mut term = Term::new(TestBackend::new(100, 36)).unwrap();
         a.follow = true;
@@ -596,7 +601,7 @@ fn curator_animation_frame_and_typing_latency() {
     a.unlock();
     a.drop_banner();
     for i in 0..CARDS {
-        a.push(Block::User { text: format!("history {i}"), at: None });
+        a.push(Block::User { text: format!("history {i}"), at: None, looped: None });
     }
     let context = |view: u64, history: u64, label: &str| AgentEvent::Context {
         view_tokens: view,
@@ -681,7 +686,7 @@ fn progress_animation_frame_and_typing_latency() {
     a.unlock();
     a.drop_banner();
     for i in 0..CARDS {
-        a.push(Block::User { text: format!("history {i}"), at: None });
+        a.push(Block::User { text: format!("history {i}"), at: None, looped: None });
     }
     let t0 = Instant::now();
     a.fx.clock = Some(t0);
@@ -724,7 +729,7 @@ fn idle_tick_with_live_block_among_history() {
     a.unlock();
     a.drop_banner();
     for i in 0..CARDS {
-        a.push(Block::User { text: format!("history {i}"), at: None });
+        a.push(Block::User { text: format!("history {i}"), at: None, looped: None });
     }
     a.handle_agent(AgentEvent::TurnStart { turn: 1 });
     a.handle_agent(AgentEvent::ToolCall {
@@ -808,7 +813,7 @@ fn many_subagents_start_refresh_and_typing_latency() {
         a.unlock();
         a.drop_banner();
         for i in 0..CARDS {
-            a.push(Block::User { text: format!("history {i}"), at: None });
+            a.push(Block::User { text: format!("history {i}"), at: None, looped: None });
             a.push(Block::Assistant {
                 text: format!("answer {i}: ").repeat(8),
                 streaming: false,

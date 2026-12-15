@@ -344,11 +344,16 @@ impl Theme {
     /// The background of the person's own messages: a faint wash of their colour, so they are
     /// found at a glance in a long conversation. None without colour.
     pub fn user_band(&self) -> Style {
+        self.band_of(self.user)
+    }
+
+    /// A band like the person's in another colour (a `/loop` run's message wears `accent2`).
+    pub fn band_of(&self, hue: Color) -> Style {
         if self.mono {
             return Style::default();
         }
-        let tint = match (self.bg, self.user) {
-            (Color::Rgb(..), Color::Rgb(..)) => mix(self.bg, self.user, 0.16),
+        let tint = match (self.bg, hue) {
+            (Color::Rgb(..), Color::Rgb(..)) => mix(self.bg, hue, 0.16),
             _ => self.bg_alt,
         };
         Style::default().bg(tint)

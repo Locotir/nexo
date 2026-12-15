@@ -481,9 +481,9 @@ fn wait_explorer(a: &mut App) {
 fn explorer_is_a_local_preview_with_navigable_originals() {
     let (mut a, mut rx) = app();
     a.opts.animations = false;
-    a.push(Block::User { text: "alpha 4872 broken".into(), at: None });
-    a.push(Block::User { text: "alpha 4872 fixed".into(), at: None });
-    a.push(Block::User { text: "unrelated filler".into(), at: None });
+    a.push(Block::User { text: "alpha 4872 broken".into(), at: None, looped: None });
+    a.push(Block::User { text: "alpha 4872 fixed".into(), at: None, looped: None });
+    a.push(Block::User { text: "unrelated filler".into(), at: None, looped: None });
     frame(&mut a, 100, 30);
     a.run_command(Command::Explore(Some("alpha 4872".into())));
     wait_explorer(&mut a);
@@ -502,10 +502,10 @@ fn explorer_is_a_local_preview_with_navigable_originals() {
 fn explorer_sanitizes_quotes_without_changing_originals() {
     let (mut a, _rx) = app();
     let original = "alpha 4872 broken \u{202e}";
-    a.blocks.push(Block::User { text: original.into(), at: None });
+    a.blocks.push(Block::User { text: original.into(), at: None, looped: None });
     let source = a.blocks.len() - 1;
-    a.blocks.push(Block::User { text: "alpha 4872 fixed".into(), at: None });
-    a.blocks.push(Block::User { text: "unrelated filler".into(), at: None });
+    a.blocks.push(Block::User { text: "alpha 4872 fixed".into(), at: None, looped: None });
+    a.blocks.push(Block::User { text: "unrelated filler".into(), at: None, looped: None });
     a.explore(Some("alpha 4872"));
     wait_explorer(&mut a);
     let Some(Modal::Picker(p)) = &a.modal else { panic!("explorer picker") };
@@ -518,7 +518,7 @@ fn explorer_sanitizes_quotes_without_changing_originals() {
 #[test]
 fn explorer_reports_partial_when_scan_budget_is_exhausted_by_unsearchable_blocks() {
     let (mut a, _rx) = app();
-    a.blocks.push(Block::User { text: "alpha 4872 oldest".into(), at: None });
+    a.blocks.push(Block::User { text: "alpha 4872 oldest".into(), at: None, looped: None });
     for _ in 0..2001 {
         a.blocks.push(Block::Pending { text: "not indexed".into() });
     }
@@ -531,8 +531,8 @@ fn explorer_reports_partial_when_scan_budget_is_exhausted_by_unsearchable_blocks
 #[test]
 fn explorer_reports_partial_when_byte_budget_is_exhausted() {
     let (mut a, _rx) = app();
-    a.blocks.push(Block::User { text: "alpha 4872 older".into(), at: None });
-    a.blocks.push(Block::User { text: "x".repeat(512 * 1024 + 1), at: None });
+    a.blocks.push(Block::User { text: "alpha 4872 older".into(), at: None, looped: None });
+    a.blocks.push(Block::User { text: "x".repeat(512 * 1024 + 1), at: None, looped: None });
     a.explore(Some("alpha 4872"));
     let Some(Modal::Picker(p)) = &a.modal else { panic!("explorer picker") };
     assert!(p.title.contains("partial transcript"));
@@ -541,8 +541,8 @@ fn explorer_reports_partial_when_byte_budget_is_exhausted() {
 #[test]
 fn explorer_live_query_and_escape() {
     let (mut a, _rx) = app();
-    a.push(Block::User { text: "alpha 4872 broken".into(), at: None });
-    a.push(Block::User { text: "banana 8349 fixed".into(), at: None });
+    a.push(Block::User { text: "alpha 4872 broken".into(), at: None, looped: None });
+    a.push(Block::User { text: "banana 8349 fixed".into(), at: None, looped: None });
     a.explore(Some("alpha 4872"));
     assert!(matches!(&a.modal, Some(Modal::Picker(p)) if p.query == "alpha 4872"));
     wait_explorer(&mut a);

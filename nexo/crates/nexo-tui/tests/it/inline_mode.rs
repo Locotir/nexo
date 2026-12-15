@@ -52,7 +52,7 @@ fn app() -> App {
 }
 
 fn turn(a: &mut App, q: &str, r: &str) {
-    a.push(Block::User { text: q.into(), at: None });
+    a.push(Block::User { text: q.into(), at: None, looped: None });
     a.push(Block::Assistant { text: r.into(), streaming: false, at: None, started: None, took_ms: None });
 }
 
@@ -72,7 +72,7 @@ fn an_idle_session_has_everything_settled() {
 fn a_running_turn_stays_live_from_its_request_on() {
     let mut a = app();
     turn(&mut a, "first", "answer one");
-    a.push(Block::User { text: "second".into(), at: None });
+    a.push(Block::User { text: "second".into(), at: None, looped: None });
     a.push(Block::Assistant { text: "partial".into(), streaming: true, at: None, started: None, took_ms: None });
     a.busy = true;
     assert_eq!(settled_count(&a), 3, "the banner and the first turn");
@@ -122,7 +122,7 @@ fn flush_writes_above_the_viewport_at_both_sizes() {
 #[test]
 fn scrollback_dump_shows_the_summary_line_for_a_folded_group() {
     let mut a = app();
-    a.push(Block::User { text: "go".into(), at: None });
+    a.push(Block::User { text: "go".into(), at: None, looped: None });
     for id in ["a", "b"] {
         a.push(Block::Tool {
             id: id.into(),

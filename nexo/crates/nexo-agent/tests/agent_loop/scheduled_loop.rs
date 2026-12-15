@@ -1,5 +1,6 @@
 //! Session scheduler exercised through the real command and event channels.
 use super::*;
+use nexo_core::agent::LoopPhase;
 
 fn loop_cmd(input: &str) -> AgentCommand {
     AgentCommand::Loop { input: input.into() }
@@ -74,13 +75,18 @@ async fn scheduled_prompt_runs_the_blocking_submit_hook() {
     let events = r
         .until(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("loop #1 paused: prompt was blocked")))
         .await;
-    assert!(events.iter().any(
-        |e| matches!(e, AgentEvent::Notice { text, .. } if text == "loop #1: preparing scheduled prompt (submit hooks)")
-    ));
+    // the preparation is a passing state, not a transcript line: it begins, and a block ends it
+    let prep =
+        events.iter().position(|e| matches!(e, AgentEvent::Loop { id: 1, phase: LoopPhase::Preparing })).unwrap();
+    let dropped =
+        events.iter().position(|e| matches!(e, AgentEvent::Loop { id: 1, phase: LoopPhase::Dropped })).unwrap();
+    assert!(prep < dropped);
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::Loop { phase: LoopPhase::Running, .. })));
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("scheduled prompt"))));
     assert!(events
         .iter()
         .any(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("loop denied by policy"))));
-    assert!(!events.iter().any(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("running scheduled prompt") || text.contains("forbidden work"))));
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("forbidden work"))));
     assert!(!events
         .iter()
         .any(|e| matches!(e, AgentEvent::History { message, .. } if message.text().contains("forbidden work"))));
@@ -220,10 +226,10 @@ async fn time_limit_pauses_scheduled_loop_until_person_resumes() {
     r.stop().await;
 }
 
-// The event stream is the TUI transcript's source: retain one complete, selectable
-// History message, with textual loop attribution rather than duplicated prompt notices.
+// The event stream is the TUI transcript's source: one complete, selectable History message per run, and one
+// mark that says the loop sent it (`Loop Running`, read by the interface to colour that message), never a notice.
 #[tokio::test]
-async fn scheduled_transcript_keeps_one_full_prompt_and_one_running_notice() {
+async fn scheduled_transcript_keeps_one_full_prompt_and_one_loop_mark() {
     let d = test_tmpdir().unwrap();
     let client = Scripted::new(vec![Reply::Events(text("done"))]);
     let mut r = start(client, config(PermissionMode::Auto), None, d.path()).await;
@@ -245,23 +251,51 @@ async fn scheduled_transcript_keeps_one_full_prompt_and_one_running_notice() {
             _ => None,
         })
         .collect();
-    assert_eq!(notices.iter().filter(|text| **text == "loop #1: running scheduled prompt").count(), 1);
     assert!(
         !notices.iter().any(|text| text.contains(prompt)
-            || text.contains("preparing scheduled prompt")
+            || text.contains("scheduled prompt")
             || text.contains("hook complete")
             || text.contains("waiting for admission")),
         "{notices:?}"
     );
-    let running = events
-        .iter()
-        .position(|e| matches!(e, AgentEvent::Notice { text, .. } if text == "loop #1: running scheduled prompt"))
-        .unwrap();
+    let marks: Vec<usize> =
+        events.iter().enumerate().filter(|(_, e)| matches!(e, AgentEvent::Loop { .. })).map(|(i, _)| i).collect();
+    assert_eq!(marks.len(), 1, "exactly one loop mark per run, and no preparation without a submit hook");
+    assert!(matches!(events[marks[0]], AgentEvent::Loop { id: 1, phase: LoopPhase::Running }));
     let history = events
         .iter()
         .position(|e| matches!(e, AgentEvent::History { message, .. } if message.text().contains(prompt)))
         .unwrap();
-    assert!(running < history, "textual loop attribution must precede the prompt");
+    assert!(marks[0] < history, "the loop mark must precede the prompt it attributes");
+    r.stop().await;
+}
+
+// With a submit hook the preparation is shown while the hook runs and ends at admission: still one mark per run in
+// the transcript, and the preparation never outlives it.
+#[tokio::test]
+async fn hooked_run_prepares_then_runs_with_one_mark() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![Reply::Events(text("done"))]);
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.hooks.push(hook_cfg("user_prompt_submit", None, "exit 0"));
+    let mut r = start(client, cfg, None, d.path()).await;
+    r.send(loop_cmd("60s hooked work"));
+    let events = r.turn().await;
+    let phases: Vec<LoopPhase> = events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Loop { id: 1, phase } => Some(*phase),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(phases, [LoopPhase::Preparing, LoopPhase::Running]);
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("scheduled prompt"))));
+    let running = events.iter().position(|e| matches!(e, AgentEvent::Loop { phase: LoopPhase::Running, .. })).unwrap();
+    let history = events
+        .iter()
+        .position(|e| matches!(e, AgentEvent::History { message, .. } if message.text().contains("hooked work")))
+        .unwrap();
+    assert!(running < history);
     r.stop().await;
 }
 

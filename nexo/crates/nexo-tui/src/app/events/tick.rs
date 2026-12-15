@@ -365,7 +365,8 @@ impl App {
     /// What the agent is doing now, as the activity line words it.
     pub fn activity(&self) -> Option<String> {
         if !self.busy {
-            return None;
+            // a loop's submit hooks run before its turn: a passing state, gone once the turn starts
+            return self.loop_prep.map(|id| format!("Loop #{id}: running submit hooks"));
         }
         if matches!(self.modal, Some(Modal::Permission(_))) {
             return Some(crate::render::phase::Phase::Waiting.label().into());

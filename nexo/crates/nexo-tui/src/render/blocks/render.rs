@@ -11,15 +11,26 @@ impl Block {
         let mut meta = Meta::default();
         let lines = match self {
             Block::User { text, .. } if is_job_note(text) => job_card(text, w, theme),
-            Block::User { text, at } => {
-                let bar = Span::styled("▌ ", theme.style(theme.user));
-                let (mut lines, conts) = wrap_plain_ex(text, w, Style::default(), &[bar]);
+            Block::User { text, at, looped } => {
+                // a `/loop` run's message wears the loop's colour (its notices' `↻ loop`) and number, so it is
+                // never read as the person's own
+                let rail = if looped.is_some() { theme.accent2 } else { theme.user };
+                let bar = Span::styled("▌ ", theme.style(rail));
+                let (mut lines, mut conts) = wrap_plain_ex(text, w, Style::default(), &[bar.clone()]);
+                if let Some(id) = looped {
+                    let topic = notice::LOOP;
+                    let head = format!("{} {} #{id}", topic.icon, topic.label);
+                    lines.insert(0, Line::from(vec![bar, Span::styled(head, theme.bold(rail))]));
+                    for c in &mut conts {
+                        c.line += 1;
+                    }
+                }
                 meta.conts = conts;
                 if let (true, Some(at), Some(first)) = (o.timestamps, at, lines.first_mut()) {
                     stamp_right(first, w, at, theme);
                 }
-                // the whole message on a band of the person's colour, edge to edge
-                let band = theme.user_band();
+                // the whole message on a band of its colour, edge to edge
+                let band = if looped.is_some() { theme.band_of(rail) } else { theme.user_band() };
                 for l in &mut lines {
                     l.style = band.patch(l.style);
                     for s in &mut l.spans {

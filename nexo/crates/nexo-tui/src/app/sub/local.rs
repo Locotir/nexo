@@ -238,7 +238,9 @@ impl App {
         // Compare content structurally without cloning or Debug-formatting entire blocks.
         let same_content = |old: &Block, new: &Block| -> bool {
             match (old, new) {
-                (Block::User { text: a, at: aa }, Block::User { text: b, at: bb }) => a == b && aa == bb,
+                (Block::User { text: a, at: aa, looped: la }, Block::User { text: b, at: bb, looped: lb }) => {
+                    a == b && aa == bb && la == lb
+                }
                 (Block::Pending { text: a }, Block::Pending { text: b }) => a == b,
                 (
                     Block::Assistant { text: a, streaming: sa, at: aa, took_ms: ta, .. },
@@ -421,7 +423,7 @@ impl App {
             }
             SubItem::Person { text } => {
                 self.close_streaming();
-                self.push(Block::User { text, at: None });
+                self.push(Block::User { text, at: None, looped: None });
                 self.scroll_to_end();
             }
             // what the agent that started it sent (`send_message` to its job): a message it read, not the person's

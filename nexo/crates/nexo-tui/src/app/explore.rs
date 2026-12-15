@@ -261,7 +261,7 @@ mod tests {
         use ratatui::{backend::TestBackend, Terminal};
         let (mut app, _) = app();
         app.opts.animations = false;
-        app.push(Block::User { text: "needle in transcript".into(), at: None });
+        app.push(Block::User { text: "needle in transcript".into(), at: None, looped: None });
         app.open_search();
         app.search.as_mut().unwrap().query = "needle".into();
         app.on_race_snapshot(

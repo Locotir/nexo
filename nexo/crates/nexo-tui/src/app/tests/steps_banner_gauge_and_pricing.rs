@@ -6,14 +6,14 @@ use super::*;
 fn the_steps_of_a_turn_sit_under_the_reply_and_one_line_steps_read_as_a_list() {
     let (mut a, _rx) = bare();
     a.opts.group_tools = false;
-    a.push(Block::User { text: "go".into(), at: None });
+    a.push(Block::User { text: "go".into(), at: None, looped: None });
     a.push(Block::Assistant { text: "On it.".into(), streaming: false, at: None, started: None, took_ms: None });
     a.push(card("a", 2));
     a.push(card("b", 2));
     if let Block::Tool { folded, .. } = &mut a.blocks[3] {
         *folded = false;
     }
-    a.push(Block::User { text: "next".into(), at: None });
+    a.push(Block::User { text: "next".into(), at: None, looped: None });
     a.layout(80);
     let text = |a: &mut App, i: usize| -> Vec<String> {
         a.lines(i, 80).iter().map(crate::render::markdown::text_of).collect()

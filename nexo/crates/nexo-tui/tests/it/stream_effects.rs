@@ -324,7 +324,7 @@ fn an_interrupt_warms_only_the_reply_it_stopped_in() {
 fn the_message_of_the_person_fades_in_from_the_input_background() {
     let (mut a, t0) = app(true);
     a.handle_agent(AgentEvent::TurnStart { turn: 1 });
-    a.push(nexo_tui::render::blocks::Block::User { text: "hello there".into(), at: None });
+    a.push(nexo_tui::render::blocks::Block::User { text: "hello there".into(), at: None, looped: None });
     let mid = row(&at(&mut a, t0, 60), "hello there");
     let settled = row(&at(&mut a, t0, 2000), "hello there");
     assert_eq!(text(&mid), text(&settled));

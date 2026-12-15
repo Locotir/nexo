@@ -177,7 +177,7 @@ fn a_newer_nexo_shows_as_a_framed_card() {
 #[test]
 fn ended_jobs_note_shows_as_a_compact_card() {
     let note = "[background jobs ended]\n- job 1 `cd /workspace/project && for t in a b c; do echo $t; done` done (exit 0) after 2 min 43 s, 40 lines of output\n- job 2 `false` done (exit 1) after 3 s, 1 lines of output\nRead the output with the `jobs` tool (action \"output\", the job's id).";
-    let b = Block::User { text: note.into(), at: None };
+    let b = Block::User { text: note.into(), at: None, looped: None };
     let t = texts(&b.render(70, &Theme::dark(), opts()));
     let all = t.join("\n");
     assert!(
@@ -198,7 +198,7 @@ fn ended_jobs_show_when_output_is_missing_with_or_without_reports() {
     let instruction = "Read the output with the `jobs` tool (action \"output\", the job's id).";
     for report in ["", "\n\n--- report of job 2 ---\nReview complete."] {
         let note = format!("{rows}{report}\n{instruction}");
-        let block = Block::User { text: note.clone(), at: None };
+        let block = Block::User { text: note.clone(), at: None, looped: None };
         for w in [20, 40, 80] {
             let rendered = block.render(w, &Theme::dark(), opts());
             let text = texts(&rendered).join(" ");
@@ -212,14 +212,15 @@ fn ended_jobs_show_when_output_is_missing_with_or_without_reports() {
         assert_eq!(block.copy_text().as_deref(), Some(note.as_str()));
     }
     let complete = format!("{rows}\n\n--- report of job 1 ---\nDone.\n\n--- report of job 2 ---\nReview complete.");
-    let text = texts(&Block::User { text: complete, at: None }.render(80, &Theme::dark(), opts())).join(" ");
+    let text =
+        texts(&Block::User { text: complete, at: None, looped: None }.render(80, &Theme::dark(), opts())).join(" ");
     assert!(!text.contains("not included") && !text.contains("Read the output"), "{text}");
 }
 
 #[test]
 fn a_sub_agent_that_reported_is_a_tick_and_a_failure_says_why() {
     let note = "[background jobs ended]\n- job 9 sub-agent \"Vista de workflows\" done (reported) after 2 min 9 s, 43 lines of output\n- job 10 sub-agent \"x\" failed (error) after 3 s, 1 lines of output\n- job 11 workflow `w` failed (reported an error) after 3 s, 2 lines of output\n- job 12 `echo failed (1) done (exit 0)` done (exit 0) after 1 s, 1 lines of output\n- job 13 `make` failed (exit 2) after 1 s, 3 lines of output\n\n--- report of job 9 ---\nall good";
-    let t = texts(&Block::User { text: note.into(), at: None }.render(90, &Theme::dark(), opts()));
+    let t = texts(&Block::User { text: note.into(), at: None, looped: None }.render(90, &Theme::dark(), opts()));
     let all = t.join("\n");
     assert!(t[1].contains("✓ reported · 2 min 9 s · 43 lines"), "{all}");
     assert!(t[2].contains("✗ failed: error · 3 s"), "{all}");
@@ -231,7 +232,7 @@ fn a_sub_agent_that_reported_is_a_tick_and_a_failure_says_why() {
 #[test]
 fn job_reports_render_markdown_and_wrap_without_losing_words() {
     let note = "[background jobs ended]\n- job 16 sub-agent \"review\" done (reported) after 23 s, 28 lines of output\n\n--- report of job 16 ---\n### Hallazgos priorizados\n\n**Importante**: una frase larga con palabras que deben permanecer visibles hasta el final.\n\n- primer elemento\n- segundo elemento";
-    let block = Block::User { text: note.into(), at: None };
+    let block = Block::User { text: note.into(), at: None, looped: None };
     for w in [20, 40, 80] {
         let rendered = block.render(w, &Theme::dark(), opts());
         let all = texts(&rendered).join("\n");
@@ -299,15 +300,15 @@ fn diff_cards_show_counts_and_user_lines_carry_the_bar() {
     let t = texts(&b.render(60, &Theme::dark(), opts()));
     assert!(t[0].contains("+2 −1"), "{}", t[0]);
     assert!(t.iter().any(|l| l.contains("- y")));
-    let u = Block::User { text: "hello\nworld".into(), at: None };
+    let u = Block::User { text: "hello\nworld".into(), at: None, looped: None };
     assert_eq!(texts(&u.render(20, &Theme::dark(), opts())), vec!["▌ hello", "▌ world"]);
-    let u = Block::User { text: "hello".into(), at: Some("12:34".into()) };
+    let u = Block::User { text: "hello".into(), at: Some("12:34".into()), looped: None };
     let t = texts(&u.render(20, &Theme::dark(), opts()));
     assert_eq!(t, vec!["▌ hello        12:34"]);
-    let u = Block::User { text: "a line that fills everything".into(), at: Some("12:34".into()) };
+    let u = Block::User { text: "a line that fills everything".into(), at: Some("12:34".into()), looped: None };
     assert!(!texts(&u.render(30, &Theme::dark(), opts()))[0].contains("12:34"), "no room, no stamp");
     let off = RenderOpts { timestamps: false, ..opts() };
-    let u = Block::User { text: "hello".into(), at: Some("12:34".into()) };
+    let u = Block::User { text: "hello".into(), at: Some("12:34".into()), looped: None };
     assert_eq!(texts(&u.render(20, &Theme::dark(), off)), vec!["▌ hello"], "off: no stamp");
     let r = Block::Assistant {
         text: "hi".into(),
