@@ -1,6 +1,7 @@
 //! `/jobs`, a click on `⚙ N jobs`: the background jobs in a window. The running ones come first, then the
-//! ones that ended (the newest first); each shows its command, how long it ran, how it ended and the last
-//! lines of its output. Enter opens one to read more of its output; Esc goes back, then closes.
+//! ones that ended (the newest first), one row each in columns: how it stands, its number, shell or agent,
+//! its command, how long it ran, its lines of output and when it ended. Under the list, the last lines of the
+//! chosen job's output. Enter opens one to read all of it, `c` copies it; Esc goes back, then closes.
 
 use std::time::{Duration, Instant};
 
@@ -147,6 +148,12 @@ impl JobsView {
                 self.scroll = 0;
             }
             KeyCode::Esc | KeyCode::Char('q') => return ModalOut::Close,
+            // the whole output nexo holds of the chosen job, not the lines that fit
+            KeyCode::Char('c') | KeyCode::Char('y') => {
+                if let Some(t) = self.current().and_then(|j| self.tail(j.id)).filter(|t| !t.text.is_empty()) {
+                    return ModalOut::Copy(t.text.clone());
+                }
+            }
             // a sub-agent opens its conversation; the job's own output is behind →
             KeyCode::Enter if !self.detail && self.current_run().is_some() => {
                 return ModalOut::OpenSub(self.current_run().unwrap_or_default());
@@ -215,12 +222,13 @@ impl JobsView {
 
     /// The keys, in the row pinned under the body; the longest set that fits `w`.
     pub fn keys(&self, w: usize, theme: &Theme) -> Line<'static> {
-        let list: &[(&str, &str)] = &[("↑↓", "move"), ("Enter", "open"), ("x", "stop"), ("Esc", "close")];
-        let detail: &[(&str, &str)] = &[("↑↓", "scroll"), ("x", "stop"), ("Esc", "back")];
+        let list: &[(&str, &str)] =
+            &[("↑↓", "move"), ("Enter", "open"), ("c", "copy"), ("x", "stop"), ("Esc", "close")];
+        let detail: &[(&str, &str)] = &[("↑↓", "scroll"), ("c", "copy"), ("x", "stop"), ("Esc", "back")];
         let short: &[(&str, &str)] = &[("Enter", ""), ("x", ""), ("Esc", "")];
         // with nothing listed only the key that works is offered
-        let monitor_list: &[(&str, &str)] = &[("↑↓", "move"), ("Enter", "open"), ("Esc", "close")];
-        let monitor_detail: &[(&str, &str)] = &[("↑↓", "scroll"), ("Esc", "back")];
+        let monitor_list: &[(&str, &str)] = &[("↑↓", "move"), ("Enter", "open"), ("c", "copy"), ("Esc", "close")];
+        let monitor_detail: &[(&str, &str)] = &[("↑↓", "scroll"), ("c", "copy"), ("Esc", "back")];
         let first = if self.monitors && self.detail {
             monitor_detail
         } else if self.monitors && !self.is_empty() {
@@ -257,14 +265,20 @@ impl JobsView {
         self.lines_in(w, 0, theme)
     }
 
-    /// Output lines each job shows in the list when `rows` rows are free: the jobs share the room, each
-    /// keeping its head row (and the ended ones their heading and gap).
-    fn preview(&self, rows: usize) -> usize {
-        let n = self.len().max(1);
-        (rows.saturating_sub(n + 2) / n).clamp(PREVIEW, PREVIEW_MAX)
+    /// The most rows the list of jobs takes out of `rows` (all of them when `rows` is 0, no bound): the
+    /// output of the chosen job keeps the rest.
+    fn list_room(&self, rows: usize) -> usize {
+        let n = self.len();
+        if rows == 0 {
+            n
+        } else {
+            n.min((rows / 2).max(1))
+        }
     }
 
-    /// [`Self::lines`] for a window with `rows` rows for its body.
+    /// [`Self::lines`] for a window with `rows` rows for its body: one row a job, in columns, then a rule and
+    /// the last lines of the chosen job's output under it. Rows of jobs scrolled out of the list start at
+    /// `usize::MAX` (nothing to click).
     fn lines_in(&self, w: usize, rows: usize, theme: &Theme) -> (Vec<Line<'static>>, Vec<usize>, usize) {
         if self.is_empty() {
             let empty = vec![
@@ -286,59 +300,149 @@ impl JobsView {
         if self.detail {
             return (self.detail_lines(w, theme), Vec::new(), 0);
         }
+        let order = self.order();
+        let n = order.len();
+        let room = self.list_room(rows);
+        // the chosen row stays in the part of the list shown
+        let first = self.selected.saturating_sub(room / 2).min(n - room);
         let mut lines = Vec::new();
-        let mut starts = Vec::new();
-        let mut ended_header = false;
-        let preview = self.preview(rows);
-        for (i, j) in self.order().into_iter().enumerate() {
-            if !self.monitors && !j.status.running() && !ended_header {
-                if i > 0 {
-                    lines.push(Line::default());
-                }
-                lines.push(Line::from(Span::styled("ended", theme.dim2())));
-                ended_header = true;
-            }
-            starts.push(lines.len());
-            let sel = i == self.selected;
-            let row = self.head(j, w, theme, sel);
-            lines.push(row);
-            let tail = self.tail(j.id).map(|t| t.text.as_str()).unwrap_or("");
-            let all: Vec<&str> = tail.lines().filter(|l| !l.trim().is_empty()).collect();
-            for l in &all[all.len().saturating_sub(preview)..] {
-                let text = truncate(&l.replace('\t', "    "), w.saturating_sub(6));
-                lines.push(Line::from(Span::styled(format!("      {text}"), theme.dim())));
-            }
+        let mut starts = vec![usize::MAX; n];
+        for (i, j) in order.iter().enumerate().skip(first).take(room) {
+            starts[i] = lines.len();
+            lines.push(self.head(j, w, theme, i == self.selected));
         }
-        let at = starts.get(self.selected).copied().unwrap_or(0);
+        let kept = |id: u32| self.tail(id).map_or(0, |t| t.text.lines().filter(|l| !l.trim().is_empty()).count());
+        // the pane keeps one height whichever job is chosen (the window does not jump); room to grow while a
+        // job still runs
+        let most = order.iter().map(|j| kept(j.id)).max().unwrap_or(0).max(1);
+        let grows = order.iter().any(|j| j.status.running());
+        let cap = if grows { most.max(PREVIEW_MAX) } else { most };
+        let pane = if rows == 0 { PREVIEW_MAX } else { rows.saturating_sub(lines.len() + 1).max(PREVIEW) }.min(cap);
+        if let Some(j) = order.get(self.selected) {
+            lines.extend(self.pane(j, w, pane, theme));
+        }
+        let at = starts.get(self.selected).copied().filter(|&l| l != usize::MAX).unwrap_or(0);
         (lines, starts, at)
     }
 
-    /// `▸ 3  cargo build           running  12 s`
-    fn head(&self, j: &JobInfo, w: usize, theme: &Theme, sel: bool) -> Line<'static> {
-        let what = match j.kind {
-            JobKind::Shell => String::new(),
-            JobKind::Agent => "sub-agent: ".into(),
+    /// The rule that names the chosen job and the last `rows` lines of its output, padded to `rows`.
+    fn pane(&self, j: &JobInfo, w: usize, rows: usize, theme: &Theme) -> Vec<Line<'static>> {
+        let tail = self.tail(j.id).map(|t| t.text.as_str()).unwrap_or("");
+        let all: Vec<&str> = tail.lines().filter(|l| !l.trim().is_empty()).collect();
+        let shown = &all[all.len().saturating_sub(rows)..];
+        let what = if shown.len() < all.len() {
+            format!(" job {} · last {} of {} lines ", j.id, shown.len(), all.len())
+        } else {
+            format!(" job {} · output ", j.id)
         };
-        let first = j.label.lines().next().unwrap_or("");
-        let status =
-            if self.monitors { self.monitor_status(j.id).to_string() } else { status_text(j, self.tail(j.id)) };
-        let left = format!("{} {:>3}  ", if sel { "▸" } else { " " }, j.id);
-        let room = w.saturating_sub(width(&left) + width(&status) + 2);
-        let label = truncate(&format!("{what}{first}"), room);
-        let pad = w.saturating_sub(width(&left) + width(&label) + width(&status));
+        let rule = format!("──{what}{}", "─".repeat(w.saturating_sub(2 + width(&what))));
+        let mut out = vec![Line::from(Span::styled(truncate(&rule, w), theme.dim2()))];
+        if all.is_empty() {
+            out.push(Line::from(Span::styled("no output yet", theme.dim())));
+        }
+        for l in shown {
+            out.push(Line::from(Span::raw(truncate(&l.replace('\t', "    "), w))));
+        }
+        while out.len() < rows + 1 {
+            out.push(Line::default());
+        }
+        out
+    }
+
+    /// What a row says after the title, the most wanted first: how the job stands, how long it ran, its
+    /// lines of output, how long ago it ended.
+    fn facts(&self, j: &JobInfo) -> Vec<String> {
+        let state = if self.monitors {
+            self.monitor_status(j.id).to_string()
+        } else {
+            match &j.status {
+                JobStatus::Running => "running".into(),
+                JobStatus::Done { how, .. } => how.clone(),
+                JobStatus::Killed => "stopped".into(),
+            }
+        };
+        let mut v =
+            vec![state, duration(j.elapsed_ms), format!("{} line{}", j.lines, if j.lines == 1 { "" } else { "s" })];
+        if let Some(ago) = self.tail(j.id).and_then(|t| t.ended_ago_ms).filter(|_| !j.status.running()) {
+            v.push(format!("{} ago", duration(ago / 1000 * 1000)));
+        }
+        v
+    }
+
+    /// `▸ ✗  9  shell  npm run build            exit 1 · 41 s · 37 lines · 12 s ago`: the columns that fit
+    /// `w`, the title cut first to 16 columns, then the facts dropped from the end and the kind.
+    fn head(&self, j: &JobInfo, w: usize, theme: &Theme, sel: bool) -> Line<'static> {
+        let idw = self.jobs.iter().map(|j| j.id.to_string().len()).max().unwrap_or(1);
+        let (glyph, tone) = mark(&j.status, theme);
+        let kind = match j.kind {
+            JobKind::Shell => "shell  ",
+            JobKind::Agent => "agent  ",
+        };
+        let title = j.label.lines().next().unwrap_or("").replace('\t', " ");
+        let lead = if sel { "▸ " } else { "  " };
+        let id = format!(" {:>idw$}  ", j.id);
+        // the same columns on every row: each fact padded to the widest of its kind in the window, and as many
+        // of them as fit `w` with 16 columns left for the title (the last ones dropped first, then the kind)
+        let all: Vec<Vec<String>> = self.jobs.iter().map(|o| self.facts(o)).collect();
+        let cols: Vec<usize> =
+            (0..4).map(|k| all.iter().filter_map(|f| f.get(k).map(|f| width(f))).max().unwrap_or(0)).collect();
+        let span =
+            |keep: usize| cols[..keep].iter().filter(|&&c| c > 0).map(|c| c + 3).sum::<usize>().saturating_sub(3);
+        let fixed = |with_kind: bool| width(lead) + width(glyph) + width(&id) + if with_kind { width(kind) } else { 0 };
+        let mut keep = 4;
+        let mut with_kind = true;
+        while w.saturating_sub(fixed(with_kind) + span(keep) + 2) < 16 && (keep > 1 || with_kind) {
+            if keep > 2 {
+                keep -= 1;
+            } else if with_kind {
+                with_kind = false;
+            } else {
+                keep -= 1;
+            }
+        }
+        let mine = self.facts(j);
+        let facts = (0..keep)
+            .filter(|&k| cols[k] > 0)
+            .map(|k| {
+                let f = mine.get(k).map(String::as_str).unwrap_or("");
+                let gap = cols[k].saturating_sub(width(f));
+                // words left, numbers right
+                if k == 0 || f.ends_with(" ago") || f.is_empty() {
+                    format!("{f}{}", " ".repeat(gap))
+                } else {
+                    format!("{}{f}", " ".repeat(gap))
+                }
+            })
+            .collect::<Vec<_>>();
+        // no dot before an empty column
+        let mut joined = String::new();
+        for (k, f) in facts.iter().enumerate() {
+            if k > 0 {
+                joined.push_str(if f.trim().is_empty() { "   " } else { " · " });
+            }
+            joined.push_str(f);
+        }
+        let facts = joined;
+        let kind = if with_kind { kind } else { "" };
+        let used = width(lead) + width(glyph) + width(&id) + width(kind) + width(&facts);
         let base =
             if sel { theme.selection().add_modifier(ratatui::style::Modifier::BOLD) } else { Default::default() };
-        let tone = match &j.status {
-            JobStatus::Running => theme.accent,
-            JobStatus::Done { ok: true, .. } => theme.success,
-            JobStatus::Done { .. } => theme.error,
-            JobStatus::Killed => theme.warn,
-        };
+        if used + 3 > w {
+            // too narrow for the columns: the row as one cut line
+            let row = truncate(&format!("{lead}{glyph} {} {title} {facts}", j.id), w);
+            let pad = w.saturating_sub(width(&row));
+            return Line::from(vec![Span::styled(row, base), Span::styled(" ".repeat(pad), base)]);
+        }
+        let label = truncate(&title, w.saturating_sub(used + 2));
+        let pad = w.saturating_sub(used + width(&label));
         Line::from(vec![
-            Span::styled(left, base),
+            Span::styled(lead, base),
+            Span::styled(glyph, base.patch(tone)),
+            Span::styled(id, if sel { base } else { theme.dim() }),
+            Span::styled(kind, if sel { base } else { theme.dim2() }),
             Span::styled(label, base),
             Span::styled(" ".repeat(pad), base),
-            Span::styled(status, if sel { base } else { theme.style(tone) }),
+            Span::styled(facts, if sel { base } else { theme.dim() }),
         ])
     }
 
@@ -389,6 +493,16 @@ impl JobsView {
     }
 }
 
+/// The glyph a job's row leads with, in the colour of how it stands.
+fn mark(status: &JobStatus, theme: &Theme) -> (&'static str, ratatui::style::Style) {
+    match status {
+        JobStatus::Running => ("◐", theme.style(theme.accent)),
+        JobStatus::Done { ok: true, .. } => ("✓", theme.style(theme.success)),
+        JobStatus::Done { .. } => ("✗", theme.style(theme.error)),
+        JobStatus::Killed => ("■", theme.style(theme.warn)),
+    }
+}
+
 /// `running 12 s`, `done (exit 0) 3 s, 4 min ago`.
 fn status_text(j: &JobInfo, tail: Option<&JobTail>) -> String {
     let ran = duration(j.elapsed_ms);
@@ -416,11 +530,10 @@ impl JobsView {
     }
 
     /// The scroll offset of the dialog's body of `body_len` lines shown in `body_h` rows.
-    pub(crate) fn modal_scroll(&mut self, job_at: usize, body_h: usize, body_len: usize) -> usize {
+    pub(crate) fn modal_scroll(&mut self, _job_at: usize, body_h: usize, body_len: usize) -> usize {
         if !self.detail {
-            // the selected job and its lines stay in view
-            let end = job_at + 1 + self.preview(body_h);
-            self.scroll = end.saturating_sub(body_h);
+            // the list keeps the chosen row in sight by itself: the body starts at its top
+            self.scroll = 0;
         }
         self.scroll = self.scroll.min(body_len.saturating_sub(body_h));
         self.scroll

@@ -307,6 +307,10 @@ impl Block {
             Block::Tool { output: Some(o), .. } => Some(o.content.clone()),
             Block::Shell { output, .. } => Some(output.clone()),
             Block::Problem { problem, .. } => Some(problem.plain()),
+            // what nexo added, whole, as it went to the model (the screen folds and cuts it)
+            Block::Started { parts, .. } | Block::Added { parts, .. } if !parts.is_empty() => {
+                Some(parts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n\n"))
+            }
             _ => None,
         }
     }

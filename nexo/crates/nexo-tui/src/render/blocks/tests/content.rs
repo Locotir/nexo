@@ -187,7 +187,7 @@ fn ended_jobs_note_shows_as_a_compact_card() {
     assert!(!all.contains('▌'), "{all}");
     assert!(all.contains("for t in a b c; do echo $t; done"), "{all}");
     assert!(all.contains("✓") && all.contains("exit 0 · 2 min 43 s · 40 lines"), "{all}");
-    assert!(all.contains("⚙ job 2  false") && all.contains("✗ exit 1 · 3 s · 1 line"), "{all}");
+    assert!(all.contains("✗ 2  shell  false") && all.contains("exit 1 · 3 s · 1 line"), "{all}");
     assert!(t.iter().all(|l| width(l) <= 70), "{all}");
     assert_eq!(b.copy_text().as_deref(), Some(note));
 }
@@ -222,11 +222,17 @@ fn a_sub_agent_that_reported_is_a_tick_and_a_failure_says_why() {
     let note = "[background jobs ended]\n- job 9 sub-agent \"Vista de workflows\" done (reported) after 2 min 9 s, 43 lines of output\n- job 10 sub-agent \"x\" failed (error) after 3 s, 1 lines of output\n- job 11 workflow `w` failed (reported an error) after 3 s, 2 lines of output\n- job 12 `echo failed (1) done (exit 0)` done (exit 0) after 1 s, 1 lines of output\n- job 13 `make` failed (exit 2) after 1 s, 3 lines of output\n\n--- report of job 9 ---\nall good";
     let t = texts(&Block::User { text: note.into(), at: None, looped: None }.render(90, &Theme::dark(), opts()));
     let all = t.join("\n");
-    assert!(t[1].contains("✓ reported · 2 min 9 s · 43 lines"), "{all}");
-    assert!(t[2].contains("✗ failed: error · 3 s"), "{all}");
-    assert!(t[3].contains("✗ failed: reported an error · 3 s"), "{all}");
-    assert!(t[4].contains("✓ exit 0 · 1 s") && t[4].contains("echo failed (1) done (exit 0)"), "{all}");
-    assert!(t[5].contains("✗ exit 2 · 1 s"), "{all}");
+    assert!(
+        t[1].starts_with("✓  9  agent  Vista de workflows") && t[1].ends_with("reported · 2 min 9 s · 43 lines"),
+        "{all}"
+    );
+    assert!(t[2].starts_with("✗ 10  agent  x") && t[2].ends_with("failed: error · 3 s · 1 line"), "{all}");
+    assert!(t[3].starts_with("✗ 11") && t[3].contains("failed: reported an error · 3 s"), "{all}");
+    assert!(
+        t[4].starts_with("✓ 12") && t[4].contains("exit 0 · 1 s") && t[4].contains("echo failed (1) done (exit 0)"),
+        "{all}"
+    );
+    assert!(t[5].starts_with("✗ 13  shell  make") && t[5].contains("exit 2 · 1 s"), "{all}");
 }
 
 #[test]

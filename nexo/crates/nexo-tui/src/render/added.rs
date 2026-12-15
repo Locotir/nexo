@@ -1,5 +1,6 @@
 //! The line under a message of the person that says what nexo added to it: `+ nexo added · 1.2k tokens
-//! (start note, 2 files, hook)`. Open, it shows each added text as it went to the model, long ones cut.
+//! (start note, 2 files, hook)`. Open, it shows each added text as it went to the model, long ones cut. A request
+//! nexo started when background jobs ended shows the jobs as rows, folded or open, and their reports.
 
 use nexo_core::agent::{AddedKind, AddedPart};
 use ratatui::text::{Line, Span};
@@ -62,7 +63,75 @@ pub fn started_lines(why: &str, parts: &[AddedPart], folded: bool, w: usize, the
     let sign = if folded { "+" } else { "-" };
     let text =
         if parts.is_empty() { format!("{sign} {why}") } else { format!("{sign} {why} · {} tokens", fmt_k(tokens)) };
-    with_head(truncate(&text, w), parts, folded, w, theme)
+    let head = truncate(&text, w);
+    if parts.iter().any(is_jobs_note) {
+        return jobs_started(head, parts, folded, w, theme);
+    }
+    with_head(head, parts, folded, w, theme)
+}
+
+/// Report lines a folded jobs line shows under its rows.
+pub const REPORT_PREVIEW: usize = 2;
+
+fn is_jobs_note(p: &AddedPart) -> bool {
+    p.kind == AddedKind::Jobs && crate::render::blocks::is_job_note(&p.text)
+}
+
+/// A request nexo started because jobs ended: under the head one row a job (how it ended, its number, shell or
+/// agent, what ran and the facts), then the reports. Folded, two lines of the reports and how many more; open,
+/// all of them, and the other texts nexo added as [`lines`] shows them.
+fn jobs_started(head: String, parts: &[AddedPart], folded: bool, w: usize, theme: &Theme) -> Vec<Line<'static>> {
+    let mut out = vec![Line::from(Span::styled(head, theme.dim()))];
+    let inner = w.saturating_sub(2).max(8);
+    let guide = || Span::styled("│ ", theme.dim2());
+    let push = |out: &mut Vec<Line<'static>>, mut l: Line<'static>| {
+        l.spans.insert(0, guide());
+        out.push(l);
+    };
+    let (notes, others): (Vec<&AddedPart>, Vec<&AddedPart>) = parts.iter().partition(|p| is_jobs_note(p));
+    for p in &notes {
+        let note = crate::render::blocks::job_note(&p.text, inner, theme);
+        for l in note.rows {
+            push(&mut out, l);
+        }
+        if folded {
+            let report = note.preview;
+            let n = report.len();
+            for l in report.into_iter().take(REPORT_PREVIEW) {
+                push(&mut out, l);
+            }
+            if n > REPORT_PREVIEW {
+                let more = format!("… {} more lines of report", n - REPORT_PREVIEW);
+                push(&mut out, Line::from(Span::styled(truncate(&more, inner), theme.dim2())));
+            }
+        } else {
+            if !note.report.is_empty() {
+                push(&mut out, Line::default());
+                for l in note.report {
+                    push(&mut out, l);
+                }
+            }
+            if note.missing {
+                push(&mut out, Line::default());
+                for l in crate::render::blocks::missing_output_lines(inner, theme) {
+                    push(&mut out, l);
+                }
+            }
+        }
+    }
+    if !folded && !others.is_empty() {
+        let rest: Vec<AddedPart> = others.into_iter().cloned().collect();
+        out.extend(with_head(String::new(), &rest, false, w, theme).into_iter().skip(1));
+    } else if folded && !others.is_empty() {
+        let more = format!("… and {}", what(&others.into_iter().cloned().collect::<Vec<_>>()));
+        push(&mut out, Line::from(Span::styled(truncate(&more, inner), theme.dim2())));
+    }
+    if let Some(first) = out.last_mut().and_then(|l| l.spans.first_mut()) {
+        if first.content == "│ " {
+            first.content = "└ ".into();
+        }
+    }
+    out
 }
 
 fn with_head(head: String, parts: &[AddedPart], folded: bool, w: usize, theme: &Theme) -> Vec<Line<'static>> {

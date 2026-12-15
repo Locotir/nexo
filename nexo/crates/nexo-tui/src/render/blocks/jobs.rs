@@ -51,50 +51,124 @@ pub(super) fn parse_job_row(line: &str) -> Option<JobRow<'_>> {
     Some(JobRow { id, what, ok, stopped, facts: format!("{how} · {dur} · {n} {unit}") })
 }
 
-/// A quiet card for rows followed by full Markdown reports. The model keeps the original text.
-pub(super) fn job_card(text: &str, w: usize, theme: &Theme) -> Vec<Line<'static>> {
+/// `agent` and the title of a sub-agent row (`sub-agent "review"`), `shell` and the command of the others.
+fn kind_and_title(what: &str) -> (&'static str, &str) {
+    match what.strip_prefix("sub-agent ") {
+        Some(t) => ("agent", t.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(t)),
+        None => ("shell", what),
+    }
+}
+
+/// The parts of a jobs note as drawn: one row a job, the reports in Markdown, and whether some output is left
+/// out (the producer then closes the note with an instruction for the agent, not for the person).
+pub struct JobNote {
+    pub rows: Vec<Line<'static>>,
+    pub report: Vec<Line<'static>>,
+    /// The reports' rows with text, without their headings: what a folded line previews.
+    pub preview: Vec<Line<'static>>,
+    pub missing: bool,
+}
+
+/// [`JobNote`] of `text` at `w` columns. Each row is `✓ 7  agent  title   reported · 4 min 12 s · 86 lines`,
+/// the facts at the right edge when the row fits; a longer title wraps under itself, never cut.
+pub fn job_note(text: &str, w: usize, theme: &Theme) -> JobNote {
     let dim = theme.dim();
-    let title = " jobs ended ";
-    let rule = format!("──{title}{}", "─".repeat(w.saturating_sub(2 + width(title))));
-    let mut lines = vec![Line::from(Span::styled(truncate(&rule, w), theme.style(theme.dim2)))];
     let body = text.strip_prefix(JOB_NOTE).unwrap_or(text);
-    let mut offset = 0;
-    for raw in body.split_inclusive('\n') {
-        let row = raw.trim_end_matches('\n');
-        if let Some(r) = parse_job_row(row) {
-            let mark = if r.ok {
-                "✓"
-            } else if r.stopped {
-                "■"
-            } else {
-                "✗"
-            };
-            let mstyle = if r.ok { theme.style(theme.success) } else { theme.style(theme.error) };
-            let runs = vec![
-                (format!("⚙ job {}  ", r.id), dim),
-                (format!("{}  ", r.what), Style::default()),
-                (format!("{mark} {}", r.facts), if r.ok || r.stopped { dim } else { mstyle }),
-            ];
-            lines.extend(wrap_runs(&runs, w, &[], &[]));
-        } else if !row.trim().is_empty() {
-            break;
+    let parsed: Vec<(usize, Option<JobRow<'_>>)> = {
+        let mut v = Vec::new();
+        let mut offset = 0;
+        for raw in body.split_inclusive('\n') {
+            let row = raw.trim_end_matches('\n');
+            let r = parse_job_row(row);
+            if r.is_none() && !row.trim().is_empty() {
+                break;
+            }
+            offset += raw.len();
+            v.push((offset, r));
         }
-        offset += raw.len();
+        v
+    };
+    let offset = parsed.last().map_or(0, |(o, _)| *o);
+    let idw = parsed.iter().filter_map(|(_, r)| r.as_ref()).map(|r| r.id.len()).max().unwrap_or(1);
+    let mut rows = Vec::new();
+    for r in parsed.iter().filter_map(|(_, r)| r.as_ref()) {
+        let mark = if r.ok {
+            "✓"
+        } else if r.stopped {
+            "■"
+        } else {
+            "✗"
+        };
+        let tone = if r.ok {
+            theme.style(theme.success)
+        } else if r.stopped {
+            dim
+        } else {
+            theme.style(theme.error)
+        };
+        let (kind, title) = kind_and_title(r.what);
+        let lead = vec![
+            Span::styled(format!("{mark} "), tone),
+            Span::styled(format!("{:>idw$}  ", r.id), dim),
+            Span::styled(format!("{kind}  "), theme.dim2()),
+        ];
+        let lead_w: usize = lead.iter().map(|s| width(&s.content)).sum();
+        let facts_style = if r.ok || r.stopped { dim } else { tone };
+        let one = lead_w + width(title) + 2 + width(&r.facts);
+        if one <= w {
+            let mut spans = lead;
+            spans.push(Span::raw(title.to_string()));
+            spans.push(Span::raw(" ".repeat(w - one + 2)));
+            spans.push(Span::styled(r.facts.clone(), facts_style));
+            rows.push(Line::from(spans));
+        } else {
+            // the title wraps under itself, never cut; the facts take their own row under it
+            let indent = [Span::raw(" ".repeat(lead_w.min(w / 2)))];
+            rows.extend(wrap_runs(&[(title.to_string(), Style::default())], w, &lead, &indent));
+            rows.extend(wrap_runs(&[(r.facts.clone(), facts_style)], w, &indent, &indent));
+        }
     }
     let report = body[offset..].trim();
     // The producer appends this instruction when at least one output is missing.
     let instruction = "Read the output with the `jobs` tool (action \"output\", the job's id).";
-    let (report, missing_output) = match report.strip_suffix(instruction) {
+    let (report, missing) = match report.strip_suffix(instruction) {
         Some(report) => (report.trim_end(), true),
         None => (report, false),
     };
-    if !report.is_empty() {
-        lines.push(Line::default());
-        lines.extend(markdown::render(report, w, theme));
+    // `--- report of job 7 ---` opens each report: a small heading open, nothing in the two lines of a preview
+    fn marker(l: &str) -> Option<&str> {
+        l.strip_prefix("--- report of job ").and_then(|r| r.strip_suffix(" ---")).filter(|n| n.parse::<u32>().is_ok())
     }
-    if missing_output {
+    let headed: String = report
+        .lines()
+        .map(|l| marker(l).map_or_else(|| l.to_string(), |n| format!("##### report of job {n}")))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let bare: String = report.lines().filter(|l| marker(l).is_none()).collect::<Vec<_>>().join("\n");
+    let render = |md: &str| if md.trim().is_empty() { Vec::new() } else { markdown::render(md, w, theme) };
+    let preview = render(&bare).into_iter().filter(|l| !markdown::text_of(l).trim().is_empty()).collect();
+    JobNote { rows, report: render(&headed), preview, missing }
+}
+
+/// The line that says some output is not in the note, and where it is.
+pub fn missing_output_lines(w: usize, theme: &Theme) -> Vec<Line<'static>> {
+    markdown::render("Some output is left out: `/jobs` shows it.", w, theme)
+}
+
+/// A quiet card for rows followed by full Markdown reports. The model keeps the original text.
+pub(super) fn job_card(text: &str, w: usize, theme: &Theme) -> Vec<Line<'static>> {
+    let title = " jobs ended ";
+    let rule = format!("──{title}{}", "─".repeat(w.saturating_sub(2 + width(title))));
+    let mut lines = vec![Line::from(Span::styled(truncate(&rule, w), theme.style(theme.dim2)))];
+    let note = job_note(text, w, theme);
+    lines.extend(note.rows);
+    if !note.report.is_empty() {
         lines.push(Line::default());
-        lines.extend(markdown::render("Some output is left out: `/jobs` shows it.", w, theme));
+        lines.extend(note.report);
+    }
+    if note.missing {
+        lines.push(Line::default());
+        lines.extend(missing_output_lines(w, theme));
     }
     lines
 }

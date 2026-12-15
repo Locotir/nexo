@@ -1313,18 +1313,29 @@ fn the_jobs_window_lists_running_then_ended_jobs_with_their_output_and_opens_one
     });
     let all = draw(&mut a, 120, 30).join("\n");
     assert!(all.contains("background jobs") && all.contains("1 running"), "{all}");
-    let (run, ended, one) = (
+    // one row a job, in columns: running first, then the ended ones, the newest first
+    let (run, newest, oldest) = (
         all.find("npm run dev").expect("running"),
-        all.find("ended").expect("a heading for the ended ones"),
+        all.find("make").expect("ended"),
         all.find("cargo test").expect("ended"),
     );
-    assert!(run < ended && ended < one, "running first, then the ended:\n{all}");
-    assert!(all.contains("running 2 min 5 s") && all.contains("ready on :3000"), "{all}");
-    assert!(
-        all.contains("done (exit 0) after 3 s, 5 s ago") && all.contains("done (exit 101) after 42 s, 1 min 30 s ago"),
-        "{all}"
-    );
-    assert!(all.contains("test b ... FAILED") && !all.contains("running 2 tests"), "the last lines only:\n{all}");
+    assert!(run < newest && newest < oldest, "running first, then the ended:\n{all}");
+    // the facts in columns: each kind of fact padded to the widest of its column
+    let row = |what: &str| all.lines().find(|r| r.contains(what)).unwrap_or_default().to_string();
+    let squeeze = |r: String| r.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(squeeze(row("npm run dev")).contains("running · 2 min 5 s · 3 lines"), "{all}");
+    assert!(squeeze(row("make")).contains("exit 0 · 3 s · 3 lines · 5 s ago"), "{all}");
+    assert!(squeeze(row("cargo test")).contains("exit 101 · 42 s · 3 lines · 1 min 30 s ago"), "{all}");
+    let at = |r: String, what: &str| r.find(what).map(|b| nexo_tui::render::wrap::width(&r[..b]));
+    assert_eq!(at(row("npm run dev"), "running"), at(row("make"), "exit 0"), "one column:\n{all}");
+    assert_eq!(at(row("make"), "3 lines"), at(row("cargo test"), "3 lines"), "one column:\n{all}");
+    // under the list, the output of the chosen job (the running one) only
+    assert!(all.contains("ready on :3000") && !all.contains("built"), "{all}");
+    // the oldest one chosen: its output, up to its last line
+    nexo_tui::event::key(&mut a, KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
+    let all = draw(&mut a, 120, 30).join("\n");
+    assert!(all.contains("test b ... FAILED") && !all.contains("ready on :3000"), "{all}");
+    nexo_tui::event::key(&mut a, KeyEvent::new(KeyCode::Home, KeyModifiers::NONE));
     // Down, Enter: the second row (the newest ended job, 3) opens with its output
     nexo_tui::event::key(&mut a, KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
     nexo_tui::event::key(&mut a, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));

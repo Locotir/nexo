@@ -38,7 +38,17 @@ fn a_live_job_report_enters_the_transcript_behind_a_line_of_nexo_that_opens_to_i
     a.history(0, Message::user(note));
     assert!(a.user_messages.is_empty(), "the jobs note is not a message of the person");
     assert!(matches!(&a.blocks[base], Block::Started { .. }), "{:?}", a.blocks[base]);
-    assert_eq!(a.lines(base, 24).len(), 1, "folded: one line");
+    // folded: the head, the job's row and two lines of its report
+    let folded =
+        a.lines(base, 80).iter().map(|l| crate::render::markdown::text_of(l).trim().to_string()).collect::<Vec<_>>();
+    assert_eq!(folded.len(), 4, "{folded:#?}");
+    assert!(
+        folded[1].starts_with("│ ✓ 16  agent  review") && folded[1].contains("reported · 23 s · 28 lines"),
+        "{folded:#?}"
+    );
+    assert!(folded[2].contains("Findings") && folded[3].contains("Important"), "{folded:#?}");
+    assert!(folded[3].starts_with("└ ") && !folded.join("\n").contains("report of job"), "{folded:#?}");
+    assert_eq!(a.blocks[base].copy_text().as_deref(), Some(note), "a copy is the whole note");
     a.toggle_block(base);
     let rendered = a.lines(base, 24);
     let text = rendered.iter().map(crate::render::markdown::text_of).collect::<Vec<_>>().join("\n");

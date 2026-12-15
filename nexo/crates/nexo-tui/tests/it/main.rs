@@ -22,6 +22,7 @@ mod hints;
 mod inline_mode;
 mod input_box;
 mod interaction_perf;
+mod jobs_shots;
 mod locked_home;
 mod long_turn;
 mod modals_view;
