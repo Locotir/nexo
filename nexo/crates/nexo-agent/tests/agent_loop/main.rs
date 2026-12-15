@@ -426,7 +426,6 @@ fn notices(evs: &[AgentEvent]) -> Vec<String> {
     evs.iter().filter_map(|e| if let AgentEvent::Notice { text, .. } = e { Some(text.clone()) } else { None }).collect()
 }
 
-#[cfg(unix)]
 fn hook_cfg(event: &str, matcher: Option<&str>, command: &str) -> nexo_core::config::HookConfig {
     nexo_core::config::HookConfig {
         event: event.into(),
