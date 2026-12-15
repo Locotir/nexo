@@ -155,6 +155,9 @@ pub struct LineInfo {
     pub margin: usize,
     /// `src` is the row's whole content, not laid out in the row's columns (a table row).
     pub whole: bool,
+    /// Spans `(col, cols, text)` a copy takes as `text` when it covers them whole (a folded call's
+    /// icon and cut text), wider ones first.
+    pub swaps: Vec<(usize, usize, String)>,
 }
 
 impl Selection {
@@ -183,6 +186,8 @@ impl Selection {
                 box_piece(info, from, to, infos.len() == 1)
             } else if let Some(c) = info.cont {
                 slice_cols(&info.text, from.max(c.deco as usize), to)
+            } else if !info.swaps.is_empty() {
+                swapped(info, from.max(info.margin), to)
             } else {
                 let body = slice_cols(&info.text, info.margin, usize::MAX);
                 let piece = strip_rail(&body);
@@ -220,6 +225,28 @@ impl Selection {
             logical.join("\n")
         }
     }
+}
+
+/// Columns `from..to` of a row with its swaps: each span the range covers whole, and that no wider
+/// span already took, comes out as the text it stands for; the rest as drawn.
+fn swapped(info: &LineInfo, from: usize, to: usize) -> String {
+    let mut used: Vec<&(usize, usize, String)> = Vec::new();
+    for s in &info.swaps {
+        let (col, end) = (s.0, s.0 + s.1);
+        if col >= from && end <= to && used.iter().all(|u| end <= u.0 || col >= u.0 + u.1) {
+            used.push(s);
+        }
+    }
+    used.sort_by_key(|u| u.0);
+    let mut out = String::new();
+    let mut at = from;
+    for (col, cols, text) in used {
+        out.push_str(&slice_cols(&info.text, at, *col));
+        out.push_str(text);
+        at = col + cols;
+    }
+    out.push_str(&slice_cols(&info.text, at, to));
+    out
 }
 
 /// The content of a row of a box between columns `from` and `to` of the screen.

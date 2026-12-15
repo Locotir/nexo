@@ -115,6 +115,7 @@ impl App {
             text: crate::render::markdown::text_of(l),
             cont: meta.cont_of(j),
             margin: meta.margin as usize,
+            swaps: meta.swaps_of(j).map(|s| (s.col as usize, s.cols as usize, s.text.clone())).collect(),
             ..Default::default()
         };
         if let Some(idx) = meta.region_of(j) {

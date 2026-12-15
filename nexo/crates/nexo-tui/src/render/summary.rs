@@ -142,6 +142,8 @@ pub const KINDS: &[Kind] = &[
         matches: |t| t == "todo",
         head: |t, a| plan_head(t, a).or(Some("Plan".into())),
     },
+    // a finished sub-agent keeps its `✓` on the folded row (see `folded_lead`): its icons are kept so
+    // that every kind has one in each mode, and are not drawn there today
     Kind {
         id: "task",
         icon: Icons { unicode: "⇉", nerd: "\u{f0c0}", ascii: "&" },
@@ -301,10 +303,13 @@ pub fn end_mark(
     }
 }
 
-/// The lead of a finished, folded call in a resolved icon mode: its kind's icon in place of the
-/// end mark, and its text. Nerd mode also trades a shell command's program for its glyph
-/// (`python3 tool.py` -> ` tool.py`). A tool with no row, a sub-agent and a run whose tests
-/// passed (`✓`) keep their mark: `None`. Only the folded line uses this; the call keeps its text.
+/// The lead of a finished, folded call in an icon mode (`auto` taken as `unicode`): its kind's icon
+/// in place of the end mark, and its text. In nerd mode a shell command (`is_command`, not a
+/// description) also gives its program to a glyph: leading, the glyph is the icon and the program
+/// word goes (`python3 tool.py` -> `[Python] tool.py`); after a prefix, the shell icon leads and the
+/// glyph stands where the program was (`sudo cargo build` -> `[shell] sudo [Cargo] build`). A tool with
+/// no row, a sub-agent and a run whose tests passed (`✓`) keep their mark: `None`. Only the folded
+/// line uses this; the call keeps its text.
 pub fn folded_lead(
     tool: &str,
     mark: &'static str,
@@ -320,6 +325,43 @@ pub fn folded_lead(
         }
     }
     Some((icon(k, mode), text.to_string()))
+}
+
+/// What a copy of a folded head drawn with [`folded_lead`] takes instead of the screen: the whole row,
+/// or its icon and text, give `original` uncut; the program glyph alone gives the program word as it
+/// was written (`python3`), and a kind's icon alone gives nothing. The head is `[icon + " ", text, ..]`;
+/// `is_command` as given to [`folded_lead`].
+pub fn lead_swaps(head: &Line<'_>, original: &str, is_command: bool) -> Vec<crate::regions::Swap> {
+    use crate::regions::Swap;
+    let (Some(icon), Some(text)) = (head.spans.first(), head.spans.get(1)) else { return Vec::new() };
+    let swap =
+        |col: usize, cols: usize, text: &str| Swap { line: 0, col: col as u16, cols: cols as u16, text: text.into() };
+    let row: usize = head.spans.iter().map(|s| width(&s.content)).sum();
+    let lead = width(&icon.content);
+    let mut out = vec![swap(0, row, original), swap(0, lead + width(&text.content), original)];
+    // only a Nerd glyph (private use area) can stand for a program: no lookup for any other head
+    let private = |s: &str| s.chars().any(|c| ('\u{e000}'..='\u{f8ff}').contains(&c));
+    let program = (is_command && (private(&icon.content) || private(&text.content)))
+        .then(|| crate::icons::program_word(original))
+        .flatten()
+        .and_then(|(s, e, word)| crate::icons::program_of(&word).map(|p| (p.nerd, &original[s..e])));
+    let glyph = icon.content.trim_end();
+    // the icon with its space, then the icon alone
+    let icon_says = |out: &mut Vec<Swap>, says: &str| {
+        out.push(swap(0, lead, says));
+        out.push(swap(0, width(glyph), says));
+    };
+    match program {
+        Some((nerd, word)) if glyph == nerd => icon_says(&mut out, word),
+        Some((nerd, word)) => {
+            icon_says(&mut out, "");
+            if let Some(at) = text.content.find(nerd) {
+                out.push(swap(lead + width(&text.content[..at]), width(nerd), word));
+            }
+        }
+        None => icon_says(&mut out, ""),
+    }
+    out
 }
 
 /// The short word a tool is counted under.

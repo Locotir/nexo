@@ -61,3 +61,44 @@ fn the_sample_folds_to_one_short_aligned_line_in_every_mode() {
         }
     }
 }
+
+/// A copy of a folded head takes the words the icons stand for: the whole row or the icon and its
+/// text give the command as written, the program glyph alone gives the program, the text alone as shown.
+#[test]
+fn a_copy_of_a_folded_head_gives_the_words_never_the_glyph() {
+    use crate::select::{LineInfo, Pos, Selection};
+    let theme = Theme::mono();
+    let copy = |b: &Block, mode: IconMode, from: usize, to: usize| {
+        let (lines, meta) = b.render_meta(80, &theme, RenderOpts { icons: mode, ..opts() });
+        let info = LineInfo {
+            text: crate::render::markdown::text_of(&lines[0]),
+            margin: meta.margin as usize,
+            swaps: meta.swaps_of(0).map(|s| (s.col as usize, s.cols as usize, s.text.clone())).collect(),
+            ..Default::default()
+        };
+        let mut sel = Selection::new(Pos { line: 0, col: from });
+        sel.head = Pos { line: 0, col: to };
+        sel.extract_clean(&[info])
+    };
+    let calls = sample();
+    let (web, python, sudo) = (&calls[0], &calls[2], &calls[3]);
+    let all = usize::MAX - 1;
+    for mode in [IconMode::Unicode, IconMode::Nerd, IconMode::Ascii] {
+        assert_eq!(copy(python, mode, 0, all), "python3 tool.py", "{mode:?}");
+        assert_eq!(copy(sudo, mode, 0, all), "sudo nice -n 19 cargo build", "{mode:?}");
+        assert_eq!(copy(web, mode, 0, all), "rust icons", "{mode:?}");
+        // the text alone, as it is shown
+        assert_eq!(copy(web, mode, 2, 5), "rust", "{mode:?}");
+    }
+    // nerd: `<python> tool.py`; the glyph alone is the program, the arguments alone stay as they are
+    assert_eq!(copy(python, IconMode::Nerd, 0, 0), "python3");
+    assert_eq!(copy(python, IconMode::Nerd, 0, 8), "python3 tool.py");
+    assert_eq!(copy(python, IconMode::Nerd, 2, 8), "tool.py");
+    // nerd after a prefix: `<shell> sudo nice -n 19 <cargo> build`
+    let cargo = 2 + width("sudo nice -n 19 ");
+    assert_eq!(copy(sudo, IconMode::Nerd, cargo, cargo), "cargo");
+    assert_eq!(copy(sudo, IconMode::Nerd, 2, all), "sudo nice -n 19 cargo build");
+    assert_eq!(copy(sudo, IconMode::Nerd, 2, 5), "sudo");
+    // a kind's icon alone stands for no words
+    assert_eq!(copy(web, IconMode::Unicode, 0, 0), "");
+}

@@ -46,6 +46,17 @@ impl Region {
     }
 }
 
+/// Columns `col..col + cols` of row `line` that a copy takes as `text`, not as drawn: a folded call's
+/// head draws an icon in place of the tool's name or a program (`python3`), and may cut its text.
+/// A copy that covers the whole span gets the words the icon and the cut stand for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Swap {
+    pub line: u32,
+    pub col: u16,
+    pub cols: u16,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Meta {
     /// Sorted by `start`, never overlapping.
@@ -56,6 +67,8 @@ pub struct Meta {
     pub margin: u16,
     /// The first row ends with a right-aligned time stamp span.
     pub stamped: bool,
+    /// Sorted by `line`; on one row, wider spans first.
+    pub swaps: Vec<Swap>,
     /// Lowercase rendered rows retained only while transcript search is open.
     pub(crate) search_rows: Option<Vec<String>>,
 }
@@ -80,11 +93,20 @@ impl Meta {
         for c in &mut self.conts {
             c.deco += cols as u16;
         }
+        for s in &mut self.swaps {
+            s.col += cols as u16;
+        }
+    }
+
+    /// The swaps of row `line`.
+    pub fn swaps_of(&self, line: usize) -> impl Iterator<Item = &Swap> {
+        self.swaps.iter().filter(move |s| s.line as usize == line)
     }
 
     /// Keeps the first `n` rows.
     pub fn truncate(&mut self, n: usize) {
         self.conts.retain(|c| (c.line as usize) < n);
+        self.swaps.retain(|s| (s.line as usize) < n);
         self.regions.retain(|r| (r.start as usize) < n);
         for r in &mut self.regions {
             r.end = r.end.min(n.saturating_sub(1) as u32);
@@ -105,6 +127,10 @@ impl Meta {
             c.line += at as u32;
             self.conts.push(c);
         }
+        for mut s in other.swaps {
+            s.line += at as u32;
+            self.swaps.push(s);
+        }
     }
 
     /// Drops the first `n` rows (blank rows a renderer cut off).
@@ -112,6 +138,10 @@ impl Meta {
         self.conts.retain(|c| c.line as usize >= n);
         for c in &mut self.conts {
             c.line -= n as u32;
+        }
+        self.swaps.retain(|s| s.line as usize >= n);
+        for s in &mut self.swaps {
+            s.line -= n as u32;
         }
         self.regions.retain(|r| r.end as usize >= n);
         for r in &mut self.regions {

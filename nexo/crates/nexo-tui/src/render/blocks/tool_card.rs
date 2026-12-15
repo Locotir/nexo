@@ -159,8 +159,9 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
     };
     // folded and finished, a known kind's icon stands for its name (`⌕ rust`, `▸ ls`; in nerd mode a
     // shell command's program is its glyph too); the opened card and the copied text keep everything
+    let original = rest;
+    let is_command = name == "bash" && what.is_none();
     let lead = if *folded && matches!(status, ToolStatus::Done) && !rest.is_empty() {
-        let is_command = name == "bash" && what.is_none();
         crate::render::summary::folded_lead(name, icon, rest, is_command, o.icons)
     } else {
         None
@@ -207,6 +208,10 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
         head.push(Span::styled(chevron, theme.dim()));
     }
     let mut lines = vec![Line::from(head)];
+    // a copy of the head gets the words the icon and the cut stand for, never the glyph
+    if lead.is_some() {
+        meta.swaps.extend(crate::render::summary::lead_swaps(&lines[0], original, is_command));
+    }
     // the command goes dim under the description unless the body already shows it whole
     if what.is_some() {
         let shows = if running {
