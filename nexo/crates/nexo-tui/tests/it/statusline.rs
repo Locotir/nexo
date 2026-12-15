@@ -54,6 +54,7 @@ fn bar(a: &mut App, w: u16, h: u16) -> String {
 fn empty_list_means_default_pieces_and_unknown_names_are_dropped() {
     assert_eq!(status_pieces(&[]).len(), 11);
     assert!(!status_pieces(&[]).contains(&"cache"));
+    assert!(!status_pieces(&[]).contains(&"history"), "the stored history is in /context, not the default bar");
     let c = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     assert_eq!(status_pieces(&c(&["cost", "Model", "cost", "nope"])), vec!["cost", "model"]);
     assert!(status_pieces(&c(&["nope"])).is_empty());

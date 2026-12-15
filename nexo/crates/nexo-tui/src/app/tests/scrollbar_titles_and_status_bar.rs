@@ -88,6 +88,8 @@ fn permissions_queue_behind_the_open_modal() {
 fn the_memory_figure_spins_while_the_curator_counts_a_loaded_session() {
     use crate::ui::title_segments;
     let (mut a, _rx) = app();
+    // the stored history is an opt-in piece; listed, it shows the early count and then the curator's
+    a.opts.status_line = vec!["mem".into(), "history".into()];
     let texts = |a: &App| -> String {
         title_segments(a, 400).iter().flat_map(|g| g.iter().map(|s| s.text.clone())).collect::<Vec<_>>().join("|")
     };
@@ -128,6 +130,8 @@ fn the_memory_figure_spins_while_the_curator_counts_a_loaded_session() {
 fn title_pieces_leave_in_order_and_the_session_name_is_bounded() {
     use crate::ui::{title_segments, TITLE_COLS};
     let (mut a, _rx) = app();
+    // the default pieces with the opt-in stored history added, to see where it yields
+    a.opts.status_line = crate::ui::STATUS_PIECES.iter().filter(|p| **p != "cache").map(|p| p.to_string()).collect();
     a.cwd = std::path::PathBuf::from("/srv/project-alpha");
     a.branch = Some("main".into());
     a.goal = Some(Goal { text: "ship it".into(), round: 0, max: 5, state: GoalState::Active });

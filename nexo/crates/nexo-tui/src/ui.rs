@@ -487,6 +487,8 @@ mod tests {
         let v = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(status_pieces(&[]).len(), 11);
         assert!(!status_pieces(&[]).contains(&"cache"));
+        assert!(!status_pieces(&[]).contains(&"history"));
+        assert_eq!(status_pieces(&v(&["history"])), vec!["history"]);
         assert_eq!(status_pieces(&v(&["cache"])), vec!["cache"]);
         assert_eq!(status_pieces(&v(&["Context", "model", "bogus", "context"])), vec!["context", "model"]);
         assert!(status_pieces(&v(&["bogus"])).is_empty());

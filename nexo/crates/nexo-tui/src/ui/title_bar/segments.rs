@@ -63,8 +63,8 @@ fn title_core(app: &App, avail: usize, policy: Option<&str>) -> Vec<Vec<Seg>> {
         _ => Seg { text: mode_name, style: base.fg(lit(2, mode_color)) },
     };
     // the goal and, when it does not run, why: waiting for an answer, paused, met; the to-do count has its own place
+    // no round count here: /goal and the side panel carry it, the bar keeps the mark and the state
     let goal = app.goal.as_ref().map(|g| {
-        let progress = format!("{}/{}", g.round, g.max);
         match &g.state {
             GoalState::Active => {
                 // a round that just advanced notches the mark: a filled ◉ in the accent, then one colour pass
@@ -74,11 +74,11 @@ fn title_core(app: &App, avail: usize, policy: Option<&str>) -> Vec<Vec<Seg>> {
                 if mark == '◉' {
                     style = base.fg(theme.accent).add_modifier(Modifier::BOLD);
                 }
-                Seg { text: format!("{mark} goal {progress}"), style }
+                Seg { text: format!("{mark} goal"), style }
             }
-            GoalState::Waiting => Seg { text: format!("◎ goal {progress}: your turn"), style: base.fg(theme.warn) },
-            GoalState::Paused(_) => Seg { text: format!("◎ goal {progress} paused"), style: base.fg(theme.dim) },
-            GoalState::Done => Seg { text: format!("✓ goal {progress}"), style: base.fg(theme.success) },
+            GoalState::Waiting => Seg { text: "◎ goal: your turn".to_string(), style: base.fg(theme.warn) },
+            GoalState::Paused(_) => Seg { text: "◎ goal paused".to_string(), style: base.fg(theme.dim) },
+            GoalState::Done => Seg { text: "✓ goal".to_string(), style: base.fg(theme.success) },
         }
     });
     // the to-do list as a count (the strip above the draft is opt-in): all done turns it green until the turn ends
@@ -118,18 +118,17 @@ fn title_core(app: &App, avail: usize, policy: Option<&str>) -> Vec<Vec<Seg>> {
         (cells, Seg { text: counts, style: base.fg(theme.dim) })
     };
     // every token of the stored history (not what a call sends: that is the gauge, so a larger number here is no overrun); "tok" so nobody reads it as RAM
-    let mem = app
+    let history = app
         .context
         .as_ref()
         .map(|c| c.history_tokens)
         .or(app.replay_history_tokens)
         .filter(|&tokens| tokens > 0)
-        .map(|tokens| Seg { text: format!("history {} tok", fmt_k(tokens)), style: base.fg(theme.warn2) })
-        // a loaded conversation the curator is still counting
-        .or_else(|| {
-            (app.context.is_none() && app.context_wait)
-                .then(|| Seg { text: mem_waiting(app.spinner), style: base.fg(theme.dim) })
-        });
+        // the opt-in `history` piece: the default bar leaves the stored history to /context
+        .map(|tokens| Seg { text: format!("history {} tok", fmt_k(tokens)), style: base.fg(theme.warn2) });
+    // `mem`: a loaded conversation the curator is still counting
+    let mem = (app.context.is_none() && app.context_wait)
+        .then(|| Seg { text: mem_waiting(app.spinner), style: base.fg(theme.dim) });
     // a glyph every common font has, not an icon font's
     // a new branch or folder is lit like a new model; at rest the branch keeps the bar's own colour
     let lit_if = |i: usize, own: Color, st: Style| {
@@ -286,6 +285,11 @@ fn title_core(app: &App, avail: usize, policy: Option<&str>) -> Vec<Vec<Seg>> {
                         out.push(vec![Seg { text: m.text.clone(), style: m.style }]);
                     }
                 }
+                "history" if k.mem => {
+                    if let Some(m) = &history {
+                        out.push(vec![Seg { text: m.text.clone(), style: m.style }]);
+                    }
+                }
                 "cache" => {
                     let g: Vec<Seg> = extra(k).iter().map(|e| Seg { text: e.text.clone(), style: e.style }).collect();
                     if !g.is_empty() {
@@ -437,9 +441,12 @@ fn title_core(app: &App, avail: usize, policy: Option<&str>) -> Vec<Vec<Seg>> {
     build(&steps[steps.len() - 1])
 }
 
-/// Every piece the status bar can draw, in default order. The cache diagnostic is opt-in.
-pub const STATUS_PIECES: [&str; 12] =
-    ["model", "effort", "dir", "branch", "mode", "context", "curator", "mem", "cache", "plan", "tokens", "cost"];
+/// Every piece the status bar can draw, in default order. The cache diagnostic and the stored history
+/// (`history N tok`, always in /context) are opt-in.
+pub const STATUS_PIECES: [&str; 13] = [
+    "model", "effort", "dir", "branch", "mode", "context", "curator", "mem", "history", "cache", "plan", "tokens",
+    "cost",
+];
 
 /// The status bar's pieces in the order they are drawn: the configured list (unknown names and
 /// repeats dropped), or the default pieces when empty. `tokens` and `cost` are drawn on the right.
@@ -456,7 +463,7 @@ pub fn status_pieces(cfg: &[String]) -> Vec<&'static str> {
         }
     }
     if out.is_empty() && cfg.is_empty() {
-        out = STATUS_PIECES.iter().copied().filter(|piece| *piece != "cache").collect();
+        out = STATUS_PIECES.iter().copied().filter(|piece| !matches!(*piece, "cache" | "history")).collect();
     }
     out
 }

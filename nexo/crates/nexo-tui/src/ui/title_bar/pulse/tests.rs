@@ -462,7 +462,7 @@ fn the_goal_leaves_the_todo_count_to_its_own_place() {
         TodoItem { text: "b".into(), status: TodoStatus::Pending },
     ];
     let title = text(&bar(&mut a, 120, t, 0));
-    assert!(title.contains("goal 2/5") && !title.contains("2/5 · 1/2"), "{title}");
+    assert!(title.contains("goal") && !title.contains("2/5"), "the bar keeps no round count: {title}");
     assert!(title.matches("1/2").count() <= 1, "the count once: {title}");
 }
 
@@ -513,7 +513,7 @@ fn status_polish_renders() {
     for w in [60, 80, 120] {
         let title = text(&bar(&mut a, w, t, 0));
         // a narrow bar keeps the goal and its round; the reset and billed tokens yield first
-        assert!(title.contains("goal 2/5"), "{title}");
+        assert!(title.contains("◉ goal") || title.contains("◎ goal"), "{title}");
         if w >= 80 {
             assert!(title.contains("12.3k") && title.contains("↻"), "{title}");
         }
