@@ -240,8 +240,9 @@ fn a_failed_card_flashes_its_mark_then_settles() {
 fn the_note_of_a_finished_card_lights_once() {
     let (mut a, t0) = app(true);
     done(&mut a, t0, ToolOutput::ok("a\nb\nc"));
-    let mid = row(&at(&mut a, t0, 550), "read");
-    let settled = row(&at(&mut a, t0, 2000), "read");
+    // finished and folded, the card leads with its icon: `◉ a.rs`
+    let mid = row(&at(&mut a, t0, 550), "◉ a.rs");
+    let settled = row(&at(&mut a, t0, 2000), "◉ a.rs");
     assert_eq!(text(&mid), text(&settled));
     let moved = diff(&mid, &settled);
     assert!(!moved.is_empty(), "the note is lit at 150 ms");
@@ -249,7 +250,7 @@ fn the_note_of_a_finished_card_lights_once() {
     let (mut b, u0) = app(false);
     done(&mut b, u0, ToolOutput::ok("a\nb\nc"));
     let _ = at(&mut b, u0, 550);
-    assert_eq!(settled, row(&at(&mut b, u0, 2000), "read"));
+    assert_eq!(settled, row(&at(&mut b, u0, 2000), "◉ a.rs"));
 }
 
 #[test]

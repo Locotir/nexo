@@ -10,8 +10,8 @@
     rust ──────────────────────── │ Write                                                                                                                            ┃ ───────────────────────────────
     ▎ fn main() {}                │ Enter                  send                                     Diff viewer (/diff)                                              ┃
                                   │ Ctrl+J / Alt+Enter     new line                                 ↑ ↓ / j k              file in the list · scroll when the        ┃
-    ◉ read tests/a.rs · 2 lines   │ →                      complete the word shown in grey                                 diff has focus                            ┃
-    ✎ edit src/lib.rs · +1 −1  3m │ ↑ / ↓                  go through past requests (kept between   Enter / Tab            move focus between the list and the       ┃
+    ◉ tests/a.rs · 2 lines  12ms  │ →                      complete the word shown in grey                                 diff has focus                            ┃
+    ✎ src/lib.rs · +1 −1  3ms     │ ↑ / ↓                  go through past requests (kept between   Enter / Tab            move focus between the list and the       ┃
     │ @@ -1,1 +1,1 @@             │                        runs)                                                           diff                                      ┃
     │ 1 - let x = 1;              │ Ctrl+R                 search past requests                     n / p                  next / previous hunk                      ┃
     └ 1 + let x = 2;              │ Ctrl+Z / Alt+Z         undo / redo                              z or Space / f         fold a hunk / fold all                    ┃

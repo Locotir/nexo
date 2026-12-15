@@ -50,7 +50,7 @@ fn the_sample_folds_to_one_short_aligned_line_in_every_mode() {
         shots.push((word, out));
     }
     let unicode = &shots[0].1;
-    assert!(unicode.contains("⊕ rust icons") && unicode.contains("⌕ fn main"), "{unicode}");
+    assert!(unicode.contains("⌕ rust icons") && unicode.contains("⊙ fn main"), "{unicode}");
     assert!(unicode.contains("▸ python3 tool.py"), "{unicode}");
     assert!(shots[1].1.contains("\u{e73c} tool.py"), "{}", shots[1].1);
     assert!(shots[1].1.contains("\u{f489} sudo nice -n 19 \u{e7a8} build"), "{}", shots[1].1);

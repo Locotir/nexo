@@ -174,7 +174,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "web_search",
-        icon: Icons { unicode: "⊕", nerd: "\u{f0ac}", ascii: "@" },
+        icon: Icons { unicode: "⌕", nerd: "\u{f0ac}", ascii: "@" },
         mark: "⌕",
         role: MarkRole::Dim,
         matches: |t| t == "web_search",
@@ -206,7 +206,7 @@ pub const KINDS: &[Kind] = &[
     },
     Kind {
         id: "find",
-        icon: Icons { unicode: "⌕", nerd: "\u{f002}", ascii: "/" },
+        icon: Icons { unicode: "⊙", nerd: "\u{f002}", ascii: "/" },
         mark: "⌕",
         role: MarkRole::Dim,
         matches: |t| t == "grep" || t == "glob",
@@ -602,8 +602,9 @@ mod tests {
     fn the_folded_lead_trades_the_name_for_the_icon() {
         use nexo_core::config::IconMode as M;
         let lead = |tool, mark, text, cmd, mode| folded_lead(tool, mark, text, cmd, mode);
-        assert_eq!(lead("web_search", "⌕", "rust", false, M::Unicode), Some(("⊕", "rust".into())));
+        assert_eq!(lead("web_search", "⌕", "rust", false, M::Unicode), Some(("⌕", "rust".into())));
         assert_eq!(lead("grep", "⌕", "fn x", false, M::Ascii), Some(("/", "fn x".into())));
+        assert_eq!(lead("grep", "⌕", "fn x", false, M::Unicode), Some(("⊙", "fn x".into())));
         assert_eq!(lead("bash", "▸", "python3 tool.py", true, M::Unicode), Some(("▸", "python3 tool.py".into())));
         assert_eq!(lead("bash", "▸", "python3 tool.py", true, M::Ascii), Some((">", "python3 tool.py".into())));
         assert_eq!(lead("bash", "▸", "python3 tool.py", true, M::Nerd), Some(("\u{e73c}", "tool.py".into())));

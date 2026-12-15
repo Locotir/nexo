@@ -157,7 +157,7 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
     } else {
         ""
     };
-    // folded and finished, a known kind's icon stands for its name (`⊕ rust`, `▸ ls`; in nerd mode a
+    // folded and finished, a known kind's icon stands for its name (`⌕ rust`, `▸ ls`; in nerd mode a
     // shell command's program is its glyph too); the opened card and the copied text keep everything
     let lead = if *folded && matches!(status, ToolStatus::Done) && !rest.is_empty() {
         let is_command = name == "bash" && what.is_none();
