@@ -99,61 +99,233 @@ pub fn program_of(word: &str) -> Option<&'static Program> {
     got
 }
 
-/// The byte range of the first word that is the program itself, after `VAR=val`, `sudo`, `env`,
-/// `nice [-n N]` and `timeout [opts] N` in front of it.
-pub fn program_word(cmd: &str) -> Option<(usize, usize)> {
+/// One shell word: its byte range in the command as written, its text with the quotes and escapes
+/// taken away, and whether it may expand (`$`, a glob) into something else when the shell runs it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Word {
+    start: usize,
+    end: usize,
+    text: String,
+    expands: bool,
+}
+
+/// The words of a command up to its first operator (`|`, `;`, `&`, `<`, `>`), read the way a POSIX
+/// shell reads them (`nexo_core::shell::split_words` keeps no byte ranges): single quotes keep
+/// everything, double quotes keep all but `\"`, `\\`, `\$` and `` \` ``, and a backslash outside them
+/// keeps the next character (on Windows a backslash is the separator of paths and stays). `None`
+/// when the reading is in doubt: a quote left open, a backslash at the end, a subshell or a command
+/// substitution (`$(`, a backtick).
+fn shell_words(cmd: &str, windows: bool) -> Option<Vec<Word>> {
     let mut words = Vec::new();
-    let mut start = None;
-    for (i, c) in cmd.char_indices() {
-        match (c.is_whitespace(), start) {
-            (true, Some(s)) => {
-                words.push((s, i));
-                start = None;
+    let mut cur: Option<Word> = None;
+    let mut quote: Option<char> = None;
+    let mut chars = cmd.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if quote.is_none() && (c.is_whitespace() || "|;&<>()".contains(c)) {
+            if let Some(mut w) = cur.take() {
+                w.end = i;
+                words.push(w);
             }
-            (false, None) => start = Some(i),
-            _ => {}
+            if c.is_whitespace() {
+                continue;
+            }
+            if c == '(' || c == ')' {
+                return None; // a subshell or a function: not a plain command
+            }
+            return Some(words);
+        }
+        let w = cur.get_or_insert_with(|| Word { start: i, end: i, text: String::new(), expands: false });
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some('\''), c) => w.text.push(c),
+            (_, '`') => return None,
+            (_, '$') => {
+                if chars.peek().is_some_and(|&(_, n)| n == '(') {
+                    return None;
+                }
+                w.expands = true;
+                w.text.push('$');
+            }
+            (_, '\\') if !windows => match chars.peek().map(|&(_, n)| n) {
+                None => return None,
+                Some(n) if quote.is_none() || matches!(n, '"' | '\\' | '$' | '`') => {
+                    w.text.push(n);
+                    chars.next();
+                }
+                Some(_) => w.text.push('\\'),
+            },
+            (None, '"') => quote = Some('"'),
+            (None, '\'') if !windows => quote = Some('\''),
+            (None, '*' | '?' | '[' | '{' | '~') => {
+                w.expands = true;
+                w.text.push(c);
+            }
+            (_, c) => w.text.push(c),
         }
     }
-    if let Some(s) = start {
-        words.push((s, cmd.len()));
+    if quote.is_some() {
+        return None;
     }
-    let w = |i: usize| &cmd[words[i].0..words[i].1];
-    let assign = |s: &str| {
-        s.split_once('=').is_some_and(|(k, _)| {
-            !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && !k.as_bytes()[0].is_ascii_digit()
-        })
-    };
+    if let Some(mut w) = cur.take() {
+        w.end = cmd.len();
+        words.push(w);
+    }
+    Some(words)
+}
+
+/// `NAME=value`, the value whatever it is once read (quoted, with spaces).
+fn is_assignment(w: &Word, cmd: &str) -> bool {
+    // the name is read as written: `"A"=1` is a command word to the shell, not an assignment
+    let raw = &cmd[w.start..w.end];
+    raw.split_once('=').is_some_and(|(k, _)| {
+        !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && !k.as_bytes()[0].is_ascii_digit()
+    })
+}
+
+/// The options a prefix command knows: those that take the next word as their value, and those
+/// that stand alone. An option outside both is a doubt.
+struct Prefix {
+    takes: &'static [&'static str],
+    alone: &'static [&'static str],
+}
+
+fn prefix(word: &str) -> Option<Prefix> {
+    Some(match word {
+        "sudo" => Prefix {
+            takes: &[
+                "-u",
+                "-g",
+                "-h",
+                "-p",
+                "-C",
+                "-D",
+                "-r",
+                "-t",
+                "-U",
+                "-T",
+                "--user",
+                "--group",
+                "--host",
+                "--prompt",
+                "--close-from",
+                "--chdir",
+                "--role",
+                "--type",
+                "--other-user",
+                "--command-timeout",
+            ],
+            alone: &[
+                "-A",
+                "-b",
+                "-E",
+                "-H",
+                "-i",
+                "-k",
+                "-n",
+                "-P",
+                "-S",
+                "-s",
+                "--askpass",
+                "--background",
+                "--preserve-env",
+                "--set-home",
+                "--login",
+                "--reset-timestamp",
+                "--non-interactive",
+                "--preserve-groups",
+                "--stdin",
+                "--shell",
+            ],
+        },
+        "env" => Prefix {
+            takes: &["-u", "--unset", "-C", "--chdir"],
+            alone: &["-i", "-", "--ignore-environment", "-0", "--null", "-v", "--debug"],
+        },
+        "nice" => Prefix { takes: &["-n", "--adjustment"], alone: &[] },
+        "timeout" => Prefix {
+            takes: &["-s", "--signal", "-k", "--kill-after"],
+            alone: &["--preserve-status", "--foreground", "-v", "--verbose"],
+        },
+        _ => return None,
+    })
+}
+
+/// `30`, `2.5`, `5s`, `10m`, `1h`, `1d`: a duration `timeout` reads.
+fn is_duration(s: &str) -> bool {
+    let n = s.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(s);
+    !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'.') && n.bytes().any(|b| b.is_ascii_digit())
+}
+
+/// Whether `t` is an option of `name` that stands alone (its value glued to it counts as alone).
+fn known_alone(name: &str, p: &Prefix, t: &str) -> bool {
+    p.alone.contains(&t)
+        || t.split_once('=').is_some_and(|(k, _)| k.starts_with("--") && (p.takes.contains(&k) || p.alone.contains(&k)))
+        || (name == "nice" && t.len() > 1 && t[1..].bytes().all(|b| b.is_ascii_digit()))
+        || (t.len() > 2 && !t.starts_with("--") && t.is_char_boundary(2) && p.takes.contains(&&t[..2]))
+}
+
+/// The first word that is the program itself, after `VAR=val`, `sudo`, `env`, `nice` and
+/// `timeout` with their options in front of it: its byte range as written and its text once read
+/// (`"python3"` is `python3`). `None` on any doubt, so the command is then shown as it is.
+pub fn program_word(cmd: &str) -> Option<(usize, usize, String)> {
+    program_word_on(cmd, cfg!(windows))
+}
+
+fn program_word_on(cmd: &str, windows: bool) -> Option<(usize, usize, String)> {
+    let words = shell_words(cmd, windows)?;
     let mut i = 0;
     while i < words.len() {
-        let word = w(i);
-        if assign(word) {
+        let w = &words[i];
+        if is_assignment(w, cmd) {
             i += 1;
             continue;
         }
-        let takes: &[&str] = match word {
-            "sudo" => &["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U"],
-            "env" => &["-u", "-C", "-S"],
-            "nice" => &["-n"],
-            "timeout" => &["-s", "-k"],
-            _ => return Some(words[i]),
-        };
-        i += 1;
-        // the options of the prefix, and the value an option takes
-        while i < words.len() && (w(i).starts_with('-') || (word == "env" && assign(w(i)))) {
-            i += if takes.contains(&w(i)) { 2 } else { 1 };
+        if w.expands || w.text.is_empty() {
+            return None;
         }
-        if word == "timeout" && i < words.len() {
-            i += 1; // the duration
+        let Some(p) = prefix(&w.text) else {
+            return Some((w.start, w.end, w.text.clone()));
+        };
+        let name = w.text.as_str();
+        i += 1;
+        // the options of the prefix, and the value an option takes, up to `--`
+        while let Some(o) = words.get(i) {
+            let t = o.text.as_str();
+            if t == "--" {
+                i += 1;
+                break;
+            }
+            if name == "env" && is_assignment(o, cmd) {
+                i += 1;
+                continue;
+            }
+            if !t.starts_with('-') || (t == "-" && name != "env") {
+                break;
+            }
+            if p.takes.contains(&t) {
+                i += 2;
+            } else if known_alone(name, &p, t) {
+                i += 1;
+            } else {
+                return None; // an option this reading does not know
+            }
+        }
+        if name == "timeout" {
+            if !words.get(i).is_some_and(|d| is_duration(&d.text)) {
+                return None;
+            }
+            i += 1;
         }
     }
     None
 }
 
-/// A command with its program word replaced by the program's Nerd Font glyph: `(glyph, rest)`
-/// when the program leads the command, else `None` with `inline` holding the command rewritten in place.
+/// A command with its program word replaced by the program's Nerd Font glyph: `Some((glyph, rest))`
+/// when the program leads the command, `Some(("", command))` with the glyph in place of the program
+/// when a prefix (`sudo`, `VAR=val`) comes first, and `None` when no known program is found.
 pub fn nerd_command(cmd: &str) -> Option<(&'static str, String)> {
-    let (s, e) = program_word(cmd)?;
-    let prog = program_of(&cmd[s..e])?;
+    let (s, e, word) = program_word(cmd)?;
+    let prog = program_of(&word)?;
     let before = cmd[..s].trim_end();
     let after = cmd[e..].trim_start();
     Some(if before.is_empty() {
@@ -169,7 +341,56 @@ mod tests {
     use unicode_width::UnicodeWidthStr;
 
     fn word(cmd: &str) -> Option<&str> {
-        program_word(cmd).map(|(s, e)| &cmd[s..e])
+        program_word_on(cmd, false).map(|(s, e, _)| &cmd[s..e])
+    }
+
+    fn read(cmd: &str) -> Option<String> {
+        program_word_on(cmd, false).map(|(_, _, w)| w)
+    }
+
+    #[test]
+    fn quotes_escapes_and_prefix_options_are_read_as_the_shell_reads_them() {
+        // review probes 41-44
+        assert_eq!(word("A='a python3 b' git status"), Some("git"));
+        assert_eq!(word("A=\"a python3 b\" B=1 git status"), Some("git"));
+        assert_eq!(word("\"python3\" tool.py"), Some("\"python3\""));
+        assert_eq!(read("\"python3\" tool.py").as_deref(), Some("python3"));
+        assert_eq!(read("'python3' tool.py").as_deref(), Some("python3"));
+        assert_eq!(read("py\\thon3 tool.py").as_deref(), Some("python3"));
+        assert_eq!(word("sudo --user python3 git status"), Some("git"));
+        assert_eq!(word("sudo -u python3 git status"), Some("git"));
+        assert_eq!(word("sudo --user=bob -g wheel -- git status"), Some("git"));
+        assert_eq!(word("sudo -ubob git status"), Some("git"));
+        assert_eq!(word("timeout --signal KILL 5s docker ps"), Some("docker"));
+        assert_eq!(word("timeout -s KILL -k 10 5s docker ps"), Some("docker"));
+        assert_eq!(word("timeout --kill-after 3 --signal=TERM 1.5m docker ps"), Some("docker"));
+        assert_eq!(word("nice -n 5 cargo build"), Some("cargo"));
+        assert_eq!(word("nice --adjustment=5 cargo build"), Some("cargo"));
+        assert_eq!(word("nice --adjustment 5 cargo build"), Some("cargo"));
+        assert_eq!(word("env -i -u HOME A='x y' node x.js"), Some("node"));
+        assert_eq!(word("python3 tool.py | head"), Some("python3"));
+    }
+
+    #[test]
+    fn a_doubt_leaves_the_command_as_it_is() {
+        for cmd in [
+            "\"python3 tool.py",
+            "A='open python3",
+            "python3\\",
+            "$(which python3) tool.py",
+            "`which python3` tool.py",
+            "A=$(echo a b) git status",
+            "$PY tool.py",
+            "py* tool.py",
+            "sudo --mystery python3 tool.py",
+            "timeout --signal KILL docker ps",
+            "env -S 'python3 x' y",
+            "(python3 tool.py)",
+            "| python3",
+        ] {
+            assert_eq!(word(cmd), None, "{cmd}");
+        }
+        assert_eq!(nerd_command("A='a python3 b' true"), None);
     }
 
     #[test]
