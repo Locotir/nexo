@@ -219,12 +219,13 @@ fn a_report_in_the_ended_note_is_cut_to_the_room_of_a_small_window_and_says_how_
         )),
         "{note}"
     );
-    // a room as large as the report keeps it whole, and no room is the note as before
+    // a room as large as the report keeps it whole, and no room is the note as before; both notes read
+    // the same ended jobs, so the elapsed milliseconds in them agree
     let jobs = Jobs::new();
+    let done = ended(&jobs);
     let large = crate::tool::ResultRoom { chars: 200_000, window: 200_000 };
-    let whole = jobs.note_ended_within(&ended(&jobs), Some(large));
-    let jobs = Jobs::new();
-    assert_eq!(whole, jobs.note_ended(&ended(&jobs)));
+    let whole = jobs.note_ended_within(&done, Some(large));
+    assert_eq!(whole, jobs.note_ended(&done));
     assert!(!whole.contains("-token window"));
 }
 
