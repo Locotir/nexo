@@ -725,3 +725,48 @@ fn a_compacted_session_keeps_its_calls_and_its_split_by_model() {
     assert_eq!(models.iter().filter(|(m, _)| m == "big").map(|(_, c)| c).sum::<u64>(), 3);
     assert_eq!(models.iter().filter(|(m, _)| m == "small").map(|(_, c)| c).sum::<u64>(), 1);
 }
+
+#[test]
+fn usage_providers_keep_known_costs_independent_of_coverage() {
+    let call =
+        |cost| json!({"type":"usage","kind":"main","model":"m","usage":{"input":1},"cost_usd":cost,"ts":rfc(T0)});
+    let known = digest(&[meta("", "m", T0), call(0.5), call(0.75)]);
+    let mut r = report(vec![known]);
+    assert_eq!(ProviderSpend::of(&r).get("p"), [Some(1.25); 2]);
+    r.eligible += 1;
+    let partial = [Some(ProviderCost { usd: 1.25, partial: true }); 2];
+    let spend = ProviderSpend::of(&r);
+    assert_eq!(spend.get("p"), [None; 2]);
+    assert_eq!(spend.recorded("p"), partial);
+
+    for gap in [
+        call(0.0),
+        json!({"type":"usage","kind":"main","model":"m","usage":{"reasoning":1},"ts":rfc(T0)}),
+        json!({"type":"usage","kind":"main","model":"other","cost_usd":2.0,"ts":rfc(T0)}),
+        json!({"type":"usage","kind":"suggest","cost_usd":2.0,"ts":rfc(T0)}),
+        json!({"type":"usage","kind":"sub","model":"m","cost_usd":2.0,"ts":rfc(T0)}),
+        json!({"type":"usage","kind":"sum","model":"m","cost_usd":2.0,"ts":rfc(T0)}),
+        json!({"type":"usage","kind":"main","model":"m","cost_usd":2.0}),
+    ] {
+        let d = digest(&[meta("", "m", T0), call(0.5), gap.clone(), call(0.75)]);
+        let spend = ProviderSpend::of(&report(vec![d]));
+        assert_eq!(spend.get("p"), [None; 2], "{gap}");
+        assert_eq!(spend.recorded("p"), partial);
+        assert_eq!(spend.recorded(""), [None; 2]);
+    }
+}
+
+#[test]
+fn a_rewrite_cannot_move_earlier_charges_to_the_last_provider() {
+    // The header now names the second provider. Only the calls after the switch are attributable.
+    let mut header = meta("", "shared", T0);
+    header["updated"] = json!(rfc(T0 + 60));
+    let call = |cost| json!({"type":"usage","kind":"main","model":"shared","cost_usd":cost,"ts":rfc(T0)});
+    let switch = json!({"type":"model","provider":"p","model":"shared"});
+    for messages in [0, 1] {
+        header["messages"] = json!(messages);
+        let d = digest(&[header.clone(), call(4.0), switch.clone(), call(0.5)]);
+        let spend = ProviderSpend::of(&report(vec![d]));
+        assert_eq!(spend.recorded("p"), [Some(ProviderCost { usd: 0.5, partial: true }); 2]);
+    }
+}

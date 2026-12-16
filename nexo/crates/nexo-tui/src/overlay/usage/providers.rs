@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::render::wrap::{format_age, wrap_plain};
+use nexo_agent::session_scan::ProviderCost;
 use nexo_core::{config::Billing, ProviderConfig};
 use nexo_providers::usage::{self, Account, PlanUsage};
 use time::{OffsetDateTime, UtcOffset};
@@ -13,21 +14,19 @@ enum Mode {
     Unknown,
 }
 
-fn mode(app: &App, name: &str, cfg: &ProviderConfig) -> Mode {
-    match app.quota.readings.account(name) {
+fn mode(account: Option<&Account>, cfg: &ProviderConfig) -> Mode {
+    match account {
         Some(Account::Key) => Mode::Api,
         Some(Account::Subscription(_)) => Mode::Plan,
-        Some(Account::Missing) => Mode::Unknown,
-        None => match cfg.billing() {
-            Billing::Plan | Billing::Tokens => Mode::Plan,
-            Billing::Api if cfg.needs_key() || cfg.billing.is_some() => Mode::Api,
-            _ => Mode::Unknown,
-        },
+        // A missing login does not erase the local spend of a configured API account.
+        _ if cfg.billing() == Billing::Api && (cfg.needs_key() || cfg.billing.is_some()) => Mode::Api,
+        None if matches!(cfg.billing(), Billing::Plan | Billing::Tokens) => Mode::Plan,
+        _ => Mode::Unknown,
     }
 }
 
 pub(super) fn on_plan(app: &App) -> bool {
-    app.opts.providers.iter().any(|(n, c)| n == &app.provider && mode(app, n, c) == Mode::Plan)
+    app.opts.providers.iter().any(|(n, c)| n == &app.provider && mode(app.quota.readings.account(n), c) == Mode::Plan)
 }
 
 /// The CLI also passes presets used by setup. A preset that was never configured is not an account.
@@ -113,8 +112,12 @@ fn meter_lines(
     out
 }
 
-fn spend_lines(theme: &Theme, w: usize, amounts: [Option<f64>; 2]) -> Vec<Line<'static>> {
-    let money = |v: Option<f64>| v.map_or_else(|| "unknown".into(), |n| format!("${n:.4}"));
+fn spend_lines(theme: &Theme, w: usize, amounts: [Option<ProviderCost>; 2]) -> Vec<Line<'static>> {
+    let money = |v: Option<ProviderCost>| match v {
+        Some(cost) if cost.partial => format!("${:.4} (partial)", cost.usd),
+        Some(cost) => format!("${:.4}", cost.usd),
+        None => "unknown".into(),
+    };
     let text = format!("Nexo spend · today {} · this month {}", money(amounts[0]), money(amounts[1]));
     wrap_plain(&text, w, theme.dim(), &[])
 }
@@ -154,7 +157,7 @@ pub(super) fn lines(app: &App, w: usize, t: f64) -> Vec<Line<'static>> {
     }
     for (name, cfg, kind, host) in profiles {
         let active = name == &app.provider;
-        let mode = mode(app, name, cfg);
+        let mode = mode(store.account(name), cfg);
         // Family/host-only headers cannot distinguish two configured accounts. A fetch can.
         let unique_plan = kind.is_some_and(|k| kinds.get(k) == Some(&1));
         let unique_host = hosts.get(&host) == Some(&1);
@@ -265,6 +268,7 @@ mod tests {
             stamp("2027-03-30T23:10:00Z", 1.25),
             json!({"type":"model","provider":"beta","model":"shared"}),
             stamp("2027-03-31T02:00:00Z", 4.0),
+            stamp("2027-03-31T22:00:00Z", 8.0), // already April locally
         ]
         .iter()
         .map(|l| format!("{l}\n"))
@@ -279,11 +283,26 @@ mod tests {
         };
         let spend = ProviderSpend::of(&report);
         assert_eq!(
-            text(&spend_lines(&Theme::dark(), 78, spend.get("alpha"))),
+            text(&spend_lines(&Theme::dark(), 78, spend.recorded("alpha"))),
             "Nexo spend · today $1.2500 · this month $3.2500"
         );
         assert_eq!(spend.get("beta"), [Some(4.0); 2]);
         assert_eq!(spend.get("unused"), [None; 2]);
+
+        // A missing price earlier in the month must not mark today's total partial.
+        let mut unpriced = stamp("2027-03-30T21:59:59Z", 0.0);
+        unpriced["usage"] = json!({"input":1});
+        let gap = format!("{}\n{unpriced}\n", json!({"type":"model","provider":"alpha","model":"shared"}));
+        report.sessions.push(digest_reader("gap", gap.as_bytes(), offset).into());
+        report.eligible += 1;
+        report.included += 1;
+        let spend = ProviderSpend::of(&report);
+        assert_eq!(spend.get("alpha"), [Some(1.25), None]);
+        assert_eq!(spend.get("beta"), [Some(4.0); 2]);
+        assert_eq!(
+            text(&spend_lines(&Theme::dark(), 78, spend.recorded("alpha"))),
+            "Nexo spend · today $1.2500 · this month $3.2500 (partial)"
+        );
         report.eligible += 1;
         assert_eq!(ProviderSpend::of(&report).get("alpha"), [None; 2]);
     }
@@ -299,5 +318,56 @@ mod tests {
         let s = text(&lines(&app, 48, 1.0));
         assert!(s.contains("empty\nunknown"), "{s}");
         assert!(!s.contains("unused-preset") && !s.contains(['$', '%']), "{s}");
+    }
+
+    #[test]
+    fn usage_providers_keyed_spend_survives_gaps() {
+        let dir = tempfile::tempdir().unwrap();
+        let ts = OffsetDateTime::now_utc().format(&time::format_description::well_known::Rfc3339).unwrap();
+        let call = |kind, cost| json!({"type":"usage","kind":kind,"model":"shared","usage":{"input":10},"cost_usd":cost,"ts":ts});
+        let log: String = [
+            json!({"type":"model","provider":"keyed","model":"shared"}),
+            call("main", 1.0),
+            call("suggest", 0.25),
+            call("check_in", 0.125),
+            call("goal_check", 0.125),
+            call("main", 0.0),
+            call("sub", 4.0),
+        ]
+        .iter()
+        .map(|l| format!("{l}\n"))
+        .collect();
+        std::fs::write(dir.path().join("known.jsonl"), log).unwrap();
+        let other = format!("{}\n{}\n", json!({"type":"model","model":"shared"}), call("main", 8.0));
+        std::fs::write(dir.path().join("other.jsonl"), other).unwrap();
+
+        let (tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(crate::TuiOptions::default(), tx);
+        let mut cfg = ProviderConfig::new("openai-chat", "https://example.invalid/v1", None);
+        cfg.api_key_cmd = Some("unused".into());
+        app.opts.providers = vec![("keyed".into(), cfg)];
+        app.quota.configured = Some(["keyed".into()].into());
+        app.insights = crate::insights::Scanner::in_dir(Some(dir.path().to_owned()));
+        app.insights.ensure();
+        let start = std::time::Instant::now();
+        while !app.insights.poll() && start.elapsed().as_secs() < 20 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let s = text(&lines(&app, 78, 1.0));
+        assert!(
+            s.contains("keyed · API key\nNexo spend · today $1.5000 (partial) · this month $1.5000 (partial)"),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn usage_providers_missing_login_does_not_hide_configured_api_billing() {
+        let mut cfg = ProviderConfig::new("openai-chat", "https://example.invalid", None);
+        cfg.login = Some("codex".into());
+        assert!(mode(None, &cfg) == Mode::Plan);
+        assert!(mode(Some(&Account::Missing), &cfg) == Mode::Unknown);
+        cfg.billing = Some(Billing::Api);
+        assert!(mode(Some(&Account::Missing), &cfg) == Mode::Api);
+        assert!(mode(Some(&Account::Subscription(None)), &cfg) == Mode::Plan);
     }
 }

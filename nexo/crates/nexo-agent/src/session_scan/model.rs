@@ -161,14 +161,20 @@ pub struct ModelTally {
     pub cost: f64,
 }
 
+/// Recorded charges for one provider and period, even when some calls are missing or unpriced.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ProviderCost {
+    pub usd: f64,
+    pub partial: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DayDigest {
     pub tally: Tally,
     pub tools: BTreeMap<String, ToolTally>,
     pub models: BTreeMap<String, ModelTally>,
-    /// Recorded dollars by provider; None means at least one call had no price.
     /// An empty provider means the session did not identify whose bill this was.
-    pub(super) provider_costs: BTreeMap<String, Option<f64>>,
+    pub(super) provider_costs: BTreeMap<String, ProviderCost>,
 }
 
 /// One session file, boiled down.

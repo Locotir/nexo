@@ -96,9 +96,9 @@ impl Scanner {
         Scanner { ranked: Some(ranked), stale: false, version: 1, ..Scanner::default() }
     }
 
-    pub fn provider_spend(&self, name: &str, now: i64) -> [Option<f64>; 2] {
+    pub fn provider_spend(&self, name: &str, now: i64) -> [Option<scan::ProviderCost>; 2] {
         if self.spend_day.is_some_and(|(day, offset)| scan::day_of(now, offset) == day) {
-            self.spend.get(name)
+            self.spend.recorded(name)
         } else {
             [None; 2]
         }

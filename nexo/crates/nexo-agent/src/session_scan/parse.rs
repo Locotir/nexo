@@ -14,6 +14,10 @@ pub(super) struct MetaLite {
     #[serde(default)]
     created: String,
     #[serde(default)]
+    updated: String,
+    #[serde(default)]
+    messages: u64,
+    #[serde(default)]
     model: String,
     #[serde(default)]
     provider: String,
@@ -101,6 +105,8 @@ pub(super) struct Walk {
     /// The day of the last message: where a line with no time of its own falls.
     day: i64,
     created_day: i64,
+    header_updated: Option<time::OffsetDateTime>,
+    copied_prefix: bool,
     model: String,
     provider: String,
     /// The model of the last conversation call, and the total input of the call before.
@@ -125,6 +131,8 @@ impl Walk {
             digest: Digest { id: id.to_string(), ..Digest::default() },
             day: 0,
             created_day: 0,
+            header_updated: None,
+            copied_prefix: false,
             model: String::new(),
             provider: String::new(),
             last_model: None,
@@ -146,7 +154,7 @@ impl Walk {
     }
 
     fn day_of_ts(&self, ts: &str) -> Option<i64> {
-        unix_of(ts).map(|u| day_of(u, self.offset))
+        timestamp(ts).map(|t| day_of(t.unix_timestamp(), self.offset))
     }
 
     fn line(&mut self, line: &str) {
@@ -156,15 +164,20 @@ impl Walk {
             "meta" => {
                 if let Ok(m) = serde_json::from_str::<MetaLite>(line) {
                     self.digest.cwd = m.cwd;
+                    self.copied_prefix = m.messages > 0;
+                    self.header_updated = timestamp(&m.updated);
                     self.model = m.model;
                     self.provider = m.provider;
                     if let Some(d) = self.day_of_ts(&m.created) {
                         self.day = d;
                         self.created_day = d;
                     }
+                } else {
+                    self.provider.clear();
                 }
             }
             "model" => {
+                self.finish_header();
                 if let Ok(m) = serde_json::from_str::<ModelLite>(line) {
                     if m.model != self.model || m.provider != self.provider {
                         self.finish_cache_segment();
@@ -172,6 +185,8 @@ impl Walk {
                     }
                     self.model = m.model;
                     self.provider = m.provider;
+                } else {
+                    self.provider.clear();
                 }
             }
             "reset" => {
@@ -185,7 +200,25 @@ impl Walk {
         }
     }
 
+    // A rewrite puts the last provider in the header and copies calls and switches before
+    // the messages. Until the first switch the owner is lost, even for the same model.
+    fn finish_header(&mut self) {
+        self.header_updated = None;
+        if std::mem::take(&mut self.copied_prefix) && self.usage_seen {
+            for day in self.digest.days.values_mut() {
+                if day.provider_costs.remove(&self.provider).is_some() {
+                    day.provider_costs.entry(String::new()).or_default().partial = true;
+                }
+            }
+            if self.digest.undated_costs.remove(&self.provider) {
+                self.digest.undated_costs.insert(String::new());
+            }
+        }
+    }
+
     fn message(&mut self, line: &str) {
+        self.header_updated = None;
+        self.copied_prefix = false;
         let ts = field_ts(line);
         if let Some(day) = ts.and_then(|t| self.day_of_ts(t)) {
             self.day = day;
@@ -241,19 +274,30 @@ impl Walk {
         let summed = u.kind == Some(UsageKind::Sum)
             || (first && u.kind.is_none() && u.ts.is_none() && self.messages >= 3 && self.same_ts);
         let total = u.usage.input + u.usage.cache_read + u.usage.cache_write;
-        let recorded_day = u.ts.as_deref().and_then(|t| self.day_of_ts(t));
+        let at = u.ts.as_deref().and_then(timestamp);
+        // A rewind can keep zero messages. A call predating the header was copied, too.
+        if self.header_updated.zip(at).is_some_and(|(updated, t)| t < updated) {
+            self.copied_prefix = true;
+        }
+        let recorded_day = at.map(|t| day_of(t.unix_timestamp(), self.offset));
         let day = if summed { self.created_day } else { recorded_day.unwrap_or(self.day) };
         let model = u.model.clone().unwrap_or_else(|| self.model.clone());
         let main = matches!(u.kind, None | Some(UsageKind::Main));
         // Unlike the insight ranking, a spend total must not guess a date or charge another
         // provider's side call to the current model. A zero for used tokens can mean no price.
-        if u.cost_usd != 0.0 || total != 0 || u.usage.output != 0 {
-            let attributable =
-                !summed && u.kind.is_some_and(|k| !matches!(k, UsageKind::Sub | UsageKind::Sum)) && model == self.model;
+        if u.cost_usd != 0.0 || total != 0 || u.usage.output != 0 || u.usage.reasoning != 0 {
+            let attributable = u.kind.is_some_and(|k| !matches!(k, UsageKind::Sub | UsageKind::Sum))
+                && !self.model.is_empty()
+                && u.model.as_ref() == Some(&self.model);
             let owner = if attributable { self.provider.clone() } else { String::new() };
             if let Some(day) = recorded_day.filter(|_| !summed) {
-                let sum = self.day_mut(day).provider_costs.entry(owner).or_insert(Some(0.0));
-                *sum = sum.filter(|_| u.cost_usd > 0.0).map(|n| n + u.cost_usd);
+                let priced = !owner.is_empty() && u.cost_usd > 0.0;
+                let sum = self.day_mut(day).provider_costs.entry(owner).or_default();
+                if priced {
+                    sum.usd += u.cost_usd;
+                } else {
+                    sum.partial = true;
+                }
             } else {
                 self.digest.undated_costs.insert(owner);
             }
@@ -448,9 +492,8 @@ pub(super) fn command_head(cmd: &str) -> Option<String> {
     })
 }
 
-/// Seconds since 1970 of an RFC 3339 time.
-pub(super) fn unix_of(ts: &str) -> Option<i64> {
-    time::OffsetDateTime::parse(ts, &time::format_description::well_known::Rfc3339).ok().map(|t| t.unix_timestamp())
+fn timestamp(ts: &str) -> Option<time::OffsetDateTime> {
+    time::OffsetDateTime::parse(ts, &time::format_description::well_known::Rfc3339).ok()
 }
 
 /// The local day (days since 1970-01-01) of a unix time at `offset` seconds east of UTC.
