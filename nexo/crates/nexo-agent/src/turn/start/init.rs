@@ -481,6 +481,7 @@ async fn prepare_turn(state: &Shared, input: TurnInput, cancel: &CancellationTok
         }
         st.system = full_system(&st);
         st.turn_start = st.history.len();
+        st.page_rounds = None;
         st.person_turn_version = person.then(|| st.history.version());
         st.person_at = st.turn_start;
         st.turn_words_tokens = 0;

@@ -387,6 +387,60 @@ async fn prepare_checks_goal_inventory_before_extracting_memory() {
 /// provider can mask what the actual outbound request contains.
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
+async fn paging_respects_a_refused_request_and_bound_thinking() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    st.policy = Box::new(context::BuiltIn::lenient(""));
+    st.limits.context_window = Some(32_000);
+    // The full request fits the model window but the provider already refused a smaller one.
+    st.refused = Some(800);
+    let model = "claude-opus-5-5";
+    let mut cfg = ProviderConfig::new("anthropic", "http://mock", None);
+    st.target.set("mock", cfg.clone(), model);
+    let call = |id: &str, path: &str| Part::tool_call(id, "read", serde_json::json!({"path":path}));
+    let thinking = Part::Reasoning {
+        text: "checking".into(),
+        signature: Some("signed".into()),
+        encrypted: None,
+        model: Some(model.into()),
+    };
+    let history = vec![
+        Message::user("check"),
+        Message::new(Role::Assistant, vec![call("old", &"x".repeat(4000))]),
+        Message::tool_results(vec![Part::tool_result("old", "done", false)]),
+        Message::new(Role::Assistant, vec![thinking, call("a", "one"), call("b", "two")]),
+        Message::tool_results(vec![Part::tool_result("a", "first", false), Part::tool_result("b", "second", false)]),
+        Message::user("queued instruction"),
+    ];
+    st.history.replace(history.clone());
+    st.person_turn_version = Some(st.history.version());
+    let mut req = ModelRequest::new(model, "system", history.clone());
+    assert!(window_fit::fit(&mut st, &mut req, None, 0).await.unwrap());
+    assert_eq!(req.messages, [&history[..1], &history[3..]].concat());
+    assert!(st.est_sent <= refused_cap(800));
+    assert_eq!(st.page_rounds, Some(2));
+    let body = nexo_providers::anthropic::Anthropic::body(&cfg, &req);
+    assert_eq!(body["thinking"]["block_binding"]["prefix_mismatch_behavior"], "drop_block");
+    assert_eq!(body["messages"][1]["content"][0]["signature"], "signed");
+    assert_eq!(body["messages"][2]["content"][2]["text"], "queued instruction");
+
+    // Without mismatch handling, leave the refusal in force rather than replaying a bound signature.
+    cfg.extra.insert("block_binding".into(), toml::Value::Boolean(false));
+    for protocol in ["anthropic", "copilot"] {
+        cfg.protocol = protocol.into();
+        st.target.set("mock", cfg.clone(), model);
+        let mut req = ModelRequest::new(model, "system", history.clone());
+        window_fit::fit(&mut st, &mut req, None, 0).await.unwrap();
+        assert!(known_too_long(&st));
+        assert_eq!(req.messages, history);
+    }
+    std::env::remove_var("NEXO_DATA_DIR");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
 async fn window_guard_preserves_the_whole_turn_or_refuses_the_cut() {
     let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let d = tempfile::tempdir().unwrap();

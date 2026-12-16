@@ -104,6 +104,7 @@ pub(super) fn install_session(st: &mut State, session: Session) {
     st.epoch += 1;
     flow::release_slot(st);
     st.turn_start = 0;
+    st.page_rounds = None;
     st.person_at = 0;
     st.turns = 0;
     st.goal_log = reopened_goal(&mut st.session, &st.events);
@@ -169,6 +170,7 @@ fn repair_history(st: &mut State) {
     match st.session.reset_with(&messages) {
         Ok(()) => {
             st.history.replace(messages);
+            st.page_rounds = None;
             st.policy.reset();
             for fix in fixes {
                 notice(&st.events, Level::Warn, format!("history repaired and saved: {fix}"));
@@ -349,6 +351,7 @@ pub(super) async fn clear(state: &Shared) {
     st.usage = Usage::default();
     st.cost = 0.0;
     st.turn_start = 0;
+    st.page_rounds = None;
     st.person_at = 0;
     st.turns = 0;
     let had_goal = st.goal.take().is_some();

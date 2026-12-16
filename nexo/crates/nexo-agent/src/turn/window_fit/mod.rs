@@ -104,11 +104,12 @@ pub(super) async fn fit(
             }
         })
     };
-    let used_for = |ms: &[Message]| {
+    let used_with = |fixed: u64, ms: &[Message]| {
         let op = opaque(ms);
         let gen = fixed.saturating_add(generic_admit(ms));
         provider_tokens(gen, ratio_for(ms)).saturating_add(op)
     };
+    let used_for = |ms: &[Message]| used_with(fixed, ms);
     st.est_sent = estimate(&req.messages);
     let mut used = used_for(&req.messages);
     let useful = wanted.min(limits::REPLY_FLOOR.max((window / 8) as u32));
@@ -124,7 +125,9 @@ pub(super) async fn fit(
     // Prefer image-only historical recovery to a curator view that may
     // omit an entire tool result. Only use it when it already fits the reply floor.
     let mut recovered_images = false;
-    if used + u64::from(useful) > window {
+    // Once paging, skip the retries that rebuilt the same oversized protected turn.
+    let rolling = st.page_rounds.is_some() && used + u64::from(floor) > window;
+    if !rolling && used + u64::from(useful) > window {
         // Prefer a complete raw transcript with only old images omitted. If its current
         // results are too large, shorten those bodies before comparing it with a curated
         // view: their unpaged size must not disqualify an otherwise intact history.
@@ -161,7 +164,8 @@ pub(super) async fn fit(
             }
         }
     }
-    while !recovered_images
+    while !rolling
+        && !recovered_images
         && used + u64::from(useful) > window
         && (!fitted || used + u64::from(floor) > window)
         && tries < FIT_TRIES
@@ -204,7 +208,7 @@ pub(super) async fn fit(
         cap = Some(next);
         shrink = base_cap.saturating_sub(next);
     }
-    if used + u64::from(floor) > window {
+    if !rolling && used + u64::from(floor) > window {
         // Keep this turn's tools usable even when many results land in one round. Never change
         // call IDs, input arguments, or the stored transcript. Prefer newer results at equal size.
         // Verify the turn before replacing any of its result bodies.
@@ -341,13 +345,37 @@ pub(super) async fn fit(
             }
         }
         used = used_for(&req.messages);
-        if used + u64::from(floor) > window {
+        st.fit_tokens = Some(nexo_core::message::estimate_tokens(&req.messages));
+    }
+    if used + u64::from(floor) > window || known_too_long(st) {
+        // A text part beside tool results goes out as a new user message on some protocols.
+        // Count the notice in the system prompt instead, only on the request that pages.
+        let system = format!("{}\n\n{ROUNDS_OMITTED}", req.system);
+        let fixed = fixed_tokens(&system, &req.tools);
+        let cap = st.refused.filter(|_| st.policy.fits_window()).map(refused_cap);
+        let fits = |ms: &[Message]| {
+            used_with(fixed, ms) + u64::from(floor) <= window
+                && cap.is_none_or(|c| fixed.saturating_add(admit(ms)) <= c)
+        };
+        // The adapter normally asks Claude 5.5 to drop thinking bound to a different prefix.
+        let bound = matches!(provider.protocol.as_str(), "anthropic" | "copilot")
+            && nexo_providers::anthropic::modern(&req.model)
+            && provider.extra.get("block_binding").and_then(|v| v.as_bool()) == Some(false);
+        if let Some((messages, start)) = continued_view(st, notes, bound, fits) {
+            st.page_rounds = Some(start);
+            req.system = system;
+            req.messages = messages;
+            req.trailing_ephemeral = usize::from(notes.is_some());
+            modified = true;
+            st.est_sent = fixed.saturating_add(admit(&req.messages));
+            used = used_with(fixed, &req.messages);
+            st.fit_tokens = Some(nexo_core::message::estimate_tokens(&req.messages));
+        } else if used + u64::from(floor) > window {
             req.max_tokens = floor;
             let message = over_window(st, req, window, ratio_for(&req.messages));
             wire_fit(window, used, floor, tries, shrink, Some(&message));
             anyhow::bail!("{message}");
         }
-        st.fit_tokens = Some(nexo_core::message::estimate_tokens(&req.messages));
     }
     if st.fit_tokens.is_some() {
         st.reads.note_view(&req.messages);

@@ -55,6 +55,8 @@ pub(super) struct State {
     pub(super) last_person_at: Option<std::time::SystemTime>,
     /// Where the request in progress starts in `history`.
     pub(super) turn_start: usize,
+    /// Number of messages paged out after the ask in the rolling view for this turn only.
+    pub(super) page_rounds: Option<usize>,
     /// Only a turn opened by the person may discard its prefix to fit; a history rewrite invalidates that boundary.
     pub(super) person_turn_version: Option<u64>,
     /// Where the last message of the person that joined the request in progress ends in `history` (0: none did, or

@@ -2654,3 +2654,77 @@ async fn mixed_historical_media_and_compaction_on_small_window_stay_within_budge
     assert_eq!(saved_imgs, 4, "saved session must never lose original images");
     r2.stop().await;
 }
+
+#[tokio::test]
+async fn a_long_tool_turn_finishes_without_a_person_saying_continue() {
+    let _g = config_lock().lock().await;
+    let d = project();
+    // Start the task after the anchor: the curator cannot evict past the latest ask.
+    let mut replies = vec![Reply::Events(uncounted(text("ready")))];
+    let mut rounds = Vec::new();
+    for i in 0..8 {
+        let id = format!("c{i}");
+        let args = json!({"path": format!("file{i}"), "pattern": "x".repeat(3_200)});
+        replies.push(Reply::Events(uncounted(call(&id, "read", args.clone()))));
+        rounds.push(Message::new(Role::Assistant, vec![Part::tool_call(&id, "read", args)]));
+        rounds.push(Message::tool_results(vec![Part::ToolResult {
+            call_id: id,
+            name: Some("read".into()),
+            content: vec![Part::text(format!("read:file{i}"))],
+            is_error: false,
+        }]));
+    }
+    replies.push(Reply::Events(uncounted(text("finished"))));
+    let client = Scripted::new(replies);
+    let mut r = start_with(client.clone(), cfg_window(8_000), None, d.path(), tools()).await;
+    let AgentEvent::Ready { session_id, .. } = r.next().await else { panic!("no Ready") };
+    r.send(AgentCommand::Submit { text: "ready?".into(), attachments: vec![] });
+    assert_eq!(end_of(&r.turn().await), TurnEnd::Done);
+    r.send(AgentCommand::Submit { text: "check the files".into(), attachments: vec![] });
+    let turn = r.turn().await;
+    r.stop().await;
+    assert_eq!(end_of(&turn), TurnEnd::Done, "{:?}", notices(&turn));
+    assert_eq!(text_of(&turn), "finished");
+    let saved = nexo_agent::Session::open(&session_id).unwrap();
+    let history = saved.messages();
+    assert_eq!(history.len(), 20);
+    assert_eq!(nexo_core::agent::person_words(&history[0].text()), "ready?");
+    assert_eq!(history[1], Message::assistant("ready"));
+    assert_eq!(nexo_core::agent::person_words(&history[2].text()), "check the files");
+    assert_eq!(history[3..19], rounds);
+    assert_eq!(history[19], Message::assistant("finished"));
+
+    const OMITTED: &str = "[curator] Earlier completed tool rounds of this turn omitted to fit the context window.";
+    let requests = client.requests();
+    assert_eq!(requests.len(), 10);
+    assert_eq!(requests[0].messages, history[..1]);
+    assert_eq!(requests[1].messages, history[..3]);
+    let mut skipped = 0;
+    for (i, req) in requests.iter().enumerate() {
+        assert_fits(req, 8_000, 4.0 / 3.0);
+        assert!(nexo_core::message::is_well_formed(&req.messages));
+        if i < 2 {
+            assert!(!req.system.contains(OMITTED));
+            continue;
+        }
+        let ask = req.messages.iter().position(|m| m == &history[2]).unwrap();
+        assert!(req.messages[..ask].is_empty() || req.messages[..ask] == history[..2]);
+        let mut sent = req.messages[ask + 1..].to_vec();
+        let end = 2 * (i - 1);
+        let start = end - sent.len();
+        assert!(start >= skipped && sent.len() >= 2);
+        skipped = start;
+        // Only declared request-only text may follow the actual results. Compare every retained
+        // call and result (not just the last pair) byte for byte with the scripted history.
+        let last = sent.last_mut().unwrap();
+        assert!(last.is_tool_results());
+        let notes = last.content.split_off(last.content.len() - req.trailing_ephemeral);
+        assert_eq!(req.system.matches(OMITTED).count(), usize::from(start > 0));
+        for note in notes {
+            let Part::Text { text } = note else { panic!("unexpected request-only part") };
+            assert!(text.starts_with("<coordination-graph>") && text.ends_with("</coordination-graph>"));
+        }
+        assert_eq!(sent, rounds[start..end]);
+    }
+    assert!(skipped > 0, "the turn must actually page completed rounds");
+}

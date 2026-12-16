@@ -231,6 +231,7 @@ pub(in crate::turn) async fn take_inbox(state: &Shared, cancel: &CancellationTok
     if consumed {
         // what the model does from here answers the person: a check-in looks only at that
         st.person_at = st.history.len();
+        st.page_rounds = None;
         person_spoke(&mut st);
     }
     // the message shows in the transcript where it joined: nothing else to say

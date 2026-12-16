@@ -65,6 +65,61 @@ pub(super) async fn curator_view(
     Some((messages, tokens, trailing))
 }
 
+pub(super) const ROUNDS_OMITTED: &str =
+    "[curator] Earlier completed tool rounds of this turn omitted to fit the context window.";
+
+/// Page only a run of completed tool rounds after the original ask. Keep the newest
+/// round verbatim, including reasoning, signatures and every result. Never page over
+/// a queued instruction or a harness note, even one carried beside tool results.
+pub(super) fn continued_view(
+    st: &State,
+    notes: Option<&str>,
+    bound_thinking: bool,
+    fits: impl Fn(&[Message]) -> bool,
+) -> Option<(Vec<Message>, usize)> {
+    if st.person_turn_version != Some(st.history.version())
+        || st.history.get(..st.turn_start)?.iter().any(|m| contains_images(&m.content))
+    {
+        return None;
+    }
+    let (ask, rounds) = st.history.get(st.turn_start..)?.split_first()?;
+    if !ask.is_person() || !nexo_core::message::is_well_formed(rounds) {
+        return None;
+    }
+    let last = rounds.iter().rposition(|m| m.role == Role::Assistant)?;
+    if !rounds[last].has_tool_calls() {
+        return None;
+    }
+    let mut view = vec![ask.clone()];
+    let mut starts = Vec::new();
+    for (i, [call, results]) in rounds[..last].as_chunks::<2>().0.iter().enumerate() {
+        if call.role != Role::Assistant
+            || !call.has_tool_calls()
+            || contains_images(&call.content)
+            || !results.is_tool_results()
+            || !results.content.iter().all(Part::is_tool_result)
+        {
+            break;
+        }
+        let at = 2 * (i + 1);
+        if at >= st.page_rounds.unwrap_or_default() {
+            starts.push(at);
+        }
+    }
+    // Like newest_turns_view, keep as much recent history as fits, at whole boundaries.
+    let mut select = |at: usize| {
+        view.truncate(1);
+        view.extend_from_slice(&rounds[at..]);
+        if let Some(note) = notes {
+            attach_hidden(&mut view, note.to_string());
+        }
+        !(bound_thinking && view.iter().any(|m| has_reasoning_part(&m.content))) && fits(&view)
+    };
+    let first = starts.partition_point(|&at| !select(at));
+    let start = *starts.get(first)?;
+    select(start).then_some((view, start))
+}
+
 /// The notice of a request that goes over the window: its parts in tokens against the window, and its largest part.
 pub(super) fn over_window(st: &State, req: &ModelRequest, window: u64, ratio: Option<f64>) -> String {
     let t = |est: u64| provider_tokens(est, ratio);
@@ -92,7 +147,7 @@ pub(super) fn over_window(st: &State, req: &ModelRequest, window: u64, ratio: Op
     }
     format!(
         "request over the window: about {} tokens with the reply, for a {window}-token window (system {system}, \
-         tools {tools}, conversation {conversation}, reply {reply}); the largest part is {} at {} tokens. Not sent. Try a shorter request; your session history is unchanged.",
+         tools {tools}, conversation {conversation}, reply {reply}); the largest part is {} at {} tokens. Not sent. Your session history is unchanged.",
         total + reply,
         largest.0,
         largest.1

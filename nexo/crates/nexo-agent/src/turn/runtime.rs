@@ -218,6 +218,7 @@ impl Runtime {
             live: None,
             last_person_at: resumed_at,
             turn_start: 0,
+            page_rounds: None,
             person_turn_version: None,
             person_at: 0,
             turn_words_tokens: 0,

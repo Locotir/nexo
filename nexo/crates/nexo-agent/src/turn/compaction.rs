@@ -102,6 +102,7 @@ pub(super) async fn compact_or_trim(
         return false;
     }
 
+    st.page_rounds = None;
     let race_events = st.policy.race_events();
     if !race_events.is_empty() {
         st.session.record_race(race_events);
@@ -297,6 +298,7 @@ pub(super) async fn compact_locked(st: &mut State, keep_from: usize, cancel: &Ca
             }
             st.policy.compacted_prefix(&old, curator_from, curator_shift);
             st.history.replace(work);
+            st.page_rounds = None;
             // what the map showed may be in the part the summary replaced: the next match shows it again
             st.machine.forget();
             // the failures it held are out of the history: a line pointing back at them would point at nothing

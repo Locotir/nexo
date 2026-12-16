@@ -73,6 +73,7 @@ pub(in crate::turn) async fn rewind(state: &Shared, index: usize) {
     st.invalidate_directed();
     st.epoch += 1;
     st.turn_start = 0;
+    st.page_rounds = None;
     st.person_at = 0;
     emit(&st.events, AgentEvent::HistoryCleared);
     emit(
