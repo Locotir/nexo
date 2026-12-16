@@ -27,10 +27,10 @@ research, review**, not merely general/explore. Research explicitly checks sourc
 and cites URLs; review has a severity/evidence contract. Read-only profiles use
 runtime tool filtering, not only a sentence in a prompt.
 
-`crates/nexo-core/src/skills_builtin.rs` already provided debug, review, verify,
+`crates/nexo-core/src/skills_builtin.rs` provides debug, review, verify,
 perspectives, research, performance, long-task, pr-ci, execute-plan, doctor,
-simplify, skill-creator, documents, visual-qa and unslop. Skills are on-demand procedures,
-not additional tool permissions. `task` already supports a selected skill.
+simplify, skill-creator, documents, visual-qa, unslop and vuln-search. Skills are
+on-demand procedures, not additional tool permissions. `task` already supports a selected skill.
 Custom `.nexo/agents/*.md` profiles and imported Claude profiles already cover
 project-specific specialists, with project trust and name overrides.
 
@@ -71,7 +71,7 @@ verified / failed / unverified. It was built on 2026-11-28 and ported back after
 | --- | --- | --- |
 | debugger / test implementer | general + debug or verify | Needs authorized commands/edits; already supported. |
 | performance engineer | general + performance | Measurement methodology is a playbook, not a new permission class. |
-| security reviewer | review with an explicit security scope, or trusted custom profile | No separate tool contract needed; do not imply that a persona is a security guarantee. |
+| security reviewer | review + vuln-search with an explicit security scope, or trusted custom profile | No separate tool contract needed; do not imply that a persona is a security guarantee. |
 | documenter / UI QA | general + documents / visual-qa | Actual rendering/browser availability must be verified. |
 | scout / worker | explore / general | Existing equivalents; aliases add recurring prompt noise. |
 | TDD / experimental spike | focused general task; optionally add a project skill | Useful future playbooks, but not needed to fill the planning gap. Avoid mandatory test-first policy or throwaway edits for every task. |
