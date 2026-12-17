@@ -135,7 +135,15 @@ pub(crate) async fn refresh_from(
 /// Fetches the dataset now (with HTTP ETag / 304 support), writes the cache and installs it.
 /// Goes through the shared client, so the system proxy settings apply.
 pub async fn refresh() -> Result<Arc<Catalogue>, ProviderError> {
+    ensure_fetch_enabled()?;
     refresh_from(URL, &cache_file(), &etag_file()).await
+}
+
+fn ensure_fetch_enabled() -> Result<(), ProviderError> {
+    if nexo_core::env::env_flag("NEXO_NO_CATALOGUE_FETCH") {
+        return Err(ProviderError::new(ErrorKind::Other, "catalogue fetching is off (NEXO_NO_CATALOGUE_FETCH)"));
+    }
+    Ok(())
 }
 
 /// Fetches one experimental v2.0 provider shard with ETag/304 caching.
@@ -177,6 +185,7 @@ async fn fetch_v2_shard(prefix: &str, dir: &std::path::Path, id: &str) -> Option
 /// Refreshes only the configured providers via models.dev v2.0 shards (with ETag / 304 caching),
 /// falling back to the full v1 `api.json` (also ETag-cached) when no shard succeeds or no providers are given.
 pub async fn refresh_for(providers: &[String]) -> Result<Arc<Catalogue>, ProviderError> {
+    ensure_fetch_enabled()?;
     if providers.is_empty() {
         return refresh().await;
     }
@@ -218,7 +227,7 @@ pub fn refresh_if_stale(done: Option<Done>) {
 
 /// Like [`refresh_if_stale`], preferring v2.0 provider shards for `providers` (with v1 ETag fallback).
 pub fn refresh_if_stale_for(providers: Vec<String>, done: Option<Done>) {
-    if !stale() || REFRESHING.swap(true, Ordering::SeqCst) {
+    if nexo_core::env::env_flag("NEXO_NO_CATALOGUE_FETCH") || !stale() || REFRESHING.swap(true, Ordering::SeqCst) {
         return;
     }
     tokio::spawn(async move {

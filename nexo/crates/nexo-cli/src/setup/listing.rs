@@ -128,7 +128,9 @@ pub async fn print_models(cfg: &Config, provider: Option<&str>, refresh: bool, j
             .ok_or_else(|| anyhow::anyhow!("no provider can be used; `nexo doctor` says why"))?,
     };
     let p: &ProviderConfig = cfg.providers.get(&name).ok_or_else(|| anyhow::anyhow!("unknown provider {name:?}"))?;
-    if refresh {
+    if refresh && nexo_core::env::env_flag("NEXO_NO_CATALOGUE_FETCH") {
+        say!("catalogue fetching is off (NEXO_NO_CATALOGUE_FETCH)");
+    } else if refresh {
         match catalogue::refresh().await {
             Ok(c) => say!(
                 "catalogue refreshed: {} providers, cached at {}",

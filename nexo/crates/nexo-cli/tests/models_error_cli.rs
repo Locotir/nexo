@@ -6,6 +6,32 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[test]
+fn models_refresh_reports_disabled_catalogue_fetch() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("config.toml"), "provider = 'localtest'\nmodel = 'configured-model'\n[providers.localtest]\nprotocol = 'openai-chat'\nbase_url = 'http://127.0.0.1:9/v1'\napi_key_env = 'NEXO_MISSING_TEST_KEY'\nmodels = ['configured-model']\n").unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_nexo"));
+    cmd.args(["models", "localtest", "--refresh"]).current_dir(dir.path()).env_clear();
+    for name in ["SystemRoot", "SYSTEMROOT", "windir"] {
+        if let Some(value) = std::env::var_os(name) {
+            cmd.env(name, value);
+        }
+    }
+    let output = cmd
+        .env("HOME", dir.path())
+        .env("NEXO_CONFIG_DIR", dir.path())
+        .env("NEXO_DATA_DIR", dir.path().join("data"))
+        .env("NEXO_CACHE_DIR", dir.path().join("cache"))
+        .env("NEXO_NO_CATALOGUE_FETCH", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(output.status.success(), "{stdout}");
+    assert!(stdout.contains("catalogue fetching is off"), "{stdout}");
+    assert!(stdout.contains("configured-model"), "{stdout}");
+}
+
+#[test]
 fn models_http_error_does_not_echo_remote_secret_in_text_or_json() {
     const SECRET: &str = "opaque-Z9q4v2-example";
     for json in [false, true] {
