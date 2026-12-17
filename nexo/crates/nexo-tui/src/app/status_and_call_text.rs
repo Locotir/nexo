@@ -3,10 +3,11 @@
 use super::*;
 
 /// What `/init` asks the agent.
-pub const INIT_PROMPT: &str = "Study this project and write (or update) AGENTS.md at its root: a short guide for an \
-agent working here. Cover what the project is, how it is laid out, how to build, test, lint and run it (the exact \
-commands, which you should check by running them), the conventions the code follows, and anything surprising. \
-Keep it under 150 lines; prefer facts you verified to guesses.";
+pub const INIT_PROMPT: &str =
+    "Study this project. Write or update root AGENTS.md (aim for 700 tokens, under 150 lines). \
+Keep valid rules; replace confirmed stale lines. Give purpose, non-obvious layout, conventions and pitfalls. \
+Record exact build, test, lint and run commands; run to verify. Link details; skip directory lists, copied docs \
+and lint-enforced rules.";
 
 /// How long a flash message stays; it fades out over its last `STATUS_FADE_MS`.
 pub const STATUS_MS: u64 = 2500;

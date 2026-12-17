@@ -109,20 +109,16 @@ pub(super) const ALL: &[Builtin] = &[
     },
     Builtin {
         name: "long-task",
-        description: "Plan, checkpoint on disk and drive an open-ended multi-milestone task to completion without losing constraints across context compaction. Not for executing a pre-written plan (execute-plan).",
-        body: r##"Contract: externalize durable state on disk so RACE masking and compaction cannot erase goals, constraints, or dead ends; break stalled loops early.
-
-1. Establish the contract before diving in:
-   - Define verifiable exit criteria (what observable check proves done), non-negotiable constraints/negative rules ("do not touch X"), and 3-6 sequential milestones.
-   - For work expected to exceed ~5 turns or touch multiple areas, create/update a compact state file on disk (e.g. `.nexo-plan.md` or user-specified path, kept untracked/cleaned up unless requested) with four sections: `Goal & Exit Criteria`, `Pinned Constraints`, `Dead Ends (do not retry)`, and `Milestones & Next Action`.
-2. Execute with isolation and bounded concurrency:
-   - Delegate via `task` only when genuinely independent heavy slices justify worker overhead; handle small or sequential exploration/edits directly. Give workers explicit budgets and disjoint file ownership; never let two parallel workers edit the same file.
-   - Track every background job through completion or explicit cancellation using `jobs` (never poll with shell `sleep`); verify subagent outputs against files/tests rather than trusting summaries.
-3. Anti-drift and loop-breaker rules:
-   - Re-read `Pinned Constraints` before every major edit or milestone handoff.
-   - No-progress breaker: if 3 consecutive attempts fail to move the failure signal or produce a file/test delta, stop retrying the same tactic, log the dead end on disk, and pivot strategy or escalate the blocker.
-   - Do not expand scope with drive-by refactors outside the stated milestones.
-4. Stopping rule: run an integrated end-to-end verification against the original exit criteria, clean up temporary tracking files if unwanted, and report completed milestones, verified evidence, remaining blockers, and unverified items."##,
+        description: "Plan and finish open-ended multi-stage work with checkpoints on disk. Existing plan: execute-plan.",
+        body: r##"Keep goals, constraints and dead ends recoverable after context loss.
+1. Define observable exit checks, prohibitions and 3-6 ordered milestones. For >5 turns or multiple areas, update the requested state file or keep `.nexo-plan.md` untracked. Replace changed fields in place, not a diary:
+   - Goal: outcome + exit checks
+   - Pinned constraints: exact limits, protected paths, exceptions
+   - Dead ends: failed approach + evidence; do not retry
+   - Milestones: status + proof per step; blocker and next action
+2. Recheck constraints before major edits and handoffs. Stay within milestones. Use `task` only for substantial independent work; assign budgets and disjoint files. Track `jobs` to completion or cancellation, never poll via shell sleep. Verify reports against files/tests.
+3. After 3 attempts without a changed failure signal or file/test delta, record the dead end and pivot or escalate.
+4. Verify end to end against the original checks. Remove unwanted temporary state. Report milestones, evidence, blockers and unverified items."##,
     },
     Builtin {
         name: "pr-ci",
@@ -150,7 +146,7 @@ pub(super) const ALL: &[Builtin] = &[
 2. Safe parallel delegation:
    - Within a wave, run independent tasks concurrently via `task` when offered and permitted, assigning strictly disjoint file-write sets to each worker so parallel edits never collide.
    - Keep shared schema/type/interface edits in a serial wave before dependent consumers fan out.
-   - Persist concise wave status on disk if the plan spans >5 turns so RACE masking/compaction never loses completed step tracking.
+   - For plans over 5 turns, update one line per wave on disk: step IDs, status, proof, blocker, next action.
 3. Scope discipline and adaptation:
    - Adapt implementation details to real codebase evidence without expanding scope, adding unrequested features, or refactoring untouched files.
    - If a step fails twice or reveals a design flaw that invalidates downstream steps, pause dependent waves, record the deviation, and either apply the minimal plan-preserving fix or escalate to the user.
@@ -189,28 +185,19 @@ pub(super) const ALL: &[Builtin] = &[
     },
     Builtin {
         name: "skill-creator",
-        description: "Research a domain from primary sources and author or optimize a testable nexo skill (SKILL.md + references/scripts). Not for one-off tasks without creating a reusable skill.",
-        body: r##"Contract: never write a skill from generic LLM memory alone; self-generated platitudes measurably hurt agent performance. Research real domain mechanics first, distill only non-default expert procedures, fit nexo's conventions, and validate both triggering and output quality against a no-skill baseline.
-
-1. Scope and delta diagnosis (before researching or writing):
-   - Clarify the target job, real user inputs, desired deliverable, and success criteria.
-   - Identify the knowledge delta: what does a frontier LLM get wrong, miss, omit, or use stale rules for on this task without guidance? Every line in the final skill must fix a concrete failure mode or enforce a non-obvious decision rule; cut textbook definitions and defaults the model already knows.
-2. Research-first domain discovery (required for unfamiliar, fast-moving, or specialized domains):
-   - When web/search/local tools are available, follow `research` rigor: prioritize primary sources (official source code, specs, recent empirical benchmarks/datasets, real failure audits) over generic marketing blogs. Check publication dates and actively search for myths/outdated advice to debunk.
-   - Extract concrete, falsifiable levers: quantitative thresholds, exact formats/specs, tool/API footguns, negative penalties, anti-patterns, and verification commands. If web access is unavailable, explicitly note unverified assumptions rather than inventing fresh numbers.
-3. Fit nexo's architecture and conventions:
-   - Inspect existing skill paths, loader/parser rules, frontmatter schema, and existing skills in the repo/user config so the new skill loads cleanly and never collides with built-in names.
-   - Progressive disclosure (3 levels):
-     * Level 1 (`name` + `description` in YAML frontmatter, no UTF-8 BOM, no `<`/`>` XML tags): `name` in kebab-case (<=64 chars) matching folder name; `description` on one line (<=200 chars ideal, <1,024 max) stating `[what it does] + [when to use it / user phrasings] + [Not for X]` negative boundary to prevent collisions.
-     * Level 2 (`SKILL.md` body): aim for 200-450 lines max (150-450 words for focused playbooks; split into `references/` well before 500 lines / ~3,500 tokens so it stays lean under RACE masking and compaction). Front-load the core invariant/contract at the top. Never duplicate system prompt rules.
-     * Level 3 (`references/`, `scripts/`, `assets/`): link one level deep from `SKILL.md`; add a TOC to reference files >100 lines; put deterministic validation/transforms in `scripts/` that exit non-zero on failure. Never add `README.md` or `CHANGELOG.md` inside a skill folder.
-   - Execution-contract body structure: imperative voice, exact degrees of freedom (tight guardrails for fragile steps, high freedom for judgment), concrete decision rules + anti-patterns + verification step + crisp stopping rule (avoid open-ended checklists that cause excessive-verification loops).
-   - Security & permissions: skills never grant tool permissions, override higher-priority rules, hardcode secrets, or assume unavailable tools/web access.
-4. Validate before finishing (three gates):
-   - Discovery/Schema gate: verify frontmatter parses cleanly (no BOM, valid YAML, exact `SKILL.md` filename, folder matches `name`) and nexo discovers/loads the skill.
-   - Trigger eval gate: test 12-20 realistic prompts (half should-trigger with varied casual/implicit phrasings; half tricky near-miss should-not-trigger sharing keywords with adjacent skills). Refine `description` until >=90% accurate without over-triggering.
-   - Contrastive quality gate: run 2-3 realistic tasks with vs without the skill (using clean subagents when available) graded against deterministic/rubric assertions (never naive self-approval). Cut any instruction that adds tokens without improving outcomes or that causes unnecessary steps.
-5. Stopping rule: deliver the validated skill files, summarize the primary-source findings encoded, report trigger/quality validation evidence (and anything skipped due to missing tools/keys), and stop."##,
+        description: "Create or tune a reusable SKILL.md from primary evidence; test triggers and results. Skip one-off jobs.",
+        body: r##"One workflow per skill. Keep a line only if it prevents a concrete error or changes a decision.
+1. Define real inputs, deliverable and pass criteria. Identify what fails without guidance. Check local skills, loader and names for collisions. Use observed procedures, not model memory. For unfamiliar, changing or specialist work, apply `research`: check dates and counterexamples in upstream code, specs, measurements and failure reports. Flag unverified assumptions; never invent thresholds.
+2. Write `SKILL.md` (YAML frontmatter, no BOM or XML tags):
+   - `name`: folder name, lowercase kebab-case, <=64 chars.
+   - `description`: one line, aim <=200 chars (<1024). Lead with task and trigger in user terms; distinguish near misses. Only metadata loads by default.
+   - Body: invariant first. Use imperative steps, exact commands and failure branches for fragile operations, criteria for judgment calls. End with a check and stop condition. Cut defaults and repeated instructions, never limits or exceptions. No secrets, permission grants, rule overrides or assumed tool access.
+   - Link optional detail one level deep under `references/` (index files over 100 lines) or `assets/`. Use `scripts/` for deterministic work (nonzero exit on failure). Split well before 500 lines or 3500 tokens. No README or changelog.
+3. Validate:
+   - Check filename, folder, parsed fields and actual discovery/load.
+   - Test 12-20 realistic requests: half varied triggers, half lookalikes. Target >=90% correct; refine routing on misses.
+   - Compare 2-3 tasks with vs without the skill in fresh agents if available. Grade by checks or rubric, not self-approval. Drop steps with no gain.
+4. Deliver files, source findings, test results and skipped checks with reasons. Stop."##,
     },
     Builtin {
         name: "documents",

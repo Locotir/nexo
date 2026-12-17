@@ -302,7 +302,7 @@ pub fn system_prompt_for(cwd: &Path, cfg: &AgentConfig, tools: &ToolSet, window:
 
 /// [`system_prompt_for`] with the volatile parts given (see [`Volatile`]).
 /// Said once, after the skill listing's framing line, when skills can be written: static text, so the prompt cache holds.
-const SKILL_SAVING: &str = "\nAfter a multi-step task likely to repeat, save it as a skill: ~/.nexo/skills/<name>/SKILL.md (personal) or the project's .nexo/skills (repo). Frontmatter `name` and a one-line `description` (what it does, when to use it); body short: steps, pitfalls, how to verify. No secrets or one-off details. If a loaded skill proved wrong or incomplete, fix it. Tell the person in one line.";
+const SKILL_SAVING: &str = "\nFor repeatable multi-step work, save it as a skill: ~/.nexo/skills/<name>/SKILL.md (personal) or .nexo/skills (repo). Frontmatter: `name`, one-line `description` (what + when). Aim for 200 tokens: non-obvious steps, traps, checks. No secrets or one-offs. Fix wrong or incomplete skills you loaded. Tell the person in one line.";
 
 pub fn system_prompt_with(
     cwd: &Path,

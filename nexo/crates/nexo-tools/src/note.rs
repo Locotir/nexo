@@ -91,14 +91,12 @@ impl Tool for Note {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "note".into(),
-            description: "Keep what you learnt before older messages leave this context, a line per item: \
-                          `Finding: ...` a fact a result settled, `Plan: ...` what is left (replaces the previous plan), \
-                          `Rule: ...` an instruction the user gave. Kept with the first message, for the \
-                          session. Send it with your next tool call after a result settles something, \
-                          or when the context asks; never as a response of its own, never after your final result. \
-                          With `scope` `global` or `project`, `Rule:` lines are also saved for later sessions \
-                          (`anyway` saves a near-repeat; `replaces` \
-                          names the saved line a rule corrects; `forget` (no `text`) removes one)."
+            description: "Keep session notes with the first message, one item per line: `Finding: ...` verified fact, \
+                          `Plan: ...` remaining work (replaces prior plan), `Rule: ...` stated instruction \
+                          (condition: action; keep exceptions, <=200 chars to persist). Send with your next tool \
+                          call after a finding or context request; never alone or after your final result. \
+                          `global` and `project` persist rules. Correct with `replaces` (old line), remove with \
+                          `forget` (no `text`); `anyway` saves a near-repeat."
                 .into(),
             parameters: json!({
                 "type": "object",
