@@ -1,0 +1,29 @@
+[quick]
+0:   ▌ Check the translations.
+2:     ▸ Check translations · 2 lines  42ms ▸
+4:   ◆ Checking the catalog.
+6:     0ms · $0.0010
+8:   ◆ All keys present.
+10:     0ms
+37: ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+38: ›   ask anything
+39:  nexo │ local/demo │ /project │ ask │ ━━━━━━━━ ~0% 500 │ session ⠋ counting… │ ? help            Σ 600 billed · $0.0010
+[report]
+0:   ▸ ✓ #8 report · Review the parser
+2:   ◆ Two missing keys.
+4:     0ms · $0.0010
+37: ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+38: ›   ask anything
+39:  nexo │ local/demo │ /project │ ask │ ━━━━━━━━ ~0% 500 │ session ⠋ counting… │ ? help            Σ 600 billed · $0.0010
+[batch]
+0:   ▌ Check the translations.
+2:     ▸ Check translations · 2 lines  42ms ▸
+4:   ◆ Checking the catalog.
+6:     0ms · $0.0010
+8:   ▸ ✗ #7 exit 2 · Check translations
+9:   ▸ ✓ #8 report · Review the parser
+11:   ◆ Two missing keys.
+13:     0ms
+37: ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+38: ›   ask anything
+39:  nexo │ local/demo │ /project │ ask │ ━━━━━━━━ ~0% 500 │ session ⠋ counting… │ ? help            Σ 600 billed · $0.0010

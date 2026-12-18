@@ -1,0 +1,33 @@
+[quick]
+0:   ▌ Check the translations.
+2:     ▸ Check translat… · 7 lines  42ms ▸
+4:   ◆ Checking the catalog.
+6:     0ms · $0.0010
+8:   ◆ All keys present.
+10:     0ms
+12: ─ ask ──────────────────────────────────
+13: ›   ask anything
+14:  nexo │ demo │ ask │ ? help     $0.0010
+[report]
+0:   ▸ ✓ #8 report · Review the parser
+2:   ◆ Two missing keys.
+4:     0ms · $0.0010
+12: ─ ask ──────────────────────────────────
+13: ›   ask anything
+14:  nexo │ demo │ ask │ ? help     $0.0010
+[batch]
+0:                                        │
+1:   ◆ Checking the catalog.              │
+2:                                        ┃
+3:     0ms · $0.0010                      ┃
+4:                                        ┃
+5:   ▸ ✗ #7 exit 2 · Check translations   ┃
+6:   ▸ ✓ #8 report · Review the parser    ┃
+7:                                        ┃
+8:   ◆ Two missing keys.                  ┃
+9:                                        ┃
+10:     0ms                                ┃
+11:                                        ┃
+12: ─ ask ──────────────────────────────────
+13: ›   ask anything
+14:  nexo │ demo │ ask │ ? help     $0.0010
