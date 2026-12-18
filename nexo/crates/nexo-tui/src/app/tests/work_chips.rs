@@ -146,3 +146,79 @@ fn a_chip_names_a_shell_job_by_its_program() {
     assert_eq!(crate::ui::job_name(&job(1, JobKind::Shell, "cd /a && cargo build -p x")), "cargo build");
     assert_eq!(crate::ui::job_name(&job(1, JobKind::Shell, "ls -la")), "ls");
 }
+
+#[test]
+fn quiet_ends_distinguish_silent_success_output_report_and_failure() {
+    for (kind, ok, ms, n, expected) in [
+        (JobKind::Shell, true, 999, 0, ""),
+        (JobKind::Shell, true, 1000, 0, "done"),
+        (JobKind::Shell, true, 100, 1, "done"),
+        (JobKind::Shell, false, 1, 0, "failed"),
+        (JobKind::Agent, true, 1, 0, "report"),
+    ] {
+        let (mut a, _rx) = bare();
+        a.opts.detail = nexo_core::config::Detail::Quiet;
+        let mut j = job(2, kind, "python3 /project/tools/quality/check.py");
+        a.on_jobs(vec![j.clone()]);
+        let how = if kind == JobKind::Agent {
+            "reported"
+        } else if ok {
+            "exit 0"
+        } else {
+            "exit 1"
+        };
+        j.status = JobStatus::Done { ok, how: how.into() };
+        j.lines = n;
+        j.elapsed_ms = ms;
+        a.on_jobs(vec![j.clone()]);
+        assert_eq!(a.jobs, [j]);
+        assert!(a.fx.job_flash.is_empty());
+        if expected.is_empty() {
+            assert!(a.toasts.is_empty());
+        } else {
+            assert_eq!(a.toasts.len(), 1);
+            let line = &a.toasts.iter().next().unwrap().text;
+            assert!(line.contains(expected), "{line}");
+            if kind == JobKind::Shell {
+                assert!(line.ends_with("check.py"), "{line}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_quiet_receipt_names_the_right_launch_and_keeps_the_command_on_open() {
+    let (mut a, _rx) = bare();
+    a.opts.detail = nexo_core::config::Detail::Quiet;
+    let cmd = format!("python3 /project/tools/quality/check.py {}", "--all ".repeat(12));
+    let mut j = job(7, JobKind::Shell, cmd.trim_end());
+    let launch = |a: &mut App, id: &str, description: &str| {
+        a.handle_agent(AgentEvent::ToolCall {
+            name: "bash".into(),
+            id: id.into(),
+            summary: cmd.clone(),
+            args: serde_json::json!({"background":true, "command":cmd, "description":description}),
+        });
+        let output = nexo_core::tool::ToolOutput::ok(format!("Started background job 7: `{cmd}`."));
+        a.handle_agent(AgentEvent::ToolDone { id: id.into(), output, elapsed_ms: 2 });
+    };
+    launch(&mut a, "first", "Check translations\nignored");
+    a.on_jobs(vec![j.clone()]);
+    assert_eq!(a.job_title(&j), "Check translations");
+    assert_eq!(a.job_title(&job(7, JobKind::Shell, "make test")), "make test");
+    j.status = JobStatus::Done { ok: false, how: "exit 2".into() };
+    a.on_jobs(vec![j.clone()]);
+    assert!(a.toasts.texts().contains(&"job 7 failed · Check translations"));
+    let text = nexo_core::jobs::ended_note(&[j]);
+    let receipt = a.blocks.len();
+    a.handle_agent(AgentEvent::History { index: 3, message: nexo_core::message::Message::user(&text) });
+    // Reusing the number must not rewrite the old row on resize.
+    launch(&mut a, "second", "Other check");
+    let lines = a.lines(receipt, 40);
+    assert_eq!(lines.len(), 1);
+    let line = crate::render::markdown::text_of(&lines[0]);
+    assert!(line.contains("#7 exit 2") && line.contains("Check translations"), "{line}");
+    assert_eq!(a.blocks[receipt].copy_text().as_deref(), Some(text.as_str()));
+    a.toggle_block(receipt);
+    assert!(a.lines(receipt, 80).iter().any(|l| crate::render::markdown::text_of(l).contains("check.py")));
+}

@@ -1,9 +1,11 @@
-use super::Block;
+use super::{App, Block};
 
 /// Lookup for tool cards, task headers and their agent rows, scoped to the transcript on screen.
 #[derive(Default)]
 pub(super) struct TaskRows {
     pub(super) tools: std::collections::HashMap<String, usize>,
+    /// Shell launches by job number. A resumed session can reuse a number.
+    pub(super) launches: std::collections::HashMap<u32, Vec<usize>>,
     pub(super) cards: std::collections::HashMap<String, usize>,
     pub(super) by_call: std::collections::HashMap<String, Vec<usize>>,
     pub(super) by_run: std::collections::HashMap<String, usize>,
@@ -11,6 +13,23 @@ pub(super) struct TaskRows {
     running_by_call: std::collections::HashMap<String, usize>,
     /// Sorted indices of `task` tool card blocks that currently have at least one running agent row.
     running_cards: Vec<usize>,
+}
+
+impl App {
+    /// A description is a screen label only. Match the launch, not a nearby call or a similar title.
+    pub(crate) fn job_description(&self, id: u32, command: &str, before: usize) -> Option<String> {
+        let at = self.tasks.launches.get(&id)?.iter().rev().find(|&&i| i < before)?;
+        let Block::Tool { args, .. } = self.blocks.get(*at)? else { return None };
+        let source = ["command", "cmd", "script"].iter().find_map(|k| args.get(*k)?.as_str())?.trim();
+        // Match the exact on-wire title (one line, at most 80 characters), not any prefix.
+        if command != source {
+            let short: String = source.lines().next()?.chars().take(80).collect();
+            if short.len() == source.len() || command.strip_suffix('…') != Some(short.as_str()) {
+                return None;
+            }
+        }
+        crate::render::blocks::what_of(args)
+    }
 }
 
 impl TaskRows {
@@ -96,6 +115,7 @@ impl TaskRows {
             .tools
             .values_mut()
             .chain(self.cards.values_mut())
+            .chain(self.launches.values_mut().flatten())
             .chain(self.by_run.values_mut())
             .chain(self.by_call.values_mut().flatten())
             .chain(self.running_cards.iter_mut())

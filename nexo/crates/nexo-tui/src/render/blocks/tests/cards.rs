@@ -111,3 +111,34 @@ fn a_long_notice_has_one_icon_and_wraps_under_its_text() {
     assert!(t[0].starts_with("◇ "));
     assert!(t[1..].iter().all(|l| l.starts_with("  ") && !l.contains('◇')), "{t:?}");
 }
+
+#[test]
+fn quiet_shell_failure_shows_and_copies_the_diagnostic_then_opens_the_whole_log() {
+    let log = "starting\nreading\nworking\nmore\nerror: missing file\nexit";
+    let mut b = Block::Tool {
+        id: "call".into(),
+        name: "bash".into(),
+        summary: "make".into(),
+        args: Value::Null,
+        status: ToolStatus::Failed,
+        progress: vec![],
+        started: None,
+        elapsed_ms: Some(5),
+        folded: true,
+        output: Some(ToolOutput::error(log).with_display(ToolDisplay::Shell {
+            command: "make".into(),
+            stdout: log.into(),
+            stderr: String::new(),
+            exit_code: Some(2),
+        })),
+    };
+    let opts = RenderOpts { detail: nexo_core::config::Detail::Quiet, ..opts() };
+    let (lines, meta) = b.render_meta(60, &Theme::nexo(), opts);
+    let rows = texts(&lines);
+    assert!(rows[0].contains("exit 2") && rows[1].contains("missing file") && rows[2].contains("5 more"), "{rows:?}");
+    assert_eq!(meta.regions[0].src.as_ref().unwrap()[0], "error: missing file");
+    assert_eq!(b.copy_text().as_deref(), Some(log));
+    b.set_fold(false);
+    let full = texts(&b.render(60, &Theme::nexo(), opts)).join("\n");
+    assert!(full.contains("starting") && full.contains("missing file") && full.contains("$ make"), "{full}");
+}

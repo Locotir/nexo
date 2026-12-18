@@ -394,7 +394,8 @@ use output::*;
 /// own summary, since a description is the model's word and the command is what runs.
 pub(crate) fn what_of(args: &Value) -> Option<String> {
     let d = args.get("description")?.as_str()?.lines().next()?.trim();
-    (!d.is_empty()).then(|| d.to_string())
+    let clean = crate::render::wrap::clean(d);
+    (!clean.trim().is_empty()).then(|| clean.trim().to_string())
 }
 
 #[cfg(test)]

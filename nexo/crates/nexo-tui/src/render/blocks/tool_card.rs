@@ -231,11 +231,37 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
         }
     }
     if body.len() > preview {
-        let hidden = body.len() - preview;
         if preview > 0 {
-            body_meta.truncate(preview);
-            meta.append(body_meta, 1);
-            lines.extend(body.into_iter().take(preview));
+            // Skip a wall of build progress when there is a self-contained diagnostic. A wrapped
+            // row cannot stand on its own. Leave the original command and output intact on open.
+            let diagnostic = if o.detail == nexo_core::config::Detail::Quiet
+                && matches!(status, ToolStatus::Failed)
+                && matches!(output, Some(o) if matches!(o.display, ToolDisplay::Shell { .. }))
+            {
+                body.iter().enumerate().position(|(i, line)| {
+                    body_meta.cont_of(i).is_none()
+                        && body_meta.cont_of(i + 1).is_none()
+                        && is_error_row(&markdown::text_of(line))
+                })
+            } else {
+                None
+            };
+            let hidden = body.len() - if diagnostic.is_some() { 1 } else { preview };
+            if let Some(i) = diagnostic {
+                let mut region = Region::new(Kind::Output, 1, 1, 2);
+                region.src = body_meta
+                    .regions
+                    .first()
+                    .and_then(|r| r.src.as_ref())
+                    .and_then(|s| s.get(i))
+                    .map(|line| std::sync::Arc::new(vec![line.clone()]));
+                meta.regions.push(region);
+                lines.push(body[i].clone());
+            } else {
+                body_meta.truncate(preview);
+                meta.append(body_meta, 1);
+                lines.extend(body.into_iter().take(preview));
+            }
             lines.push(Line::from(vec![
                 Span::styled("│ ", theme.style(rail_color)),
                 Span::styled(format!("▸ {hidden} more {}", if hidden == 1 { "line" } else { "lines" }), theme.dim()),

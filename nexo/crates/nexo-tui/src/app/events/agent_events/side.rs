@@ -104,6 +104,7 @@ impl App {
     }
 
     pub(crate) fn on_jobs(&mut self, jobs: Vec<nexo_core::jobs::JobInfo>) {
+        use nexo_core::jobs::{JobKind, JobStatus};
         let prev_running: Option<std::collections::HashSet<u32>> =
             (self.jobs.len() > 8).then(|| self.jobs.iter().filter(|o| o.status.running()).map(|o| o.id).collect());
         for j in &jobs {
@@ -112,21 +113,39 @@ impl App {
                 None => self.jobs.iter().any(|o| o.id == j.id && o.status.running()),
             };
             if was_running && !j.status.running() {
-                let first: String = j.label.lines().next().unwrap_or("").chars().take(40).collect();
-                // a toast with a mark says how it ended; a job the person stopped is no failure
+                // A job the person stopped is no failure. Count every end for the away summary.
                 let (kind, word) = match &j.status {
-                    nexo_core::jobs::JobStatus::Done { ok: true, .. } => (crate::toast::Kind::Success, "done"),
-                    nexo_core::jobs::JobStatus::Killed => (crate::toast::Kind::Info, "stopped"),
+                    JobStatus::Done { ok: true, .. } => (crate::toast::Kind::Success, "done"),
+                    JobStatus::Killed => (crate::toast::Kind::Info, "stopped"),
                     _ => (crate::toast::Kind::Error, "failed"),
                 };
-                self.toast(kind, &format!("job {} {word} · {first}", j.id));
                 self.away_job_ended(word == "failed");
+                if self.quiet() {
+                    // A quick, silent shell success is still in /jobs. Otherwise one toast suffices:
+                    // don't also flash a second copy over the draft.
+                    if matches!(&j.status, JobStatus::Done {ok:true, how} if how == "exit 0")
+                        && j.kind == JobKind::Shell
+                        && j.lines == 0
+                        && j.elapsed_ms < 1000
+                        && !j.held
+                        && !self.monitor_ids.contains(&j.id)
+                    {
+                        continue;
+                    }
+                    let word = if matches!(&j.status, JobStatus::Done {ok:true, how} if how == "reported") {
+                        "report"
+                    } else {
+                        word
+                    };
+                    let title = crate::render::wrap::truncate(&self.job_title(j), 40);
+                    self.toast(kind, &format!("job {} {word} · {title}", j.id));
+                    continue;
+                }
+                let first: String = j.label.lines().next().unwrap_or("").chars().take(40).collect();
+                self.toast(kind, &format!("job {} {word} · {first}", j.id));
                 // its chip on the work line shows how it ended, then leaves
-                if !self.monitor_ids.contains(&j.id)
-                    && !j.held
-                    && !matches!(j.status, nexo_core::jobs::JobStatus::Killed)
-                {
-                    let ok = matches!(j.status, nexo_core::jobs::JobStatus::Done { ok: true, .. });
+                if !self.monitor_ids.contains(&j.id) && !j.held && !matches!(j.status, JobStatus::Killed) {
+                    let ok = matches!(j.status, JobStatus::Done { ok: true, .. });
                     let at = self.now();
                     self.fx.job_flash.push((crate::ui::job_name(j), ok, at));
                     let keep = self.fx.job_flash.len().saturating_sub(4);

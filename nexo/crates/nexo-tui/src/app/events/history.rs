@@ -347,9 +347,7 @@ impl App {
         }
     }
 
-    /// Records what tool block `i` changed, for the changed-files panel: a diff
-    /// display gives exact counts; a replayed result only its text (`edited
-    /// path: +n −m lines`).
+    /// Index file changes and shell launches from either live or replayed results.
     pub(in crate::app) fn note_change(&mut self, i: usize) {
         let Some(Block::Tool { name, args, output: Some(out), .. }) = self.blocks.get(i) else { return };
         match &out.display {
@@ -357,6 +355,20 @@ impl App {
                 let (a, d) = diff::stats(old, new);
                 let path = path.clone();
                 self.upsert_change(path, a, d);
+            }
+            _ if name == "bash" && !out.is_error && args.get("background").and_then(|v| v.as_bool()) == Some(true) => {
+                // Only the launcher's receipt, never text a foreground command printed.
+                if let Some(id) = out
+                    .content
+                    .strip_prefix("Started background job ")
+                    .and_then(|s| s.split_once(": `"))
+                    .and_then(|(id, _)| id.parse::<u32>().ok())
+                {
+                    let launches = self.tasks.launches.entry(id).or_default();
+                    if launches.last() != Some(&i) {
+                        launches.push(i);
+                    }
+                }
             }
             _ if !out.is_error && matches!(name.as_str(), "edit" | "write") => {
                 let Some(path) =

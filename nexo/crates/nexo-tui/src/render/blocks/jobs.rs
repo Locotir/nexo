@@ -16,7 +16,10 @@ pub(super) struct JobRow<'a> {
     what: &'a str,
     ok: bool,
     stopped: bool,
+    how: String,
     facts: String,
+    brief: bool,
+    shell: bool,
 }
 
 pub(super) fn parse_job_row(line: &str) -> Option<JobRow<'_>> {
@@ -41,6 +44,12 @@ pub(super) fn parse_job_row(line: &str) -> Option<JobRow<'_>> {
             (&rest[..i], how.to_string(), how == "exit 0" || how == "reported")
         }
     };
+    let shell = what.starts_with('`') && what.ends_with('`');
+    let brief = shell
+        && ok
+        && how == "exit 0"
+        && n == "0"
+        && dur.strip_suffix(" ms").and_then(|n| n.parse::<u64>().ok()).is_some_and(|ms| ms < 1000);
     let what = what.strip_prefix('`').and_then(|w| w.strip_suffix('`')).unwrap_or(what);
     let unit = if n == "1" { "line" } else { "lines" };
     let how = if ok || how == "stopped" || how == "failed" || how.starts_with("exit ") {
@@ -48,7 +57,7 @@ pub(super) fn parse_job_row(line: &str) -> Option<JobRow<'_>> {
     } else {
         format!("failed: {how}")
     };
-    Some(JobRow { id, what, ok, stopped, facts: format!("{how} · {dur} · {n} {unit}") })
+    Some(JobRow { id, what, ok, stopped, brief, shell, facts: format!("{how} · {dur} · {n} {unit}"), how })
 }
 
 /// `agent` and the title of a sub-agent row (`sub-agent "review"`), `shell` and the command of the others.
@@ -58,6 +67,53 @@ fn kind_and_title(what: &str) -> (&'static str, &str) {
         None => ("shell", what),
     }
 }
+
+/// Quiet, folded: the outcome first, one row per job. Don't lay out the reports until opened.
+/// Unknown envelopes fall back to the full renderer; a report body is never parsed as more jobs.
+pub(crate) fn job_heads(
+    text: &str,
+    w: usize,
+    theme: &Theme,
+    describe: impl Fn(u32, &str) -> Option<String>,
+) -> Option<Vec<Line<'static>>> {
+    let mut body = text.strip_prefix(JOB_NOTE)?;
+    let mut rows = Vec::new();
+    while body.starts_with("- job ") {
+        let (line, rest) = body.split_once('\n').unwrap_or((body, ""));
+        let r = parse_job_row(line)?;
+        let id = r.id.parse::<u32>().ok()?;
+        if !r.shell && !r.what.starts_with("sub-agent ") {
+            return None;
+        }
+        let (mark, tone, state) = if r.stopped {
+            ("■", theme.dim(), "stopped")
+        } else if !r.ok {
+            let exit = r.how.strip_prefix("exit ").and_then(|s| s.parse::<u32>().ok());
+            ("✗", theme.style(theme.error), if exit.is_some_and(|code| code > 0) { r.how.as_str() } else { "failed" })
+        } else if r.shell {
+            ("✓", theme.style(theme.success), "done")
+        } else {
+            ("✓", theme.style(theme.success), "report")
+        };
+        let title = if r.shell {
+            describe(id, r.what).unwrap_or_else(|| crate::render::summary::shell_name(r.what))
+        } else {
+            kind_and_title(r.what).1.to_string()
+        };
+        let head = truncate(&format!("▸ {mark} #{id} {state} · "), w);
+        let name = truncate(&crate::render::wrap::clean(&title), w.saturating_sub(width(&head)));
+        rows.push(Line::from(vec![Span::styled(head, tone), Span::raw(name)]));
+        body = rest;
+        if rows.len() == 1 && r.brief && body.trim() == INSTRUCTION {
+            return Some(Vec::new());
+        }
+    }
+    let rest = body.trim();
+    let known = rest.is_empty() || rest == INSTRUCTION || rest.starts_with("--- report of job ");
+    (known && !rows.is_empty()).then_some(rows)
+}
+
+const INSTRUCTION: &str = "Read the output with the `jobs` tool (action \"output\", the job's id).";
 
 /// The parts of a jobs note as drawn: one row a job, the reports in Markdown, and whether some output is left
 /// out (the producer then closes the note with an instruction for the agent, not for the person).
@@ -130,8 +186,7 @@ pub fn job_note(text: &str, w: usize, theme: &Theme) -> JobNote {
     }
     let report = body[offset..].trim();
     // The producer appends this instruction when at least one output is missing.
-    let instruction = "Read the output with the `jobs` tool (action \"output\", the job's id).";
-    let (report, missing) = match report.strip_suffix(instruction) {
+    let (report, missing) = match report.strip_suffix(INSTRUCTION) {
         Some(report) => (report.trim_end(), true),
         None => (report, false),
     };

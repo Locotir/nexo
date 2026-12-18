@@ -11,6 +11,25 @@ use super::blocks::{fmt_k, fmt_ms};
 use super::wrap::width;
 use crate::theme::Theme;
 
+/// A short shell label when a call has no description. Name a script rather than its interpreter.
+pub(crate) fn shell_name(line: &str) -> String {
+    let cmd = line.rsplit("&&").next().unwrap_or(line);
+    let mut words = cmd.split_whitespace();
+    let prog = words.next().unwrap_or("").rsplit('/').next().unwrap_or("");
+    let Some(arg) = words.next().filter(|w| !w.starts_with('-')) else { return prog.to_string() };
+    if matches!(prog, "python" | "python3" | "node" | "ruby" | "bash" | "sh" | "zsh") {
+        let file = arg.trim_matches(['\'', '"']).rsplit('/').next().unwrap_or("");
+        if !file.is_empty() {
+            return file.to_string();
+        }
+    }
+    if arg.starts_with('/') {
+        prog.to_string()
+    } else {
+        format!("{prog} {arg}")
+    }
+}
+
 /// What a turn did, counted as its events arrive.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TurnTally {

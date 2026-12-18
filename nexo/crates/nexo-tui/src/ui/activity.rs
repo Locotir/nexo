@@ -32,13 +32,7 @@ fn command_of(a: &Value) -> Option<String> {
         return Some(d);
     }
     let line = a.get("command")?.as_str()?.lines().next()?.trim();
-    let cmd = line.rsplit("&&").next().unwrap_or(line);
-    let mut words = cmd.split_whitespace();
-    let prog = words.next().map(|p| p.rsplit('/').next().unwrap_or(p))?;
-    Some(match words.next().filter(|w| !w.starts_with('-') && !w.starts_with('/')) {
-        Some(w) => format!("{prog} {w}"),
-        None => prog.to_string(),
-    })
+    (!line.is_empty()).then(|| crate::render::summary::shell_name(line))
 }
 
 fn say(r: Role) -> Option<(&'static str, Say)> {
@@ -74,6 +68,12 @@ pub(crate) fn phrase(app: &App, base: &str) -> String {
     if key == "Waiting" {
         let jobs = app.jobs.iter().filter(|j| j.kind == JobKind::Agent && j.status.running()).count();
         n = n.max(jobs);
+    }
+    // A description is already a phrase: “Check translations”, not “Running Check translations”.
+    if app.quiet() && key == "Running" && n == 1 {
+        if let Some(what) = what_of(args) {
+            return truncate(&what, CAP);
+        }
     }
     let text = match n {
         0 | 1 => (s.one)(args).map_or(s.plain.to_string(), |t| format!("{key} {t}")),

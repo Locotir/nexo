@@ -39,13 +39,17 @@ pub(crate) fn job_name(j: &JobInfo) -> String {
     if j.kind == JobKind::Agent {
         return line.split_whitespace().collect::<Vec<_>>().join(" ");
     }
-    // `cd dir && cargo build -p x` is the build, not the cd
-    let cmd = line.rsplit("&&").next().unwrap_or(line);
-    let mut words = cmd.split_whitespace();
-    let prog = words.next().map(|p| p.rsplit('/').next().unwrap_or(p)).unwrap_or("");
-    match words.next().filter(|w| !w.starts_with('-') && !w.starts_with('/')) {
-        Some(w) => format!("{prog} {w}"),
-        None => prog.to_string(),
+    crate::render::summary::shell_name(line)
+}
+
+impl App {
+    pub(crate) fn job_title(&self, j: &JobInfo) -> String {
+        if j.kind == JobKind::Shell {
+            if let Some(title) = self.job_description(j.id, &j.label, self.blocks.len()) {
+                return title;
+            }
+        }
+        job_name(j)
     }
 }
 
@@ -87,7 +91,7 @@ pub(crate) fn chips(app: &App) -> Vec<Chip> {
             }),
             JobKind::Shell => Mark::Shell,
         };
-        out.push(Chip { mark, name: job_name(j), secs: Some(secs), fresh: false });
+        out.push(Chip { mark, name: app.job_title(j), secs: Some(secs), fresh: false });
     }
     for r in &app.work_runs {
         out.push(Chip { mark: Mark::Work, name: App::work_chip_text(r), secs: None, fresh: false });
