@@ -236,6 +236,8 @@ pub struct App {
     pub context: Option<ContextInfo>,
     /// History-only estimate until the first authoritative context event.
     pub replay_history_tokens: Option<u64>,
+    /// Remaining messages in the current ordered replay (not tool events).
+    pub(crate) replay_remaining: usize,
     /// Nothing can be asked until a model works: the home shows a card to set one up (see `ui::draw_lock`).
     pub locked: bool,
     /// What the last scan for local servers found; `None` until one has answered.

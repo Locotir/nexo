@@ -24,7 +24,9 @@ pub(super) fn load(st: &mut State) {
             }
             return;
         }
+        let start = std::time::Instant::now();
         let mut candidates = saved::read(&path).into_iter().collect::<Vec<_>>();
+        crate::session::resume_stage("sidecar", start);
         candidates.extend(saved::compaction_candidates(&path).into_iter().rev());
         // With no competing compaction, the first view already validates the snapshot
         // against the history and falls back to replay. Don't restore it twice.

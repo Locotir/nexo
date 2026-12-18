@@ -33,7 +33,8 @@ impl App {
             AgentEvent::Ready { session_id, provider, model, cwd, permission_mode } => {
                 self.on_ready(session_id, provider, model, cwd, permission_mode)
             }
-            AgentEvent::HistoryReplay { history_tokens, .. } => {
+            AgentEvent::HistoryReplay { total, history_tokens } => {
+                self.replay_remaining = total;
                 if self.context.is_none() {
                     self.replay_history_tokens = history_tokens;
                 }

@@ -160,10 +160,20 @@ impl Session {
                 anyhow::anyhow!("session file {} cannot be locked: {e}", path.display())
             }
         })?;
+        let start = std::time::Instant::now();
         let bytes = std::fs::read(path).map_err(|e| read_error(path, &e))?;
         // Borrow the file through the parallel parse. Only a damaged line needs a UTF-8 repair.
-        let mut lines =
-            bytes.split(|b| *b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l)).filter(|l| !l.is_empty());
+        resume_stage("read", start);
+        let start = std::time::Instant::now();
+        let mut offset = 0;
+        let mut lines = memchr::memchr_iter(b'\n', &bytes)
+            .chain(std::iter::once(bytes.len()))
+            .map(|end| {
+                let line = &bytes[offset..end];
+                offset = end + 1;
+                line.strip_suffix(b"\r").unwrap_or(line)
+            })
+            .filter(|l| !l.is_empty());
         let first = lines.next().ok_or_else(|| anyhow::anyhow!("empty session file {}", path.display()))?;
         // No advice here: `/new` means nothing to `/shared-memory` or a headless `--resume`, so the step to take belongs to the caller.
         let meta_line = serde_json::from_str(&String::from_utf8_lossy(first))
@@ -252,19 +262,31 @@ impl Session {
             }
         }
         let rest: Vec<_> = lines.collect();
+        resume_stage("split", start);
+        let start = std::time::Instant::now();
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
-        let parsed: Vec<Parsed> = if threads <= 1 || rest.len() < 4096 {
-            rest.iter().map(|l| parse_one(l)).collect()
+        let mut parsed = Vec::with_capacity(rest.len());
+        if threads <= 1 || rest.len() < 4096 {
+            parsed.extend(rest.iter().map(|l| parse_one(l)));
         } else {
-            let chunk = rest.len().div_ceil(threads);
+            // Display inflation costs vary widely. Distribute small batches dynamically,
+            // writing directly into disjoint slots so the fold still sees file order.
+            parsed.resize_with(rest.len(), || Parsed::Skip);
+            let batches = std::sync::Mutex::new(rest.chunks(256).zip(parsed.chunks_mut(256)));
             std::thread::scope(|scope| {
-                let handles: Vec<_> = rest
-                    .chunks(chunk)
-                    .map(|c| scope.spawn(|| c.iter().map(|l| parse_one(l)).collect::<Vec<_>>()))
-                    .collect();
-                handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
-            })
-        };
+                for _ in 0..threads.min(rest.len().div_ceil(256)) {
+                    scope.spawn(|| loop {
+                        let batch = batches.lock().unwrap().next();
+                        let Some((lines, slots)) = batch else { break };
+                        for (line, slot) in lines.iter().zip(slots) {
+                            *slot = parse_one(line);
+                        }
+                    });
+                }
+            });
+        }
+        resume_stage("parse_inflate", start);
+        let start = std::time::Instant::now();
         for p in parsed {
             match p {
                 Parsed::Skip => {}
@@ -360,6 +382,7 @@ impl Session {
             }
         }
         fill_bare(&mut outputs, bare, &messages);
+        resume_stage("fold", start);
         if is_note_title(&meta.title) {
             meta.title = first_words_title(&messages);
         }

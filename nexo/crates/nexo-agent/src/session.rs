@@ -691,3 +691,13 @@ fn read_meta(path: &Path) -> Option<SessionMeta> {
     }
     Some(m)
 }
+
+/// Record only stage durations, never session data.
+pub(crate) fn resume_stage(stage: &str, start: std::time::Instant) {
+    if let Some(path) = std::env::var_os("NEXO_TRACE") {
+        let us = start.elapsed().as_micros();
+        if let Ok(mut file) = OpenOptions::new().append(true).open(path) {
+            let _ = writeln!(file, "resume {stage} {us}us");
+        }
+    }
+}

@@ -26,6 +26,7 @@ impl App {
     }
 
     pub(super) fn on_history(&mut self, index: usize, message: Message) {
+        self.replay_remaining = self.replay_remaining.saturating_sub(1);
         // the curator answers with a `Context` once the loaded history is counted
         self.context_wait = self.context.is_none();
         // a conversation being loaded: its words are indexed on the frames that follow, not in this burst

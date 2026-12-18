@@ -53,7 +53,10 @@ impl App {
         let waiting = self.words.pending();
         let typing = self.last_key.is_some_and(|t| self.now().saturating_duration_since(t) < crate::complete::TYPING);
         let budget = if typing { crate::complete::BUSY_BUDGET } else { crate::complete::IDLE_BUDGET };
-        self.words.pump_for(budget);
+        // Finish replay before indexing completions: the idle budget exceeds a whole event slice.
+        if self.replay_remaining == 0 {
+            self.words.pump_for(budget);
+        }
         if waiting > 0 && self.words.pending() == 0 {
             crate::trace::totals("index done");
         }

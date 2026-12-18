@@ -143,6 +143,7 @@ pub async fn run_with_configured_providers(
     app.dirty = false;
     // what the window title was built from: the title is rebuilt only when one of these changes
     let mut title_key: Option<(bool, &'static str, String)> = None;
+    let mut last_draw = Instant::now();
     let mut noted_session: Option<String> = None;
     let mut tab = crate::tab_progress::Tab::new(app.opts.tab_progress, &|k| std::env::var(k).ok());
     let mut pasting: Option<Pasting> = None;
@@ -307,7 +308,11 @@ pub async fn run_with_configured_providers(
         if usage_notified || t.run || app.quota.want.is_some() {
             app.sync_plan_usage();
         }
-        if pacer.draw(now, app.dirty) {
+        // Avoid laying out intermediate tails that disappear on the next replay slice.
+        // Always draw input, the final tail and a periodic progress frame.
+        let partial = app.replay_remaining > 0 && !by_input && last_draw.elapsed() < Duration::from_millis(150);
+        if pacer.draw(now, app.dirty) && !partial {
+            last_draw = now;
             app.dirty = false;
             frame_report.draw(|| frame::draw_synced(&mut term.terminal, &mut app))?;
         }

@@ -471,7 +471,9 @@ fn open_session(
             let mut s = Session::open(id).map_err(|e| anyhow::anyhow!("cannot resume: {e}"))?;
             s.claim().map_err(|e| anyhow::anyhow!("cannot resume session {id}: {e}"))?;
             skipped_note(events, id, &s);
+            let start = std::time::Instant::now();
             let h = s.messages().to_vec();
+            crate::session::resume_stage("clone", start);
             (s, h, true)
         }
         None => match Session::create(cwd, provider, model) {
@@ -565,8 +567,12 @@ fn watch_mcp(hub: Arc<nexo_tools::mcp_hub::McpHub>, events: EventTx) {
 async fn settle_replay(st: &mut State, saving: &mut Option<std::thread::JoinHandle<std::io::Result<()>>>) {
     close_open_calls(st);
     if !st.history.is_empty() {
+        let start = std::time::Instant::now();
         saved_state::load(st);
+        crate::session::resume_stage("saved_state", start);
+        let start = std::time::Instant::now();
         view_now(st, 0).await;
+        crate::session::resume_stage("view", start);
         // a view shown, not sent: the next request finds no cache of it
         st.last_sent.clear();
         // what the replay rebuilt is kept even when this nexo is closed before its first turn ends
