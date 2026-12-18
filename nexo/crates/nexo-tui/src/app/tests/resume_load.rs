@@ -238,3 +238,19 @@ fn a_resumed_loop_prompt_keeps_its_mark_and_the_person_keeps_theirs() {
     assert_eq!(users, [("looped chores".to_string(), Some(2)), ("typed by hand".to_string(), None)]);
     assert_eq!(a.activity(), None, "a replayed mark leaves no preparation behind");
 }
+
+#[test]
+fn preview_is_draw_only_and_yields_to_the_complete_replay() {
+    let (mut a, _rx) = bare();
+    a.handle_agent(AgentEvent::HistoryCleared);
+    let welcome = a.blocks.len();
+    a.handle_agent(AgentEvent::HistoryReplay { total: 3, history_tokens: None });
+    let message = |index| AgentEvent::History { index, message: Message::assistant(format!("row {index}")) };
+    a.handle_agent(AgentEvent::HistoryPreview { events: vec![message(2)] });
+    a.handle_agent(message(0));
+    a.handle_agent(message(1));
+    assert_eq!(a.draw_preview(|a| a.blocks.len()), 1);
+    assert_eq!(a.blocks.len(), welcome + 2);
+    a.handle_agent(message(2));
+    assert_eq!(a.draw_preview(|a| a.blocks.len()), welcome + 3);
+}

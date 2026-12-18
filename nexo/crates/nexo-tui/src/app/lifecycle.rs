@@ -2,8 +2,15 @@ use super::*;
 
 impl App {
     pub fn new(opts: TuiOptions, commands: CommandTx) -> App {
+        let mut app = Self::blank(opts, commands);
+        app.custom_commands = crate::custom::load(&app.opts.cwd);
+        app.initialize();
+        app
+    }
+
+    pub(super) fn blank(opts: TuiOptions, commands: CommandTx) -> App {
         let theme = Theme::pick(&opts.theme);
-        let mut app = App {
+        App {
             theme,
             commands,
             blocks: Vec::new(),
@@ -91,6 +98,7 @@ impl App {
             context: None,
             replay_history_tokens: None,
             replay_remaining: 0,
+            preview: None,
             locked: false,
             scan: None,
             provider: opts.provider.clone(),
@@ -185,7 +193,7 @@ impl App {
             edit_request: None,
             draft_edit_request: false,
             paste_request: false,
-            custom_commands: crate::custom::load(&opts.cwd),
+            custom_commands: Vec::new(),
             command_loader: Box::new(crate::custom::load),
             skills: Vec::new(),
             focus: Default::default(),
@@ -239,7 +247,11 @@ impl App {
             lazy_history: false,
             resume_arm: resume_load::ResumeArm::default(),
             opts,
-        };
+        }
+    }
+
+    fn initialize(&mut self) {
+        let app = self;
         let found = std::mem::take(&mut app.opts.skills);
         app.set_skills(found);
         app.input.set_placeholder_style(app.theme.dim());
@@ -263,7 +275,6 @@ impl App {
             app.flash(&w);
             app.notice(Level::Warn, w);
         }
-        app
     }
 
     /// Forgets the transcript (a resume, a rewind, a new session).
@@ -311,6 +322,7 @@ impl App {
         self.context = None;
         self.replay_history_tokens = None;
         self.replay_remaining = 0;
+        self.preview = None;
         self.fx.curator_delta = Default::default();
         self.context_wait = false;
         self.map.clear();

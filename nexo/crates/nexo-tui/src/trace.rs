@@ -86,8 +86,22 @@ pub fn totals(when: &str) {
 
 /// The name of a value of an enum: the first word of its debug text (no fields, so no content).
 pub fn name_of(v: &dyn std::fmt::Debug) -> String {
-    let d = format!("{v:?}");
-    d.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect()
+    // Stop Debug before it formats the payload (possibly megabytes of history).
+    struct Name(String);
+    impl std::fmt::Write for Name {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            for c in s.chars() {
+                if !c.is_alphanumeric() && c != '_' {
+                    return Err(std::fmt::Error);
+                }
+                self.0.push(c);
+            }
+            Ok(())
+        }
+    }
+    let mut name = Name(String::new());
+    let _ = std::fmt::write(&mut name, format_args!("{v:?}"));
+    name.0
 }
 
 /// A terminal event as the reader got it: key kind, code and modifiers, never the character.

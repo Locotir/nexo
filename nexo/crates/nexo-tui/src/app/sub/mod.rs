@@ -70,7 +70,7 @@ pub struct RunRec {
 }
 
 /// The fields that make up a transcript, parked while the other one is shown.
-struct Parked {
+pub(super) struct Parked {
     blocks: Vec<Block>,
     cache: Vec<Option<Rendered>>,
     tasks: TaskRows,
@@ -258,7 +258,13 @@ impl App {
 
     pub(super) fn swap_fields(&mut self) {
         let Some(v) = self.sub_view.as_mut() else { return };
-        let p = &mut v.parked;
+        v.main_in = !v.main_in;
+        let mut parked = std::mem::replace(&mut v.parked, Parked::empty());
+        self.exchange(&mut parked);
+        self.sub_view.as_mut().unwrap().parked = parked;
+    }
+
+    fn exchange(&mut self, p: &mut Parked) {
         macro_rules! swap {
             ($($f:ident),*) => { $(std::mem::swap(&mut self.$f, &mut p.$f);)* };
         }
@@ -289,7 +295,41 @@ impl App {
             press,
             drag_pos
         );
-        v.main_in = !v.main_in;
+    }
+
+    /// Reduce the tail in isolation. No commands, mailbox updates or usage events
+    /// escape; only the transcript fields survive. Input always sees the real app.
+    pub(super) fn prepare_preview(&mut self, events: Vec<AgentEvent>) {
+        let mut tail = App::blank(self.opts.clone(), tokio::sync::mpsc::unbounded_channel().0);
+        tail.opts.animations = false;
+        for event in events {
+            tail.preview_event(event);
+        }
+        let mut parked = Box::new(Parked::empty());
+        tail.exchange(&mut parked);
+        self.preview = Some(parked);
+    }
+
+    pub(crate) fn draw_preview<R>(&mut self, draw: impl FnOnce(&mut App) -> R) -> R {
+        let Some(mut tail) = self.preview.take() else { return draw(self) };
+        if self.replay_remaining == 0
+            || !self.follow
+            || self.in_sub()
+            || self.selected.is_some()
+            || self.selection.is_some()
+            || self.search.is_some()
+            || self.modal.is_some()
+        {
+            return draw(self);
+        }
+        self.exchange(&mut tail);
+        let state = (self.last_layout_key.take(), self.near.take(), self.estimated, self.lazy_history);
+        self.lazy_history = true;
+        let result = draw(self);
+        self.exchange(&mut tail);
+        (self.last_layout_key, self.near, self.estimated, self.lazy_history) = state;
+        self.preview = Some(tail);
+        result
     }
 
     /// Runs `f` with the main chat in place, as if no view were open; the view comes back after.

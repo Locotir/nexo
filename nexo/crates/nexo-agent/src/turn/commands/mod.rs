@@ -14,29 +14,35 @@ pub(super) use shared::*;
 /// every message, the calls with their outputs, and the session's usage.
 pub(super) fn replay_history(events: &EventTx, session: &Session, tools: &ToolSet, history_tokens: u64) {
     emit(events, AgentEvent::HistoryReplay { total: session.messages().len(), history_tokens: Some(history_tokens) });
-    for (index, m) in session.messages().iter().enumerate() {
-        // a `/loop` prompt's message comes back with its mark, not as the person's
-        if let Some(id) = session.looped(index) {
-            emit(events, AgentEvent::Loop { id, phase: LoopPhase::Running });
-        }
-        emit(events, AgentEvent::History { index, message: m.clone() });
-        if m.role == Role::Assistant {
-            for (id, name, args) in m.tool_calls() {
-                emit(
-                    events,
-                    AgentEvent::ToolCall {
+    let replay = |start: usize, send: &mut dyn FnMut(AgentEvent)| {
+        for (index, m) in session.messages().iter().enumerate().skip(start) {
+            // a `/loop` prompt's message comes back with its mark, not as the person's
+            if let Some(id) = session.looped(index) {
+                send(AgentEvent::Loop { id, phase: LoopPhase::Running });
+            }
+            send(AgentEvent::History { index, message: m.clone() });
+            if m.role == Role::Assistant {
+                for (id, name, args) in m.tool_calls() {
+                    send(AgentEvent::ToolCall {
                         id: id.into(),
                         name: name.into(),
                         args: args.clone(),
                         summary: summary_of(tools, name, args),
-                    },
-                );
-                if let Some(out) = session.outputs().get(id) {
-                    emit(events, AgentEvent::ToolDone { id: id.into(), output: out.clone(), elapsed_ms: 0 });
+                    });
+                    if let Some(out) = session.outputs().get(id) {
+                        send(AgentEvent::ToolDone { id: id.into(), output: out.clone(), elapsed_ms: 0 });
+                    }
                 }
             }
         }
+    };
+    let total = session.messages().len();
+    if total >= 2000 && events.observation().wants_preview() {
+        let mut tail = Vec::new();
+        replay(total - 64, &mut |event| tail.push(event));
+        emit(events, AgentEvent::HistoryPreview { events: tail });
     }
+    replay(0, &mut |event| emit(events, event));
     emit(
         events,
         AgentEvent::Usage {

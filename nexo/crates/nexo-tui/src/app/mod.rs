@@ -238,6 +238,7 @@ pub struct App {
     pub replay_history_tokens: Option<u64>,
     /// Remaining messages in the current ordered replay (not tool events).
     pub(crate) replay_remaining: usize,
+    preview: Option<Box<sub::Parked>>,
     /// Nothing can be asked until a model works: the home shows a card to set one up (see `ui::draw_lock`).
     pub locked: bool,
     /// What the last scan for local servers found; `None` until one has answered.

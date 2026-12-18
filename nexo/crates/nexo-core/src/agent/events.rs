@@ -17,6 +17,10 @@ pub enum AgentEvent {
         cwd: PathBuf,
         permission_mode: PermissionMode,
     },
+    /// Display only. The ordered replay still follows in full.
+    HistoryPreview {
+        events: Vec<AgentEvent>,
+    },
     /// Number of messages about to be replayed.
     HistoryReplay {
         total: usize,

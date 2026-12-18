@@ -76,6 +76,7 @@ impl Default for State {
 
 #[derive(Default)]
 struct Inner {
+    preview: std::sync::atomic::AtomicBool,
     state: Mutex<State>,
     identity_notify: tokio::sync::Notify,
 }
@@ -85,6 +86,15 @@ struct Inner {
 pub struct Observation(Arc<Inner>);
 
 impl Observation {
+    /// Only interactive clients need a second, read-only view of the tail during replay.
+    pub fn request_preview(&self) {
+        self.0.preview.store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn wants_preview(&self) -> bool {
+        self.0.preview.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Whether `publish` inspects `event`. Events that neither alter identity/wait state nor project into
     /// observation records (e.g. `SubDelta`, `Sub`, `Jobs`, `Usage`, `ContextMap`) bypass the observation lock.
     pub(super) fn tracks(event: &AgentEvent) -> bool {

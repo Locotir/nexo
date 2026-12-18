@@ -11,6 +11,16 @@ mod spend;
 mod stream;
 
 impl App {
+    pub(in crate::app) fn preview_event(&mut self, ev: AgentEvent) {
+        match ev {
+            AgentEvent::Loop { id, phase } => self.on_loop(id, phase),
+            AgentEvent::History { index, message } => self.on_history(index, message),
+            AgentEvent::ToolCall { id, name, args, summary } => self.on_tool_call(id, name, args, summary),
+            AgentEvent::ToolDone { id, output, elapsed_ms } => self.on_tool_done(id, output, elapsed_ms),
+            _ => {}
+        }
+    }
+
     pub(super) fn handle_main(&mut self, ev: AgentEvent) {
         self.dirty = true;
         // the work a "…" flash announced is over (or told its result in the transcript): drop it
@@ -33,6 +43,7 @@ impl App {
             AgentEvent::Ready { session_id, provider, model, cwd, permission_mode } => {
                 self.on_ready(session_id, provider, model, cwd, permission_mode)
             }
+            AgentEvent::HistoryPreview { events } => self.prepare_preview(events),
             AgentEvent::HistoryReplay { total, history_tokens } => {
                 self.replay_remaining = total;
                 if self.context.is_none() {

@@ -114,6 +114,7 @@ pub async fn run_with_configured_providers(
 ) -> anyhow::Result<()> {
     // Drop the report after the terminal, including on early errors.
     let mut frame_report = crate::frame_stats::FrameReport::new(crate::frame_stats::FrameStats::enabled());
+    handle.observation.request_preview();
     let mouse = opts.mouse;
     // off the UI thread, before a replay asks for its first highlighted line
     drop(crate::render::code::warm());
