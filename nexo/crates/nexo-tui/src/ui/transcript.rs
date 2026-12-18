@@ -82,6 +82,11 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
         let n = app.shown(bi, text_w);
         let j = line - off;
         let mut l = if j < n { app.lines(bi, text_w)[j].clone() } else { Line::default() };
+        // A receipt in sight takes over from the temporary alert, whichever event arrived first.
+        if !app.toasts.is_empty() && (line == scroll || j == 0) && app.follow && app.quiet() && !app.in_sub() {
+            let visible = j..n.min(j + end - line);
+            crate::render::blocks::show_receipt(&app.blocks[bi], visible, &mut app.toasts);
+        }
         // the first line in sight of a card whose head scrolled away shows the head instead
         let sticky_head = line == scroll && j > 0 && j + 1 < n && sticky(&app.blocks[bi]);
         if sticky_head {

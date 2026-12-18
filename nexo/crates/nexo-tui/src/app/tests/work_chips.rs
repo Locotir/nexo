@@ -222,3 +222,30 @@ fn a_quiet_receipt_names_the_right_launch_and_keeps_the_command_on_open() {
     a.toggle_block(receipt);
     assert!(a.lines(receipt, 80).iter().any(|l| crate::render::markdown::text_of(l).contains("check.py")));
 }
+
+#[test]
+fn a_visible_job_row_takes_over_only_its_own_toast_in_either_event_order() {
+    for first in [true, false] {
+        let (mut a, _rx) = bare();
+        a.opts.detail = nexo_core::config::Detail::Quiet;
+        a.opts.animations = false;
+        let mut j = job(8, JobKind::Agent, "Review the parser");
+        let mut k = job(18, JobKind::Shell, "make test");
+        a.on_jobs(vec![j.clone(), k.clone()]);
+        j.status = JobStatus::Done { ok: true, how: "reported".into() };
+        k.status = JobStatus::Done { ok: false, how: "exit 2".into() };
+        let note = nexo_core::message::Message::user(nexo_core::jobs::ended_note(std::slice::from_ref(&j)));
+        if first {
+            a.history(0, note.clone());
+        }
+        a.on_jobs(vec![j, k]);
+        if !first {
+            a.history(0, note);
+        }
+        assert_eq!(a.toasts.len(), 2);
+        let rows = screen(&mut a, 120).join("\n");
+        assert_eq!(rows.matches("Review the parser").count(), 1, "{rows}");
+        assert!(rows.contains("#8 report") && rows.contains("job 18 failed"), "{rows}");
+        assert_eq!(a.toasts.len(), 1);
+    }
+}

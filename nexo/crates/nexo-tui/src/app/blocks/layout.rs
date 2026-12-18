@@ -150,16 +150,9 @@ impl App {
             let mut lines = match &self.blocks[i] {
                 Block::Started { why, parts, folded: true } if self.quiet() && why == "background jobs ended" => {
                     // Keep the original block for copying, opening and identifying the turn boundary.
-                    use nexo_core::agent::AddedKind;
-                    let mut notes = parts.iter().filter(|p| p.kind != AddedKind::StartNote);
                     let w = (width - indent).max(8);
-                    let note = notes.next().filter(|p| p.kind == AddedKind::Jobs && notes.next().is_none());
-                    note.and_then(|p| {
-                        crate::render::blocks::job_heads(&p.text, w, &self.theme, |id, cmd| {
-                            self.job_description(id, cmd, i)
-                        })
-                    })
-                    .unwrap_or_else(|| crate::render::added::started_lines(why, parts, true, w, &self.theme))
+                    crate::render::blocks::job_heads(parts, w, &self.theme, |id, cmd| self.job_description(id, cmd, i))
+                        .unwrap_or_else(|| crate::render::added::started_lines(why, parts, true, w, &self.theme))
                 }
                 // a group's line is made from the calls it stands for
                 Block::Group { folded, len } => {

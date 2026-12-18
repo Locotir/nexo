@@ -138,7 +138,7 @@ impl App {
                         word
                     };
                     let title = crate::render::wrap::truncate(&self.job_title(j), 40);
-                    self.toast(kind, &format!("job {} {word} · {title}", j.id));
+                    self.toasts.push_for(kind, &format!("job {} {word} · {title}", j.id), self.now(), Some(j.id));
                     continue;
                 }
                 let first: String = j.label.lines().next().unwrap_or("").chars().take(40).collect();

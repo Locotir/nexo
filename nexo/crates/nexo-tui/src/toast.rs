@@ -43,6 +43,7 @@ pub struct Toast {
     pub seq: u64,
     /// How many times the same text arrived while it was up (shown as `x2`).
     pub count: u32,
+    job: Option<u32>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -55,19 +56,28 @@ pub struct Toasts {
 
 impl Toasts {
     pub fn push(&mut self, kind: Kind, text: &str, now: Instant) {
+        self.push_for(kind, text, now, None);
+    }
+
+    pub(crate) fn push_for(&mut self, kind: Kind, text: &str, now: Instant, job: Option<u32>) {
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
-        if let Some(t) = self.items.iter_mut().find(|t| t.kind == kind && t.text == text) {
+        if let Some(t) = self.items.iter_mut().find(|t| t.job == job && t.kind == kind && t.text == text) {
             t.count = t.count.saturating_add(1);
             t.at = now;
             return;
         }
-        self.items.push_back(Toast { kind, text, at: now, born: now, seq: self.next, count: 1 });
+        self.items.push_back(Toast { kind, text, at: now, born: now, seq: self.next, count: 1, job });
         self.next += 1;
         while self.items.len() > MAX {
             if let Some(old) = self.items.pop_front() {
                 self.gone.push((old.seq, now));
             }
         }
+    }
+
+    /// A visible receipt takes over from its temporary alert. Other alerts stay live.
+    pub(crate) fn received(&mut self, id: u32) {
+        self.items.retain(|t| t.job != Some(id));
     }
 
     /// Drops the toasts whose time is up.

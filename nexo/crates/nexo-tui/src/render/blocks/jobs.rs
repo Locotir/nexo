@@ -68,15 +68,38 @@ fn kind_and_title(what: &str) -> (&'static str, &str) {
     }
 }
 
+/// Only a standalone job receipt gets the one-line-per-job layout.
+fn receipt(parts: &[nexo_core::agent::AddedPart]) -> Option<&str> {
+    use nexo_core::agent::AddedKind;
+    let mut notes = parts.iter().filter(|p| p.kind != AddedKind::StartNote);
+    let note = notes.next().filter(|p| p.kind == AddedKind::Jobs && notes.next().is_none())?;
+    note.text.strip_prefix(JOB_NOTE)
+}
+
+/// A batch can be taller than the screen. Only acknowledge alerts whose own rows made it.
+pub(crate) fn show_receipt(block: &Block, visible: std::ops::Range<usize>, toasts: &mut crate::toast::Toasts) {
+    let Block::Started { why, parts, folded: true } = block else { return };
+    if why != "background jobs ended" {
+        return;
+    }
+    let Some(body) = receipt(parts) else { return };
+    let rows = body.lines().take_while(|s| s.starts_with("- job "));
+    for row in rows.skip(visible.start).take(visible.len()) {
+        if let Some(id) = parse_job_row(row).and_then(|r| r.id.parse().ok()) {
+            toasts.received(id);
+        }
+    }
+}
+
 /// Quiet, folded: the outcome first, one row per job. Don't lay out the reports until opened.
 /// Unknown envelopes fall back to the full renderer; a report body is never parsed as more jobs.
 pub(crate) fn job_heads(
-    text: &str,
+    parts: &[nexo_core::agent::AddedPart],
     w: usize,
     theme: &Theme,
     describe: impl Fn(u32, &str) -> Option<String>,
 ) -> Option<Vec<Line<'static>>> {
-    let mut body = text.strip_prefix(JOB_NOTE)?;
+    let mut body = receipt(parts)?;
     let mut rows = Vec::new();
     while body.starts_with("- job ") {
         let (line, rest) = body.split_once('\n').unwrap_or((body, ""));
