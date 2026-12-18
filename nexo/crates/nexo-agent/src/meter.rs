@@ -43,6 +43,9 @@ const K_MAX: f64 = 4.0;
 /// a third more. The provider's counts of requests that brought new media replace both (`Meter::sample_media`).
 const MEDIA_MEAN0: f64 = nexo_core::message::MEDIA_TOKENS as f64;
 const MEDIA_UPPER0: f64 = MEDIA_MEAN0 * 4.0 / 3.0;
+/// The range a media part's count is believed in.
+const MEDIA_MIN: f64 = 16.0;
+const MEDIA_MAX: f64 = 20_000.0;
 /// Requests whose counts are kept, per model: enough for a long session's every view.
 const ANCHORS: usize = 4096;
 /// Strings whose BPE counts are kept before the cache starts over.
@@ -187,8 +190,8 @@ impl Calibration {
             m.samples = self.samples;
         }
         if self.media_samples > 0 && self.media_mean.is_finite() && self.media_upper.is_finite() {
-            m.media_mean = self.media_mean.clamp(16.0, 20_000.0);
-            m.media_upper = self.media_upper.clamp(m.media_mean, 20_000.0 * HEADROOM);
+            m.media_mean = self.media_mean.clamp(MEDIA_MIN, MEDIA_MAX);
+            m.media_upper = self.media_upper.clamp(m.media_mean, MEDIA_MAX * HEADROOM);
             m.media_samples = self.media_samples;
         }
     }
@@ -401,9 +404,12 @@ impl Meter {
             return;
         }
         let s = self.shape(c);
-        // a count below what the text alone takes at the lowest factor is not one to go by
+        // a count outside what the body can take, its text at the lowest and the highest factor and its media at
+        // the most one is counted at, is a usage report of something else (a cache left out, a sum of calls)
         let text = s.fixed_bpe + s.bpe.iter().sum::<u64>();
-        if (total as f64) < text as f64 * K_MIN {
+        let media = s.fixed_media + s.media.iter().sum::<u64>();
+        let most = text as f64 * K_MAX + media as f64 * MEDIA_MAX + (ITEM_FRAMING * s.chain.len() as u64) as f64;
+        if (total as f64) < text as f64 * K_MIN || total as f64 > most {
             return;
         }
         let items = s.chain.len();
@@ -474,7 +480,7 @@ impl Meter {
 
     /// One more count of a media part in provider tokens: followed as the factor is.
     fn sample_media(&mut self, t: f64) {
-        let t = t.clamp(16.0, 20_000.0);
+        let t = t.clamp(MEDIA_MIN, MEDIA_MAX);
         let top = t * HEADROOM;
         if self.media_samples == 0 {
             self.media_mean = t;

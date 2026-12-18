@@ -63,14 +63,15 @@ fn new_settings_outside_the_conversation_are_counted_as_new() {
     let mut m = Meter::default();
     let base =
         Compiled { body: json!({"system": "s", "messages": [msg("user", &prose(400))]}), turns: Some("/messages") };
-    m.learn(&base, 4_000);
+    let total = m.count(&base).best;
+    m.learn(&base, total);
     let tools = Compiled {
         body: json!({"system": "s", "tools": [{"name": "read", "description": prose(300)}], "messages": [msg("user", &prose(400))]}),
         turns: Some("/messages"),
     };
     let c = m.count(&tools);
     assert!(!c.exact);
-    assert!(c.best > 4_000 + 300, "{c:?}");
+    assert!(c.best > total + 300, "{c:?}");
 }
 
 #[test]
@@ -198,12 +199,15 @@ fn the_meters_of_two_endpoints_are_apart() {
 }
 
 #[test]
-fn a_count_below_what_the_text_takes_is_not_believed() {
+fn a_count_outside_what_the_body_can_take_is_not_believed() {
     let mut m = Meter::default();
     let c = chat(vec![msg("user", &prose(2_000))]);
     let before = m.count(&c);
     // a usage report that left the prompt out
     m.learn(&c, 1);
+    assert_eq!(m.count(&c), before, "no anchor, no calibration");
+    // nor one that counts far more than the body holds
+    m.learn(&c, 1_000_000);
     assert_eq!(m.count(&c), before, "no anchor, no calibration");
     assert!((m.k_upper - K_UPPER0).abs() < 1e-9);
 }
