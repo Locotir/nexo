@@ -4,6 +4,7 @@
 //! policy that keeps notes (the curator) reads the call itself, so the lines outlive their message.
 //! With `scope` `global` or `project`, its `Rule:` lines are also saved for later sessions: to the
 //! person's `~/.nexo/prompt.md` or to the project's instructions file, dated, under `## Remembered by nexo`.
+//! `compact` checks and replaces a whole rules file on request, never the conversation.
 
 mod compact;
 
@@ -93,12 +94,10 @@ impl Tool for Note {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "note".into(),
-            description: "Keep session notes with the first message, one item per line: `Finding: ...` verified fact, \
-                          `Plan: ...` remaining work (replaces prior plan), `Rule: ...` stated instruction \
-                          (condition: action; keep exceptions, <=200 chars to persist). Send with your next tool \
-                          call after a finding or context request; never alone or after your final result. \
-                          `global` and `project` persist rules. Correct with `replaces` (old line), remove with \
-                          `forget` (no `text`); `anyway` saves a near-repeat."
+            description: "Keep with first message, one per line: `Finding:` verified fact; `Plan:` work left \
+                          (replaces plan); `Rule:` user instruction (condition, action, exceptions; save <=200 chars). \
+                          On findings/context requests send with next tool call, never alone or after final. \
+                          `replaces`: old line; `forget`: remove (no text); `anyway`: save near-repeat."
                 .into(),
             parameters: json!({
                 "type": "object",
@@ -107,7 +106,7 @@ impl Tool for Note {
                     "scope": {
                         "type": "string",
                         "enum": ["session", "project", "global"],
-                        "description": "Where `Rule:` lines last: this session (default), this project (AGENTS.md) or all projects (~/.nexo/prompt.md)."
+                        "description": "Rules: session (default), project AGENTS.md or global ~/.nexo/prompt.md."
                     },
                     "anyway": { "type": "boolean" },
                     "replaces": { "type": "string" },
@@ -120,15 +119,10 @@ impl Tool for Note {
 
     fn compact(&self) -> Option<Compact<'_>> {
         Some(Compact {
-            description: "Keep lines for the session; send with your next tool call, never alone.",
-            params: &[
-                ("text", "Lines starting `Finding:`, `Plan:` or `Rule:`"),
-                ("scope", "Where `Rule:` lines last"),
-                ("anyway", "Save a near-repeat too"),
-                ("replaces", "The saved line this rule corrects"),
-                ("forget", "A saved line to take out (with `scope`, no `text`)"),
-                ("compact", compact::HELP),
-            ],
+            description: "One Finding:, Plan: or Rule: per line. With next tool call, never alone. \
+                          Scope saves rules. `anyway`: near-repeat; `replaces` corrects, `forget` \
+                          removes (scope, no text).",
+            params: &[("compact", compact::HELP)],
         })
     }
 

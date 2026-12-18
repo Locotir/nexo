@@ -242,9 +242,6 @@ fn check_writable(target: &Path) -> std::io::Result<()> {
 /// to is the one replaced; an existing file keeps its permissions and owner (where allowed), hard
 /// links stay linked by writing in place, and a read-only file is refused.
 pub async fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use tokio::io::AsyncWriteExt;
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     // a link is followed by hand first, so a dangling one (canonicalize fails) is not replaced
     let mut target = path.to_path_buf();
     for _ in 0..40 {
@@ -257,19 +254,40 @@ pub async fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
         }
     }
     let target = tokio::fs::canonicalize(&target).await.unwrap_or(target);
-    let orig_meta = tokio::fs::metadata(&target).await.ok();
+    write_target(&target, data, None).await
+}
+
+/// Already resolved. A checked replacement must neither follow a link nor fall back to writing in place.
+pub(crate) async fn write_target(target: &Path, data: &[u8], expected: Option<&[u8]>) -> std::io::Result<()> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use tokio::io::AsyncWriteExt;
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let orig_meta = match expected {
+        Some(_) => {
+            let meta = tokio::fs::symlink_metadata(target).await?;
+            if !meta.is_file() {
+                return Err(std::io::Error::other("expected a regular file"));
+            }
+            Some(meta)
+        }
+        None => tokio::fs::metadata(target).await.ok(),
+    };
     let perms = orig_meta.as_ref().map(|m| m.permissions());
     #[cfg(unix)]
     if orig_meta.is_some() {
-        check_writable(&target)?;
+        check_writable(target)?;
     }
     if perms.as_ref().is_some_and(|p| p.readonly()) {
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "the file is read-only"));
     }
     #[cfg(unix)]
     if orig_meta.as_ref().is_some_and(|m| std::os::unix::fs::MetadataExt::nlink(m) > 1) {
-        let mut f = tokio::fs::OpenOptions::new().write(true).truncate(true).open(&target).await?;
+        if expected.is_some() {
+            return Err(std::io::Error::other("cannot replace a hard-linked file atomically"));
+        }
+        let mut f = tokio::fs::OpenOptions::new().write(true).truncate(true).open(target).await?;
         f.write_all(data).await?;
+        f.flush().await?;
         f.sync_all().await?;
         return Ok(());
     }
@@ -281,9 +299,10 @@ pub async fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let orig_mode = orig_meta.as_ref().map(|m| std::os::unix::fs::MetadataExt::mode(m) & 0o777);
     #[cfg(not(unix))]
     let orig_mode: Option<u32> = None;
+    let mut f = open_atomic_tmp(&tmp, dir, orig_mode).await?;
     let written = async {
-        let mut f = open_atomic_tmp(&tmp, dir, orig_mode).await?;
         f.write_all(data).await?;
+        f.flush().await?;
         #[cfg(unix)]
         if let Some(m) = &orig_meta {
             use std::os::unix::fs::MetadataExt;
@@ -310,7 +329,13 @@ pub async fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
         if let Some(p) = perms {
             tokio::fs::set_permissions(&tmp, p).await?;
         }
-        rename_over(&tmp, &target).await
+        if let Some(old) = expected {
+            let current = tokio::fs::symlink_metadata(target).await?;
+            if !current.is_file() || current.len() != old.len() as u64 || tokio::fs::read(target).await? != old {
+                return Err(std::io::Error::other("file changed; read it again"));
+            }
+        }
+        rename_over(&tmp, target).await
     }
     .await;
     if written.is_err() {

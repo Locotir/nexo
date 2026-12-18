@@ -348,7 +348,14 @@ async fn compact_merges_reordered_rules_and_replaces_the_file_atomically_after_b
     let new = "## Remembered by nexo\n- River: port 80 at /opt/app\n";
     std::fs::write(&file, old).unwrap();
     let mut before = std::fs::File::open(&file).unwrap();
-    for invalid in [json!({"scope":"session", "compact":new}), json!({"scope":"project", "compact":new,"forget":"x"})] {
+    for invalid in [
+        json!({"compact":new}),
+        json!({"scope":"session", "compact":new}),
+        json!({"scope":"user", "compact":new}),
+        json!({"scope":"project", "compact":new,"forget":"x"}),
+        json!({"scope":"project", "compact":new,"text":"Plan: ignore this"}),
+        json!({"scope":"project", "compact":old}),
+    ] {
         assert!(Note.run(invalid, &ctx).await.is_error);
     }
     let out = Note.run(json!({"scope":"project", "compact":new}), &ctx).await;
@@ -357,4 +364,64 @@ async fn compact_merges_reordered_rules_and_replaces_the_file_atomically_after_b
     assert_eq!(std::io::read_to_string(&mut before).unwrap(), old);
     let backup = out.content.split_once("; backup ").unwrap().1;
     assert_eq!(std::fs::read_to_string(backup).unwrap(), old);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(backup).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[tokio::test]
+async fn compact_checks_unicode_amounts_markdown_and_assignments_not_just_words() {
+    let d = repo();
+    let file = d.path().join("AGENTS.md");
+    let ctx = ToolContext::new(d.path().to_path_buf());
+    let old = "Zoë 東京 1.000, 1,000, 10.000 € «dos palabras»\n\
+               |host|blue|\n|mode|green|\n|url|https://example.org/a(b)|\n\
+               ~~~sh\nhost=dev\necho yes\n~~~\n\
+               region=north west\n\
+               [docs](https://example.org/a(b)).\n";
+    std::fs::write(&file, old).unwrap();
+    let shorter = old.split_once("[docs]").unwrap().0;
+    for (from, to) in [
+        ("Zoë", "Zo"),
+        ("東京", "京"),
+        ("1,000,", "1, 000,"),
+        ("1.000,", "1.0000,"),
+        ("10.000 €", "10.000"),
+        ("«dos palabras»", "dos palabras"),
+        ("echo yes", "echo no"),
+        ("region=north west", "region=east"),
+        ("region=north west", ""),
+        ("|host|blue|\n|mode|green|", "|host|green|\n|mode|blue|"),
+    ] {
+        let out = Note.run(json!({"scope":"project", "compact":shorter.replace(from, to)}), &ctx).await;
+        assert!(out.is_error, "{from} -> {to}");
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 2);
+    let out = Note.run(json!({"scope":"project", "compact":shorter}), &ctx).await;
+    assert!(!out.is_error, "{}", out.content);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn compact_does_not_follow_links_or_clobber_a_newer_file() {
+    let d = repo();
+    let file = d.path().join("AGENTS.md");
+    let real = d.path().join("actual");
+    let ctx = ToolContext::new(d.path().to_path_buf());
+    std::fs::write(&real, "keep this line\nkeep this line\n").unwrap();
+    let call = json!({"scope":"project", "compact":"keep this line\n"});
+    std::os::unix::fs::symlink(&real, &file).unwrap();
+    assert!(Note.run(call.clone(), &ctx).await.is_error);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::hard_link(&real, &file).unwrap();
+    assert!(Note.run(call, &ctx).await.is_error);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, "new").unwrap();
+    assert!(crate::util::write_target(&file, b"short", Some(b"old")).await.is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "keep this line\nkeep this line\n");
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 3);
 }
