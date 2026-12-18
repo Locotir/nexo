@@ -454,6 +454,19 @@ fn export_shows_calls_with_their_output_folded() {
 }
 
 #[test]
+fn a_resumed_history_shares_the_original_but_not_subsequent_edits() {
+    let mut s = Session::ephemeral(Path::new("."), "mock", "m");
+    s.append(&Message::user("original")).unwrap();
+    let mut history = crate::history::History::default();
+    history.replace_shared(s.shared_messages());
+    assert!(Arc::ptr_eq(&s.shared_messages(), &history.shared()));
+    s.append(&Message::assistant("on disk")).unwrap();
+    history.push(Message::assistant("in memory"));
+    assert_eq!(s.messages()[1].text(), "on disk");
+    assert_eq!(history[1].text(), "in memory");
+}
+
+#[test]
 fn a_reset_replaces_the_history() {
     let d = tempfile::tempdir().unwrap();
     let mut s = Session::create_in(d.path(), Path::new("/p"), "mock", "m").unwrap();

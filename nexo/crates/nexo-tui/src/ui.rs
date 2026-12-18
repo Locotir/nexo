@@ -173,7 +173,12 @@ fn draw_all(f: &mut Frame, app: &mut App) {
         app.note_welcome(now);
         draw_lock(f, app, transcript, 0.0);
     } else {
-        draw_transcript(f, app, transcript);
+        if let Some(tail) = app.preview_mut() {
+            draw_transcript(f, tail, transcript);
+            app.transcript_area = tail.transcript_area;
+        } else {
+            draw_transcript(f, app, transcript);
+        }
         // the card slides away over the text for a moment after a model works
         if let Some(at) = app.fx.unlock_at {
             let t = anim::progress(Some(at), app.now(), UNLOCK_MS);

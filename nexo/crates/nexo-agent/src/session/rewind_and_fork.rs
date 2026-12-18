@@ -14,7 +14,7 @@ impl Session {
         // a list set by a call that goes is not the one the kept messages leave
         let list_dropped = self.messages[keep..].iter().any(|m| m.tool_calls().any(|(_, name, _)| name == "todo"));
         self.stop = self.stop_at(keep);
-        self.messages.truncate(keep);
+        Arc::make_mut(&mut self.messages).truncate(keep);
         self.stamps.truncate(keep);
         self.marks.truncate(keep);
         let ids: std::collections::BTreeSet<String> =

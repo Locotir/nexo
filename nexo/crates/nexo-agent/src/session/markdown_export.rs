@@ -36,7 +36,7 @@ impl Session {
             self.meta.model,
             self.meta.cwd.display()
         ));
-        for m in &self.messages {
+        for m in self.messages() {
             if m.is_tool_results() {
                 continue; // shown under the calls that made them
             }

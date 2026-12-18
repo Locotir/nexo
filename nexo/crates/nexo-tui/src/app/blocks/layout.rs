@@ -547,6 +547,11 @@ impl App {
 
     /// Settles the scroll after a layout: follows the end, or counts what arrived.
     pub fn settle(&mut self, height: usize) {
+        if self.preview_scroll > 0 && self.replay_remaining == 0 && !self.in_sub() {
+            self.scroll = self.max_scroll(height).saturating_sub(std::mem::take(&mut self.preview_scroll));
+            self.follow = false;
+            self.wished = true;
+        }
         if self.follow {
             self.scroll = self.max_scroll(height);
             self.mark_seen();

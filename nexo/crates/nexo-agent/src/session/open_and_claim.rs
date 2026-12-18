@@ -51,7 +51,7 @@ impl Session {
         Ok(Session {
             meta,
             path,
-            messages: Vec::new(),
+            messages: Arc::default(),
             stamps: Vec::new(),
             marks: Vec::new(),
             outputs: BTreeMap::new(),
@@ -107,7 +107,7 @@ impl Session {
         Session {
             meta,
             path: PathBuf::new(),
-            messages: Vec::new(),
+            messages: Arc::default(),
             stamps: Vec::new(),
             marks: Vec::new(),
             outputs: BTreeMap::new(),
@@ -160,20 +160,18 @@ impl Session {
                 anyhow::anyhow!("session file {} cannot be locked: {e}", path.display())
             }
         })?;
-        let start = std::time::Instant::now();
         let bytes = std::fs::read(path).map_err(|e| read_error(path, &e))?;
-        // Borrow the file through the parallel parse. Only a damaged line needs a UTF-8 repair.
-        resume_stage("read", start);
-        let start = std::time::Instant::now();
-        let mut offset = 0;
-        let mut lines = memchr::memchr_iter(b'\n', &bytes)
-            .chain(std::iter::once(bytes.len()))
-            .map(|end| {
-                let line = &bytes[offset..end];
-                offset = end + 1;
-                line.strip_suffix(b"\r").unwrap_or(line)
-            })
-            .filter(|l| !l.is_empty());
+        // Scan for newlines with BufRead, but borrow the lines through the parallel parse.
+        // Only a damaged line needs a UTF-8 repair. Accept a final line without a newline.
+        let mut rest = bytes.as_slice();
+        let mut lines = std::iter::from_fn(|| {
+            let before = rest;
+            let n = rest.skip_until(b'\n').expect("reading a slice cannot fail");
+            (n != 0).then(|| &before[..n])
+        })
+        .map(|line| line.strip_suffix(b"\n").unwrap_or(line))
+        .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+        .filter(|l| !l.is_empty());
         let first = lines.next().ok_or_else(|| anyhow::anyhow!("empty session file {}", path.display()))?;
         // No advice here: `/new` means nothing to `/shared-memory` or a headless `--resume`, so the step to take belongs to the caller.
         let meta_line = serde_json::from_str(&String::from_utf8_lossy(first))
@@ -250,10 +248,12 @@ impl Session {
             match serde_json::from_str::<Line>(l) {
                 Ok(mut line) => {
                     // Inflate on the parsing workers too, but report errors in file order.
-                    if let Line::ToolOutput { output, display_deflate: Some(data), .. } = &mut line {
-                        match recording::inflate_display(data) {
-                            Ok(display) => output.display = display,
-                            Err(e) => return Parsed::Corrupt(e),
+                    if let Line::ToolOutput { output, display_deflate, .. } = &mut line {
+                        if let Some(data) = display_deflate.take() {
+                            match recording::inflate_display(&data) {
+                                Ok(display) => output.display = display,
+                                Err(e) => return Parsed::Corrupt(e),
+                            }
                         }
                     }
                     Parsed::Line(Box::new(line))
@@ -262,8 +262,6 @@ impl Session {
             }
         }
         let rest: Vec<_> = lines.collect();
-        resume_stage("split", start);
-        let start = std::time::Instant::now();
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
         let mut parsed = Vec::with_capacity(rest.len());
         if threads <= 1 || rest.len() < 4096 {
@@ -285,8 +283,11 @@ impl Session {
                 }
             });
         }
-        resume_stage("parse_inflate", start);
-        let start = std::time::Instant::now();
+        drop(rest);
+        let open_tail = bytes.last().is_some_and(|b| *b != b'\n');
+        let cut_tail = cut_tail_start(&bytes);
+        let size = bytes.len() as u64;
+        drop(bytes);
         for p in parsed {
             match p {
                 Parsed::Skip => {}
@@ -382,7 +383,6 @@ impl Session {
             }
         }
         fill_bare(&mut outputs, bare, &messages);
-        resume_stage("fold", start);
         if is_note_title(&meta.title) {
             meta.title = first_words_title(&messages);
         }
@@ -394,7 +394,7 @@ impl Session {
         Ok(Session {
             meta,
             path: path.to_path_buf(),
-            messages,
+            messages: Arc::new(messages),
             stamps,
             marks,
             outputs,
@@ -418,12 +418,12 @@ impl Session {
             locked: false,
             touched: std::time::Instant::now(),
             // a process killed mid-write leaves a last line without its end
-            open_tail: bytes.last().is_some_and(|b| *b != b'\n'),
-            cut_tail: cut_tail_start(&bytes),
+            open_tail,
+            cut_tail,
             tail_removed: false,
             lost: None,
             closed: false,
-            size: bytes.len() as u64,
+            size,
             revision: std::fs::metadata(path).and_then(|m| m.modified()).ok(),
             skipped,
             unsaved: false,

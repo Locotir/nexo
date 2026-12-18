@@ -74,7 +74,7 @@ impl Runtime {
         let asker = crate::ask::ChannelAsker::with_timeout(events.clone(), config.agent.ask_timeout_secs);
         let gate: Arc<dyn PermissionGate> = gate.unwrap_or_else(|| chan_gate.clone());
         let launch_model = (provider.clone(), model.clone());
-        let (mut session, history, replay) = open_session(resume.as_deref(), &cwd, &provider, &model, &events)?;
+        let (mut session, replay) = open_session(resume.as_deref(), &cwd, &provider, &model, &events)?;
         // Select the saved model before Ready and the replay, using the same availability checks as /model.
         if replay && !model_pinned {
             let (p, m) = (&session.meta().provider, &session.meta().model);
@@ -121,6 +121,8 @@ impl Runtime {
             ));
         }
         apply_title(&mut session, config.agent.session_title.as_deref(), &events);
+        let mut history = crate::history::History::default();
+        history.replace_shared(session.shared_messages());
         let bin_told = crate::bin_hint::told(&history);
         let dbg_told = crate::dbg_hint::told(&history);
         let ask_told = crate::ask_hint::told(&history);
@@ -163,7 +165,6 @@ impl Runtime {
         }
         // a resumed session has its bound MCP tools again: the skills it loaded stay loaded
         let unlocked = tools.unlocked_from(&history);
-        let history = crate::history::History::new(history);
         if replay {
             emit(&events, AgentEvent::HistoryCleared);
             replay_history(&events, &session, &tools, history.tokens());
@@ -455,15 +456,15 @@ fn add_ask_tools(
     plan
 }
 
-/// The session this run writes: the one `resume` names, else a new one, else one that is not saved. With it come
-/// the history it continues and whether that history is replayed to the interface.
+/// The session this run writes: the one `resume` names, else a new one, else one that is not saved.
+/// Also tells the caller whether to replay it to the interface.
 fn open_session(
     resume: Option<&str>,
     cwd: &Path,
     provider: &str,
     model: &str,
     events: &EventTx,
-) -> anyhow::Result<(Session, Vec<Message>, bool)> {
+) -> anyhow::Result<(Session, bool)> {
     Ok(match resume {
         Some(id) => {
             // taken before anything is spent: a session another nexo writes is not resumed here
@@ -471,16 +472,13 @@ fn open_session(
             let mut s = Session::open(id).map_err(|e| anyhow::anyhow!("cannot resume: {e}"))?;
             s.claim().map_err(|e| anyhow::anyhow!("cannot resume session {id}: {e}"))?;
             skipped_note(events, id, &s);
-            let start = std::time::Instant::now();
-            let h = s.messages().to_vec();
-            crate::session::resume_stage("clone", start);
-            (s, h, true)
+            (s, true)
         }
         None => match Session::create(cwd, provider, model) {
-            Ok(s) => (s, Vec::new(), false),
+            Ok(s) => (s, false),
             Err(e) => {
                 notice(events, Level::Warn, format!("the session is not being saved: {e}"));
-                (Session::ephemeral(cwd, provider, model), Vec::new(), false)
+                (Session::ephemeral(cwd, provider, model), false)
             }
         },
     })
@@ -567,12 +565,8 @@ fn watch_mcp(hub: Arc<nexo_tools::mcp_hub::McpHub>, events: EventTx) {
 async fn settle_replay(st: &mut State, saving: &mut Option<std::thread::JoinHandle<std::io::Result<()>>>) {
     close_open_calls(st);
     if !st.history.is_empty() {
-        let start = std::time::Instant::now();
         saved_state::load(st);
-        crate::session::resume_stage("saved_state", start);
-        let start = std::time::Instant::now();
         view_now(st, 0).await;
-        crate::session::resume_stage("view", start);
         // a view shown, not sent: the next request finds no cache of it
         st.last_sent.clear();
         // what the replay rebuilt is kept even when this nexo is closed before its first turn ends

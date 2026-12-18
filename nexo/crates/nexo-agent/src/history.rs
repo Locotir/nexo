@@ -91,6 +91,7 @@ impl Deref for History {
 }
 
 impl History {
+    #[cfg(test)]
     pub fn new(messages: Vec<Message>) -> History {
         let mut h = History::default();
         h.replace(messages);
@@ -125,6 +126,10 @@ impl History {
     }
 
     pub fn replace(&mut self, messages: Vec<Message>) {
+        self.replace_shared(Arc::new(messages));
+    }
+
+    pub fn replace_shared(&mut self, messages: Arc<Vec<Message>>) {
         // Each size serializes a whole message. Keep the order, but share long replays
         // across a bounded number of workers before publishing the new totals.
         let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
@@ -139,7 +144,7 @@ impl History {
                 chunks.into_iter().flat_map(|h| h.join().unwrap()).collect()
             })
         };
-        self.messages = Arc::new(messages);
+        self.messages = messages;
         self.version = next_version();
         self.totals();
     }

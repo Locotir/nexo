@@ -1811,7 +1811,6 @@ dependencies = [
  "globset",
  "ignore",
  "libc",
- "memchr",
  "miniz_oxide 0.8.9",
  "nexo-agent",
  "nexo-bin",

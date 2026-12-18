@@ -249,8 +249,56 @@ fn preview_is_draw_only_and_yields_to_the_complete_replay() {
     a.handle_agent(AgentEvent::HistoryPreview { events: vec![message(2)] });
     a.handle_agent(message(0));
     a.handle_agent(message(1));
-    assert_eq!(a.draw_preview(|a| a.blocks.len()), 1);
+    a.input.set_text("draft");
+    let mut t = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    draw_frame(&mut t, &mut a).unwrap();
+    let screen = rows_of(t.backend().buffer()).join("\n");
+    assert!(screen.contains("row 2") && screen.contains("draft") && !screen.contains("row 0"));
+    assert!(a.offsets.is_empty());
     assert_eq!(a.blocks.len(), welcome + 2);
     a.handle_agent(message(2));
-    assert_eq!(a.draw_preview(|a| a.blocks.len()), welcome + 3);
+    assert!(a.preview.is_none());
+    assert_eq!(a.blocks.len(), welcome + 3);
+    draw_frame(&mut t, &mut a).unwrap();
+    let screen = rows_of(t.backend().buffer()).join("\n");
+    assert!(screen.contains("row 0") && screen.contains("row 2"));
+    assert_eq!(a.input.text(), "draft");
+}
+
+#[test]
+fn scrolling_the_preview_carries_over_and_a_new_session_discards_it() {
+    let (mut a, _rx) = bare();
+    let row = |index| AgentEvent::History { index, message: Message::assistant(format!("row {index}")) };
+    a.handle_agent(AgentEvent::HistoryCleared);
+    a.handle_agent(AgentEvent::HistoryReplay { total: 60, history_tokens: None });
+    a.handle_agent(AgentEvent::HistoryPreview { events: (30..60).map(row).collect() });
+    let mut t = Terminal::new(TestBackend::new(100, 25)).unwrap();
+    draw_frame(&mut t, &mut a).unwrap();
+    a.scroll_by(-5);
+    for i in 0..60 {
+        a.handle_agent(row(i));
+    }
+    draw_frame(&mut t, &mut a).unwrap();
+    assert!(!a.follow);
+    assert_eq!(a.scroll + 5, a.max_scroll(a.transcript_area.height as usize));
+    a.scroll_to_end();
+    a.handle_agent(AgentEvent::HistoryReplay { total: 60, history_tokens: None });
+    a.handle_agent(AgentEvent::HistoryPreview { events: vec![row(59)] });
+    a.scroll_by(-2);
+    a.handle_agent(AgentEvent::HistoryCleared);
+    assert!(a.preview.is_none() && a.follow);
+    assert_eq!((a.preview_scroll, a.replay_remaining, a.words.pending()), (0, 0, 0));
+}
+
+#[test]
+fn an_old_message_with_the_same_words_cannot_acknowledge_new_input() {
+    let (mut a, _rx) = bare();
+    a.handle_agent(AgentEvent::HistoryReplay { total: 1, history_tokens: None });
+    a.pending_stamps.push_back("again".into());
+    a.unechoed.push(("again".into(), a.now(), false));
+    a.handle_agent(AgentEvent::History { index: 0, message: Message::user("again") });
+    assert_eq!((a.pending_stamps.len(), a.unechoed.len()), (1, 1));
+    a.handle_agent(AgentEvent::History { index: 1, message: Message::user("again") });
+    assert!(a.pending_stamps.is_empty() && a.unechoed.is_empty());
+    assert_eq!(a.user_messages.len(), 2);
 }

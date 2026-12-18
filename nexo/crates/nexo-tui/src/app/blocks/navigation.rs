@@ -2,6 +2,16 @@ use super::*;
 
 impl App {
     pub fn scroll_by(&mut self, delta: i32) {
+        if self.showing_preview() {
+            // The replay prefix has no layout yet. Scroll the tail now, and carry the
+            // distance from the end over to the first complete layout.
+            self.preview_scroll = self.preview_scroll.saturating_add_signed(-(delta as isize));
+            if let Some(tail) = &mut self.preview {
+                tail.scroll_by(delta);
+            }
+            self.dirty = true;
+            return;
+        }
         let h = self.transcript_area.height as usize;
         let max = self.max_scroll(h);
         let next = (self.scroll as i64 + delta as i64).clamp(0, max as i64) as usize;
@@ -16,12 +26,22 @@ impl App {
 
     pub fn scroll_to_top(&mut self) {
         self.scroll = 0;
-        self.follow = self.total_lines <= self.transcript_area.height as usize;
+        if !self.in_sub() {
+            self.preview = None;
+            self.preview_scroll = 0;
+        }
+        self.follow = self.replay_remaining == 0 && self.total_lines <= self.transcript_area.height as usize;
         self.wished = true;
         self.dirty = true;
     }
 
     pub fn scroll_to_end(&mut self) {
+        if !self.in_sub() {
+            self.preview_scroll = 0;
+            if let Some(tail) = &mut self.preview {
+                tail.follow = true;
+            }
+        }
         self.follow = true;
         self.mark_seen();
         self.wished = true;

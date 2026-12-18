@@ -142,7 +142,7 @@ impl Pacer {
 /// that knows it never shows half a frame; the others ignore the sequences.
 pub fn draw_synced(term: &mut Terminal<CrosstermBackend<Stdout>>, app: &mut crate::App) -> anyhow::Result<()> {
     crossterm::queue!(term.backend_mut(), BeginSynchronizedUpdate)?;
-    let drawn = app.draw_preview(|a| crate::draw_screen(term, a));
+    let drawn = crate::draw_screen(term, app);
     // the end is written even when the frame failed, so the terminal is never left waiting
     crossterm::execute!(term.backend_mut(), EndSynchronizedUpdate)?;
     drawn

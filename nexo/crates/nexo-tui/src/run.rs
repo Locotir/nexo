@@ -114,7 +114,10 @@ pub async fn run_with_configured_providers(
 ) -> anyhow::Result<()> {
     // Drop the report after the terminal, including on early errors.
     let mut frame_report = crate::frame_stats::FrameReport::new(crate::frame_stats::FrameStats::enabled());
-    handle.observation.request_preview();
+    // Inline scrollback is permanent: only the ordered transcript can be flushed there.
+    if !terminal::inline() {
+        handle.observation.request_preview();
+    }
     let mouse = opts.mouse;
     // off the UI thread, before a replay asks for its first highlighted line
     drop(crate::render::code::warm());
@@ -311,7 +314,8 @@ pub async fn run_with_configured_providers(
         }
         // Avoid laying out intermediate tails that disappear on the next replay slice.
         // Always draw input, the final tail and a periodic progress frame.
-        let partial = app.replay_remaining > 0 && !by_input && last_draw.elapsed() < Duration::from_millis(150);
+        let partial =
+            app.replay_remaining > 0 && !by_input && !app.in_sub() && last_draw.elapsed() < Duration::from_millis(150);
         if pacer.draw(now, app.dirty) && !partial {
             last_draw = now;
             app.dirty = false;

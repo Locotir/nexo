@@ -53,6 +53,10 @@ impl Session {
         &self.messages
     }
 
+    pub(crate) fn shared_messages(&self) -> Arc<Vec<Message>> {
+        Arc::clone(&self.messages)
+    }
+
     /// The `/loop` prompt that sent message `index`, when one did (not the person).
     pub fn looped(&self, index: usize) -> Option<u64> {
         self.marks.get(index).copied().flatten()
@@ -182,7 +186,7 @@ impl Session {
 
     pub(super) fn append_marked(&mut self, m: &Message, ts: String, looped: Option<u64>) -> anyhow::Result<()> {
         let index = self.messages.len();
-        self.messages.push(m.clone());
+        Arc::make_mut(&mut self.messages).push(m.clone());
         self.stamps.push(ts.clone());
         self.marks.push(looped);
         self.meta.messages = self.messages.len();
@@ -507,7 +511,7 @@ impl Session {
             })
             .collect();
         let marks = (0..len).map(|i| if len - i <= kept { self.looped(old_len - (len - i)) } else { None }).collect();
-        let old = std::mem::replace(&mut self.messages, messages.to_vec());
+        let old = std::mem::replace(&mut self.messages, Arc::new(messages.to_vec()));
         let old_stamps = std::mem::replace(&mut self.stamps, stamps);
         let old_marks = std::mem::replace(&mut self.marks, marks);
         let done = self.rewrite();

@@ -470,6 +470,15 @@ pub fn mouse(app: &mut App, m: MouseEvent) {
         }
         return app.diffview_mouse(m);
     }
+    // The positions of the display-only tail cannot name blocks in the real replay.
+    if app.showing_preview() && app.palette.is_none() && contains(app.transcript_area, m.column, m.row) {
+        match m.kind {
+            MouseEventKind::ScrollUp => app.scroll_by(-(WHEEL_LINES as i32)),
+            MouseEventKind::ScrollDown => app.scroll_by(WHEEL_LINES as i32),
+            _ => {}
+        }
+        return;
+    }
     match m.kind {
         MouseEventKind::ScrollUp => {
             if let Some(md) = &mut app.modal {

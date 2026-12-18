@@ -494,3 +494,18 @@ fn after_a_rewind_the_run_announced_again_still_opens_from_jobs() {
     assert!(a.in_sub());
     assert!(drain(&mut rx).iter().any(|c| matches!(c, AgentCommand::SubTranscript { id, .. } if id == RUN)));
 }
+
+#[test]
+fn a_main_replay_can_finish_while_a_lane_is_open() {
+    let (mut a, _rx) = with_run();
+    let row = || AgentEvent::History { index: 0, message: nexo_core::message::Message::assistant("main tail") };
+    a.handle_agent(AgentEvent::HistoryReplay { total: 1, history_tokens: None });
+    a.handle_agent(AgentEvent::HistoryPreview { events: vec![row()] });
+    a.open_sub(RUN);
+    assert!(a.in_sub() && !a.showing_preview());
+    a.handle_agent(row());
+    assert_eq!(texts(&a, "main tail"), 0);
+    a.close_sub();
+    assert_eq!(texts(&a, "main tail"), 1);
+    assert!(a.preview.is_none());
+}

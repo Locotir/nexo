@@ -99,6 +99,7 @@ impl App {
             replay_history_tokens: None,
             replay_remaining: 0,
             preview: None,
+            preview_scroll: 0,
             locked: false,
             scan: None,
             provider: opts.provider.clone(),
@@ -323,6 +324,7 @@ impl App {
         self.replay_history_tokens = None;
         self.replay_remaining = 0;
         self.preview = None;
+        self.preview_scroll = 0;
         self.fx.curator_delta = Default::default();
         self.context_wait = false;
         self.map.clear();

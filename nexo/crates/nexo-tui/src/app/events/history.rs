@@ -216,8 +216,9 @@ impl App {
                     }
                     let words = nexo_core::agent::person_words(&text);
                     // a request nexo started echoes no send of ours: it takes no stamp and no dim line
-                    let at = if !started && self.take_stamps(words) { Some(self.stamp_now()) } else { None };
-                    let mut pending = if started { None } else { self.take_pending(words) };
+                    let echo = !started && self.replay_remaining == 0;
+                    let at = if echo && self.take_stamps(words) { Some(self.stamp_now()) } else { None };
+                    let mut pending = if echo { self.take_pending(words) } else { None };
                     // the message a `/loop` run sends: its words wear the loop's mark, not the person's bar
                     let mut looped = if started { None } else { self.loop_next.take() };
                     if pieces.len() == 1 && matches!(&pieces[0], Piece::Text(t) if *t == text) {

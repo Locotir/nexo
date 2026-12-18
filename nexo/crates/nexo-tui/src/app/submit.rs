@@ -353,8 +353,11 @@ impl App {
         }
         // shown at once, dim, until the agent echoes it back: a sent message never vanishes (a queued one has its own line)
         if !self.busy {
+            // A replay still has older messages to append. Its live echo must come after them.
             self.unechoed.push((body.to_string(), self.now(), false));
-            self.push(Block::Pending { text: body.to_string() });
+            if self.replay_remaining == 0 {
+                self.push(Block::Pending { text: body.to_string() });
+            }
         }
         let text = body.to_string();
         self.send(if ultracode {
@@ -424,7 +427,7 @@ impl App {
     /// it does: that is no silence, and the message joins when the agent gets to it.
     pub(super) fn check_unechoed(&mut self) {
         let open = matches!(self.modal, Some(Modal::Permission(_) | Modal::Question(_)));
-        if !open && (self.busy || self.queued > 0) {
+        if !open && (self.busy || self.queued > 0 || self.replay_remaining > 0) {
             return;
         }
         let now = self.now();

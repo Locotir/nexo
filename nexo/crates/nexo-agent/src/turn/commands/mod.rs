@@ -82,7 +82,7 @@ pub(super) fn install_session(st: &mut State, session: Session) {
         st.task_context = super::start::task_model_context(&st.config, &p, &c, &m);
     }
     st.checkpoints.clear();
-    st.history.replace(st.session.messages().to_vec());
+    st.history.replace_shared(st.session.shared_messages());
     orient::adopt_attached(st);
     st.usage = st.session.usage();
     st.cost = st.session.cost();
@@ -169,10 +169,11 @@ pub(super) fn close_open_calls(st: &mut State) {
 
 /// Repair the source history once, not only the temporary request view.
 fn repair_history(st: &mut State) {
-    let (messages, fixes) = nexo_core::message::well_formed(st.history.to_vec());
-    if fixes.is_empty() {
+    // The usual case needs no owned copy of the conversation.
+    if nexo_core::message::is_well_formed(&st.history) {
         return;
     }
+    let (messages, fixes) = nexo_core::message::well_formed(st.history.to_vec());
     match st.session.reset_with(&messages) {
         Ok(()) => {
             st.history.replace(messages);

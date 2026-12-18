@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use nexo_core::agent::GoalProgress;
 // Sessions hold tool outputs, which can hold secrets: their folder and files are the user's alone (on unix).
@@ -280,7 +281,8 @@ pub struct LoopRecord {
 pub struct Session {
     meta: SessionMeta,
     path: PathBuf,
-    messages: Vec<Message>,
+    // A resumed session and its history start with the same immutable messages.
+    messages: Arc<Vec<Message>>,
     /// When each message was written, parallel to `messages`: a rewrite of the file keeps the time a message was
     /// said instead of stamping it with the time of the rewrite.
     stamps: Vec<String>,
@@ -690,14 +692,4 @@ fn read_meta(path: &Path) -> Option<SessionMeta> {
         }
     }
     Some(m)
-}
-
-/// Record only stage durations, never session data.
-pub(crate) fn resume_stage(stage: &str, start: std::time::Instant) {
-    if let Some(path) = std::env::var_os("NEXO_TRACE") {
-        let us = start.elapsed().as_micros();
-        if let Ok(mut file) = OpenOptions::new().append(true).open(path) {
-            let _ = writeln!(file, "resume {stage} {us}us");
-        }
-    }
 }
