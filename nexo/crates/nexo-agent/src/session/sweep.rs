@@ -21,17 +21,23 @@ const META_LINE_MAX: u64 = 64 * 1024;
 ///   no live lock: moved to the trash, never deleted, so `restore` brings it back.
 /// - `<id>.jsonl.curator` with no session beside it, untouched for an hour (a move into or out of the trash
 ///   puts the two files down one after the other): removed, as the session would rebuild it.
+/// - `<id>.agents`, the folder of a session's sub-agent lanes, with no session beside it nor in the trash and
+///   nothing in it written for an hour: its lane files removed, and the folder with them.
 ///
 /// The trash folder is not looked into. Returns how many files it removed or moved. It reads the names of the
 /// folder and opens only the few files the names point at, so it belongs off the render path and off the
 /// path that starts a turn: `sweep_orphans_in_background`.
 pub fn sweep_orphans(dir: &Path) -> usize {
     let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
-    let names: Vec<String> = entries
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .collect();
+    let (mut names, mut folders) = (Vec::new(), Vec::new());
+    for e in entries.flatten() {
+        let Ok(name) = e.file_name().into_string() else { continue };
+        match e.file_type() {
+            Ok(t) if t.is_file() => names.push(name),
+            Ok(t) if t.is_dir() => folders.push(name),
+            _ => {}
+        }
+    }
     let mut done = 0;
     // the locks go before the sessions are looked at: a session whose lock was stale is free to move
     for name in &names {
@@ -54,6 +60,9 @@ pub fn sweep_orphans(dir: &Path) -> usize {
         } else if name.ends_with(".jsonl.curator") {
             done += usize::from(orphan_state_gone(dir, &path, name));
         }
+    }
+    for id in folders.iter().filter_map(|name| name.strip_suffix(".agents")) {
+        done += usize::from(orphan_lanes_gone(dir, id));
     }
     done
 }
@@ -158,6 +167,25 @@ fn empty_session_trashed(dir: &Path, path: &Path, id: &str) -> bool {
 fn orphan_state_gone(dir: &Path, state: &Path, name: &str) -> bool {
     let Some(session) = name.strip_suffix(".curator") else { return false };
     !dir.join(session).exists() && idle(state).is_some_and(|a| a > YOUNG) && std::fs::remove_file(state).is_ok()
+}
+
+/// The lanes of session `id` once that session is gone for good: it is neither in `dir` nor in the trash (a move
+/// there or back puts the session and its lanes down one after the other, and lanes that could not follow wait
+/// here for the session to come back), and neither the folder nor a file in it was written for an hour.
+fn orphan_lanes_gone(dir: &Path, id: &str) -> bool {
+    let name = format!("{id}.jsonl");
+    let session = dir.join(&name);
+    let lanes = lane::dir_of(&session);
+    let quiet = |p: &Path| idle(p).is_some_and(|a| a > YOUNG);
+    let Ok(inside) = std::fs::read_dir(&lanes) else { return false };
+    if session.exists() || trash_dir_in(dir).join(&name).exists() {
+        return false;
+    }
+    if !quiet(&lanes) || !inside.flatten().all(|e| quiet(&e.path())) {
+        return false;
+    }
+    lane::remove_all(&session);
+    !lanes.exists()
 }
 
 #[cfg(all(test, unix))]
@@ -317,5 +345,34 @@ mod tests {
         write_aged(&d.path().join("20261101-000002-abcd.jsonl"), "", hour);
         assert_eq!(sweep_orphans(d.path()), 1);
         assert!(!lonely.exists() && fresh.exists() && kept.exists());
+    }
+
+    #[test]
+    fn the_lanes_of_a_session_that_is_gone_go_when_nothing_wrote_them_for_an_hour() {
+        let d = tempfile::tempdir().unwrap();
+        let (hour, now) = (YOUNG + std::time::Duration::from_secs(60), std::time::Duration::from_secs(10));
+        // the folder of lanes of session `n`, made `made` ago, its one lane last written `written` ago
+        let lanes = |n: u8, made, written| {
+            let session = d.path().join(format!("20261101-00000{n}-abcd.jsonl"));
+            let folder = lane::dir_of(&session);
+            std::fs::create_dir(&folder).unwrap();
+            write_aged(&folder.join("a1.jsonl"), "{}\n", written);
+            std::fs::File::open(&folder).unwrap().set_modified(std::time::SystemTime::now() - made).unwrap();
+            (session, folder)
+        };
+        let (_, lonely) = lanes(0, hour, hour);
+        let (_, moved_now) = lanes(1, now, hour);
+        let (_, written_now) = lanes(2, hour, now);
+        let (session, kept) = lanes(3, hour, hour);
+        write_aged(&session, "", hour);
+        // lanes that could not follow their session into the trash wait for it to come back
+        let (session, waiting) = lanes(4, hour, hour);
+        std::fs::create_dir(trash_dir_in(d.path())).unwrap();
+        write_aged(&trash_dir_in(d.path()).join(session.file_name().unwrap()), "", hour);
+        assert_eq!(sweep_orphans(d.path()), 1);
+        assert!(!lonely.exists(), "the lanes of a session that is gone go, and their folder");
+        for left in [moved_now, written_now, kept, waiting] {
+            assert!(left.join("a1.jsonl").is_file(), "{} stays", left.display());
+        }
     }
 }

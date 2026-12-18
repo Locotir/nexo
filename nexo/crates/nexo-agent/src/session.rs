@@ -6,6 +6,9 @@
 //! map alone, for a changed tree), `stop` (the person stopped the latest
 //! request), `context` (the context policy that runs), `headless` (a program took the session over), and `reset`
 //! (the history was rewritten: what follows replaces what came before).
+//!
+//! The sub-agents a session starts each keep their own messages in a file of the folder `<id>.agents` beside it
+//! ([`lane`]). That folder goes where the session goes: to the trash and back, and away with it.
 
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
@@ -23,6 +26,7 @@ use nexo_core::GoalState;
 use serde::{Deserialize, Serialize};
 
 mod history;
+pub mod lane;
 mod transaction;
 pub use history::{history, HistorySnapshot};
 mod lock_file;

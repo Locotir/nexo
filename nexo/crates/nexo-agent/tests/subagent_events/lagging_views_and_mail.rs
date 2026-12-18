@@ -114,7 +114,8 @@ async fn a_view_can_ask_for_the_conversation_of_a_run() {
     assert!(evs.iter().all(|e| e.is_sub() || !matches!(e, AgentEvent::Notice { .. })));
     release(d.path(), "go");
     r.turn().await;
-    // the event is for the interface only: not in the session file
+    // the event is for the interface only: not in the session file. What the run said is kept once, in its own
+    // lane beside the session
     r.stop().await;
     let mut files = Vec::new();
     let mut stack = vec![PathBuf::from(std::env::var_os("NEXO_DATA_DIR").unwrap())];
@@ -124,10 +125,16 @@ async fn a_view_can_ask_for_the_conversation_of_a_run() {
             Err(_) => files.push(p),
         }
     }
+    let mut lanes = 0;
     for f in &files {
         let Ok(text) = std::fs::read_to_string(f) else { continue };
+        if is_lane(f) {
+            lanes += usize::from(text.contains("ASKED-THOUGHT-5"));
+            continue;
+        }
         assert!(!text.contains("ASKED-THOUGHT-5"), "{}", f.display());
     }
+    assert_eq!(lanes, 1, "the run's lane holds what it said");
 }
 
 #[tokio::test]

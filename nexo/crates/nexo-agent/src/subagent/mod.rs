@@ -44,6 +44,8 @@ use crate::client::{ModelClient, Target};
 #[cfg(test)]
 mod context_tests;
 mod guard;
+#[cfg(test)]
+mod lane_tests;
 mod launch;
 mod ledger;
 #[cfg(test)]
@@ -122,6 +124,22 @@ pub trait Host: Send + Sync {
     }
     /// The sub-agent is about to write `path`: what it holds now, for a rewind.
     async fn before_write(&self, _path: PathBuf) {}
+    /// Where a sub-agent started now starts from. None: an agent with no session behind it, whose sub-agents keep
+    /// no lane and read no conversation but their own.
+    async fn origin(&self) -> Option<Origin> {
+        None
+    }
+}
+
+/// Where a sub-agent starts from, taken once as it starts: the session it is started in, and the conversation
+/// as it stands at that moment.
+pub struct Origin {
+    /// The session's id and its file; none when it is saved nowhere, and the sub-agent then keeps no lane.
+    pub session: Option<(String, PathBuf)>,
+    /// The messages so far. The sub-agent may `recall` these (`p:m00042`), and none said after them.
+    pub history: Arc<Vec<Message>>,
+    /// Whether the agent that starts it is offered `recall`: only then is it told the lane's name with the report.
+    pub recall: bool,
 }
 
 /// Set once the agent's state exists (the tool is made before it).
@@ -138,6 +156,16 @@ struct Release {
 impl Drop for Release {
     fn drop(&mut self) {
         self.claims.release(&self.owner);
+    }
+}
+
+/// The clause that names a sub-agent's lane to the agent that started it. The lane is read when that agent
+/// asks, never sent to it.
+fn lane_note(id: &str, messages: usize) -> String {
+    match messages {
+        0 => String::new(),
+        1 => format!("\n\n[lane {id}: 1 message kept, recall {id}:m00001]"),
+        n => format!("\n\n[lane {id}: {n} messages kept, recall {id}:m00001 to {id}:m{n:05}]"),
     }
 }
 
@@ -224,6 +252,9 @@ pub struct SubAgent {
     /// The job ids of the workers this lead started. Held while a worker is counted and registered, so two calls
     /// at once cannot both take the last place.
     lead_workers: Arc<tokio::sync::Mutex<Vec<u32>>>,
+    /// The lane of the sub-agent this `task` tool belongs to (a lead's), once it has one: the lanes of the workers
+    /// it starts name it, and that lead alone among sub-agents reads them. Never set for the main agent's tool.
+    own_lane: Arc<OnceLock<String>>,
 }
 
 impl SubAgent {
@@ -268,6 +299,7 @@ impl SubAgent {
             launch_gate: Arc::new(tokio::sync::RwLock::new(())),
             lead: false,
             lead_workers: Default::default(),
+            own_lane: Default::default(),
         }
     }
 
@@ -383,12 +415,14 @@ impl SubAgent {
         set
     }
 
-    /// A clean start does not offer the shared-memory tools, even to custom profiles.
-    fn tools_for_launch(&self, profile: &Profile, start_clean: bool) -> ToolSet {
+    /// A clean start does not offer the shared-memory tools, even to custom profiles. `lane` is where the run
+    /// these tools are for puts the name of its lane, for the `task` of a lead.
+    fn tools_for_launch(&self, profile: &Profile, start_clean: bool, lane: &Arc<OnceLock<String>>) -> ToolSet {
         let mut all = self.tools_for(profile);
         // a lead is the one kind that delegates: its `task` starts workers, never another lead, and counts its own
         if profile.name == LEAD {
-            all.add(Arc::new(SubAgent { lead: true, lead_workers: Default::default(), ..self.clone() }));
+            let (lead_workers, own_lane) = (Default::default(), lane.clone());
+            all.add(Arc::new(SubAgent { lead: true, lead_workers, own_lane, ..self.clone() }));
         }
         if !start_clean {
             return all;

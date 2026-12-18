@@ -420,6 +420,12 @@ fn release(d: &Path, name: &str) {
     std::fs::write(d.join(name), "").unwrap();
 }
 
+/// Whether `file` is a sub-agent's lane (`<session>.agents/a1.jsonl`): the one place on disk a run's own
+/// conversation is kept.
+fn is_lane(file: &Path) -> bool {
+    file.parent().and_then(Path::extension).is_some_and(|x| x == "agents")
+}
+
 fn texts(m: &Message) -> String {
     m.text()
 }

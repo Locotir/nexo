@@ -155,10 +155,10 @@ fn clean_launch_excludes_shared_memory_even_when_profile_lists_it() {
         tools: Some(vec!["shared_memory_read".into(), "shared_memory_write".into(), "read".into()]),
         ..general
     };
-    let normal = sub.tools_for_launch(&profile, false);
+    let normal = sub.tools_for_launch(&profile, false, &Default::default());
     assert!(normal.get("shared_memory_read").is_some());
     assert!(normal.get("shared_memory_write").is_some());
-    let clean = sub.tools_for_launch(&profile, true);
+    let clean = sub.tools_for_launch(&profile, true, &Default::default());
     assert!(clean.get("shared_memory_read").is_none());
     assert!(clean.get("shared_memory_write").is_none());
     assert!(clean.get("read").is_some());
@@ -674,7 +674,7 @@ fn lead_tools() -> (SubAgent, ToolSet) {
 }
 
 fn named(sub: &SubAgent, kind: &str) -> ToolSet {
-    sub.tools_for_launch(&sub.profiles.iter().find(|p| p.name == kind).unwrap().clone(), false)
+    sub.tools_for_launch(&sub.profiles.iter().find(|p| p.name == kind).unwrap().clone(), false, &Default::default())
 }
 
 #[test]
@@ -697,7 +697,7 @@ fn the_task_of_a_lead_does_not_offer_lead_and_its_worker_has_no_task() {
     assert!(!spec.parameters["properties"]["agent"]["enum"].to_string().contains("lead"));
     // a worker is made from the same kinds: none of them has `task`
     for p in sub.profiles.iter().filter(|p| p.name != LEAD) {
-        assert!(sub.tools_for_launch(p, false).get("task").is_none(), "{}", p.name);
+        assert!(sub.tools_for_launch(p, false, &Default::default()).get("task").is_none(), "{}", p.name);
     }
 }
 

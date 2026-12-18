@@ -265,6 +265,8 @@ impl SubAgent {
         // batch of background starts would hold the turn (and the person's Esc or queued request) that long
         let brief_with =
             host.clone().filter(|_| !start_clean && self.brief.tokens > 0).map(|h| (h, self.brief.clone()));
+        // where this run's lane is named once it has one, for the `task` tool of a lead
+        let own_lane: Arc<OnceLock<String>> = Default::default();
         let mut run = Run {
             client: self.client.clone(),
             target: self.target.clone(),
@@ -273,7 +275,7 @@ impl SubAgent {
             effort: effort.map(str::to_owned),
             checkout: None,
             skill: skill.map(|s| (s.to_owned(), skill_arguments.unwrap_or("").to_owned())),
-            tools: self.tools_for_launch(&profile, start_clean),
+            tools: self.tools_for_launch(&profile, start_clean, &own_lane),
             profile,
             host,
             claims: ctx.claims.clone(),
@@ -285,6 +287,7 @@ impl SubAgent {
             label: own_words.lines().next().unwrap_or("").chars().take(60).collect(),
             bound_node: None,
             lease: None,
+            lane: None,
         };
         let writes = self.can_write(&run.profile);
         // an isolated one works in a worktree of its own, on its own branch
@@ -361,6 +364,39 @@ impl SubAgent {
         };
         let meter = sub.meter();
         run.sub = Some(sub);
+        // Where it starts from, taken now and not by the started job: the conversation as it stands at this call
+        // is all of it the sub-agent may ever read, and its lane lies beside the session that holds it.
+        let origin = match &run.host {
+            Some(h) => h.origin().await,
+            None => None,
+        };
+        if let Some((session, path)) = origin.as_ref().and_then(|o| o.session.as_ref()) {
+            let head = crate::session::lane::LaneHead {
+                id: String::new(),
+                parent: session.clone(),
+                parent_path: path.clone(),
+                seq_ceiling: origin.as_ref().map_or(0, |o| o.history.len()),
+                by: self.own_lane.get().cloned(),
+                run: run_id.clone(),
+                profile: run.profile.name.clone(),
+                provider: String::new(),
+                model: String::new(),
+                spawned: String::new(),
+            };
+            match crate::session::lane::Lane::start(path, head) {
+                Ok(lane) => {
+                    let _ = own_lane.set(lane.id().to_string());
+                    run.lane = Some(Arc::new(lane));
+                }
+                // a run never fails for its lane
+                Err(e) => tracing::warn!("sub-agent {run_id} keeps no lane beside {}: {e}", path.display()),
+            }
+        }
+        // the agent that started it is told the lane's name when it can read it: it is offered `recall`
+        let told = origin.as_ref().is_some_and(|o| o.recall);
+        let lane = run.lane.as_ref().filter(|_| told).map(|l| l.id().to_string());
+        // a clean start is given no conversation, so none to read either
+        let parent = origin.filter(|_| !start_clean).map(|o| o.history);
         let (hooks, agent_name) = (self.hooks.clone(), run.profile.name.clone());
         let (main_cwd, session_id, call_id) = (ctx.cwd.clone(), ctx.session_id.clone(), ctx.call_id.clone());
         let mut jctx = ictx;
@@ -423,7 +459,20 @@ impl SubAgent {
             if let Some(b) = &briefing {
                 say(b.line());
             }
-            let res = run.go(&prompt, briefing.as_ref(), &jctx, &say).await;
+            let res = run.go(&prompt, briefing.as_ref(), parent, &jctx, &say).await;
+            // its lane is closed, and flushed off the runtime, before anyone hears that it ended
+            let kept = match run.lane.clone() {
+                Some(l) => {
+                    let end = match &res {
+                        Ok(_) => crate::session::lane::LaneEnd::Ok,
+                        Err(_) if jctx.cancel.is_cancelled() => crate::session::lane::LaneEnd::Cancelled,
+                        Err(_) => crate::session::lane::LaneEnd::Error,
+                    };
+                    let closed = tokio::task::spawn_blocking(move || l.close(end).map(|n| (l.id().to_string(), n)));
+                    closed.await.ok().flatten().filter(|_| told)
+                }
+                None => None,
+            };
             let unread = run.sub.as_ref().map_or(0, |s| {
                 s.end(match &res {
                     Ok(_) => SubState::Ok,
@@ -438,7 +487,8 @@ impl SubAgent {
                 Some(wt) => tokio::task::spawn_blocking(move || worktree_note(&wt)).await.unwrap_or_default(),
                 None => String::new(),
             };
-            let tail = format!("{tail}{}", unread_note(unread));
+            let lane_note = kept.map_or_else(String::new, |(id, n)| lane_note(&id, n));
+            let tail = format!("{tail}{}{lane_note}", unread_note(unread));
             if let Ok(report) = &res {
                 for f in stop_hooks(&hooks, &main_cwd, &session_id, &agent_name, report).await {
                     say(f);
@@ -473,6 +523,6 @@ impl SubAgent {
             };
             let _ = tx.send(ended);
         });
-        Ok(Started { id, label, run_id, rx, attached, meter })
+        Ok(Started { id, label, run_id, rx, attached, meter, lane })
     }
 }

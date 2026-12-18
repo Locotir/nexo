@@ -138,6 +138,7 @@ mod tests {
             report_tokens: brief::REPORT_TOKENS,
             bound_node: None,
             lease: None,
+            lane: None,
         }
     }
 

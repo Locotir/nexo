@@ -6,6 +6,7 @@ impl Run {
         &self,
         prompt: &str,
         brief: Option<&Brief>,
+        parent: Option<Arc<Vec<Message>>>,
         ctx: &ToolContext,
         say: &(dyn Fn(String) + Send + Sync),
         cut: &mut Option<String>,
@@ -60,6 +61,9 @@ impl Run {
         if let Some(sub) = &self.sub {
             sub.target(name, &model, effort.as_deref());
         }
+        if let Some(lane) = &self.lane {
+            lane.begin(name, &model);
+        }
         let limits = crate::limits::resolve(name, &cfg, &model, None);
         // one set of prices for the reserve and for the bill, so what is held back is what is spent
         let prices = limits.pricing.or_else(|| cfg.pricing_for(&model));
@@ -100,6 +104,8 @@ impl Run {
             }
         }
         let names: Vec<String> = specs.iter().map(|s| s.name.clone()).collect();
+        // the conversation that sent it is its to read only where `recall` is offered; the copy is let go otherwise
+        let parent = parent.filter(|p| !p.is_empty() && names.iter().any(|n| n == "recall"));
         let system_tokens = crate::turn::fixed_tokens(&system, &specs);
         // the reply it asks for: the main agent's size, under its model's own limits; the task is cut to what its
         // window leaves
@@ -118,6 +124,13 @@ impl Run {
         if let Some(n) = note {
             parts.push(Part::text(format!("[nexo: {n}]")));
         }
+        if let Some(p) = &parent {
+            parts.push(Part::text(format!(
+                "[nexo: the conversation that sent you is yours to read as it stood then: `recall p:m{:05}` is its \
+                 last message, `p:m00001` its first]",
+                p.len()
+            )));
+        }
         // a task about a compiled program starts with the line a message of the person's about one carries, for the
         // tools this run is offered (see `ask_hint.rs`): the sub-agent sees no start note of the main agent's. The
         // `debug` of a read-only kind only looks at and steers a session another agent started (`tools_for`), so it
@@ -128,6 +141,7 @@ impl Run {
             parts.push(Part::text(l));
         }
         let mut messages = vec![Message::new(Role::User, parts)];
+        self.keep(&messages);
         if let Some((name, arguments)) = &self.skill {
             if ctx.cancel.is_cancelled() {
                 return Err("skill loading cancelled".into());
@@ -149,6 +163,7 @@ impl Run {
                 content: vec![Part::text(out.content)],
                 is_error: false,
             }]));
+            self.keep(&messages);
             if let Some(w) = limits.context_window {
                 let used = system_tokens + nexo_core::message::estimate_tokens(&messages) + u64::from(reply);
                 if used > u64::from(w) {
@@ -190,6 +205,8 @@ impl Run {
                     history_ver = history_ver.wrapping_add(1);
                 }
             }
+            // what the rounds before left and what was just added to the last message, before the request goes
+            self.keep(&messages);
             if !inbox_words.is_empty() {
                 // A policy may turn a large new user block into a recall pointer. Refuse an
                 // impossible mailbox delivery before that can hide its size or original words.
@@ -407,6 +424,11 @@ impl Run {
             }
             if calls.is_empty() || last {
                 let report = text.trim();
+                // the reply a run ends with is not one of its messages: the lane keeps it too, and whole
+                if let (Some(lane), false) = (&self.lane, report.is_empty()) {
+                    lane.record(&messages);
+                    lane.add(messages.len(), Message::assistant(text.clone()));
+                }
                 return if report.is_empty() {
                     Err(if let Some((n, why)) = &cut_at {
                         let again = why.as_ref().map(|w| format!(" (asking again with more room failed: {w})"));
@@ -495,6 +517,7 @@ impl Run {
                     }
                 } else {
                     let seen = &messages;
+                    let from = parent.as_deref().map(Vec::as_slice);
                     let locked = &unlocked;
                     // the hooks and permission asks of the group's calls come one at a time, in order, as in the main
                     // turn; only their runs overlap
@@ -502,7 +525,7 @@ impl Run {
                     let gate = &gate;
                     let runs = calls[i..end].iter().map(|(id, name, a)| async move {
                         if name == "recall" {
-                            crate::recall::answer(seen, a)
+                            self.recall(seen, from, a).await
                         } else if let Some(skill) = self.tools.locked_by(name, locked) {
                             ToolOutput::error(format!("`{name}` is not available yet: load skill {skill} first"))
                         } else {
@@ -560,6 +583,7 @@ impl Run {
             }
             messages.push(Message::new(Role::Assistant, asked));
             messages.push(Message::tool_results(results));
+            self.keep(&messages);
             // stopped during the round: no request of the next one is opened (it would be billed)
             if ctx.cancel.is_cancelled() {
                 return Err(stopped(&messages));

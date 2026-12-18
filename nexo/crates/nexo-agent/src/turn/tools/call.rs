@@ -223,7 +223,7 @@ pub(super) async fn run_call(
             };
             let t0 = Instant::now();
             let out = if name == "recall" {
-                crate::recall::answer_within(&state.lock().await.history, args, ctx.room)
+                recall(state, args, ctx.room).await
             } else if name == "goal_brief" {
                 goal_brief(state, args).await
             } else if let Some(recorded) = repeated_check(state, name, args, cwd).await {
@@ -426,4 +426,18 @@ pub(super) async fn run_call(
     };
     emit(events, AgentEvent::ToolDone { id: id.into(), output: output.clone(), elapsed_ms: 0 });
     (result(&output), false)
+}
+
+/// The answer to the main agent's `recall`: a message of its own conversation, or, with a lane before the name
+/// (`a3:m00002`), one of a sub-agent it started, read from that lane's file as it stands.
+async fn recall(state: &Shared, args: &Value, room: Option<nexo_core::ResultRoom>) -> ToolOutput {
+    let name = args.get("message").and_then(Value::as_str).unwrap_or_default();
+    if crate::recall::lane_of(name).is_none() {
+        return crate::recall::answer_within(&state.lock().await.history, args, room);
+    }
+    // a lane is a file: read off the runtime, and not under the session lock
+    let (session, args) = (state.lock().await.session.path().to_path_buf(), args.clone());
+    tokio::task::spawn_blocking(move || crate::recall::answer_lane(&session, None, &args, room))
+        .await
+        .unwrap_or_else(|e| ToolOutput::error(format!("recall did not finish: {e}")))
 }

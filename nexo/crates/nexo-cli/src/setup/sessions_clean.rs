@@ -228,10 +228,10 @@ fn move_to_trash_in(dir: &Path, plan: &Prune, out: &mut impl Write) -> std::io::
     Ok(0)
 }
 
-/// The files in the trash that belong to a session not written for the age, deleted for good. The age of a
-/// file in the trash counts from the day it was moved there (`trash_in` sets that time), so a session that was
-/// deleted yesterday is not lost by a prune of what is older than 90 days. Files trashed by an older nexo still
-/// carry the time of their last write.
+/// The files in the trash that belong to a session not written for the age, deleted for good, a session with the
+/// lanes of its sub-agents (its folder `<id>.agents`). The age of a file in the trash counts from the day it was
+/// moved there (`trash_in` sets that time), so a session that was deleted yesterday is not lost by a prune of what
+/// is older than 90 days. Files trashed by an older nexo still carry the time of their last write.
 fn empty_trash_in(dir: &Path, plan: &Prune, out: &mut impl Write) -> std::io::Result<i32> {
     let bin = session::trash_dir_in(dir);
     let files = files_of(&bin);
@@ -266,6 +266,10 @@ fn empty_trash_in(dir: &Path, plan: &Prune, out: &mut impl Write) -> std::io::Re
             Ok(()) => {
                 gone += 1;
                 freed += len;
+                // what its sub-agents wrote is of no use without it
+                if path.extension().is_some_and(|x| x == "jsonl") {
+                    freed += session::lane::remove_all(path);
+                }
             }
             Err(e) => writeln!(out, "{}: not deleted: {e}", path.display())?,
         }
@@ -421,5 +425,21 @@ mod tests {
         );
         assert!(bin.join("20260101-000002-bbbb.jsonl").is_file(), "a young one stays");
         assert!(bin.join("20260101-000002-bbbb.jsonl.curator").is_file());
+    }
+
+    #[test]
+    fn a_session_deleted_for_good_takes_the_lanes_of_its_sub_agents_with_it() {
+        let d = tempfile::tempdir().unwrap();
+        let bin = session::trash_dir_in(d.path());
+        let lanes = |id: &str| session::lane::dir_of(&bin.join(format!("{id}.jsonl")));
+        for (id, age) in [("20260101-000001-aaaa", 200u32), ("20260101-000002-bbbb", 20)] {
+            session_file(&bin, id, age * DAY, false, None, 0);
+            std::fs::create_dir(lanes(id)).unwrap();
+            std::fs::write(lanes(id).join("a1.jsonl"), vec![b'x'; 2048]).unwrap();
+        }
+        let said = run(d.path(), &Prune { empty_trash: true, yes: true, ..plan(90) });
+        assert!(said.contains("1 files deleted from the trash (2.") && said.contains("KB)"), "{said}");
+        assert!(!lanes("20260101-000001-aaaa").exists(), "no lane outlives its session");
+        assert!(lanes("20260101-000002-bbbb").join("a1.jsonl").is_file(), "a young one keeps its own");
     }
 }

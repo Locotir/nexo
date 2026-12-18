@@ -61,6 +61,7 @@ async fn late_login_is_guarded_and_the_usage_crossing_event_limit_is_preserved()
             report_tokens: brief::REPORT_TOKENS,
             bound_node: None,
             lease: None,
+            lane: None,
         };
         let mut req = ModelRequest::new("m", "", vec![]);
         req.max_tokens = 128;

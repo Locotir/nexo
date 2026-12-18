@@ -201,7 +201,8 @@ async fn sub_agent_events_are_not_written_to_the_session_and_what_a_run_spends_i
         .unwrap();
     assert_eq!(session_cost, ended.cost_usd, "the run's figure is part of the total, not added to it");
     r.stop().await;
-    // the session file holds the conversation of the main agent, none of the sub-agent's
+    // the session file holds the conversation of the main agent, none of the sub-agent's: that one is kept once,
+    // in the run's own lane beside the session
     let (mut files, mut stack) = (Vec::new(), vec![PathBuf::from(std::env::var_os("NEXO_DATA_DIR").unwrap())]);
     while let Some(p) = stack.pop() {
         match std::fs::read_dir(&p) {
@@ -209,11 +210,17 @@ async fn sub_agent_events_are_not_written_to_the_session_and_what_a_run_spends_i
             Err(_) => files.push(p),
         }
     }
-    let mut seen_report = false;
+    let (mut seen_report, mut lanes) = (false, 0);
     for f in &files {
         let Ok(text) = std::fs::read_to_string(f) else { continue };
+        if is_lane(f) {
+            lanes += usize::from(text.contains("SECRET-NUDGE-42") && text.contains("SUB-THOUGHT-77"));
+            continue;
+        }
         assert!(!text.contains("SECRET-NUDGE-42") && !text.contains("SUB-THOUGHT-77"), "{}", f.display());
         seen_report |= text.contains("NOTED-REPORT-ONLY-IN-THE-SESSION-TEST");
     }
     assert!(seen_report, "the session file was found and holds the marker only this test writes");
+    // (another test here says the same words to a run of its own)
+    assert!(lanes >= 1, "the run's lane holds what it said and what the person wrote to it");
 }

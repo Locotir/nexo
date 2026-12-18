@@ -3,10 +3,12 @@ use super::*;
 impl Run {
     /// The report, or why there is none. `say` gets a line per step. When the task did not fit the model's
     /// window and was cut, the report (or the failure) ends with that fact, as the sub-agent's first message has it.
+    /// `parent`: the conversation that sent it, as it stood then, which it may `recall` from (none: none to read).
     pub(in crate::subagent) async fn go(
         &self,
         prompt: &str,
         brief: Option<&Brief>,
+        parent: Option<Arc<Vec<Message>>>,
         ctx: &ToolContext,
         say: &(dyn Fn(String) + Send + Sync),
     ) -> Result<String, String> {
@@ -30,7 +32,7 @@ impl Run {
                 }
             });
         }
-        let res = self.rounds(prompt, brief, ctx, say, &mut cut).await;
+        let res = self.rounds(prompt, brief, parent, ctx, say, &mut cut).await;
         beating.store(false, std::sync::atomic::Ordering::Relaxed);
         if let (Some((proj, nid, _)), Some(_)) = (&self.bound_node, &self.lease) {
             let (proj, nid) = (proj.clone(), nid.clone());

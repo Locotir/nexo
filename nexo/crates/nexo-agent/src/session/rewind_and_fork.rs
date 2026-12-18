@@ -6,6 +6,7 @@ impl Session {
     /// file next to it and renamed over it, so a crash leaves either the old
     /// file or the new one, never half of each. Usage and cost stay: they
     /// were spent. When the file cannot be rewritten, memory is left as it was, matching the file.
+    /// The lanes of the sub-agents the dropped messages started stay beside it: a name is never given out again.
     pub fn rewind(&mut self, keep: usize) -> anyhow::Result<()> {
         let keep = keep.min(self.messages.len());
         let (messages, stamps, marks, outputs, stop) =
@@ -245,6 +246,10 @@ impl Session {
         // saved, so it starts without a file and the tool reads its list from the messages kept, as it opens it
         if keep == self.messages.len() {
             copy_todo(&dir, &self.meta.id, &f.meta.id);
+        }
+        // the lanes of the sub-agents the copied messages started, which their reports name
+        if f.file.is_some() {
+            lane::share(&self.path, &f.path);
         }
         Ok(f)
     }

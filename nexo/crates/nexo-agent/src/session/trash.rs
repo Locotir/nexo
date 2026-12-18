@@ -25,6 +25,8 @@ pub fn trash_in(dir: &Path, id: &str) -> anyhow::Result<PathBuf> {
     move_session_with_state(&from, &to)?;
     mark_trashed(&to);
     move_todo(dir, &trash_dir_in(dir), id);
+    // after the session: lanes that do not follow it wait here, where a restore finds them again
+    lane::move_with(&from, &to);
     Ok(to)
 }
 
@@ -52,7 +54,12 @@ pub fn restore_in(dir: &Path, id: &str) -> anyhow::Result<PathBuf> {
     if to.exists() {
         anyhow::bail!("a session {id} is already there");
     }
-    move_session_with_state(&from, &to)?;
+    // the lanes go first, as they go last into the trash: cut short between the two, none is left behind in it
+    lane::move_with(&from, &to);
+    if let Err(e) = move_session_with_state(&from, &to) {
+        lane::move_with(&to, &from);
+        return Err(e);
+    }
     move_todo(&trash_dir_in(dir), dir, id);
     Ok(to)
 }

@@ -197,14 +197,18 @@ impl Tool for SubAgent {
             start_clean,
             bound_node: bound_owned.as_ref().map(|(p, n)| (p.as_str(), n.as_str())),
         };
-        let Started { id, label, run_id, rx, attached, .. } = match self.launch(launch, ctx).await {
+        let Started { id, label, run_id, rx, attached, lane, .. } = match self.launch(launch, ctx).await {
             Ok(s) => s,
             Err(why) => return ToolOutput::error(why),
         };
         let mut rx = rx;
         if asked {
+            // its lane can be read while it works; the report names it again, with how much it holds
+            let lane = lane.map_or_else(String::new, |l| {
+                format!(" Its lane is {l}: recall {l}:m00001 onward for what it has written so far.")
+            });
             return ToolOutput::ok(format!(
-                "Started sub-agent job {id} ({name}): \"{label}\". Its report arrives when it ends; no need to poll."
+                "Started sub-agent job {id} ({name}): \"{label}\". Its report arrives when it ends; no need to poll.{lane}"
             ));
         }
         let gone = async {

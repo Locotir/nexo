@@ -272,6 +272,42 @@ pub(super) struct Run {
     pub(super) bound_node: Option<BoundNode>,
     /// Lease token of a node claimed through a work run; heartbeats and the report carry it.
     pub(super) lease: Option<String>,
+    /// Its lane beside the session, where every message it adds is written as it goes (none: no session to lie
+    /// beside, or the lane could not be made; the run is the same without it).
+    pub(super) lane: Option<Arc<crate::session::lane::Lane>>,
+}
+
+impl Run {
+    /// Writes to the lane what `messages` holds that it does not, when the run keeps one.
+    fn keep(&self, messages: &[Message]) {
+        if let Some(lane) = &self.lane {
+            lane.record(messages);
+        }
+    }
+
+    /// The answer to a `recall` call of this run: one of its own messages (`m00042`), one of the conversation that
+    /// sent it as that stood then (`p:m00042`), or one of a sub-agent this run started itself (`a3:m00002`).
+    async fn recall(&self, own: &[Message], parent: Option<&[Message]>, args: &Value) -> ToolOutput {
+        let name = args.get("message").and_then(Value::as_str).unwrap_or_default();
+        match crate::recall::lane_of(name) {
+            None if parent.is_some() => crate::recall::answer_sub(own, args),
+            None => crate::recall::answer(own, args),
+            Some((lane, _)) if lane.eq_ignore_ascii_case(crate::recall::PARENT) => {
+                crate::recall::answer_parent(parent, args)
+            }
+            Some(_) => {
+                // a lane is a file: read off the runtime. With no lane of its own it started none to read
+                let (session, by) = match &self.lane {
+                    Some(l) => (l.session().to_path_buf(), l.id().to_string()),
+                    None => Default::default(),
+                };
+                let args = args.clone();
+                tokio::task::spawn_blocking(move || crate::recall::answer_lane(&session, Some(&by), &args, None))
+                    .await
+                    .unwrap_or_else(|e| ToolOutput::error(format!("recall did not finish: {e}")))
+            }
+        }
+    }
 }
 
 mod lifecycle;

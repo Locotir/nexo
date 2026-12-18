@@ -301,6 +301,18 @@ impl crate::subagent::Host for StateHost {
         }
     }
 
+    async fn origin(&self) -> Option<crate::subagent::Origin> {
+        let state = self.state.upgrade()?;
+        let st = state.lock().await;
+        // a session saved nowhere has an empty path: its sub-agents keep no lane
+        let path = st.session.path();
+        let session = path.file_name().is_some().then(|| (st.session.id().to_string(), path.to_path_buf()));
+        let recall = st.policy.recall()
+            && st.tools.get("recall").is_some()
+            && !prompt::left_out(super::start::window_of(&st.limits), "recall");
+        Some(crate::subagent::Origin { session, history: st.history.shared(), recall })
+    }
+
     /// A sub-agent's write is put back by a rewind like the main agent's.
     async fn before_write(&self, path: PathBuf) {
         if let Some(state) = self.state.upgrade() {

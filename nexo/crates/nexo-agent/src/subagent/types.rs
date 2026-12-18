@@ -39,6 +39,8 @@ pub(crate) struct Started {
     pub attached: Arc<AtomicBool>,
     /// What it has spent so far; stays readable when the registry lets go of the run.
     pub meter: nexo_core::subs::SubMeter,
+    /// Its lane, when it keeps one that the agent that started it can read.
+    pub lane: Option<String>,
 }
 
 /// How a sub-agent's run ended, for the call that waits for it.
