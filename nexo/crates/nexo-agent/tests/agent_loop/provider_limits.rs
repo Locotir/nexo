@@ -115,7 +115,7 @@ async fn a_window_learned_when_the_estimate_has_the_whole_reply_fitting_compacts
 
 /// The window of the sessions below, in tokens (over 32k, where the prompt stays whole).
 const WINDOW: u32 = 40_000;
-/// Messages of about 3500 estimated tokens that fill the view of a session at `WINDOW`.
+/// Messages of about 2800 estimated tokens that fill the view of a session at `WINDOW`.
 const FAT_TURNS: usize = 10;
 
 /// A scripted reply with no usage: nexo goes by its own estimate alone, so no count teaches it a ratio.
@@ -127,8 +127,16 @@ fn answers(n: usize) -> Vec<Reply> {
     (0..n).map(|_| Reply::Events(bare(text("ok")))).collect()
 }
 
+/// About 2800 tokens of prose, as the estimate (4 characters a token) and a tokenizer both count it, marked as message
+/// `i` every hundred words.
 fn fat_message(i: usize) -> String {
-    (0..1_400).map(|j| format!("w{i}x{j} ")).collect()
+    const WORDS: [&str; 16] = [
+        "the", "request", "carries", "a", "long", "message", "about", "window", "views", "and", "their", "history",
+        "which", "nexo", "keeps", "whole",
+    ];
+    (0..1_900)
+        .map(|j| if j % 100 == 0 { format!("w{i}x{j} ") } else { format!("{} ", WORDS[(j * 7 + i * 3) % 16]) })
+        .collect()
 }
 
 /// A curator session, at `window` when given, with `turns` long messages answered.
@@ -296,7 +304,7 @@ async fn the_same_window_named_again_gets_a_smaller_curated_view_and_no_summary(
         })
         .collect();
     // The second error names a count three times the estimate of the smaller view, so the second view is smaller than
-    // the person's newest message (about 3500 tokens). Their message stays the last one, with its time note, and what
+    // the person's newest message (about 2800 tokens). Their message stays the last one, with its time note, and what
     // does not fit is named as left out with the way to get it (the curator's cut of a text that does not fit the window,
     // never a summary): it is whole or it says what was left.
     let last = reqs[9].messages.last().expect("a message").text();

@@ -158,6 +158,8 @@ impl Run {
         }
         let opening = messages[0].clone();
         let mut tok_ratio: Option<f64> = None;
+        // what this run's requests take, measured on the bodies they go out as
+        let meters = crate::meter::Meters::default();
         // Completion Gate retries for node-bound workers that try to end without calling `node_report`.
         let mut gate_nudges: u8 = 0;
         // one id for every round of this run: its own prefix, apart from the parent's and the other runs'
@@ -195,15 +197,14 @@ impl Run {
                 let mut minimum = ModelRequest::new(model.clone(), system.clone(), inbox_words);
                 minimum.tools = specs.clone();
                 minimum.max_tokens = reply.min(crate::limits::REPLY_FLOOR);
-                admit_request(&mut minimum, &limits, tok_ratio)
+                admit_request(&mut minimum, &limits, &meters, &cfg)
                     .map_err(|why| format!("{why}{}", progress(&messages, round, rounds)))?;
             }
             policy.tools(&names);
             let ratio_base = tok_ratio.or_else(|| compact.then_some(4.0 / 3.0));
-            let (overhead, has_opaque) =
-                crate::turn::message_overheads(&messages, crate::turn::sent_protocol(&cfg), &model, ratio_base);
+            let overhead = crate::turn::reasoning_overheads(&meters, &cfg, &model, &messages, ratio_base);
             policy.msg_overhead(overhead);
-            let ratio = if has_opaque { ratio_base.map(|r| r.max(1.0)) } else { ratio_base };
+            let ratio = ratio_base;
             if let Some(w) = limits.context_window.filter(|w| *w > reply) {
                 policy.window(crate::turn::view_window(w - reply, ratio));
             }
@@ -252,7 +253,7 @@ impl Run {
             if req.reasoning.is_none() {
                 req.named_effort.clone_from(&effort);
             }
-            let (sent_tokens, output_room) = admit_request(&mut req, &limits, tok_ratio)
+            let (sent_tokens, output_room) = admit_request(&mut req, &limits, &meters, &cfg)
                 .map_err(|why| format!("{why}{}", progress(&messages, round, rounds)))?;
             // a round whose reply broke off is asked again whole: no call of it ran yet, so nothing is
             // done twice, and the rounds before it (files written, commands run) are not thrown away
@@ -304,7 +305,7 @@ impl Run {
                 }
                 if got.is_ok() && !usage.is_empty() {
                     policy.usage(usage.cache_read, usage.total_input());
-                    tok_ratio = crate::turn::learn_ratio(tok_ratio, sent_tokens, usage.total_input());
+                    tok_ratio = crate::turn::learn_counts(&meters, &cfg, &req, usage.total_input(), tok_ratio);
                 }
                 if got.is_err() {
                     if let Some(s) = &self.sub {

@@ -219,6 +219,8 @@ impl Runtime {
             last_person_at: resumed_at,
             turn_start: 0,
             page_rounds: None,
+            meters: Default::default(),
+            sent: Default::default(),
             person_turn_version: None,
             person_at: 0,
             turn_words_tokens: 0,

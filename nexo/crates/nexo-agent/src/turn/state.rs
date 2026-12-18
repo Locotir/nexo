@@ -177,6 +177,10 @@ pub(super) struct State {
     /// next automatic one waits until the history has grown past that by the same margin.
     pub(super) compact_failed_at: Option<u64>,
     pub(super) tok_ratio: Option<f64>,
+    /// The counts of what requests take, measured on the bodies they go out as (`crate::meter`), per model.
+    pub(crate) meters: crate::meter::Meters,
+    /// The meter's count of the last request built, as its body goes out.
+    pub(super) sent: crate::meter::Count,
     /// The estimate (4 characters a token, as `est_sent`) of the smallest request the provider refused as too long
     /// without a number (neither its window nor the request's size), under the curator: every view stays under three
     /// quarters of it (`refused_cap`) and a request not smaller than it is not sent (`known_too_long`). Kept for the

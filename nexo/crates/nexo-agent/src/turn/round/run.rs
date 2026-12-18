@@ -151,9 +151,10 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
         // what is in flight counts against the limits, and a reply the rest of the budget could not pay is asked
         // for shorter: the request goes out with the cap this leaves
         let flight = {
-            // counting a long request takes a moment: once per round, and not under the lock the screen reads
-            let ratio = state.lock().await.tok_ratio;
-            let input = crate::cpu::run(|| super::token_count::estimate(&req, ratio));
+            // counting a long request takes a moment: once per round, and not under the lock the screen reads. The
+            // likeliest count of the body as it goes out, the provider's own where it reaches (`crate::meter`)
+            let meters = state.lock().await.meters.clone();
+            let input = crate::cpu::run(|| window_fit::count(&meters, &cfg, &req).best);
             let mut st = state.lock().await;
             st.estimated_input = Some(input);
             let priced = request_pricing;
@@ -328,7 +329,7 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
             // the input is what was sent (estimated, in the provider's count), split between cached and not
             // like the last billed call; with none before, all of it is uncached
             let st = state.lock().await;
-            let sent = (st.est_sent as f64 * st.tok_ratio.unwrap_or(1.0)).round() as u64;
+            let sent = st.sent.best;
             let cached = match st.last_call {
                 Some(l) if l.total_input() > 0 => {
                     (sent as f64 * l.cache_read as f64 / l.total_input() as f64).round() as u64
@@ -453,8 +454,7 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
                 // persists `tok_ratio` for `-c` resumes without waiting for a second round.
                 if !estimated {
                     st.policy.usage(call.cache_read, call.total_input());
-                    let est_for_ratio = window_fit::text_estimate(&req, window_fit::sent_protocol(&cfg));
-                    st.tok_ratio = learn_ratio(st.tok_ratio, est_for_ratio, call.total_input());
+                    st.tok_ratio = window_fit::learn_counts(&st.meters, &cfg, &req, call.total_input(), st.tok_ratio);
                     st.last_call = Some(call);
                 }
                 // Bill at the original request's prices, including when they were unknown.

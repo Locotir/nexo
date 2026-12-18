@@ -474,11 +474,21 @@ async fn a_big_read(w: Option<u32>, policy: &str) -> (Vec<ModelRequest>, Vec<Age
     (client.requests(), evs)
 }
 
-/// Check the request captured at the provider boundary, not the size of the Race view reported to the UI.
-fn assert_fits(r: &ModelRequest, window: u32, ratio: f64) {
-    let estimate = fixed_tokens(r) + nexo_core::message::estimate_tokens(&r.messages);
-    let input = (estimate as f64 * ratio).ceil() as u64;
-    assert!(input + u64::from(r.max_tokens) <= u64::from(window), "{input} input + {} reply > {window}", r.max_tokens);
+/// Check the request captured at the provider boundary, not the size of the Race view reported to the UI: its body
+/// as the mock provider gets it, in BPE tokens.
+fn assert_fits(r: &ModelRequest, window: u32) {
+    assert_fits_as(r, window, &nexo_core::ProviderConfig::new("mock", "http://mock", None));
+}
+
+/// [`assert_fits`] of the body `cfg`'s protocol sends.
+fn assert_fits_as(r: &ModelRequest, window: u32, cfg: &nexo_core::ProviderConfig) {
+    let input = nexo_agent::measure(cfg, r);
+    assert!(
+        input + u64::from(r.max_tokens) <= u64::from(window),
+        "{}: {input} input + {} reply > {window}",
+        cfg.protocol,
+        r.max_tokens
+    );
 }
 
 #[tokio::test]
@@ -488,7 +498,7 @@ async fn a_64k_read_under_the_plain_policy_at_8k_is_sent_from_the_curators_view_
     assert_eq!(end_of(&evs), TurnEnd::Done);
     assert_eq!(reqs.len(), 2, "the request after the read actually went to the model");
     for req in &reqs {
-        assert_fits(req, 8_000, 4.0 / 3.0);
+        assert_fits(req, 8_000);
     }
     let last = &reqs[1];
     assert!(last.max_tokens >= 256, "the reply keeps room for a call: {}", last.max_tokens);
@@ -516,7 +526,7 @@ async fn an_impossible_message_never_reaches_the_provider_or_blocks_the_next_tur
         assert_eq!(end_of(&r.turn().await), TurnEnd::Done);
         let first = client.requests();
         assert_eq!(first.len(), 1);
-        assert_fits(&first[0], 8_000, cold);
+        assert_fits(&first[0], 8_000);
         assert!(((fixed_tokens(&first[0]) + message_tokens) as f64 * cold).ceil() as u64 > 8_000);
         let history = || nexo_agent::Session::open(&id).unwrap().messages().to_vec();
         let prefix = history();
@@ -545,7 +555,7 @@ async fn an_impossible_message_never_reaches_the_provider_or_blocks_the_next_tur
         let reqs = client.requests();
         assert_eq!(reqs.len(), 2, "{policy}: exactly one new provider call");
         assert_eq!(reqs[1].session_id.as_deref(), Some(id.as_str()));
-        assert_fits(&reqs[1], 8_000, cold);
+        assert_fits(&reqs[1], 8_000);
         assert!(reqs[1].messages.iter().any(|m| m.is_person() && nexo_core::agent::person_words(&m.text()) == "ping"));
         r.stop().await;
         let after = history();
@@ -589,14 +599,14 @@ async fn curator_fits_a_batch_of_24_large_results_before_asking_the_model_again(
     assert!(evs.iter().any(|e| matches!(e, AgentEvent::Context { policy, .. } if policy == "curator")));
     let reqs = client.requests();
     let first = &reqs[0];
-    assert_fits(first, WINDOW, 4.0 / 3.0);
+    assert_fits(first, WINDOW);
     // The first (small) request is sent whole. Its provider usage is the only calibration sample.
     let est = fixed_tokens(first) + nexo_core::message::estimate_tokens(&first.messages);
     assert!(est >= 500);
     let ratio = (COUNTED_INPUT as f64 / est as f64).clamp(0.5, 3.0);
     assert!(ratio > 4.0 / 3.0, "the calibration must matter here: {ratio}");
     for next in &reqs[1..] {
-        assert_fits(next, WINDOW, ratio);
+        assert_fits(next, WINDOW);
     }
     assert_eq!((end_of(&evs), text_of(&evs).as_str()), (TurnEnd::Done, "checked all sections"));
     assert_eq!(reqs.len(), 2, "the batch was fitted without another user turn or a provider retry");
@@ -1084,7 +1094,7 @@ async fn audit_irreducible_image_admission() {
             );
             assert_eq!(end_of(&next), TurnEnd::Done);
             for req in client.requests() {
-                assert_fits(&req, 8_000, 4.0 / 3.0);
+                assert_fits(&req, 8_000);
             }
             let recovered = nexo_agent::Session::open(&id).unwrap().messages().to_vec();
             assert!(recovered.starts_with(&history));
@@ -1127,7 +1137,7 @@ async fn audit_irreducible_image_admission() {
             );
             assert!(reqs[0].messages.iter().any(|m| m.text().contains("keep all six current images and these words")));
             assert!(nexo_agent::Session::open(&id).unwrap().messages().starts_with(&saved));
-            assert_fits(&reqs[0], 64_000, 1.0);
+            assert_fits(&reqs[0], 64_000);
             resumed.stop().await;
         }
     }
@@ -1163,7 +1173,7 @@ async fn audit_one_image_control_admission() {
         );
         assert_eq!(images, 1);
         assert_eq!(end_of(&evs), TurnEnd::Done);
-        assert_fits(req, 8_000, 4.0 / 3.0);
+        assert_fits(req, 8_000);
         r.stop().await;
     }
 }
@@ -1216,7 +1226,7 @@ async fn audit_single_irreducible_image_at_2500() {
                     req.max_tokens,
                     (raw as f64 * (4.0 / 3.0)).ceil() as u64 + u64::from(req.max_tokens)
                 );
-                assert_fits(req, 2500, 4.0 / 3.0);
+                assert_fits(req, 2500);
             }
             r.stop().await;
         }
@@ -1274,7 +1284,7 @@ async fn audit_boundary_duplicate_humans_current_media_and_rewind() {
             "{policy}: only obsolete media dropped, current image intact"
         );
         assert!(sent[0].messages.iter().any(|m| m.text().contains("identical words")));
-        assert_fits(&sent[0], 8_000, 4.0 / 3.0);
+        assert_fits(&sent[0], 8_000);
         let saved = nexo_agent::Session::open(&id).unwrap().messages().to_vec();
         assert!(saved.starts_with(&original));
         assert_eq!(pictures(&saved).len(), 13);
@@ -1288,7 +1298,7 @@ async fn audit_boundary_duplicate_humans_current_media_and_rewind() {
         assert_eq!(sent.len(), 2);
         assert!(pictures(&sent[1].messages).is_empty());
         assert!(sent[1].messages.iter().any(|m| m.text().contains("ping after rewind")));
-        assert_fits(&sent[1], 8_000, 4.0 / 3.0);
+        assert_fits(&sent[1], 8_000);
         let saved = nexo_agent::Session::open(&id).unwrap().messages().to_vec();
         assert_eq!(saved[0], duplicate);
         r.stop().await;
@@ -1352,7 +1362,7 @@ async fn audit_image_recovery_preserves_prior_instructions_and_tool_ids() {
                     // Old images must not restore the oversized raw prefix over that view.
                     assert_eq!(end_of(&evs), TurnEnd::Done, "{policy}: {:?}", notices(&evs));
                     assert_eq!(sent.len(), 1);
-                    assert_fits(&sent[0], 8_000, 4.0 / 3.0);
+                    assert_fits(&sent[0], 8_000);
                     assert!(sent[0].messages.iter().any(|m| m.text().contains("ping: obey previous instructions")));
                     assert!(nexo_core::message::is_well_formed(&sent[0].messages));
                 }
@@ -1366,7 +1376,7 @@ async fn audit_image_recovery_preserves_prior_instructions_and_tool_ids() {
                 expected.push(saved[original.len()].clone());
                 assert_eq!(sent[0].messages, expected, "{policy}: only historical image parts may change");
                 assert!(nexo_core::message::is_well_formed(&sent[0].messages));
-                assert_fits(&sent[0], 8_000, 4.0 / 3.0);
+                assert_fits(&sent[0], 8_000);
             }
             r.stop().await;
         }
@@ -1448,7 +1458,7 @@ async fn audit_review_image_recovery_tool_round_and_opaque_budget() {
                     omit_images(&mut expected[0].content);
                     assert_eq!(req.messages, expected, "{policy}: complete turn and instructions preserved");
                     assert!(nexo_core::message::is_well_formed(&req.messages));
-                    assert_fits(req, 8_000, 4.0 / 3.0);
+                    assert_fits(req, 8_000);
                     if i == 1 {
                         assert!(
                             req.messages.iter().any(|m| m.content.iter().any(|p| {
@@ -1532,7 +1542,7 @@ async fn audit_followup_small_signature_and_internal_continuation() {
                 omit_images(&mut expected[0].content);
                 assert_eq!(req.messages, expected, "{policy}: complete raw turn/protocol");
                 assert!(nexo_core::message::is_well_formed(&req.messages));
-                assert_fits(&req, 8_000, 4.0 / 3.0);
+                assert_fits(&req, 8_000);
             }
             r.stop().await;
         }
@@ -1590,7 +1600,7 @@ async fn audit_image_only_history_recovers_with_nonempty_tool_results() {
         assert_eq!(sent[0].messages, expected, "{policy}: preserve roles, order and tool metadata");
         assert!(nexo_core::message::is_well_formed(&sent[0].messages));
         assert!(sent[0].messages.iter().all(|m| !m.content.is_empty()));
-        assert_fits(&sent[0], 8_000, 4.0 / 3.0);
+        assert_fits(&sent[0], 8_000);
         assert!(nexo_agent::Session::open(&id).unwrap().messages().starts_with(&original));
         r.stop().await;
     }
@@ -1994,7 +2004,7 @@ async fn audit_historical_image_and_oversized_current_result() {
             "{policy}: only historical image and oversized current body may change"
         );
         assert!(nexo_core::message::is_well_formed(&outgoing.messages));
-        assert_fits(outgoing, 8_000, 4.0 / 3.0);
+        assert_fits(outgoing, 8_000);
         r.stop().await;
     }
 }
@@ -2193,13 +2203,10 @@ async fn audit_current_foreign_reasoning_cold_loop_serializer_omission() {
             let mut without_foreign = outgoing.clone();
             without_foreign.messages[reasoning_message].content.retain(|p| p != &foreign);
             assert_eq!(actual, body(&without_foreign), "{policy}/{protocol}: omission must be exact on the real wire");
-            // Independent admission arithmetic: all replies are uncounted, so this cold
-            // 8k session uses the 4/3 fallback ratio, not a learned provider ratio.
-            // Once the serializer-omitted block is removed there is no opaque reserve.
-            // This is the documented heuristic, NOT serialized wire bytes as tokens.
-            let estimated_input =
-                fixed_tokens(&without_foreign) + nexo_core::message::estimate_tokens(&without_foreign.messages);
-            let admitted_input = (estimated_input as f64 * (4.0 / 3.0)).ceil() as u64;
+            // Independent admission arithmetic: all replies are uncounted, so nothing was learned and the request is
+            // its body as it goes out, in BPE tokens; the session admits it at its upper count, never less. The
+            // serializer-omitted block is not in that body, so it takes nothing.
+            let admitted_input = nexo_agent::measure(&provider, outgoing);
             let room = 8_000u64.checked_sub(admitted_input).expect("estimated input must fit");
             let ceiling = outgoing.output_ceiling.expect("known window must set an output ceiling");
             assert!(u64::from(ceiling) <= room, "{policy}/{protocol}: ceiling {ceiling} exceeds remaining {room}");
@@ -2335,7 +2342,7 @@ async fn mixed_image_tool_result_survives_small_window_wire_protocols() {
         let sent = client.requests();
         assert_eq!(sent.len(), 2, "{protocol}");
         let req = &sent[1];
-        assert_fits(req, 8_000, 4.0 / 3.0);
+        assert_fits_as(req, 8_000, &provider);
         assert_eq!(nexo_agent::Session::open(&id).unwrap().messages()[0], old);
         let body = match protocol {
             "anthropic" => nexo_providers::anthropic::Anthropic::body(&provider, req),
@@ -2615,7 +2622,7 @@ async fn mixed_historical_media_and_compaction_on_small_window_stay_within_budge
     assert_eq!(end_of(&evs), TurnEnd::Done, "notices={:?}", notices(&evs));
     let reqs = client.requests();
     assert_eq!(reqs.len(), 1);
-    assert_fits(&reqs[0], 8_000, 4.0 / 3.0);
+    assert_fits(&reqs[0], 8_000);
     let last_imgs = reqs[0].messages.last().unwrap().content.iter().filter(|p| matches!(p, Part::Image { .. })).count();
     assert_eq!(last_imgs, 1, "current-turn image must stay intact");
     let total_imgs: usize =
@@ -2647,7 +2654,7 @@ async fn mixed_historical_media_and_compaction_on_small_window_stay_within_budge
     let evs2 = tokio::time::timeout(Duration::from_secs(30), r2.turn()).await.unwrap();
     assert_eq!(end_of(&evs2), TurnEnd::Done, "notices={:?}", notices(&evs2));
     assert_eq!(client2.requests().len(), 1);
-    assert_fits(&client2.requests()[0], 8_000, 4.0 / 3.0);
+    assert_fits(&client2.requests()[0], 8_000);
     let saved2 = nexo_agent::Session::open(&id2).unwrap();
     let saved_imgs =
         saved2.messages().iter().flat_map(|m| &m.content).filter(|p| matches!(p, Part::Image { .. })).count();
@@ -2664,7 +2671,10 @@ async fn a_long_tool_turn_finishes_without_a_person_saying_continue() {
     let mut rounds = Vec::new();
     for i in 0..8 {
         let id = format!("c{i}");
-        let args = json!({"path": format!("file{i}"), "pattern": "x".repeat(3_200)});
+        // dense as code: no tokenizer takes it for fewer tokens than its length says
+        let pattern: String =
+            (0..400u64).map(|k| format!("{:08x}", (k + 1_000 * i as u64).wrapping_mul(2_654_435_761))).collect();
+        let args = json!({"path": format!("file{i}"), "pattern": pattern});
         replies.push(Reply::Events(uncounted(call(&id, "read", args.clone()))));
         rounds.push(Message::new(Role::Assistant, vec![Part::tool_call(&id, "read", args)]));
         rounds.push(Message::tool_results(vec![Part::ToolResult {
@@ -2701,7 +2711,7 @@ async fn a_long_tool_turn_finishes_without_a_person_saying_continue() {
     assert_eq!(requests[1].messages, history[..3]);
     let mut skipped = 0;
     for (i, req) in requests.iter().enumerate() {
-        assert_fits(req, 8_000, 4.0 / 3.0);
+        assert_fits(req, 8_000);
         assert!(nexo_core::message::is_well_formed(&req.messages));
         if i < 2 {
             assert!(!req.system.contains(OMITTED));

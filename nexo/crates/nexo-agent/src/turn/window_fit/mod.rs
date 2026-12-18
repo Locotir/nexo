@@ -12,36 +12,43 @@ mod images;
 mod tests;
 
 use admission::*;
-pub(crate) use admission::{message_overheads, sent_protocol};
+pub(crate) use admission::{count, learn_counts, reasoning_overheads};
 use curator::*;
 use images::*;
 
 /// A policy can squeeze a user block to a small recall pointer before `fit` sees it. Check the minimum
 /// input using the unaltered words first, even before deciding whether to spend a model call on compaction.
-/// History (including files, tool results, and earlier failed turns) isn't part of this lower bound.
+/// History (including files, tool results, and earlier failed turns) isn't part of this lower bound. The system
+/// prompt, the tools and the words are measured as `fit` measures the request (`crate::meter`, at its likeliest:
+/// only a request that cannot fit is refused here); the request-only notes (`extra`) are the curator's estimate.
 pub(super) fn check_words(st: &State, specs: &[nexo_core::provider::ToolSpec], extra: u64) -> anyhow::Result<()> {
     let Some(window) = st.limits.context_window.map(u64::from) else { return Ok(()) };
     if st.turn_words_tokens == 0 {
         return Ok(());
     }
-    let ratio = fit_ratio(st.tok_ratio, window);
-    let fixed = fixed_tokens(&st.system, specs);
+    let (_, cfg, model) = st.target.get();
+    let tools = serde_json::to_string(specs).unwrap_or_default();
+    let (system, tools) = st.meters.with(&cfg, &model, |m| (m.tokens(&st.system), m.tokens(&tools)));
     let conversation = st.turn_words_tokens.saturating_add(extra);
-    let input = provider_tokens(fixed.saturating_add(conversation), ratio);
+    let input = system + tools + conversation;
     let reply = reply_tokens(st).min(limits::REPLY_FLOOR);
     if input.saturating_add(u64::from(reply)) > window {
-        let system = st.system.len() as u64 / 4;
         anyhow::bail!(
             "request not sent: preserving your words needs about {input} input tokens for a {window}-token window \
-             (system {}, tools {}, conversation {}, plus {reply} for the reply). Try a shorter request; your session history is unchanged.",
-            provider_tokens(system, ratio), provider_tokens(fixed.saturating_sub(system), ratio), provider_tokens(conversation, ratio),
+             (system {system}, tools {tools}, conversation {conversation}, plus {reply} for the reply). Try a shorter request; your session history is unchanged.",
         );
     }
     Ok(())
 }
 
 /// How many views the fitting curator cuts before the request is refused as over the window.
-const FIT_TRIES: u32 = 3;
+const FIT_TRIES: u32 = 4;
+
+/// The provider tokens per curator token of a body: what the meter counted of it over what the curator's estimate
+/// says of the same messages. Measured on each request and each view, never assumed.
+fn measured_ratio(used: u64, est: u64) -> f64 {
+    (used as f64 / est.max(1) as f64).clamp(0.25, 8.0)
+}
 
 /// What a request takes, in the provider's tokens as far as they are known: `est` estimated tokens (4 characters a
 /// token) through the ratio learned from the provider's counts.
@@ -52,23 +59,13 @@ pub(super) fn provider_tokens(est: u64, ratio: Option<f64>) -> u64 {
     }
 }
 
-/// The provider tokens per estimated token before the provider has counted any: code and text in scripts such as
-/// Chinese run about 3 characters a token where the estimate counts 4.
-const FIRST_RATIO: f64 = 4.0 / 3.0;
-
-/// The ratio [`fit`] goes by: the one learned from the provider's counts, or before the first count, in a small
-/// window (32k and under, where a third more passes the window), [`FIRST_RATIO`].
-fn fit_ratio(learned: Option<f64>, window: u64) -> Option<f64> {
-    learned.or_else(|| prompt::is_compact(Some(window)).then_some(FIRST_RATIO))
-}
-
 /// Whether a shorter reply is what the next pass can change under `window`: the request the session last built leaves a
 /// useful reply (at least `limits::REPLY_FLOOR`) but not the `wanted` one, so [`fit`] shortens it. A window learned
 /// from the provider's error says it was the reply's room that went over, not the history, and no compaction is
 /// needed then. When the estimate has the whole `wanted` reply fitting, [`fit`] would send the same request again, so
 /// this says no and the history is compacted.
 pub(super) fn room_left(st: &State, window: u64, wanted: u32) -> bool {
-    let used = provider_tokens(st.est_sent, fit_ratio(st.tok_ratio, window));
+    let used = st.sent.upper;
     used + u64::from(limits::REPLY_FLOOR) <= window && used + u64::from(wanted) > window
 }
 
@@ -81,45 +78,41 @@ pub(super) async fn fit(
     extra: u64,
 ) -> anyhow::Result<bool> {
     req.output_ceiling = st.limits.max_output;
-    let Some(window) = st.limits.context_window.map(u64::from) else { return Ok(false) };
-    let mut modified = false;
     let (_, provider, _) = st.target.get();
-    let protocol = sent_protocol(&provider);
-    let opaque = |ms: &[Message]| opaque_reserve(ms, protocol, &req.model);
-    let generic_admit = |ms: &[Message]| generic_admission_tokens(ms, protocol, &req.model);
-    let admit = |ms: &[Message]| admission_tokens(ms, protocol, &req.model);
+    let Some(window) = st.limits.context_window.map(u64::from) else {
+        st.sent = count(&st.meters, &provider, req);
+        return Ok(false);
+    };
+    let mut modified = false;
+    let meters = st.meters.clone();
+    let base = shell(req);
+    // What messages `ms` take sent with the system prompt `system` and this request's tools and settings: the
+    // meter's upper count of the body they go out as, in the provider's tokens.
+    let used_with = |system: &str, ms: &[Message]| {
+        let mut r = base.clone();
+        r.system = system.to_string();
+        r.messages = ms.to_vec();
+        count(&meters, &provider, &r).upper
+    };
+    let used_for = |ms: &[Message]| used_with(&base.system, ms);
     let wanted = req.max_tokens;
-    let floor = wanted.min(limits::REPLY_FLOOR);
+    // a reply with less room than this is not worth a request: a thinking model spends that much before it says a word
+    let floor = wanted.min(limits::REPLY_FLOOR.max((window / 64) as u32));
     let fixed = fixed_tokens(&req.system, &req.tools);
-    let estimate = |ms: &[Message]| fixed.saturating_add(admit(ms));
-    let learned_ratio = st.tok_ratio;
-    // Opaque blocks and images are not ordinary prose: learned text ratios must never discount
-    // their reserves, and opaque reserves (already 1 token per UTF-8 byte) must not be inflated
-    // above 1:1 by a text ratio > 1.0.
-    let ratio_for = |ms: &[Message]| {
-        fit_ratio(learned_ratio, window).map(|r| {
-            if sends_opaque(ms, protocol, &req.model) || ms.iter().any(|m| contains_images(&m.content)) {
-                r.max(1.0)
-            } else {
-                r
-            }
-        })
-    };
-    let used_with = |fixed: u64, ms: &[Message]| {
-        let op = opaque(ms);
-        let gen = fixed.saturating_add(generic_admit(ms));
-        provider_tokens(gen, ratio_for(ms)).saturating_add(op)
-    };
-    let used_for = |ms: &[Message]| used_with(fixed, ms);
+    // the estimate (4 characters a token) a request is known by when the provider refuses it without a number
+    let estimate = |ms: &[Message]| fixed.saturating_add(nexo_core::message::estimate_tokens(ms));
     st.est_sent = estimate(&req.messages);
     let mut used = used_for(&req.messages);
+    // the curator plans in its estimate; what that estimate is worth in the meter's count is measured on the request
+    // as built, then on each view it makes
+    let mut ratio = measured_ratio(used, st.est_sent);
     let useful = wanted.min(limits::REPLY_FLOOR.max((window / 8) as u32));
     // a policy that keeps to the window only does when its view ran: after it failed the request carries the whole
     // history, and the fitting curator is what still brings it under the window
     let fitted = st.policy.fits_window() && !st.view_failed;
-    // a fitting policy's view is measured in its own estimate; admission also counts opaque reasoning byte for byte
-    // and never discounts images below 1.0, so its view can still pass the window by a little. Then the fitting
-    // curator cuts it again, smaller each time by what the last view went over, before any refusal
+    // a fitting policy plans its view in its own estimate; the body it makes is measured here, and can still pass the
+    // window by a little. Then the fitting curator cuts it again, smaller each time by what the last view measured
+    // over, before any refusal
     let mut shrink = 0u64;
     let mut cap: Option<u64> = None;
     let mut tries = 0;
@@ -174,7 +167,7 @@ pub(super) async fn fit(
     {
         tries += 1;
         let reply_target = if tries == 1 { wanted } else { floor };
-        let cur_ratio = ratio_for(&req.messages);
+        let cur_ratio = Some(ratio);
         let base_cap = if window > u64::from(reply_target) {
             view_window((window - u64::from(reply_target)) as u32, cur_ratio).max(1)
         } else {
@@ -195,16 +188,16 @@ pub(super) async fn fit(
         if over == 0 {
             break;
         }
-        // Compute the next curator window cap without collapsing straight to 1 token when admission
-        // tokens (`used`) exceed curator tokens (`fixed + tokens`) by a large factor: take the tighter
-        // of linear overshoot reduction and proportional scaling, strictly decreasing each retry.
-        let r = cur_ratio.unwrap_or(1.0).max(f64::EPSILON);
-        let step = (over as f64 / r * 1.1) as u64 + 256;
-        let linear = target_cap.saturating_sub(step);
+        // Reformulate: what this view measured says what a curator token is worth in this request, and how far over
+        // it went. The next view is planned by that ratio, smaller by the overshoot, and always smaller than this one.
         let cur_total = fixed.saturating_add(tokens).max(1);
+        ratio = measured_ratio(used, cur_total);
         let room = window.saturating_sub(u64::from(floor));
-        let proportional = ((cur_total as f64) * (room as f64 / used.max(1) as f64) * 0.90) as u64;
-        let next = if linear > 0 { linear.min(proportional.max(1)) } else { proportional.max(1) };
+        let measured = view_window(room as u32, Some(ratio));
+        let step = (over as f64 / ratio * 1.1) as u64 + 256;
+        let linear = target_cap.saturating_sub(step);
+        let proportional = ((cur_total as f64) * (room as f64 / used.max(1) as f64) * 0.95) as u64;
+        let next = measured.min(proportional.max(1)).min(if linear > 0 { linear } else { u64::MAX });
         let next = next.min(target_cap.saturating_sub(1)).max(1);
         cap = Some(next);
         shrink = base_cap.saturating_sub(next);
@@ -217,21 +210,7 @@ pub(super) async fn fit(
             .history
             .get(..st.turn_start)
             .is_some_and(|history| history.iter().any(|message| contains_images(&message.content)));
-        let prefix_used = |ms: &[Message], cut: usize| {
-            let from = nexo_core::message::latest_person(ms).map_or(0, |i| i + 1);
-            let turn = from.saturating_sub(1);
-            let generic = ms[..cut]
-                .iter()
-                .enumerate()
-                .map(|(i, m)| message_generic_admission_tokens(m, i, from, protocol, &req.model))
-                .fold(fixed, u64::saturating_add);
-            let op = ms[..cut]
-                .iter()
-                .enumerate()
-                .map(|(i, m)| message_opaque_reserve(m, i, turn, protocol, &req.model))
-                .fold(0, u64::saturating_add);
-            provider_tokens(generic, ratio_for(ms)).saturating_add(op)
-        };
+        let prefix_used = |ms: &[Message], cut: usize| used_for(&ms[..cut]);
         let cut = turn_boundary(st, &req.messages, notes);
         // The immutable raw prefix must fit including reasoning/opaque reserves, not
         // just prose. Never replace a smaller curated request by a larger raw view.
@@ -275,7 +254,7 @@ pub(super) async fn fit(
             cut.is_none_or(|b| req.messages[..b].iter().any(|message| contains_images(&message.content)));
         if !emergency && rebuilt_at.is_none() && has_hist_images && view_prefix_has_images {
             req.max_tokens = floor;
-            let message = over_window(st, req, window, ratio_for(&req.messages));
+            let message = over_window(st, req, window);
             wire_fit(window, used, floor, tries, shrink, Some(&message));
             anyhow::bail!("{message}");
         }
@@ -305,7 +284,8 @@ pub(super) async fn fit(
                 }
             }
             results.sort_unstable();
-            let mut sizes: Vec<_> = req.messages.iter().map(|m| admit(std::slice::from_ref(m))).collect();
+            let mut sizes: Vec<_> =
+                req.messages.iter().map(|m| nexo_core::message::estimate_tokens(std::slice::from_ref(m))).collect();
             for (_, i, j) in results {
                 let Part::ToolResult { content, .. } = &mut req.messages[i].content[j] else { continue };
                 // Only text was measured for this reduction. Keep every non-text part
@@ -326,7 +306,7 @@ pub(super) async fn fit(
                 if marked {
                     modified = true;
                 }
-                let new = admit(std::slice::from_ref(&req.messages[i]));
+                let new = nexo_core::message::estimate_tokens(std::slice::from_ref(&req.messages[i]));
                 st.est_sent = st.est_sent - sizes[i] + new;
                 sizes[i] = new;
                 if used_for(&req.messages) + u64::from(wanted) <= window {
@@ -355,8 +335,8 @@ pub(super) async fn fit(
         let fixed = fixed_tokens(&system, &req.tools);
         let cap = st.refused.filter(|_| st.policy.fits_window()).map(refused_cap);
         let fits = |ms: &[Message]| {
-            used_with(fixed, ms) + u64::from(floor) <= window
-                && cap.is_none_or(|c| fixed.saturating_add(admit(ms)) <= c)
+            used_with(&system, ms) + u64::from(floor) <= window
+                && cap.is_none_or(|c| fixed.saturating_add(nexo_core::message::estimate_tokens(ms)) <= c)
         };
         // The adapter normally asks Claude 5.5 to drop thinking bound to a different prefix.
         let bound = matches!(provider.protocol.as_str(), "anthropic" | "copilot")
@@ -364,16 +344,16 @@ pub(super) async fn fit(
             && provider.extra.get("block_binding").and_then(|v| v.as_bool()) == Some(false);
         if let Some((messages, start)) = continued_view(st, notes, bound, fits) {
             st.page_rounds = Some(start);
+            used = used_with(&system, &messages);
             req.system = system;
             req.messages = messages;
             req.trailing_ephemeral = usize::from(notes.is_some());
             modified = true;
-            st.est_sent = fixed.saturating_add(admit(&req.messages));
-            used = used_with(fixed, &req.messages);
+            st.est_sent = fixed.saturating_add(nexo_core::message::estimate_tokens(&req.messages));
             st.fit_tokens = Some(nexo_core::message::estimate_tokens(&req.messages));
         } else if used + u64::from(floor) > window {
             req.max_tokens = floor;
-            let message = over_window(st, req, window, ratio_for(&req.messages));
+            let message = over_window(st, req, window);
             wire_fit(window, used, floor, tries, shrink, Some(&message));
             anyhow::bail!("{message}");
         }
@@ -382,6 +362,7 @@ pub(super) async fn fit(
         st.reads.note_view(&req.messages);
         st.outputs.note_view(&req.messages);
     }
+    st.sent = count(&meters, &provider, req);
     let room = (window - used) as u32;
     req.output_ceiling = Some(room.min(st.limits.max_output.unwrap_or(u32::MAX)));
     req.max_tokens = wanted.min(req.output_ceiling.unwrap());
@@ -404,12 +385,6 @@ fn wire_fit(window: u64, used: u64, reply: u32, tries: u32, shrink: u64, refused
     }
 }
 
-/// Learn and apply the provider ratio on the same text estimate, including historical thinking
-/// signatures on Anthropic. Byte-for-byte reserves are not text and do not go through this ratio.
-pub(super) fn text_estimate(req: &ModelRequest, protocol: &str) -> u64 {
-    fixed_tokens(&req.system, &req.tools).saturating_add(generic_admission_tokens(&req.messages, protocol, &req.model))
-}
-
 /// Silent optional calls use a clone of the last request with new messages. The old ceiling
 /// cannot be reused: skip the optional call if its own reply no longer fits.
 pub(super) fn side_fits(st: &State, req: &mut ModelRequest) -> bool {
@@ -418,20 +393,7 @@ pub(super) fn side_fits(st: &State, req: &mut ModelRequest) -> bool {
         return req.max_tokens <= req.output_ceiling.unwrap_or(u32::MAX);
     };
     let (_, provider, _) = st.target.get();
-    let protocol = sent_protocol(&provider);
-    let op = opaque_reserve(&req.messages, protocol, &req.model);
-    let est = text_estimate(req, protocol);
-    let ratio = fit_ratio(st.tok_ratio, w).map(|r| {
-        if op > 0
-            || sends_opaque(&req.messages, protocol, &req.model)
-            || req.messages.iter().any(|m| contains_images(&m.content))
-        {
-            r.max(1.0)
-        } else {
-            r
-        }
-    });
-    let used = provider_tokens(est, ratio).saturating_add(op);
+    let used = count(&st.meters, &provider, req).upper;
     let room = w.saturating_sub(used) as u32;
     req.output_ceiling = Some(room.min(st.limits.max_output.unwrap_or(u32::MAX)));
     req.max_tokens <= req.output_ceiling.unwrap()

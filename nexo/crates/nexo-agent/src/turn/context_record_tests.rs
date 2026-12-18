@@ -682,7 +682,7 @@ async fn admission_image_recovery_counts_all_opaque_bytes_and_preserves_mixed_co
     st.policy = Box::new(context::BuiltIn::lenient(""));
     st.limits.context_window = Some(2000);
     st.system.clear();
-    st.tok_ratio = Some(0.01); // a learned prose ratio must not discount opaque bytes
+    st.tok_ratio = Some(0.01); // a learned prose ratio has no part in what a request is admitted by
     for large in [false, true] {
         for kind in ["signed", "encrypted", "redacted", "nested"] {
             let payload = if large { "\"\\\n🦀".repeat(1000) } else { "small".into() };
@@ -748,10 +748,7 @@ async fn admission_image_recovery_counts_all_opaque_bytes_and_preserves_mixed_co
                 history[0].content.push(Part::text("[Historical image content omitted to fit the context window.]"));
                 assert_eq!(req.messages, history, "{kind}: all non-image parts and full turn retained");
                 assert!(nexo_core::message::is_well_formed(&req.messages));
-                assert!(
-                    st.est_sent > nexo_core::message::estimate_tokens(&req.messages),
-                    "reserve includes opaque bytes even in historical/nested blocks"
-                );
+                assert!(st.sent.upper + 256 <= 2000, "the request admitted is the one measured: {:?}", st.sent);
             }
             assert_eq!(st.history[0].content.len(), 7, "raw images remain persisted");
         }
@@ -1020,9 +1017,15 @@ async fn admission_opaque_side_fits_exception_boundaries() {
                 let mut req = ModelRequest::new("request-model", "", vec![Message::new(Role::Assistant, parts)]);
                 req.max_tokens = 256;
                 let before = req.messages.clone();
-                let exempt = matches!(protocol, "anthropic" | "openai-responses")
-                    && matches!(kind, "foreign" | "foreign-redacted");
-                let expected = !large || exempt;
+                // admitted by what the body carries: what the adapter leaves out (thinking of another model, a
+                // signature its protocol has no field for) takes nothing
+                let (_, provider, _) = st.target.get();
+                let carried =
+                    nexo_providers::compiled::compile(&provider, &req).body.to_string().contains("opaque_opaque_");
+                if protocol == "anthropic" && kind.starts_with("foreign") {
+                    assert!(!carried, "{kind}: Anthropic is never sent another model's thinking");
+                }
+                let expected = !large || !carried;
                 assert_eq!(super::window_fit::side_fits(&st, &mut req), expected, "{protocol}/{kind}/{large}");
                 assert_eq!(req.messages, before, "admission must not mutate optional messages");
                 assert_eq!(req.max_tokens, 256);
@@ -1121,7 +1124,13 @@ async fn admission_current_foreign_signature_is_not_transmitted() {
             st.person_turn_version = Some(st.history.version());
             let mut req = ModelRequest::new("m1", "", original.clone());
             req.max_tokens = 256;
-            let allowed = foreign && protocol != "openai";
+            let (_, provider, _) = st.target.get();
+            let carried =
+                nexo_providers::compiled::compile(&provider, &req).body.to_string().contains(&"s".repeat(1_000));
+            if protocol == "anthropic" {
+                assert_eq!(carried, !foreign, "Anthropic is sent its own signature, never another model's");
+            }
+            let allowed = !carried;
             assert_eq!(
                 super::window_fit::fit(&mut st, &mut req, None, 0).await.is_ok(),
                 allowed,
@@ -1150,7 +1159,11 @@ async fn admission_mixed_tool_result_trims_only_text_and_fails_if_opaque_still_o
             source: nexo_core::message::ImageSource::Url { url: "https://example.invalid/current.png".into() },
         };
         let opaque = Part::RedactedReasoning {
-            data: if large { "opaque".repeat(1000) } else { "small".into() },
+            data: if large {
+                (0..1500).map(|i| format!("{:x}", i * 2_654_435_761u64)).collect()
+            } else {
+                "small".into()
+            },
             model: Some("m1".into()),
         };
         let original = vec![
@@ -1240,11 +1253,8 @@ async fn admission_multiple_mixed_results_incrementally_fit_same_message() {
     *content = vec![opaque.clone(), marker, image];
     assert_eq!(req.messages, expected);
     assert_eq!(st.history.to_vec(), original);
-    assert_eq!(
-        st.est_sent,
-        nexo_core::message::estimate_tokens(&expected) + 2 * serde_json::to_vec(&opaque).unwrap().len() as u64
-    );
-    assert!(super::window_fit::provider_tokens(st.est_sent, Some(4.0 / 3.0)) + u64::from(req.max_tokens) <= 7000);
+    assert_eq!(st.est_sent, nexo_core::message::estimate_tokens(&expected));
+    assert!(st.sent.upper + u64::from(req.max_tokens) <= 7000, "{:?}", st.sent);
     assert_eq!(req.max_tokens, 256);
     assert!(nexo_core::message::is_well_formed(&req.messages));
     std::env::remove_var("NEXO_DATA_DIR");
@@ -1624,12 +1634,15 @@ async fn admission_curated_turn_does_not_inflate_opaque_by_ratio_or_restore_huge
     // High prose ratio must not also multiply the 1-byte/token opaque reasoning reserve above 1:1.
     st.tok_ratio = Some(1.9);
 
+    // old replies as dense as code or logs: no tokenizer counts them for less than their length says
+    let filler: String = (0..1_500u64).map(|k| format!("{:08x}", k.wrapping_mul(2_654_435_761))).collect();
     // Case 1: text-only history with an oversized anchor + RACE-curated current turn (birth-squeezed
     // result + evidence tail + 8k encrypted reasoning). Drops the anchor prefix via curated_turn_boundary.
-    let big_anchor = Message::user("anchor ".repeat(4_500));
+    let anchor_text: String = (0..6_000).map(|i| format!("anchor {i} ")).collect();
+    let big_anchor = Message::user(anchor_text.clone());
     let mut history = vec![big_anchor.clone()];
     for i in 0..8 {
-        history.push(Message::assistant(format!("historical reply {i}: {}", "h".repeat(12_000))));
+        history.push(Message::assistant(format!("historical reply {i}: {filler}")));
         history.push(Message::user(format!("historical follow-up {i}")));
     }
     st.turn_start = history.len();
@@ -1668,8 +1681,8 @@ async fn admission_curated_turn_does_not_inflate_opaque_by_ratio_or_restore_huge
     assert_eq!(req.messages[n - 3], ask, "the current turn is intact: {:?}", req.messages.len());
     assert_eq!(req.messages[n - 2], call);
     let sent = serde_json::to_string(&req.messages).unwrap();
-    assert!(!sent.contains(&"anchor ".repeat(4_500)), "oversized anchor must not go whole");
-    assert!(!sent.contains(&"h".repeat(12_000)), "raw history must not be restored");
+    assert!(!sent.contains(&anchor_text), "oversized anchor must not go whole");
+    assert!(!sent.contains(&filler), "raw history must not be restored");
     assert!(nexo_core::message::estimate_tokens(&req.messages) < 20_000, "the view holds the window");
     assert!(nexo_core::message::is_well_formed(&req.messages));
 
@@ -1681,13 +1694,13 @@ async fn admission_curated_turn_does_not_inflate_opaque_by_ratio_or_restore_huge
         Part::Image { source: nexo_core::message::ImageSource::Url { url: "https://example.invalid/old.png".into() } };
     let mut hist2 = vec![small_anchor.clone(), Message::new(Role::User, vec![Part::text("old shot"), old_img])];
     for i in 0..8 {
-        hist2.push(Message::assistant(format!("historical reply {i}: {}", "h".repeat(12_000))));
+        hist2.push(Message::assistant(format!("historical reply {i}: {filler}")));
         hist2.push(Message::user(format!("historical follow-up {i}")));
     }
     st.turn_start = hist2.len();
     let huge_cur_result = Message::tool_results(vec![Part::tool_result(
         "c1",
-        (0..1200).map(|i| format!("deploy log line #{i:04}: unique payload\n")).collect::<String>(),
+        (0..2400).map(|i| format!("deploy log line #{i:04}: unique payload\n")).collect::<String>(),
         false,
     )]);
     hist2.extend([ask.clone(), call.clone(), huge_cur_result.clone()]);
@@ -1706,7 +1719,7 @@ async fn admission_curated_turn_does_not_inflate_opaque_by_ratio_or_restore_huge
     assert_eq!(req2.messages[n2 - 3], ask);
     let sent2 = serde_json::to_string(&req2.messages).unwrap();
     assert!(!sent2.contains("old.png"), "evicted historical image must not return");
-    assert!(!sent2.contains(&"h".repeat(12_000)), "raw history must not be restored whole");
+    assert!(!sent2.contains(&filler), "raw history must not be restored whole");
     // the turn's own engine shortens the oversized result itself, with its notice, instead of the guard's omission text
     assert!(sent2.contains("[curator] characters"), "current-turn result should be trimmed");
     assert!(!sent2.contains("deploy log line #1100"), "the middle of the result is left out");
@@ -2229,7 +2242,10 @@ async fn image_recovery_cannot_resurrect_more_text_than_the_selected_view() {
     let mut content = vec![Part::text("old request")];
     content.extend(std::iter::repeat_n(image, 19));
     let old = Message::new(Role::User, content);
-    let omitted = Message::assistant("synthetic omitted historical body ".repeat(3_550));
+    // dense as code or logs: more than the request's 19 pictures however it is counted
+    let omitted = Message::assistant(
+        (0..15_000u64).map(|k| format!("{:08x}", k.wrapping_mul(2_654_435_761))).collect::<String>(),
+    );
     let ask = Message::user("current task");
     st.history.replace(vec![old.clone(), omitted.clone(), ask.clone()]);
     st.turn_start = 2;

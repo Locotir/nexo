@@ -33,6 +33,9 @@ pub mod hooks;
 mod intake;
 pub mod limits;
 pub mod machine_map;
+mod meter;
+#[doc(hidden)]
+pub use meter::measure;
 mod missing;
 pub mod observe_remote;
 #[cfg(test)]

@@ -7,14 +7,6 @@ fn the_estimate_goes_through_the_learned_ratio_only_when_one_is_known() {
 }
 
 #[test]
-fn before_the_first_count_a_small_window_takes_the_estimate_as_a_third_more_and_a_large_one_as_it_is() {
-    assert_eq!(fit_ratio(None, 8_000), Some(FIRST_RATIO));
-    assert_eq!(provider_tokens(3_000, fit_ratio(None, 8_000)), 4_000);
-    assert_eq!(fit_ratio(None, 200_000), None);
-    assert_eq!(fit_ratio(Some(1.1), 8_000), Some(1.1), "a learned ratio wins");
-}
-
-#[test]
 fn emergency_trimming_counts_only_text_and_leaves_images_in_place() {
     let image =
         Part::Image { source: nexo_core::message::ImageSource::Url { url: "https://example.invalid/a.png".into() } };
@@ -38,73 +30,61 @@ fn a_part_is_named_by_what_it_is() {
 }
 
 #[cfg(test)]
-mod opaque_tests {
+mod wire_tests {
     use super::*;
+    use crate::meter::Meters;
+    use crate::turn::window_fit_count;
     use nexo_core::Role;
 
-    #[test]
-    fn responses_reserves_current_but_not_old_encrypted_reasoning() {
-        let opaque =
-            Part::Reasoning { text: String::new(), signature: None, encrypted: Some("E".repeat(188_423)), model: None };
-        let history = vec![
-            Message { role: Role::User, content: vec![Part::text("x".repeat(348_000))] },
-            Message { role: Role::Assistant, content: vec![opaque.clone(), Part::text("answer")] },
-            Message { role: Role::User, content: vec![Part::text("continue")] },
-        ];
-        let after = admission_tokens(&history, "openai-responses", "m");
-        let before = after + serde_json::to_vec(&opaque).unwrap().len() as u64;
-        println!("session-shaped admission before={before} after={after}");
-        assert!(before > 272_000 && after < 272_000);
-        assert_eq!(opaque_reserve(&history, "openai-responses", "m"), 0);
-        // Anthropic never sends a block without a signature, and counts its own thinking as text
-        assert_eq!(opaque_reserve(&history, "anthropic", "m"), 0);
-        assert!(opaque_reserve(&history, "gemini", "m") > 188_423);
-        let mut current = history;
-        current.push(Message { role: Role::Assistant, content: vec![opaque] });
-        assert!(opaque_reserve(&current, "openai-responses", "m") > 188_423);
-        assert!(admission_tokens(&current, "openai-responses", "m") > 272_000);
+    fn cfg(protocol: &str, url: &str) -> ProviderConfig {
+        ProviderConfig { protocol: protocol.into(), base_url: url.into(), ..Default::default() }
     }
 
+    fn bare(run: &[Message]) -> Vec<Message> {
+        run.iter()
+            .map(|m| Message {
+                role: m.role,
+                content: m.content.iter().filter(|p| !matches!(p, Part::Reasoning { .. })).cloned().collect(),
+            })
+            .collect()
+    }
+
+    /// The refusal that started this: a 1M-token window on a gateway that is sent no reasoning, refused for a
+    /// reply's 73k tokens of thinking that never went out.
     #[test]
-    fn anthropic_does_not_charge_unsigned_thinking_or_encrypted_fields() {
-        let answer = Part::text("answer");
-        let unsigned = Part::Reasoning {
-            text: "ignored".repeat(1_000),
-            signature: None,
-            encrypted: Some("e".repeat(8_000)),
-            model: None,
+    fn reasoning_the_body_leaves_out_is_not_counted() {
+        let thought = |n: usize| Message {
+            role: Role::Assistant,
+            content: vec![
+                Part::Reasoning { text: "thinking ".repeat(n), signature: None, encrypted: None, model: None },
+                Part::text("done"),
+            ],
         };
-        let signed = |encrypted| Part::Reasoning {
-            text: "sent".repeat(100),
-            signature: Some("s".repeat(2_000)),
-            encrypted,
-            model: None,
-        };
-        for historical in [false, true] {
-            let cost = |content| {
-                let mut messages = vec![Message::new(Role::Assistant, content)];
-                if historical {
-                    messages.push(Message::user("next"));
-                }
-                (admission_tokens(&messages, "anthropic", "m"), message_overheads(&messages, "anthropic", "m", None))
-            };
-            assert_eq!(cost(vec![answer.clone(), unsigned.clone()]), cost(vec![answer.clone()]));
-            assert_eq!(cost(vec![signed(Some("e".repeat(8_000)))]), cost(vec![signed(None)]));
-        }
+        let run = vec![Message::user("go"), thought(30_000), Message::user("next"), thought(10)];
+        let meters = Meters::default();
+        let nan = cfg("openai-chat", "https://api.nan.builders/v1");
+        let count =
+            |c: &ProviderConfig, ms: &[Message]| window_fit_count(&meters, c, &ModelRequest::new("m", "", ms.to_vec()));
+        assert_eq!(count(&nan, &run), count(&nan, &bare(&run)));
+        assert_eq!(reasoning_overheads(&meters, &nan, "m", &run, None), vec![0; 4]);
+        // where it is sent back it is counted, by the same code
+        let own = cfg("openai-chat", "https://api.deepseek.com");
+        assert!(count(&own, &run).best >= count(&own, &bare(&run)).best + 20_000);
+        assert!(reasoning_overheads(&meters, &own, "m", &run, None)[1] >= 20_000);
     }
 
     /// A long run on Anthropic: 44 rounds since the person's message, each with 2.5 KB of signed thinking, the shape
     /// of a session that measured 77k tokens at the provider and was refused as 211k for a 200k window.
     #[test]
-    fn anthropic_thinking_counts_as_text_not_byte_for_byte() {
+    fn signed_thinking_counts_as_the_text_it_is_not_byte_for_byte() {
         let round = |n: usize| {
             [
                 Message {
                     role: Role::Assistant,
                     content: vec![
                         Part::Reasoning {
-                            text: "t".repeat(1_200),
-                            signature: Some("S".repeat(1_300)),
+                            text: format!("step {n}: ") + &"look at the file and decide. ".repeat(40),
+                            signature: Some("Eq0KCkYIBxgCKkB".repeat(87)),
                             encrypted: None,
                             model: Some("m".into()),
                         },
@@ -117,24 +97,39 @@ mod opaque_tests {
         let mut run = vec![Message::user("do the task")];
         run.extend((0..44).flat_map(round));
         let bytes = 44 * 2_500;
-        assert_eq!(opaque_reserve(&run, "anthropic", "m"), 0);
-        let admitted = admission_tokens(&run, "anthropic", "m");
-        assert!(admitted >= bytes / 4 && admitted < bytes / 2, "{admitted} tokens for {bytes} bytes of thinking");
-        // still sent: a learned prose ratio below one does not discount it
-        assert!(sends_opaque(&run, "anthropic", "m"));
-        // the same blocks elsewhere keep the byte-for-byte reserve
-        assert!(opaque_reserve(&run, "gemini", "m") > bytes);
-        // after the person's next message the thinking still goes back, signature and all
-        let mut later = run.clone();
-        later.push(Message::user("next"));
-        assert!(admission_tokens(&later, "anthropic", "m") >= admitted);
-        let (extra, opaque) = message_overheads(&later, "anthropic", "m", Some(0.5));
-        assert!(opaque);
-        assert!(extra.iter().sum::<u64>() >= 44 * 2_500 / 4, "the curator counts text and signature");
-        // If the provider agrees with the fit estimate, learning must not inflate the next fit.
-        let req = ModelRequest::new("m", "", later);
-        let real = admission_tokens(&req.messages, "anthropic", "m");
-        assert_eq!(learn_ratio(None, text_estimate(&req, "anthropic"), real), Some(1.0));
+        let meters = Meters::default();
+        let anthropic = cfg("anthropic", "https://api.anthropic.com");
+        let req = ModelRequest::new("m", "", run.clone());
+        let n = window_fit_count(&meters, &anthropic, &req);
+        // the old reserve took a token a byte; before any count BPE takes the thinking as the text it is and the
+        // signature as the dense base64 it is: below the reserve, and above what the provider will count
+        assert!(n.upper < bytes, "{n:?} for {bytes} bytes of thinking");
+        let extra: u64 = reasoning_overheads(&meters, &anthropic, "m", &run, None).iter().sum();
+        assert!(extra >= bytes / 8, "the curator is told of the thinking that goes out: {extra}");
+        // the provider's count of it (77k for that session) is what the next round is admitted by
+        learn_counts(&meters, &anthropic, &req, 77_000, None);
+        let mut next = run;
+        next.extend(round(44));
+        let n = window_fit_count(&meters, &anthropic, &ModelRequest::new("m", "", next));
+        assert!(n.counted >= n.items - 3 && n.upper > 77_000 && n.upper < 80_000, "{n:?}");
+    }
+
+    /// The provider's count of a request is what the next one that starts the same way is admitted by, and the
+    /// curator's ratio is learned on what its own estimate counts.
+    #[test]
+    fn the_providers_count_anchors_the_next_request() {
+        let meters = Meters::default();
+        let chat = cfg("openai-chat", "https://example.invalid/v1");
+        let mut req = ModelRequest::new("m", "system", vec![Message::user("x ".repeat(4_000))]);
+        let est = fixed_tokens(&req.system, &req.tools) + nexo_core::message::estimate_tokens(&req.messages);
+        assert_eq!(learn_counts(&meters, &chat, &req, est, None), Some(1.0));
+        assert!(window_fit_count(&meters, &chat, &req).exact);
+        assert_eq!(window_fit_count(&meters, &chat, &req).upper, est);
+        req.messages.push(Message::assistant("ok"));
+        let next = window_fit_count(&meters, &chat, &req);
+        // the system prompt is the first item of a chat body
+        assert_eq!((next.counted, next.items, next.exact), (2, 3, false));
+        assert!(next.upper > est && next.upper < est + 50, "{next:?}");
     }
 }
 
@@ -149,61 +144,5 @@ mod fit_spec_tests {
             nexo_race::masking::uses_legacy_spec(""),
             "{FIT_SPEC}"
         );
-    }
-}
-
-#[cfg(test)]
-mod unsent_reasoning_tests {
-    use super::*;
-
-    fn thought(text: &str) -> Message {
-        Message {
-            role: Role::Assistant,
-            content: vec![
-                Part::Reasoning { text: "t".repeat(40_000), signature: None, encrypted: None, model: None },
-                Part::text(text),
-            ],
-        }
-    }
-
-    #[test]
-    fn a_chat_provider_that_is_sent_no_reasoning_counts_none_of_it() {
-        let run = vec![Message::user("go"), thought("done"), Message::user("next"), thought("again")];
-        let bare: Vec<Message> = run
-            .iter()
-            .map(|m| Message {
-                role: m.role,
-                content: m.content.iter().filter(|p| !matches!(p, Part::Reasoning { .. })).cloned().collect(),
-            })
-            .collect();
-        assert_eq!(
-            admission_tokens(&run, CHAT_WITHOUT_REASONING, "m"),
-            admission_tokens(&bare, CHAT_WITHOUT_REASONING, "m")
-        );
-        let (extra, opaque) = message_overheads(&run, CHAT_WITHOUT_REASONING, "m", None);
-        assert_eq!(extra.iter().sum::<u64>(), 0, "the curator adds nothing for it either");
-        assert!(!opaque);
-        // a chat provider that is sent the reasoning still counts it
-        assert!(admission_tokens(&run, "openai-chat", "m") >= admission_tokens(&bare, "openai-chat", "m") + 20_000);
-    }
-
-    #[test]
-    fn only_a_chat_provider_without_send_reasoning_reads_as_one_that_is_sent_none() {
-        let mut nan = nexo_core::ProviderConfig {
-            protocol: "openai-chat".into(),
-            base_url: "https://api.nan.builders/v1".into(),
-            ..Default::default()
-        };
-        assert_eq!(sent_protocol(&nan), CHAT_WITHOUT_REASONING);
-        nan.extra.insert("send_reasoning".into(), toml::Value::Boolean(true));
-        assert_eq!(sent_protocol(&nan), "openai-chat");
-        let deepseek = nexo_core::ProviderConfig {
-            protocol: "openai-chat".into(),
-            base_url: "https://api.deepseek.com".into(),
-            ..Default::default()
-        };
-        assert_eq!(sent_protocol(&deepseek), "openai-chat", "DeepSeek's own API gets the reasoning back");
-        let anthropic = nexo_core::ProviderConfig { protocol: "anthropic".into(), ..Default::default() };
-        assert_eq!(sent_protocol(&anthropic), "anthropic");
     }
 }

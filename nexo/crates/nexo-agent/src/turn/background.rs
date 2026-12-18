@@ -263,7 +263,7 @@ pub(super) async fn check_in(state: &Shared, extra: Option<String>, tx: &tokio::
             return;
         }
         // the limits count the calls in flight, and the check-in's reply is capped to what the budget can pay
-        let input = (st.est_sent as f64 * st.tok_ratio.unwrap_or(1.0)).round() as u64;
+        let input = st.sent.best;
         let priced = main_pricing(&st, &req.model);
         let Ok((cap, flight)) = budget::admit(
             st.session.id(),

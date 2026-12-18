@@ -21,7 +21,7 @@ pub(super) async fn curator_view(
     let names: Vec<String> = req.tools.iter().map(|s| s.name.clone()).collect();
     let (_, cfg, model) = st.target.get();
     let prices = st.limits.pricing.or_else(|| cfg.pricing_for(&model));
-    let (overhead, _) = message_overheads(&st.history, sent_protocol(&cfg), &model, ratio);
+    let overhead = reasoning_overheads(&st.meters, &cfg, &model, &st.history, ratio);
     // `recall` is offered only with the curator's own policy: this view leaves out what it cannot hold without
     // pointing at a tool the model does not have
     let cur = st.fit_view.get_or_insert_with(|| context::BuiltIn::lenient(FIT_SPEC));
@@ -120,34 +120,39 @@ pub(super) fn continued_view(
     select(start).then_some((view, start))
 }
 
-/// The notice of a request that goes over the window: its parts in tokens against the window, and its largest part.
-pub(super) fn over_window(st: &State, req: &ModelRequest, window: u64, ratio: Option<f64>) -> String {
-    let t = |est: u64| provider_tokens(est, ratio);
-    let (_, provider, _) = st.target.get();
-    let protocol = sent_protocol(&provider);
-    let system = t(req.system.len() as u64 / 4);
-    let tools = t(serde_json::to_string(&req.tools).map_or(0, |s| s.len() as u64) / 4);
-    let op = opaque_reserve(&req.messages, protocol, &req.model);
-    let fixed = fixed_tokens(&req.system, &req.tools);
-    let total =
-        t(fixed.saturating_add(generic_admission_tokens(&req.messages, protocol, &req.model))).saturating_add(op);
+/// The notice of a request that goes over the window: its parts in the provider's tokens as the meter counts the
+/// body it would go out as, against the window, how much of it the provider has counted, and its largest part.
+pub(super) fn over_window(st: &State, req: &ModelRequest, window: u64) -> String {
+    let (_, cfg, _) = st.target.get();
+    let c = nexo_providers::compiled::compile(&cfg, req);
+    let tools = serde_json::to_string(&req.tools).unwrap_or_default();
+    let (count, system, tools, parts) = st.meters.with(&cfg, &req.model, |m| {
+        let count = m.count(&c);
+        let reasoning = m.sent_reasoning(&c, &req.messages);
+        let parts: Vec<u64> = req.messages.iter().zip(reasoning).map(|(msg, r)| m.message_tokens(msg) + r).collect();
+        (count, m.tokens(&req.system), m.tokens(&tools), parts)
+    });
+    let total = count.upper;
     let conversation = total.saturating_sub(system + tools);
     let reply = u64::from(req.max_tokens);
     let mut largest = ("the system prompt".to_string(), system);
     if tools > largest.1 {
         largest = ("the tool list".to_string(), tools);
     }
-    let turn = nexo_core::message::latest_person(&req.messages).unwrap_or(0);
-    let from = nexo_core::message::latest_person(&req.messages).map_or(0, |i| i + 1);
-    for (i, m) in req.messages.iter().enumerate() {
-        let n = t(message_generic_admission_tokens(m, i, from, protocol, &req.model))
-            .saturating_add(message_opaque_reserve(m, i, turn, protocol, &req.model));
+    for (i, (m, n)) in req.messages.iter().zip(parts).enumerate() {
         if n > largest.1 {
             largest = (part_name(m, i + 1), n);
         }
     }
+    let basis = if count.exact {
+        "as the provider counted it".to_string()
+    } else if count.counted > 0 {
+        format!("the provider counted {} of its {} messages, the rest measured", count.counted, count.items)
+    } else {
+        "measured; the provider has counted none of it yet".to_string()
+    };
     format!(
-        "request over the window: about {} tokens with the reply, for a {window}-token window (system {system}, \
+        "request over the window: {} tokens with the reply ({basis}), for a {window}-token window (system {system}, \
          tools {tools}, conversation {conversation}, reply {reply}); the largest part is {} at {} tokens. Not sent. Your session history is unchanged.",
         total + reply,
         largest.0,

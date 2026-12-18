@@ -207,6 +207,19 @@ fn refit(
     }
     let est = st.est_sent;
     let reply = reply_tokens(st);
+    // the meter learns what the error says of the request as it went out: its count when the error gives one, else
+    // that it took more than the window it names left it. An error with no number says neither (`lower_refused`)
+    if let Some(last) = st.last_request.clone() {
+        let c = nexo_providers::compiled::compile(cfg, &last);
+        match (hints::request_tokens(&e.message), named) {
+            (Some(n), _) => st.meters.with(cfg, model, |m| m.learn(&c, n)),
+            (None, Some(w)) => {
+                let over = (f64::from(w.saturating_sub(last.max_tokens)) * RATIO_STEP) as u64;
+                st.meters.with(cfg, model, |m| m.at_least(&c, over));
+            }
+            _ => {}
+        }
+    }
     let said = hints::request_tokens(&e.message).filter(|_| est >= 500);
     // the provider said only that the request was too long: neither its window nor the request's size
     let bare = named.is_none() && hints::request_tokens(&e.message).is_none();

@@ -125,50 +125,20 @@ fn fit_task(prompt: &str, window: Option<u32>, reply: u32, fixed: u64, brief: u6
     (kept.to_string(), Some(note))
 }
 
-/// Reserve opaque blocks in every turn, including nested tool results. The generic estimate
-/// excludes old signatures, although a worker's history may still send them back. Count all
-/// protocols conservatively rather than guessing which serializer will omit a block.
-fn admission_media(parts: &[Part]) -> (u64, bool) {
-    parts.iter().fold((0u64, false), |(total, images), part| {
-        let (reserve, image) = match part {
-            Part::Reasoning { signature, encrypted, .. } if signature.is_some() || encrypted.is_some() => {
-                (serde_json::to_vec(part).map_or(u64::MAX, |bytes| bytes.len() as u64), false)
-            }
-            Part::RedactedReasoning { .. } => {
-                (serde_json::to_vec(part).map_or(u64::MAX, |bytes| bytes.len() as u64), false)
-            }
-            Part::ToolResult { content, .. } => admission_media(content),
-            Part::Image { .. } => (0, true),
-            _ => (0, false),
-        };
-        (total.saturating_add(reserve), images || image)
-    })
-}
-
-/// Admit the final, protocol-repaired request, not the policy's token estimate. Plain and Compact do
-/// not enforce a window, and a failed policy falls back to the full history. Keep every input word:
-/// shorten only the reply, or refuse before reserving money or opening a provider stream.
-/// Returns the raw input estimate (for usage learning) and the physical room for a retry's reply.
+/// Admit the final, protocol-repaired request as the meter counts the body it goes out as (`crate::meter`), not the
+/// policy's token estimate. Plain and Compact do not enforce a window, and a failed policy falls back to the full
+/// history. Keep every input word: shorten only the reply, or refuse before reserving money or opening a provider
+/// stream. Returns the request's count in the provider's tokens (for the spend reservation) and the physical room
+/// for a retry's reply.
 fn admit_request(
     req: &mut ModelRequest,
     limits: &crate::limits::Limits,
-    learned: Option<f64>,
+    meters: &crate::meter::Meters,
+    cfg: &nexo_core::ProviderConfig,
 ) -> Result<(u64, u32), String> {
-    let (opaque, images) = req.messages.iter().fold((0u64, false), |(total, images), message| {
-        let (reserve, has_image) = admission_media(&message.content);
-        (total.saturating_add(reserve), images || has_image)
-    });
-    let estimated = crate::turn::fixed_tokens(&req.system, &req.tools)
-        .saturating_add(nexo_core::message::estimate_tokens(&req.messages))
-        .saturating_add(opaque);
+    let input = crate::turn::window_fit_count(meters, cfg, req).upper;
     let mut room = limits.max_output.unwrap_or(u32::MAX);
     if let Some(window) = limits.context_window {
-        // Match the main turn's conservative first estimate for small windows. A provider count
-        // learned on a previous round replaces it; never let a policy's stale count admit a request.
-        let ratio = learned.unwrap_or(if crate::prompt::is_compact(Some(u64::from(window))) { 4.0 / 3.0 } else { 1.0 });
-        // Learned prose ratios cannot discount the nominal image or opaque reserve.
-        let ratio = if images || opaque > 0 { ratio.max(1.0) } else { ratio };
-        let input = (estimated as f64 * ratio).ceil() as u64;
         let floor = req.max_tokens.min(crate::limits::REPLY_FLOOR);
         if input.saturating_add(u64::from(floor)) > u64::from(window) {
             return Err(format!(
@@ -182,7 +152,7 @@ fn admit_request(
     // Also needed with an unknown window: adapters may otherwise increase a deliberately small
     // reply, and a known model output cap must still hold.
     req.output_ceiling = Some(req.max_tokens);
-    Ok((estimated, room))
+    Ok((input, room))
 }
 
 #[cfg(test)]

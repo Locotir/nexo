@@ -84,8 +84,11 @@ pub(in crate::turn) fn push_user_checked(
     own.append(&mut whole);
     let whole = own;
     // Count the actual input, not the layout marker: that marker may occur literally in what the person typed.
-    let words_tokens =
-        typed.as_ref().filter(|s| !s.is_empty()).map_or(0, |s| nexo_core::message::message_tokens(&Message::user(s)));
+    // Measured as the request will be (`crate::meter`): the window check of the words goes by it.
+    let words_tokens = typed.as_ref().filter(|s| !s.is_empty()).map_or(0, |s| {
+        let (_, cfg, model) = st.target.get();
+        st.meters.with(&cfg, &model, |m| m.message_tokens(&Message::user(s)))
+    });
     let text = match typed {
         Some(words) if text.trim().is_empty() => words,
         Some(words) => format!("{}\n\n{}\n{words}", text.trim_matches('\n'), nexo_core::agent::PERSON_MARK),

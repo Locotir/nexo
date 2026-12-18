@@ -18,48 +18,11 @@ pub(super) fn sync_prepared(snapshot: &mut Option<ModelRequest>, req: &ModelRequ
 /// estimate or ceiling does not necessarily lower the wire limit (Claude can raise it, a subscription can
 /// omit it). Keep just a digest per refused attempt, not another copy of a potentially large prompt.
 pub(super) fn refit_key(cfg: &ProviderConfig, req: &mut ModelRequest) -> [u8; 32] {
-    use nexo_providers::{anthropic, copilot, gemini, openai_chat, openai_responses};
     use sha2::{Digest, Sha256};
 
-    let shaped;
-    let (protocol, cfg) = if cfg.protocol == copilot::ID {
-        let route = copilot::route(&req.model);
-        shaped = copilot::shape(cfg, Some(req), route);
-        let id = match route {
-            copilot::Route::Messages => anthropic::ID,
-            copilot::Route::Responses => openai_responses::ID,
-            copilot::Route::Chat => openai_chat::ID,
-        };
-        (id, &shaped)
-    } else {
-        (cfg.protocol.as_str(), cfg)
-    };
     // A different cache write lifetime does not make room for a reply.
     let long = std::mem::take(&mut req.cache_long);
-    let body = match protocol {
-        anthropic::ID => anthropic::Anthropic::body(cfg, req),
-        openai_chat::ID => openai_chat::OpenAiChat::body(cfg, req),
-        openai_responses::ID => {
-            let mut body = openai_responses::OpenAiResponses::body(cfg, req);
-            // Codex login supplies this default at send time when it is not explicit in the config.
-            if cfg.login.as_deref() == Some("codex") && !cfg.extra.contains_key("omit_max_tokens") {
-                body.as_object_mut().unwrap().remove("max_output_tokens");
-            }
-            body
-        }
-        gemini::ID => gemini::Gemini::body(cfg, req),
-        // Mock and external clients take the protocol-neutral request.
-        _ => serde_json::json!([
-            req.model,
-            req.system,
-            req.messages,
-            req.tools,
-            req.no_tool_call,
-            req.reasoning,
-            req.extra,
-            req.max_tokens.min(req.output_ceiling.unwrap_or(u32::MAX))
-        ]),
-    };
+    let body = nexo_providers::compiled::compile(cfg, req).body;
     req.cache_long = long;
     let mut digest = Sha256::new();
     serde_json::to_writer(&mut digest, &(&cfg.protocol, &cfg.base_url, body)).expect("JSON values into a digest");

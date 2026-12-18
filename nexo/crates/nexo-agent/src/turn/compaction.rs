@@ -57,7 +57,7 @@ pub(super) async fn compact_or_trim(
     let (_, cfg, model) = st.target.get();
     st.policy.pin_tails(matches!(cfg.protocol.as_str(), "openai-responses" | "openai-chat" | "copilot"));
     st.policy.host_tail(None);
-    let (overhead, _) = message_overheads(&st.history, super::sent_protocol(&cfg), &model, st.tok_ratio);
+    let overhead = reasoning_overheads(&st.meters, &cfg, &model, &st.history, st.tok_ratio);
     st.policy.msg_overhead(overhead);
     st.policy.history_version(st.history.version());
 

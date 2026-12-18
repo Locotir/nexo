@@ -10,9 +10,8 @@ pub(crate) fn view_window(room: u32, ratio: Option<f64>) -> u64 {
 }
 
 /// The ceiling of every view once a request of `refused` estimated tokens was refused as too long with no number:
-/// three quarters of it. The estimate counts 4 characters a token and dense text (code, logs, Chinese) runs about 3
-/// (`FIRST_RATIO` in window_fit.rs), so a later request under it takes no more of the provider's tokens than the
-/// refused one did, whatever its mix. At least 1: a window of 0 means no limit to the curator.
+/// three quarters of it. The estimate counts 4 characters a token and dense text (code, logs, Chinese) runs about 3,
+/// so a later request under it takes no more of the provider's tokens than the refused one did, whatever its mix. At least 1: a window of 0 means no limit to the curator.
 pub(in crate::turn) fn refused_cap(refused: u64) -> u64 {
     (refused * 3 / 4).max(1)
 }
@@ -136,11 +135,10 @@ pub(in crate::turn) async fn view_with_map(st: &mut State, extra_tokens: u64, an
         );
         st.policy.host_tail(None);
     }
-    let (overhead, has_opaque) =
-        super::window_fit::message_overheads(&st.history, super::window_fit::sent_protocol(&cfg), &model, st.tok_ratio);
+    let overhead = super::window_fit::reasoning_overheads(&st.meters, &cfg, &model, &st.history, st.tok_ratio);
     st.policy.msg_overhead(overhead);
     let has_images = st.history.iter().any(|m| contains_media(&m.content));
-    let view_ratio = if has_opaque || has_images { st.tok_ratio.map(|r| r.max(1.0)) } else { st.tok_ratio };
+    let view_ratio = if has_images { st.tok_ratio.map(|r| r.max(1.0)) } else { st.tok_ratio };
     // the view never passes the model's window (what it takes less the reply, in estimated tokens through the ratio
     // learned from the provider's counts), nor three quarters of a request refused as too long without a number
     // (0 is no limit: a model switch to one with no ceiling must not keep the last one the policy was given)
