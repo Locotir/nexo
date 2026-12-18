@@ -5,6 +5,8 @@
 //! With `scope` `global` or `project`, its `Rule:` lines are also saved for later sessions: to the
 //! person's `~/.nexo/prompt.md` or to the project's instructions file, dated, under `## Remembered by nexo`.
 
+mod compact;
+
 use async_trait::async_trait;
 use nexo_core::compat::{Replaced, Saved};
 use nexo_core::{Compact, Tool, ToolContext, ToolDisplay, ToolKind, ToolOutput, ToolSpec};
@@ -109,7 +111,8 @@ impl Tool for Note {
                     },
                     "anyway": { "type": "boolean" },
                     "replaces": { "type": "string" },
-                    "forget": { "type": "string" }
+                    "forget": { "type": "string" },
+                    "compact": { "type": "string", "description": compact::HELP }
                 }
             }),
         }
@@ -124,6 +127,7 @@ impl Tool for Note {
                 ("anyway", "Save a near-repeat too"),
                 ("replaces", "The saved line this rule corrects"),
                 ("forget", "A saved line to take out (with `scope`, no `text`)"),
+                ("compact", compact::HELP),
             ],
         })
     }
@@ -133,6 +137,9 @@ impl Tool for Note {
     }
 
     fn summary(&self, args: &Value) -> String {
+        if args.get("compact").is_some() {
+            return "note: compact rules".into();
+        }
         let text = args.get("text").and_then(Value::as_str).unwrap_or("");
         if let Some(old) = args.get("forget").and_then(Value::as_str).filter(|_| text.trim().is_empty()) {
             let short: String = old.trim().chars().take(72).collect();
@@ -148,6 +155,9 @@ impl Tool for Note {
     }
 
     async fn run(&self, args: Value, ctx: &ToolContext) -> ToolOutput {
+        if args.get("compact").is_some() {
+            return compact::run(&args, ctx).await;
+        }
         let text = args.get("text").and_then(Value::as_str).unwrap_or("").trim();
         if let Some(old) = args.get("forget").and_then(Value::as_str).map(str::trim).filter(|o| !o.is_empty()) {
             return forget(old, text, args.get("scope").and_then(Value::as_str).unwrap_or("session"), ctx);

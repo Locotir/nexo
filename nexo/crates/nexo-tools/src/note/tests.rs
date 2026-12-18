@@ -308,3 +308,53 @@ async fn a_note_is_counted_and_a_bare_text_is_refused() {
     assert!(Note.run(json!({"text": format!("Finding: {}", "x".repeat(MAX_CHARS))}), &cx).await.is_error);
     assert_eq!(Note.summary(&json!({"text": "\nFinding: a = 1\nPlan: b"})), "note: Finding: a = 1");
 }
+
+#[tokio::test]
+async fn compact_refuses_missing_whole_values_and_conflicting_assignments() {
+    let d = repo();
+    let file = d.path().join("AGENTS.md");
+    let ctx = ToolContext::new(d.path().to_path_buf());
+    let old = "River /opt/app 80 `run now` \"two words\" 2025-03-08 deadbeef https://example.org/a?id=7\n";
+    std::fs::write(&file, old).unwrap();
+    let out = Note.run(json!({"scope":"project", "compact":"/opt/apps 8080 `run`"}), &ctx).await;
+    assert!(out.is_error);
+    for value in [
+        "River",
+        "/opt/app",
+        "80",
+        "`run now`",
+        "\"two words\"",
+        "2025-03-08",
+        "deadbeef",
+        "https://example.org/a?id=7",
+    ] {
+        assert!(out.content.contains(value), "{}", out.content);
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), old);
+    let conflict = "- 2025-03-08: host=blue\n- host: green\n";
+    std::fs::write(&file, conflict).unwrap();
+    let out = Note.run(json!({"scope":"project", "compact":"2025-03-08 host=green"}), &ctx).await;
+    assert!(out.is_error && out.content.contains("host in file lines 1 and 2"), "{}", out.content);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), conflict);
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 2);
+}
+
+#[tokio::test]
+async fn compact_merges_reordered_rules_and_replaces_the_file_atomically_after_backup() {
+    let d = repo();
+    let file = d.path().join("AGENTS.md");
+    let ctx = ToolContext::new(d.path().to_path_buf());
+    let old = "## Remembered by nexo\n- River uses /opt/app\n- River uses port 80\n- River uses port 80\n";
+    let new = "## Remembered by nexo\n- River: port 80 at /opt/app\n";
+    std::fs::write(&file, old).unwrap();
+    let mut before = std::fs::File::open(&file).unwrap();
+    for invalid in [json!({"scope":"session", "compact":new}), json!({"scope":"project", "compact":new,"forget":"x"})] {
+        assert!(Note.run(invalid, &ctx).await.is_error);
+    }
+    let out = Note.run(json!({"scope":"project", "compact":new}), &ctx).await;
+    assert!(!out.is_error && out.content.contains("4 -> 2 lines"), "{}", out.content);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), new);
+    assert_eq!(std::io::read_to_string(&mut before).unwrap(), old);
+    let backup = out.content.split_once("; backup ").unwrap().1;
+    assert_eq!(std::fs::read_to_string(backup).unwrap(), old);
+}
