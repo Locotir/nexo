@@ -394,4 +394,15 @@ pub trait Protocol: Send + Sync {
     ) -> Result<Vec<ModelInfo>, ProviderError> {
         Err(ProviderError::new(crate::error::ErrorKind::Other, "this protocol has no model list"))
     }
+
+    /// The provider's own count of the input tokens `req` takes, where the protocol has an endpoint that counts
+    /// a request without running it.
+    async fn count_input(
+        &self,
+        _provider: &ProviderConfig,
+        _key: Option<&str>,
+        _req: &ModelRequest,
+    ) -> Result<Option<u64>, ProviderError> {
+        Ok(None)
+    }
 }

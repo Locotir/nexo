@@ -102,7 +102,9 @@ pub(super) async fn fit(
     // the estimate (4 characters a token) a request is known by when the provider refuses it without a number
     let estimate = |ms: &[Message]| fixed.saturating_add(nexo_core::message::estimate_tokens(ms));
     st.est_sent = estimate(&req.messages);
-    let mut used = used_for(&req.messages);
+    // in doubt at the window's edge, the provider's own count decides before anything is cut
+    let client = st.client.clone();
+    let mut used = settled(&*client, &meters, &provider, req, window.saturating_sub(u64::from(floor))).await.upper;
     // the curator plans in its estimate; what that estimate is worth in the meter's count is measured on the request
     // as built, then on each view it makes
     let mut ratio = measured_ratio(used, st.est_sent);

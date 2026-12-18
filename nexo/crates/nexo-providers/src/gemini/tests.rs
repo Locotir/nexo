@@ -494,3 +494,30 @@ fn the_levels_above_high_take_the_high_thinking_budget() {
         assert_eq!(b["generationConfig"]["thinkingConfig"]["thinkingBudget"], 24_576, "{e:?}");
     }
 }
+
+#[test]
+fn the_count_request_wraps_the_prompt_of_the_body_sent() {
+    let cfg = ProviderConfig::new(ID, "https://generativelanguage.googleapis.com", None);
+    let mut req = ModelRequest::new("m", "be brief", vec![Message::user("hi")]);
+    req.tools =
+        vec![ToolSpec { name: "read".into(), description: "reads".into(), parameters: json!({"type": "object"}) }];
+    req.no_tool_call = true;
+    let (url, body) = Gemini::count_request(&cfg, &req).unwrap();
+    assert_eq!(url, "https://generativelanguage.googleapis.com/v1beta/models/m:countTokens");
+    let sent = Gemini::body(&cfg, &req);
+    let inner = body["generateContentRequest"].as_object().unwrap();
+    let mut keys: Vec<&str> = inner.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["contents", "model", "systemInstruction", "toolConfig", "tools"]);
+    assert_eq!(inner["model"], "models/m");
+    for k in ["contents", "systemInstruction", "toolConfig", "tools"] {
+        assert_eq!(inner[k], sent[k], "{k}");
+    }
+    assert!(sent.get("generationConfig").is_some() && body.as_object().unwrap().len() == 1);
+    // with no system prompt and no tools there is nothing to send of them
+    let bare = ModelRequest::new("m", "", vec![Message::user("hi")]);
+    let (_, body) = Gemini::count_request(&cfg, &bare).unwrap();
+    assert_eq!(body["generateContentRequest"].as_object().unwrap().len(), 2);
+    assert_eq!(crate::http::counted(&json!({"totalTokens": 9}), "totalTokens").unwrap(), Some(9));
+    assert_eq!(crate::http::counted(&json!({}), "totalTokens").unwrap_err().kind, ErrorKind::Parse);
+}

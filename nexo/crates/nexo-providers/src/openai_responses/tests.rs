@@ -749,3 +749,41 @@ fn raw_ultra_never_goes_out_on_codex_even_when_listed_or_injected() {
     // Core ladder, not this adapter: `max` is never a silent promotion target for `ultra`.
     assert_eq!(nexo_core::provider::nearest_level(&["xhigh".into(), "ultra".into()], "max").as_deref(), Some("xhigh"));
 }
+
+#[test]
+fn the_count_request_is_the_body_sent_without_what_the_endpoint_refuses() {
+    let cfg = ProviderConfig::new(ID, "https://api.openai.com/v1", None);
+    let mut req = ModelRequest::new("m", "be brief", vec![Message::user("hi")]);
+    req.tools = vec![nexo_core::ToolSpec {
+        name: "read".into(),
+        description: "reads".into(),
+        parameters: json!({"type": "object"}),
+    }];
+    req.no_tool_call = true;
+    req.reasoning = Some(ReasoningConfig::Effort(nexo_core::Effort::Low));
+    let (url, body) = OpenAiResponses::count_request(&cfg, &req).unwrap();
+    assert_eq!(url, "https://api.openai.com/v1/responses/input_tokens");
+    let sent = OpenAiResponses::body(&cfg, &req);
+    let mut keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["input", "instructions", "model", "reasoning", "tool_choice", "tools"]);
+    for k in keys {
+        assert_eq!(body[k], sent[k], "{k}");
+    }
+    assert!(sent.get("stream").is_some() && sent.get("store").is_some() && sent.get("max_output_tokens").is_some());
+    // the address follows the one the request goes to: no version where the server has none
+    let mut cfg = ProviderConfig::new(ID, "https://api.example.invalid", None);
+    assert_eq!(
+        OpenAiResponses::count_request(&cfg, &req).unwrap().0,
+        "https://api.example.invalid/v1/responses/input_tokens"
+    );
+    cfg.extra.insert("versionless".into(), toml::Value::Boolean(true));
+    assert_eq!(
+        OpenAiResponses::count_request(&cfg, &req).unwrap().0,
+        "https://api.example.invalid/responses/input_tokens"
+    );
+    assert_eq!(
+        crate::http::counted(&json!({"object": "response.input_tokens", "input_tokens": 77}), "input_tokens").unwrap(),
+        Some(77)
+    );
+}

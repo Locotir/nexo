@@ -83,3 +83,56 @@ pub(crate) fn learn_counts(
     let est = fixed_tokens(&req.system, &req.tools).saturating_add(req.messages.iter().map(plain_tokens).sum());
     learn_ratio(ratio, est, total.saturating_sub(reasoning))
 }
+
+/// Whether `e`, the answer to a request for a count, says the endpoint does not count: it refused the request as
+/// such (400, 404, 405, 501, a key it does not take) or answered something that is not a count. A request too long
+/// to count, a limit, a failure or no answer says nothing of the next one.
+fn never_counts(e: &ProviderError) -> bool {
+    use nexo_core::error::ErrorKind;
+    e.kind != ErrorKind::ContextLength
+        && (matches!(e.kind, ErrorKind::BadRequest | ErrorKind::Parse | ErrorKind::Auth)
+            || matches!(e.status, Some(400 | 404 | 405 | 501)))
+}
+
+/// The longest a request waits for the provider's count of it.
+const COUNT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The count `req` is admitted by when the meter's own leaves it in doubt: its upper count passes `limit` and its
+/// likeliest does not, so the provider is asked for the exact one, once. That count becomes the meter's for this
+/// request and for the ones that extend it. An endpoint that does not count is asked only the first time.
+pub(super) async fn settled(
+    client: &dyn nexo_core::model_client::ModelClient,
+    meters: &crate::meter::Meters,
+    cfg: &ProviderConfig,
+    req: &ModelRequest,
+    limit: u64,
+) -> Count {
+    let c = nexo_providers::compiled::compile(cfg, req);
+    let (n, endpoint) = meters.with(cfg, &req.model, |m| (m.count(&c), m.count_endpoint));
+    if n.exact || n.upper <= limit || n.best > limit || endpoint == Some(false) {
+        return n;
+    }
+    // the session waits on this call, so it is given up on after a time whatever the client does
+    let asked = tokio::time::timeout(COUNT_WAIT, client.count_input(cfg, req))
+        .await
+        .unwrap_or_else(|_| Err(ProviderError::new(nexo_core::error::ErrorKind::Network, "no count in time")));
+    let (counts, said) = match &asked {
+        Ok(Some(total)) => (Some(true), serde_json::json!(total)),
+        Ok(None) => (Some(false), serde_json::Value::Null),
+        Err(e) => (never_counts(e).then_some(false), serde_json::json!(e.message)),
+    };
+    let after = meters.with(cfg, &req.model, |m| {
+        m.count_endpoint = counts.or(m.count_endpoint);
+        if let Ok(Some(total)) = asked {
+            m.learn(&c, total);
+        }
+        m.count(&c)
+    });
+    if nexo_providers::wire::on() {
+        nexo_providers::wire::note(
+            "count",
+            serde_json::json!({"best": n.best, "upper": n.upper, "limit": limit, "provider": said, "used": after.upper}),
+        );
+    }
+    after
+}

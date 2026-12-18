@@ -322,6 +322,13 @@ impl Client {
         let (shaped, key) = crate::login::prepare(cfg).await.map_err(|e| self.explain(cfg, true, e))?;
         protocol.list_models(&shaped, key.as_deref()).await.map_err(|e| self.explain(cfg, key.is_some(), e))
     }
+
+    /// The provider's count of the input tokens `req` takes, or `None` where its protocol cannot ask for one.
+    pub async fn count_input(&self, cfg: &ProviderConfig, req: &ModelRequest) -> Result<Option<u64>, ProviderError> {
+        let protocol = self.protocol(cfg)?;
+        let (shaped, key) = crate::login::prepare(cfg).await.map_err(|e| self.explain(cfg, true, e))?;
+        protocol.count_input(&shaped, key.as_deref(), req).await.map_err(|e| self.explain(cfg, key.is_some(), e))
+    }
 }
 
 #[cfg(test)]
@@ -614,6 +621,14 @@ impl nexo_core::model_client::ModelClient for Client {
         cfg: &nexo_core::config::ProviderConfig,
     ) -> Result<Vec<nexo_core::provider::ModelInfo>, nexo_core::error::ProviderError> {
         Client::list_models(self, cfg).await
+    }
+
+    async fn count_input(
+        &self,
+        cfg: &nexo_core::config::ProviderConfig,
+        req: &nexo_core::provider::ModelRequest,
+    ) -> Result<Option<u64>, nexo_core::error::ProviderError> {
+        Client::count_input(self, cfg, req).await
     }
 }
 

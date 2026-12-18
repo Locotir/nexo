@@ -102,6 +102,8 @@ pub(crate) struct Meter {
     anchors: HashMap<u64, Anchor>,
     order: VecDeque<u64>,
     leaves: HashMap<u64, u64>,
+    /// Whether the endpoint counts a request before it is sent: `None` until it was asked once and answered.
+    pub count_endpoint: Option<bool>,
 }
 
 impl Default for Meter {
@@ -116,6 +118,7 @@ impl Default for Meter {
             anchors: HashMap::new(),
             order: VecDeque::new(),
             leaves: HashMap::new(),
+            count_endpoint: None,
         }
     }
 }

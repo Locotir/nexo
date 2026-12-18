@@ -26,9 +26,29 @@ pub struct OpenAiResponses;
 
 pub const ID: &str = "openai-responses";
 
+/// The fields of a responses body that `/responses/input_tokens` takes.
+const COUNTED: &[&str] = &[
+    "model",
+    "input",
+    "instructions",
+    "tools",
+    "tool_choice",
+    "reasoning",
+    "text",
+    "parallel_tool_calls",
+    "truncation",
+    "previous_response_id",
+    "conversation",
+];
+
 impl OpenAiResponses {
     pub fn url(cfg: &ProviderConfig) -> String {
         http::openai_url(cfg, "responses")
+    }
+
+    /// The request that counts `req`'s input tokens: the address and the part of the body sent that counts.
+    pub fn count_request(cfg: &ProviderConfig, req: &ModelRequest) -> Option<(String, Value)> {
+        Some((http::openai_url(cfg, "responses/input_tokens"), http::only(&Self::body(cfg, req), COUNTED)))
     }
 
     /// Refuses, before anything is sent, an effort the model's own list does not have: the level is never
@@ -282,6 +302,18 @@ impl Protocol for OpenAiResponses {
             save_turn_state(&route_key, &resp_headers);
         }
         Ok(Self::parse(http::sse(body)))
+    }
+
+    async fn count_input(
+        &self,
+        cfg: &ProviderConfig,
+        key: Option<&str>,
+        req: &ModelRequest,
+    ) -> Result<Option<u64>, ProviderError> {
+        http::check_auth_headers(cfg, key)?;
+        let Some((url, body)) = Self::count_request(cfg, req) else { return Ok(None) };
+        let v = http::post_json(&url, Self::request_headers(cfg, key, req), &body).await?;
+        http::counted(&v, "input_tokens")
     }
 
     async fn list_models(&self, cfg: &ProviderConfig, key: Option<&str>) -> Result<Vec<ModelInfo>, ProviderError> {

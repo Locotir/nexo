@@ -86,4 +86,10 @@ pub trait ModelClient: Send + Sync {
     async fn list_models(&self, _cfg: &ProviderConfig) -> Result<Vec<ModelInfo>, ProviderError> {
         Err(ProviderError::new(ErrorKind::Other, "no model list"))
     }
+
+    /// The provider's own count of the input tokens `req` takes, asked before it is sent. `None` where the
+    /// provider has no endpoint that counts.
+    async fn count_input(&self, _cfg: &ProviderConfig, _req: &ModelRequest) -> Result<Option<u64>, ProviderError> {
+        Ok(None)
+    }
 }

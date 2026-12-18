@@ -99,6 +99,21 @@ impl Protocol for Copilot {
         }
     }
 
+    async fn count_input(
+        &self,
+        cfg: &ProviderConfig,
+        key: Option<&str>,
+        req: &ModelRequest,
+    ) -> Result<Option<u64>, ProviderError> {
+        let r = route(&req.model);
+        let c = shape(cfg, Some(req), r);
+        match r {
+            Route::Messages => Anthropic.count_input(&c, key, req).await,
+            Route::Responses => OpenAiResponses.count_input(&c, key, req).await,
+            Route::Chat => Ok(None),
+        }
+    }
+
     async fn list_models(&self, cfg: &ProviderConfig, key: Option<&str>) -> Result<Vec<ModelInfo>, ProviderError> {
         let c = shape(cfg, None, Route::Chat);
         crate::http::check_auth_headers(&c, key)?;

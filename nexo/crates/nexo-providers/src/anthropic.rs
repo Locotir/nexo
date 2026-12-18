@@ -27,6 +27,32 @@ pub const VERSION: &str = "2023-06-01";
 /// The beta that lets the API drop a thinking block whose history was edited, instead of a 400.
 pub const BINDING_BETA: &str = "thinking-binding-controls-2026-08-01";
 
+/// The fields of a messages body that `/v1/messages/count_tokens` takes.
+const COUNTED: &[&str] = &["model", "messages", "system", "tools", "tool_choice", "thinking", "mcp_servers"];
+
+impl Anthropic {
+    /// The headers `json` goes out with: the protocol's, and the binding beta when the body asks for it.
+    fn headers_for(cfg: &ProviderConfig, key: Option<&str>, json: &serde_json::Value) -> reqwest::header::HeaderMap {
+        let mut headers = Self::headers(cfg, key);
+        if json["thinking"]["block_binding"].is_object() {
+            let have = headers.get("anthropic-beta").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+            if !have.split(',').any(|b| b.trim() == BINDING_BETA) {
+                let v = if have.is_empty() { BINDING_BETA.to_string() } else { format!("{have},{BINDING_BETA}") };
+                if let Ok(v) = reqwest::header::HeaderValue::from_str(&v) {
+                    headers.insert("anthropic-beta", v);
+                }
+            }
+        }
+        headers
+    }
+
+    /// The request that counts `req`'s input tokens: the address and the part of the body sent that counts.
+    pub fn count_request(cfg: &ProviderConfig, req: &ModelRequest) -> Option<(String, serde_json::Value)> {
+        let url = http::join_versioned(&cfg.base_url, "v1", "messages/count_tokens");
+        Some((url, http::only(&Self::body(cfg, req), COUNTED)))
+    }
+}
+
 #[async_trait]
 impl Protocol for Anthropic {
     fn id(&self) -> &'static str {
@@ -43,18 +69,22 @@ impl Protocol for Anthropic {
         request::check_effort(cfg, req)?;
         let json = Self::body(cfg, req);
         crate::efforts::check_field(cfg, &req.model, json.pointer("/output_config/effort"))?;
-        let mut headers = Self::headers(cfg, key);
-        if json["thinking"]["block_binding"].is_object() {
-            let have = headers.get("anthropic-beta").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-            if !have.split(',').any(|b| b.trim() == BINDING_BETA) {
-                let v = if have.is_empty() { BINDING_BETA.to_string() } else { format!("{have},{BINDING_BETA}") };
-                if let Ok(v) = reqwest::header::HeaderValue::from_str(&v) {
-                    headers.insert("anthropic-beta", v);
-                }
-            }
-        }
+        let headers = Self::headers_for(cfg, key, &json);
         let body = http::post_stream(&Self::url(cfg), headers, &json, cfg.idle_timeout()).await?;
         Ok(Self::parse(http::sse(body)))
+    }
+
+    async fn count_input(
+        &self,
+        cfg: &ProviderConfig,
+        key: Option<&str>,
+        req: &ModelRequest,
+    ) -> Result<Option<u64>, ProviderError> {
+        http::check_auth_headers(cfg, key)?;
+        let Some((url, body)) = Self::count_request(cfg, req) else { return Ok(None) };
+        let mut headers = Self::headers_for(cfg, key, &body);
+        headers.insert("accept", reqwest::header::HeaderValue::from_static("application/json"));
+        http::counted(&http::post_json(&url, headers, &body).await?, "input_tokens")
     }
 
     async fn list_models(&self, cfg: &ProviderConfig, key: Option<&str>) -> Result<Vec<ModelInfo>, ProviderError> {

@@ -88,6 +88,16 @@ impl Gemini {
         http::join_versioned(&cfg.base_url, "v1beta", &format!("models/{model}:streamGenerateContent?alt=sse"))
     }
 
+    /// The request that counts `req`'s input tokens: the address, and the prompt of the body sent wrapped as
+    /// `countTokens` takes it.
+    pub fn count_request(cfg: &ProviderConfig, req: &ModelRequest) -> Option<(String, Value)> {
+        let url = http::join_versioned(&cfg.base_url, "v1beta", &format!("models/{}:countTokens", req.model));
+        let sent = Self::body(cfg, req);
+        let mut inner = http::only(&sent, &["contents", "systemInstruction", "tools", "toolConfig"]);
+        inner["model"] = json!(format!("models/{}", req.model));
+        Some((url, json!({ "generateContentRequest": inner })))
+    }
+
     pub fn headers(cfg: &ProviderConfig, key: Option<&str>) -> reqwest::header::HeaderMap {
         let mut own =
             vec![("content-type", "application/json".to_string()), ("accept", "text/event-stream".to_string())];
@@ -175,6 +185,19 @@ impl Protocol for Gemini {
         )
         .await?;
         Ok(Self::parse(http::sse(body)))
+    }
+
+    async fn count_input(
+        &self,
+        cfg: &ProviderConfig,
+        key: Option<&str>,
+        req: &ModelRequest,
+    ) -> Result<Option<u64>, ProviderError> {
+        http::check_auth_headers(cfg, key)?;
+        let Some((url, body)) = Self::count_request(cfg, req) else { return Ok(None) };
+        let mut headers = Self::headers(cfg, key);
+        headers.insert("accept", reqwest::header::HeaderValue::from_static("application/json"));
+        http::counted(&http::post_json(&url, headers, &body).await?, "totalTokens")
     }
 
     async fn list_models(&self, cfg: &ProviderConfig, key: Option<&str>) -> Result<Vec<ModelInfo>, ProviderError> {

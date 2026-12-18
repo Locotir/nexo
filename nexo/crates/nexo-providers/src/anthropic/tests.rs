@@ -1050,3 +1050,56 @@ fn non_temperature_models_strip_top_p_and_top_k_from_extra() {
         }
     }
 }
+
+fn counted_request() -> ModelRequest {
+    let mut req = ModelRequest::new("m", "be brief", vec![Message::user("hi"), Message::assistant("hello")]);
+    req.tools =
+        vec![ToolSpec { name: "read".into(), description: "reads".into(), parameters: json!({"type": "object"}) }];
+    req.no_tool_call = true;
+    req
+}
+
+#[test]
+fn the_count_request_is_the_body_sent_without_what_the_endpoint_refuses() {
+    let cfg = ProviderConfig::new(ID, "https://api.anthropic.com", None);
+    let req = counted_request();
+    let (url, body) = Anthropic::count_request(&cfg, &req).unwrap();
+    assert_eq!(url, "https://api.anthropic.com/v1/messages/count_tokens");
+    let sent = Anthropic::body(&cfg, &req);
+    let mut keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["messages", "model", "system", "tool_choice", "tools"]);
+    for k in keys {
+        assert_eq!(body[k], sent[k], "{k}");
+    }
+    assert!(sent.get("max_tokens").is_some() && sent.get("stream").is_some());
+    // a base that already names its version is not given another
+    let cfg = ProviderConfig::new(ID, "https://gateway.invalid/anthropic/v1", None);
+    assert_eq!(
+        Anthropic::count_request(&cfg, &req).unwrap().0,
+        "https://gateway.invalid/anthropic/v1/messages/count_tokens"
+    );
+}
+
+#[tokio::test]
+async fn the_count_is_asked_with_the_protocols_headers_and_read_from_input_tokens() {
+    let server = httpmock::MockServer::start_async().await;
+    let mock = server
+        .mock_async(|when, then| {
+            when.method(httpmock::Method::POST)
+                .path("/v1/messages/count_tokens")
+                .header("x-api-key", "k")
+                .header("anthropic-version", VERSION)
+                .body_includes(r#""model":"m""#);
+            then.status(200).json_body(json!({"input_tokens": 1234}));
+        })
+        .await;
+    let cfg = ProviderConfig::new(ID, &server.base_url(), None);
+    assert_eq!(Anthropic.count_input(&cfg, Some("k"), &counted_request()).await.unwrap(), Some(1234));
+    mock.assert_async().await;
+    // an endpoint that is not there is a refused request, and an answer with no count cannot be read
+    let cfg = ProviderConfig::new(ID, &format!("{}/none", server.base_url()), None);
+    let e = Anthropic.count_input(&cfg, Some("k"), &counted_request()).await.unwrap_err();
+    assert_eq!((e.kind, e.status), (ErrorKind::BadRequest, Some(404)));
+    assert_eq!(crate::http::counted(&json!({"tokens": 3}), "input_tokens").unwrap_err().kind, ErrorKind::Parse);
+}

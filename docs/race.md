@@ -40,6 +40,7 @@ spec asks for it (below).
    The engine plans in its own estimate; the host then measures the request it built as it goes out
    (`window_fit`, `crate::meter`: the provider's counts where they reach, calibrated BPE beyond them). A view that
    still passes the window is planned again by the ratio measured on it, smaller each try, before any refusal.
+   Where the count is in doubt at the window's edge, the provider's count endpoint is asked first, where it has one.
 2. **New messages are indexed once** (`sync_with_prefix`, `ingest_message`): file reads and writes, failures,
    facts of the ledger, the size of every message. Shell output over 400 bytes is squeezed at birth
    (`birth_squeeze`, below), so the squeezed form is what the first call already sends.

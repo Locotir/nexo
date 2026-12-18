@@ -260,6 +260,39 @@ pub async fn get_json(url: &str, headers: HeaderMap) -> Result<Value, ProviderEr
     serde_json::from_str(&text).map_err(|e| ProviderError::new(ErrorKind::Parse, format!("not JSON: {e}")))
 }
 
+/// How long a small JSON call ([`post_json`]) may take in all.
+const JSON_CALL: Duration = Duration::from_secs(10);
+
+/// POSTs `body` to `url` and parses the JSON answer, within ten seconds in all (a network error past them).
+pub async fn post_json(url: &str, headers: HeaderMap, body: &Value) -> Result<Value, ProviderError> {
+    let call = async {
+        let resp = client()?.post(url).headers(headers).json(body).send().await.map_err(net_error)?;
+        let status = resp.status().as_u16();
+        let header_retry = (!(200..300).contains(&status)).then(|| retry_after_headers(resp.headers())).flatten();
+        let text = resp.text().await.map_err(net_error)?;
+        if !(200..300).contains(&status) {
+            let mut e = ProviderError::from_http(status, &pretty_error(&text));
+            e.retry_after = header_retry.or_else(|| parse_body_retry_delay(&text));
+            return Err(e);
+        }
+        serde_json::from_str(&text).map_err(|e| ProviderError::new(ErrorKind::Parse, format!("not JSON: {e}")))
+    };
+    tokio::time::timeout(JSON_CALL, call).await.unwrap_or_else(|_| Err(quiet(JSON_CALL, "no answer")))
+}
+
+/// The count an input-count endpoint answered with, under `field`.
+pub fn counted(v: &Value, field: &str) -> Result<Option<u64>, ProviderError> {
+    match v[field].as_u64() {
+        Some(n) => Ok(Some(n)),
+        None => Err(ProviderError::new(ErrorKind::Parse, format!("no `{field}` in the count"))),
+    }
+}
+
+/// `body` with only its `fields`: what an endpoint that takes part of a request is sent.
+pub fn only(body: &Value, fields: &[&str]) -> Value {
+    Value::Object(fields.iter().filter_map(|k| body.get(*k).map(|v| (k.to_string(), v.clone()))).collect())
+}
+
 pub fn sse(body: BodyStream) -> SseStream<BodyStream> {
     SseStream::new(body)
 }

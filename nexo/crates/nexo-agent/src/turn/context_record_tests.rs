@@ -2367,3 +2367,96 @@ async fn only_a_headless_run_is_told_nobody_can_answer() {
     assert_eq!(st.system, full_system(&st));
     std::env::remove_var("NEXO_DATA_DIR");
 }
+
+/// A model that is only asked for counts: it answers each with the next of `answers`, then with no count.
+struct Counter {
+    answers: std::sync::Mutex<VecDeque<Result<Option<u64>, ProviderError>>>,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl Counter {
+    fn new(answers: Vec<Result<Option<u64>, ProviderError>>) -> Arc<Counter> {
+        Arc::new(Counter { answers: std::sync::Mutex::new(answers.into()), asked: Default::default() })
+    }
+
+    fn asked(&self) -> usize {
+        self.asked.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait::async_trait]
+impl ModelClient for Counter {
+    async fn stream(&self, _: &ProviderConfig, _: &ModelRequest, _: u32) -> Result<EventStream, ProviderError> {
+        Err(ProviderError::new(ErrorKind::Other, "not called"))
+    }
+
+    async fn count_input(&self, _: &ProviderConfig, _: &ModelRequest) -> Result<Option<u64>, ProviderError> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.answers.lock().unwrap().pop_front().unwrap_or(Ok(None))
+    }
+}
+
+/// A session whose one request is in doubt at the window's edge: its upper count is over the window with the
+/// reply's room, its likeliest is under. Returns the request and its count before any provider counted it.
+fn in_doubt(st: &mut State, client: Arc<Counter>) -> (ModelRequest, crate::meter::Count) {
+    st.client = client;
+    st.system = "You are a test.".into();
+    st.policy = Box::new(Plain::default());
+    let messages = vec![Message::user("the quick brown fox jumps over the lazy dog. ".repeat(400))];
+    st.history.replace(messages.clone());
+    let (_, provider, model) = st.target.get();
+    let mut req = ModelRequest::new(model, st.system.clone(), messages);
+    req.max_tokens = limits::REPLY_FLOOR;
+    let n = window_fit::count(&st.meters, &provider, &req);
+    assert!(n.best + 500 < n.upper && !n.exact, "{n:?}");
+    st.limits.context_window = Some(((n.best + n.upper) / 2) as u32 + limits::REPLY_FLOOR);
+    (req, n)
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_request_in_doubt_at_the_windows_edge_is_counted_by_the_provider_and_sent_whole() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    let client = Counter::new(vec![]);
+    let (mut req, n) = in_doubt(&mut st, client.clone());
+    client.answers.lock().unwrap().push_back(Ok(Some(n.best)));
+    let whole = req.messages.clone();
+    assert!(!window_fit::fit(&mut st, &mut req, None, 0).await.unwrap(), "the request was cut");
+    assert_eq!(req.messages, whole);
+    assert_eq!(client.asked(), 1);
+    assert!(st.sent.exact && st.sent.upper == n.best, "{:?}", st.sent);
+    let (_, provider, model) = st.target.get();
+    assert_eq!(st.meters.with(&provider, &model, |m| m.count_endpoint), Some(true));
+    // the count is the meter's now: the same request is not asked about again
+    assert!(!window_fit::fit(&mut st, &mut req, None, 0).await.unwrap());
+    assert_eq!(client.asked(), 1);
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn an_endpoint_that_refuses_to_count_is_asked_once_and_a_failure_says_nothing() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    let client = Counter::new(vec![
+        Err(ProviderError::from_http(503, "busy")),
+        Err(ProviderError::from_http(404, "no such route")),
+    ]);
+    let (req, _) = in_doubt(&mut st, client.clone());
+    let (_, provider, model) = st.target.get();
+    let endpoint = |st: &State| st.meters.with(&provider, &model, |m| m.count_endpoint);
+    // with no count the upper one stands: the request is cut or refused, never sent whole
+    let mut first = req.clone();
+    assert!(window_fit::fit(&mut st, &mut first, None, 0).await.unwrap_or(true));
+    assert_eq!((client.asked(), endpoint(&st)), (1, None), "a busy endpoint is asked again");
+    let mut second = req.clone();
+    assert!(window_fit::fit(&mut st, &mut second, None, 0).await.unwrap_or(true));
+    assert_eq!((client.asked(), endpoint(&st)), (2, Some(false)));
+    let mut third = req.clone();
+    assert!(window_fit::fit(&mut st, &mut third, None, 0).await.unwrap_or(true));
+    assert_eq!(client.asked(), 2, "an endpoint that does not count is not asked again");
+}
