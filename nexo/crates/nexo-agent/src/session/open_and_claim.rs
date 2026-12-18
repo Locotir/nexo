@@ -161,13 +161,12 @@ impl Session {
             }
         })?;
         let bytes = std::fs::read(path).map_err(|e| read_error(path, &e))?;
-        let mut lines = bytes
-            .split(|b| *b == b'\n')
-            .map(|l| String::from_utf8_lossy(l.strip_suffix(b"\r").unwrap_or(l)))
-            .filter(|l| !l.is_empty());
+        // Borrow the file through the parallel parse. Only a damaged line needs a UTF-8 repair.
+        let mut lines =
+            bytes.split(|b| *b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l)).filter(|l| !l.is_empty());
         let first = lines.next().ok_or_else(|| anyhow::anyhow!("empty session file {}", path.display()))?;
         // No advice here: `/new` means nothing to `/shared-memory` or a headless `--resume`, so the step to take belongs to the caller.
-        let meta_line = serde_json::from_str(&first)
+        let meta_line = serde_json::from_str(&String::from_utf8_lossy(first))
             .map_err(|e| anyhow::anyhow!("session file {} is damaged at line 1: {e}", path.display()))?;
         let Line::Meta(mut meta) = meta_line else {
             anyhow::bail!("{} does not start with a meta line", path.display());
@@ -224,12 +223,14 @@ impl Session {
             Usage(Box<UsageLine>),
             Line(Box<Line>),
             Bad,
+            Corrupt(anyhow::Error),
         }
-        fn parse_one(l: &str) -> Parsed {
-            let b = l.as_bytes();
+        fn parse_one(b: &[u8]) -> Parsed {
             if b.starts_with(RACE) {
                 return Parsed::Skip;
             }
+            let text = String::from_utf8_lossy(b);
+            let l = text.as_ref();
             if b.starts_with(USAGE) {
                 return match serde_json::from_str::<UsageLine>(l) {
                     Ok(u) => Parsed::Usage(Box::new(u)),
@@ -237,11 +238,20 @@ impl Session {
                 };
             }
             match serde_json::from_str::<Line>(l) {
-                Ok(line) => Parsed::Line(Box::new(line)),
+                Ok(mut line) => {
+                    // Inflate on the parsing workers too, but report errors in file order.
+                    if let Line::ToolOutput { output, display_deflate: Some(data), .. } = &mut line {
+                        match recording::inflate_display(data) {
+                            Ok(display) => output.display = display,
+                            Err(e) => return Parsed::Corrupt(e),
+                        }
+                    }
+                    Parsed::Line(Box::new(line))
+                }
                 Err(_) => Parsed::Bad,
             }
         }
-        let rest: Vec<String> = lines.map(|l| l.into_owned()).collect();
+        let rest: Vec<_> = lines.collect();
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
         let parsed: Vec<Parsed> = if threads <= 1 || rest.len() < 4096 {
             rest.iter().map(|l| parse_one(l)).collect()
@@ -258,6 +268,7 @@ impl Session {
         for p in parsed {
             match p {
                 Parsed::Skip => {}
+                Parsed::Corrupt(e) => return Err(e),
                 Parsed::Bad => skipped += 1,
                 Parsed::Usage(u) => {
                     let UsageLine { tok_ratio, usage: u, cost_usd, kind, model } = *u;
@@ -284,10 +295,7 @@ impl Session {
                         messages.push(message)
                     }
                     Line::Stop { line, .. } => stop = Some(line),
-                    Line::ToolOutput { call_id, mut output, result_chars, display_deflate } => {
-                        if let Some(data) = display_deflate {
-                            output.display = recording::inflate_display(&data)?;
-                        }
+                    Line::ToolOutput { call_id, output, result_chars, .. } => {
                         if result_chars.is_some() {
                             bare.insert(call_id.clone());
                         } else {

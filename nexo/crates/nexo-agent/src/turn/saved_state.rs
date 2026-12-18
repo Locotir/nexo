@@ -18,7 +18,6 @@ pub(super) fn load(st: &mut State) {
         saved::sweep(&p);
     }
     if let Some(path) = session_file(st) {
-        let history = st.history.to_vec();
         if st.policy.name() != "curator" {
             if let Some(bytes) = saved::read(&path) {
                 st.policy.restore(bytes);
@@ -27,12 +26,20 @@ pub(super) fn load(st: &mut State) {
         }
         let mut candidates = saved::read(&path).into_iter().collect::<Vec<_>>();
         candidates.extend(saved::compaction_candidates(&path).into_iter().rev());
+        // With no competing compaction, the first view already validates the snapshot
+        // against the history and falls back to replay. Don't restore it twice.
+        if candidates.len() <= 1 {
+            if let Some(bytes) = candidates.pop() {
+                st.policy.restore(bytes);
+            }
+            return;
+        }
         // A late background writer may have replaced the ordinary snapshot with an older one.
         // Prefer the compatible state that covers most of the current history; on a tie the
         // prepared compaction state wins because it contains the rules from the removed prefix.
         let best = candidates
             .into_iter()
-            .filter(|b| st.policy.accepts_snapshot(b, &history))
+            .filter(|b| st.policy.accepts_snapshot(b, &st.history))
             .max_by_key(|b| nexo_race::snapshot::Header::read(b).map(|h| h.covered).unwrap_or(0));
         if let Some(bytes) = best {
             st.policy.restore(bytes);

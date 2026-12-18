@@ -125,7 +125,20 @@ impl History {
     }
 
     pub fn replace(&mut self, messages: Vec<Message>) {
-        self.sizes = messages.iter().map(sizes).collect();
+        // Each size serializes a whole message. Keep the order, but share long replays
+        // across a bounded number of workers before publishing the new totals.
+        let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        self.sizes = if messages.len() < 4096 || workers == 1 {
+            messages.iter().map(sizes).collect()
+        } else {
+            std::thread::scope(|scope| {
+                let chunks: Vec<_> = messages
+                    .chunks(messages.len().div_ceil(workers))
+                    .map(|part| scope.spawn(|| part.iter().map(sizes).collect::<Vec<_>>()))
+                    .collect();
+                chunks.into_iter().flat_map(|h| h.join().unwrap()).collect()
+            })
+        };
         self.messages = Arc::new(messages);
         self.version = next_version();
         self.totals();
