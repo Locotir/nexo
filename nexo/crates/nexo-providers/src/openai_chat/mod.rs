@@ -12,6 +12,7 @@ mod wire;
 
 pub(crate) use messages::image_url;
 pub use parser::ChatParser;
+pub use request::sends_reasoning;
 pub(crate) use request::{default_temperature_only, is_openai};
 pub(crate) use stream::terminated;
 pub use wire::usage;

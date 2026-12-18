@@ -31,10 +31,28 @@ pub(super) fn anthropic_thinking(p: &Part, protocol: &str, model: &str) -> bool 
     protocol == "anthropic" && matches!(p, Part::Reasoning { .. }) && !p.is_foreign_reasoning(model)
 }
 
-/// Both adapters drop foreign reasoning. Anthropic also drops unsigned thinking entirely.
+/// The protocol these estimates read for a chat-completions provider that is not sent the model's earlier
+/// reasoning (`send_reasoning`, off by default but on DeepSeek's own API): its reasoning parts never reach the
+/// provider, so they count for nothing. Counting them put a thinking model's long session, whose reasoning is
+/// often most of its history, at about twice what the provider counted, and refused requests well inside the window.
+pub(crate) const CHAT_WITHOUT_REASONING: &str = "openai-chat without reasoning";
+
+/// `cfg`'s protocol as these estimates read it: [`CHAT_WITHOUT_REASONING`] for a chat-completions provider the
+/// adapter sends no reasoning to, the protocol itself otherwise.
+pub(crate) fn sent_protocol(cfg: &nexo_core::ProviderConfig) -> &str {
+    if cfg.protocol == nexo_providers::openai_chat::ID && !nexo_providers::openai_chat::sends_reasoning(cfg) {
+        CHAT_WITHOUT_REASONING
+    } else {
+        &cfg.protocol
+    }
+}
+
+/// Both adapters drop foreign reasoning. Anthropic also drops unsigned thinking entirely, and a chat-completions
+/// provider without `send_reasoning` every reasoning part at the top of a message.
 fn omitted(p: &Part, protocol: &str, model: &str) -> bool {
     (matches!(protocol, "anthropic" | "openai-responses") && p.is_foreign_reasoning(model))
         || (protocol == "anthropic" && matches!(p, Part::Reasoning { signature: None, .. }))
+        || (protocol == CHAT_WITHOUT_REASONING && matches!(p, Part::Reasoning { .. } | Part::RedactedReasoning { .. }))
 }
 
 /// The top-level parts of message `i` the protocol sends with their opaque data.
@@ -209,7 +227,7 @@ pub(super) fn message_generic_admission_tokens(
     model: &str,
 ) -> u64 {
     let filtered;
-    let message = if matches!(protocol, "anthropic" | "openai-responses")
+    let message = if matches!(protocol, "anthropic" | "openai-responses" | CHAT_WITHOUT_REASONING)
         && message.content.iter().any(|p| {
             omitted(p, protocol, model)
                 || (protocol == "anthropic" && matches!(p, Part::Reasoning { encrypted: Some(_), .. }))

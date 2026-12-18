@@ -136,7 +136,8 @@ pub(in crate::turn) async fn view_with_map(st: &mut State, extra_tokens: u64, an
         );
         st.policy.host_tail(None);
     }
-    let (overhead, has_opaque) = super::window_fit::message_overheads(&st.history, &cfg.protocol, &model, st.tok_ratio);
+    let (overhead, has_opaque) =
+        super::window_fit::message_overheads(&st.history, super::window_fit::sent_protocol(&cfg), &model, st.tok_ratio);
     st.policy.msg_overhead(overhead);
     let has_images = st.history.iter().any(|m| contains_media(&m.content));
     let view_ratio = if has_opaque || has_images { st.tok_ratio.map(|r| r.max(1.0)) } else { st.tok_ratio };

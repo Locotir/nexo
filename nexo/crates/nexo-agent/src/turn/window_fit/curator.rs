@@ -21,7 +21,7 @@ pub(super) async fn curator_view(
     let names: Vec<String> = req.tools.iter().map(|s| s.name.clone()).collect();
     let (_, cfg, model) = st.target.get();
     let prices = st.limits.pricing.or_else(|| cfg.pricing_for(&model));
-    let (overhead, _) = message_overheads(&st.history, &cfg.protocol, &model, ratio);
+    let (overhead, _) = message_overheads(&st.history, sent_protocol(&cfg), &model, ratio);
     // `recall` is offered only with the curator's own policy: this view leaves out what it cannot hold without
     // pointing at a tool the model does not have
     let cur = st.fit_view.get_or_insert_with(|| context::BuiltIn::lenient(FIT_SPEC));
@@ -124,12 +124,13 @@ pub(super) fn continued_view(
 pub(super) fn over_window(st: &State, req: &ModelRequest, window: u64, ratio: Option<f64>) -> String {
     let t = |est: u64| provider_tokens(est, ratio);
     let (_, provider, _) = st.target.get();
+    let protocol = sent_protocol(&provider);
     let system = t(req.system.len() as u64 / 4);
     let tools = t(serde_json::to_string(&req.tools).map_or(0, |s| s.len() as u64) / 4);
-    let op = opaque_reserve(&req.messages, &provider.protocol, &req.model);
+    let op = opaque_reserve(&req.messages, protocol, &req.model);
     let fixed = fixed_tokens(&req.system, &req.tools);
-    let total = t(fixed.saturating_add(generic_admission_tokens(&req.messages, &provider.protocol, &req.model)))
-        .saturating_add(op);
+    let total =
+        t(fixed.saturating_add(generic_admission_tokens(&req.messages, protocol, &req.model))).saturating_add(op);
     let conversation = total.saturating_sub(system + tools);
     let reply = u64::from(req.max_tokens);
     let mut largest = ("the system prompt".to_string(), system);
@@ -139,8 +140,8 @@ pub(super) fn over_window(st: &State, req: &ModelRequest, window: u64, ratio: Op
     let turn = nexo_core::message::latest_person(&req.messages).unwrap_or(0);
     let from = nexo_core::message::latest_person(&req.messages).map_or(0, |i| i + 1);
     for (i, m) in req.messages.iter().enumerate() {
-        let n = t(message_generic_admission_tokens(m, i, from, &provider.protocol, &req.model))
-            .saturating_add(message_opaque_reserve(m, i, turn, &provider.protocol, &req.model));
+        let n = t(message_generic_admission_tokens(m, i, from, protocol, &req.model))
+            .saturating_add(message_opaque_reserve(m, i, turn, protocol, &req.model));
         if n > largest.1 {
             largest = (part_name(m, i + 1), n);
         }

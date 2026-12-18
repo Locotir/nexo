@@ -11,8 +11,8 @@ mod images;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use admission::message_overheads;
 use admission::*;
+pub(crate) use admission::{message_overheads, sent_protocol};
 use curator::*;
 use images::*;
 
@@ -84,9 +84,10 @@ pub(super) async fn fit(
     let Some(window) = st.limits.context_window.map(u64::from) else { return Ok(false) };
     let mut modified = false;
     let (_, provider, _) = st.target.get();
-    let opaque = |ms: &[Message]| opaque_reserve(ms, &provider.protocol, &req.model);
-    let generic_admit = |ms: &[Message]| generic_admission_tokens(ms, &provider.protocol, &req.model);
-    let admit = |ms: &[Message]| admission_tokens(ms, &provider.protocol, &req.model);
+    let protocol = sent_protocol(&provider);
+    let opaque = |ms: &[Message]| opaque_reserve(ms, protocol, &req.model);
+    let generic_admit = |ms: &[Message]| generic_admission_tokens(ms, protocol, &req.model);
+    let admit = |ms: &[Message]| admission_tokens(ms, protocol, &req.model);
     let wanted = req.max_tokens;
     let floor = wanted.min(limits::REPLY_FLOOR);
     let fixed = fixed_tokens(&req.system, &req.tools);
@@ -97,7 +98,7 @@ pub(super) async fn fit(
     // above 1:1 by a text ratio > 1.0.
     let ratio_for = |ms: &[Message]| {
         fit_ratio(learned_ratio, window).map(|r| {
-            if sends_opaque(ms, &provider.protocol, &req.model) || ms.iter().any(|m| contains_images(&m.content)) {
+            if sends_opaque(ms, protocol, &req.model) || ms.iter().any(|m| contains_images(&m.content)) {
                 r.max(1.0)
             } else {
                 r
@@ -222,12 +223,12 @@ pub(super) async fn fit(
             let generic = ms[..cut]
                 .iter()
                 .enumerate()
-                .map(|(i, m)| message_generic_admission_tokens(m, i, from, &provider.protocol, &req.model))
+                .map(|(i, m)| message_generic_admission_tokens(m, i, from, protocol, &req.model))
                 .fold(fixed, u64::saturating_add);
             let op = ms[..cut]
                 .iter()
                 .enumerate()
-                .map(|(i, m)| message_opaque_reserve(m, i, turn, &provider.protocol, &req.model))
+                .map(|(i, m)| message_opaque_reserve(m, i, turn, protocol, &req.model))
                 .fold(0, u64::saturating_add);
             provider_tokens(generic, ratio_for(ms)).saturating_add(op)
         };
@@ -417,11 +418,12 @@ pub(super) fn side_fits(st: &State, req: &mut ModelRequest) -> bool {
         return req.max_tokens <= req.output_ceiling.unwrap_or(u32::MAX);
     };
     let (_, provider, _) = st.target.get();
-    let op = opaque_reserve(&req.messages, &provider.protocol, &req.model);
-    let est = text_estimate(req, &provider.protocol);
+    let protocol = sent_protocol(&provider);
+    let op = opaque_reserve(&req.messages, protocol, &req.model);
+    let est = text_estimate(req, protocol);
     let ratio = fit_ratio(st.tok_ratio, w).map(|r| {
         if op > 0
-            || sends_opaque(&req.messages, &provider.protocol, &req.model)
+            || sends_opaque(&req.messages, protocol, &req.model)
             || req.messages.iter().any(|m| contains_images(&m.content))
         {
             r.max(1.0)

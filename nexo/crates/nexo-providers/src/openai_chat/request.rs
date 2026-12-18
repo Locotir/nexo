@@ -47,14 +47,7 @@ impl OpenAiChat {
             let role = cfg.extra.get("system_role").and_then(|v| v.as_str()).unwrap_or("system");
             messages.push(json!({"role": role, "content": sys}));
         }
-        // DeepSeek thinking mode answers 400 to a tool loop whose assistant turns lack `reasoning_content`
-        // and ignores the field otherwise, so it replays by default there. Strict servers keep it out unless
-        // `send_reasoning` says so; the key always wins.
-        let send_reasoning = cfg
-            .extra
-            .get("send_reasoning")
-            .and_then(|v| v.as_bool())
-            .unwrap_or_else(|| host_is(cfg, "api.deepseek.com"));
+        let send_reasoning = sends_reasoning(cfg);
         for m in &req.messages {
             messages.extend(convert(m, send_reasoning));
         }
@@ -178,6 +171,13 @@ fn is_ollama(cfg: &ProviderConfig) -> bool {
 /// Whether the provider is OpenAI itself (`api.openai.com`).
 pub(crate) fn is_openai(cfg: &ProviderConfig) -> bool {
     host_is(cfg, "api.openai.com")
+}
+
+/// Whether the model's earlier reasoning goes back with the history. DeepSeek thinking mode answers 400 to a
+/// tool loop whose assistant turns lack `reasoning_content` and ignores the field otherwise, so it replays by
+/// default there. Strict servers keep it out unless `send_reasoning` says so; the key always wins.
+pub fn sends_reasoning(cfg: &ProviderConfig) -> bool {
+    cfg.extra.get("send_reasoning").and_then(|v| v.as_bool()).unwrap_or_else(|| host_is(cfg, "api.deepseek.com"))
 }
 
 fn host_is(cfg: &ProviderConfig, host: &str) -> bool {

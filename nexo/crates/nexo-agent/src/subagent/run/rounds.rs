@@ -200,7 +200,8 @@ impl Run {
             }
             policy.tools(&names);
             let ratio_base = tok_ratio.or_else(|| compact.then_some(4.0 / 3.0));
-            let (overhead, has_opaque) = crate::turn::message_overheads(&messages, &cfg.protocol, &model, ratio_base);
+            let (overhead, has_opaque) =
+                crate::turn::message_overheads(&messages, crate::turn::sent_protocol(&cfg), &model, ratio_base);
             policy.msg_overhead(overhead);
             let ratio = if has_opaque { ratio_base.map(|r| r.max(1.0)) } else { ratio_base };
             if let Some(w) = limits.context_window.filter(|w| *w > reply) {

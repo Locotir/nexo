@@ -151,3 +151,59 @@ mod fit_spec_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod unsent_reasoning_tests {
+    use super::*;
+
+    fn thought(text: &str) -> Message {
+        Message {
+            role: Role::Assistant,
+            content: vec![
+                Part::Reasoning { text: "t".repeat(40_000), signature: None, encrypted: None, model: None },
+                Part::text(text),
+            ],
+        }
+    }
+
+    #[test]
+    fn a_chat_provider_that_is_sent_no_reasoning_counts_none_of_it() {
+        let run = vec![Message::user("go"), thought("done"), Message::user("next"), thought("again")];
+        let bare: Vec<Message> = run
+            .iter()
+            .map(|m| Message {
+                role: m.role,
+                content: m.content.iter().filter(|p| !matches!(p, Part::Reasoning { .. })).cloned().collect(),
+            })
+            .collect();
+        assert_eq!(
+            admission_tokens(&run, CHAT_WITHOUT_REASONING, "m"),
+            admission_tokens(&bare, CHAT_WITHOUT_REASONING, "m")
+        );
+        let (extra, opaque) = message_overheads(&run, CHAT_WITHOUT_REASONING, "m", None);
+        assert_eq!(extra.iter().sum::<u64>(), 0, "the curator adds nothing for it either");
+        assert!(!opaque);
+        // a chat provider that is sent the reasoning still counts it
+        assert!(admission_tokens(&run, "openai-chat", "m") >= admission_tokens(&bare, "openai-chat", "m") + 20_000);
+    }
+
+    #[test]
+    fn only_a_chat_provider_without_send_reasoning_reads_as_one_that_is_sent_none() {
+        let mut nan = nexo_core::ProviderConfig {
+            protocol: "openai-chat".into(),
+            base_url: "https://api.nan.builders/v1".into(),
+            ..Default::default()
+        };
+        assert_eq!(sent_protocol(&nan), CHAT_WITHOUT_REASONING);
+        nan.extra.insert("send_reasoning".into(), toml::Value::Boolean(true));
+        assert_eq!(sent_protocol(&nan), "openai-chat");
+        let deepseek = nexo_core::ProviderConfig {
+            protocol: "openai-chat".into(),
+            base_url: "https://api.deepseek.com".into(),
+            ..Default::default()
+        };
+        assert_eq!(sent_protocol(&deepseek), "openai-chat", "DeepSeek's own API gets the reasoning back");
+        let anthropic = nexo_core::ProviderConfig { protocol: "anthropic".into(), ..Default::default() };
+        assert_eq!(sent_protocol(&anthropic), "anthropic");
+    }
+}
