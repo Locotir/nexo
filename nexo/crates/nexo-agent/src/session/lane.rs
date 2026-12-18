@@ -179,6 +179,9 @@ impl Lane {
     /// The run has settled what it runs on: the first line is written.
     pub fn begin(&self, provider: &str, model: &str) {
         let mut w = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if w.closed {
+            return;
+        }
         if let Some(h) = w.head.as_mut() {
             (h.provider, h.model) = (provider.to_string(), model.to_string());
             w.append(&self.path, Vec::new());
@@ -228,7 +231,9 @@ impl Lane {
         }
         let messages = w.written;
         let done = w.append(&self.path, vec![Line::LaneClosed { status, messages, ts: super::now() }]);
-        if let Some(f) = &w.file {
+        // nothing is written after this line, so the file is let go: an open file keeps its folder from moving
+        // with the session on Windows (the trash, a restore)
+        if let Some(f) = w.file.take() {
             let _ = f.sync_data();
         }
         done.then_some(messages)
