@@ -16,7 +16,8 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use nexo_core::message::{Message, Part};
 use nexo_providers::compiled::Compiled;
@@ -122,10 +123,94 @@ pub(crate) struct Meters(Arc<Mutex<HashMap<String, Meter>>>);
 
 impl Meters {
     /// Runs `f` with the meter of `model` at the endpoint `cfg` describes (its protocol and address: the same model
-    /// behind another gateway may be counted otherwise).
+    /// behind another gateway may be counted otherwise). A meter starts from the calibration kept from earlier runs
+    /// (`keep_calibration_in`), and what it learns is kept for the next.
     pub fn with<R>(&self, cfg: &nexo_core::ProviderConfig, model: &str, f: impl FnOnce(&mut Meter) -> R) -> R {
+        let key = format!("{}\u{1f}{}\u{1f}{model}", cfg.protocol, cfg.base_url);
         let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        f(all.entry(format!("{}\u{1f}{}\u{1f}{model}", cfg.protocol, cfg.base_url)).or_default())
+        let meter = all.entry(key.clone()).or_insert_with(|| {
+            let mut m = Meter::default();
+            if let Some(c) = STORE.get().and_then(|p| stored(p, &key)) {
+                c.apply(&mut m);
+            }
+            m
+        });
+        let before = (meter.samples, meter.media_samples);
+        let r = f(meter);
+        if (meter.samples, meter.media_samples) != before {
+            if let Some(p) = STORE.get() {
+                store(p, &key, Calibration::of(meter));
+            }
+        }
+        r
+    }
+}
+
+/// The file the calibrations of every endpoint and model are kept in between runs. Unset (tests, tools), they live
+/// as long as the process.
+static STORE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Keeps the calibrations in `path` from now on: a model's tokenizer is the same from one session to the next, so a
+/// resumed session is counted as the last one was, before the provider has counted anything of it.
+pub fn keep_calibration_in(path: PathBuf) {
+    let _ = STORE.set(path);
+}
+
+/// What a meter learned that holds beyond one session: its factors. Its anchors are of one conversation.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Calibration {
+    k_mean: f64,
+    k_upper: f64,
+    samples: u32,
+    media_mean: f64,
+    media_upper: f64,
+    media_samples: u32,
+}
+
+impl Calibration {
+    fn of(m: &Meter) -> Self {
+        Calibration {
+            k_mean: m.k_mean,
+            k_upper: m.k_upper,
+            samples: m.samples,
+            media_mean: m.media_mean,
+            media_upper: m.media_upper,
+            media_samples: m.media_samples,
+        }
+    }
+
+    /// Takes the factors into `m`, each within the range a factor is believed in.
+    fn apply(self, m: &mut Meter) {
+        if self.samples > 0 && self.k_mean.is_finite() && self.k_upper.is_finite() {
+            m.k_mean = self.k_mean.clamp(K_MIN, K_MAX);
+            m.k_upper = self.k_upper.clamp(m.k_mean, K_MAX * HEADROOM);
+            m.samples = self.samples;
+        }
+        if self.media_samples > 0 && self.media_mean.is_finite() && self.media_upper.is_finite() {
+            m.media_mean = self.media_mean.clamp(16.0, 20_000.0);
+            m.media_upper = self.media_upper.clamp(m.media_mean, 20_000.0 * HEADROOM);
+            m.media_samples = self.media_samples;
+        }
+    }
+}
+
+fn stored_all(path: &Path) -> HashMap<String, Calibration> {
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn stored(path: &Path, key: &str) -> Option<Calibration> {
+    stored_all(path).get(key).copied()
+}
+
+/// Writes `c` as the calibration of `key`, keeping the others the file holds (another run's included). A file that
+/// cannot be written leaves the calibration in memory only.
+fn store(path: &Path, key: &str, c: Calibration) {
+    let mut all = stored_all(path);
+    all.insert(key.to_string(), c);
+    let Ok(bytes) = serde_json::to_vec_pretty(&all) else { return };
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 

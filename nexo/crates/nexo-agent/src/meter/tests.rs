@@ -207,3 +207,23 @@ fn a_count_below_what_the_text_takes_is_not_believed() {
     assert_eq!(m.count(&c), before, "no anchor, no calibration");
     assert!((m.k_upper - K_UPPER0).abs() < 1e-9);
 }
+
+#[test]
+fn a_calibration_is_kept_whole_and_taken_back_within_range() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("meters.json");
+    let mut m = Meter::default();
+    m.sample(1.4);
+    m.sample_media(900.0);
+    store(&path, "a", Calibration::of(&m));
+    store(&path, "b", Calibration::of(&Meter::default()));
+    let mut back = Meter::default();
+    stored(&path, "a").unwrap().apply(&mut back);
+    assert_eq!(Calibration::of(&back), Calibration::of(&m));
+    assert!(stored(&path, "b").is_some(), "the other calibrations stay");
+    // a file written by hand cannot take a factor out of range
+    let wild = Calibration { k_mean: 100.0, k_upper: 0.0, samples: 3, ..Calibration::of(&m) };
+    let mut w = Meter::default();
+    wild.apply(&mut w);
+    assert!(w.k_mean <= K_MAX && w.k_upper >= w.k_mean);
+}

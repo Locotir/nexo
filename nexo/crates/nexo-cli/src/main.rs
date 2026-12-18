@@ -113,6 +113,8 @@ fn main() {
     // The debugger keeps names and notes in the data dir; set once here, after the root home is adopted, so the
     // directory is the one every other command reads and the tool constructors touch no global.
     nexo_dbg::set_data_dir(nexo_core::paths::data_dir());
+    // What each model's tokenizer counts against the measure of a request, kept from one run to the next.
+    nexo_agent::keep_calibration_in(nexo_core::paths::data_dir().join("meters.json"));
     for old in nexo_core::paths::move_old_dirs() {
         eprintln!("nexo: moved {} into {}", old.display(), nexo_core::paths::home_dir().display());
     }

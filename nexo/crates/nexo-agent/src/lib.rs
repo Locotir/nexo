@@ -34,6 +34,7 @@ mod intake;
 pub mod limits;
 pub mod machine_map;
 mod meter;
+pub use meter::keep_calibration_in;
 #[doc(hidden)]
 pub use meter::measure;
 mod missing;
