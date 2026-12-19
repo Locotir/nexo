@@ -7,20 +7,20 @@
     • the input is 3 1 2          │ Esc Esc                rewind to an earlier message (files      Click                  select a block · on its first line:       ┃
     • the output must be 1 2 3    │                        too; empty draft, idle)                                         fold or open                              ┃
                                   │                                                                 Esc                    leave the blocks                          ┃
-    rust ──────────────────────── │ Write                                                                                                                            ┃ ───────────────────────────────
+    rust ─────────────────────────│ Write                                                                                                                            ┃────────────────────────────────
     ▎ fn main() {}                │ Enter                  send                                     Diff viewer (/diff)                                              ┃
                                   │ Ctrl+J / Alt+Enter     new line                                 ↑ ↓ / j k              file in the list · scroll when the        ┃
-    ◉ tests/a.rs · 2 lines  12ms  │ →                      complete the word shown in grey                                 diff has focus                            ┃
+    ◉ tests/a.rs · 2 lines  12ms ▸│ →                      complete the word shown in grey                                 diff has focus                            ┃
     ✎ src/lib.rs · +1 −1  3ms     │ ↑ / ↓                  go through past requests (kept between   Enter / Tab            move focus between the list and the       ┃
     │ @@ -1,1 +1,1 @@             │                        runs)                                                           diff                                      ┃
     │ 1 - let x = 1;              │ Ctrl+R                 search past requests                     n / p                  next / previous hunk                      ┃
     └ 1 + let x = 2;              │ Ctrl+Z / Alt+Z         undo / redo                              z or Space / f         fold a hunk / fold all                    ┃
                                   │ Ctrl+A / E             go to line start / end                   s                      side by side (160 columns or more)        ┃
-  ◈ model deepseek/deepseek-chat  │ Ctrl+K / W             delete to the end / the word before      PgUp PgDn Home End     scroll the diff · ← → move sideways       ┃
+  ◈ model deepseek/deepseek-chat ·│ Ctrl+K / W             delete to the end / the word before      PgUp PgDn Home End     scroll the diff · ← → move sideways       ┃
                                   │ Ctrl+U                 cut to the start of the line             y                      copy the file's diff                      ┃
   ◇ compacted 2 messages          │ Alt+B / F              move one word back / forward             q / Esc                close                                     ┃
                                   │ Ctrl+V                 paste text, or attach a copied image                                                                      ┃
-       0ms   1 step   ↑ 6.2k  ↓   │ Ctrl+G                 write in $VISUAL or $EDITOR              Mode                                                             ┃
+       0ms   1 step   ↑ 6.2k  ↓  3│ Ctrl+G                 write in $VISUAL or $EDITOR              Mode                                                             ┃
                                   │ Click / drag           place the cursor / select text (copied   Shift+Tab              switch mode: ask → accept-edits → plan    ┃
                                   │                        on release)                              /plan [text]           plan first: the model reads, you          ┃
                                   │                                                                                        approve, then it writes                   ┃
@@ -56,5 +56,5 @@
 
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 ›   ask anything
- ↑↓ PgUp/PgDn scroll · Esc close
+
  nexo │ deepseek/deepseek-chat │ /tmp/project │ ask │ ━━━━━━━━ 69% 6.2k/9.0k │ session ⠋ counting…                                                                      Σ 6.5k billed · $0.0031  │ 10:00

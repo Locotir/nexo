@@ -309,7 +309,7 @@ fn modals_and_palette_draw_on_top() {
     a.refresh_palette();
     let rows = draw(&mut a, 100, 30);
     let all = rows.join("\n");
-    assert!(all.contains(" /model"));
+    assert!(all.contains("▌/model"));
     assert!(all.contains("sign-out"));
     assert!(rows[27].contains("› /mo"));
     // an alias: the command it stands for comes first, the alias shown dim beside it
@@ -347,7 +347,7 @@ fn the_ground_is_painted_with_the_themes_colours_everywhere() {
     let mut t = Terminal::new(TestBackend::new(120, 30)).unwrap();
     draw_frame(&mut t, &mut a).unwrap();
     let rows = rows_of(t.backend().buffer());
-    let y = rows.iter().position(|r| r.contains(" /model")).expect("a palette row") as u16;
+    let y = rows.iter().position(|r| r.contains("▌/model")).expect("a palette row") as u16;
     let palette_bg = t.backend().buffer()[(70, y)].bg;
     assert!(palette_bg == a.theme.code_bg || palette_bg == a.theme.selection_bg, "{palette_bg:?}");
 }
@@ -1148,7 +1148,7 @@ fn the_pointer_lights_a_row_of_the_slash_window_and_a_click_takes_it() {
     // section titles are not rows: no title line is clickable
     let rows = rows_of(buf);
     for (rect, _) in &a.palette_rows {
-        assert!(rows[rect.y as usize].contains(" /"), "{}", rows[rect.y as usize]);
+        assert!(rows[rect.y as usize].contains("/"), "{}", rows[rect.y as usize]);
     }
     // a click on /theme runs it: the theme picker opens
     let theme = a.palette_rows.iter().find(|(rr, _)| rows[rr.y as usize].contains(" /theme ")).map(|x| x.0);
@@ -1258,7 +1258,7 @@ fn the_keys_row_goes_blank_while_a_draft_is_typed_and_nothing_moves() {
     a.input.set_text("/mo");
     a.refresh_palette();
     let rows = draw(&mut a, 100, 30);
-    assert!(rows[28].contains("↑↓ choose"), "{}", rows[28]);
+    assert!(rows[28].contains("Tab complete"), "{}", rows[28]);
     // and the draft cleared brings them back
     a.input.set_text("");
     a.refresh_palette();

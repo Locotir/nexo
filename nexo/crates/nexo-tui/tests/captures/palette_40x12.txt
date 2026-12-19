@@ -1,4 +1,4 @@
- /help         keys and commands
+▌/help         keys and commands
  /model        model, effort, fast mod…
  /permissions  set the permission mode
  /resume       pick a session, or `tre…
@@ -8,5 +8,5 @@
              1/25             18 more ↓
 ─ ask ──────────────────────────────────
 › /
- ↑↓ choose · Tab complete · Enter run
+ Tab complete                     10:00
  nexo │ deepseek-chat │ ask      │ 10:00

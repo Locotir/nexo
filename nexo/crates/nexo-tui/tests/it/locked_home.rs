@@ -206,7 +206,7 @@ fn type_line(a: &mut App, line: &str) {
 fn the_first_screen_answers_help_and_esc_comes_back() {
     let mut a = app("codex", codex());
     let s = screen(&mut a);
-    assert!(s.contains("/help commands") && s.contains("Ctrl+D"), "{s}");
+    assert!(s.contains("? help") && !s.contains("/help commands"), "{s}");
     type_line(&mut a, "/help");
     assert!(a.modal.is_none(), "typing a command opens nothing yet");
     assert!(screen(&mut a).contains("/help"), "the draft is shown");

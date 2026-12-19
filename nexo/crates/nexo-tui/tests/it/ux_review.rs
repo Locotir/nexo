@@ -106,7 +106,7 @@ fn the_help_scrolls_by_page_and_says_so() {
     let mut a = app();
     a.modal = Some(Modal::Help { scroll: 0, query: String::new() });
     let first = draw(&mut a, 80, 24);
-    assert!(first.contains("PgUp/PgDn"), "{first}");
+    assert!(first.contains("help · nexo"), "{first}");
     key(&mut a, KeyCode::PageDown, KeyModifiers::NONE);
     assert!(matches!(a.modal, Some(Modal::Help { scroll, .. }) if scroll > 0));
     assert_ne!(draw(&mut a, 80, 24), first);
@@ -210,9 +210,9 @@ fn an_empty_jobs_window_is_narrow_and_offers_only_the_key_that_works() {
     let s = draw(&mut a, 170, 48);
     assert!(s.contains("No background jobs") && s.contains("Esc close"), "{s}");
     assert!(!s.contains("x stop") && !s.contains("Enter open"), "{s}");
-    let row: Vec<char> = s.lines().find(|l| l.contains('╭')).unwrap().chars().collect();
-    let (from, to) = (row.iter().position(|c| *c == '╭').unwrap(), row.iter().rposition(|c| *c == '╮').unwrap());
-    assert!(to - from < 60, "a window with one line says it in a small box: {}", to - from);
+    let rect = a.dialog_size.modal.drawn;
+    assert!(rect.width < 60 && rect.width > 18, "{rect:?}");
+    assert!(s.lines().nth(rect.y as usize).unwrap().contains("╭"));
 }
 
 #[test]

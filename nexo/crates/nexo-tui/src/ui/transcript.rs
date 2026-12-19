@@ -1,4 +1,5 @@
 use super::*;
+use crate::render::blocks::Block;
 
 /// How long the copy glow lasts, and how long the "new" pill takes to slide in.
 pub const COPY_GLOW_MS: u64 = 500;
@@ -77,6 +78,11 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
         let next = app.offsets.get(bi + 1).copied().unwrap_or(app.total_lines);
         if line >= next {
             bi += 1;
+            continue;
+        }
+        if app.modal.is_some() && matches!(app.blocks[bi], Block::Update { .. }) {
+            out.push(Line::default());
+            line += 1;
             continue;
         }
         let n = app.shown(bi, text_w);
@@ -231,7 +237,7 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
         let (top, size) = bar.thumb();
         if on && area.width > 40 {
             if let Some((old, len)) = app.fx.thumb {
-                if old != top {
+                if old != top && pulse > 0.0 {
                     app.fx.wake = Some((if old < top { top - 1 } else { top + size }, now_fx));
                 } else if len != size {
                     app.fx.wake = None;

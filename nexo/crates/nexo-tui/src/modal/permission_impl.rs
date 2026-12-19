@@ -246,7 +246,7 @@ impl Modal {
             };
             lines.extend(two_columns(
                 Span::styled(left, theme.style(theme.accent)),
-                s.description,
+                &s.description.replace('`', ""),
                 &also,
                 24,
                 w,

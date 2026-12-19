@@ -20,7 +20,7 @@
 
   ◇ compacted 2 messages
 
- crates/nexo-bench/src/tasks/mod.rs                          crates/nexo-bench/src/task… · can't read: entity not found
+▌crates/nexo-bench/src/tasks/mod.rs                          crates/nexo-bench/src/task… · can't read: entity not found
  crates/nexo-bench/src/tasks/realm.rs
  crates/nexo-bench/src/tasks/small.rs
  crates/nexo-bench/src/tasks/inventory.rs
@@ -36,5 +36,5 @@
 
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 › @ta
- ↑↓ choose · Tab or Enter insert · PgUp/PgDn page · Esc close
+ Tab insert
  nexo │ deepseek/deepseek-chat │ ask │ ━━━━━━━━ 69% 6.2k/9.0k │ session ⠋ counting…     Σ 6.5k billed · $0.0031  │ 10:00

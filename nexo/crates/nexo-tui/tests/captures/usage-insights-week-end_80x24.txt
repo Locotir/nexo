@@ -1,10 +1,10 @@
  ╭──────────────────────────────────────────────────────────────────────────╮
-              ╭ usage ──────────────────────────────────────[✗]──╮
-              │  1 Context   2 Usage   3 Session                 │
-              │ ──────────────────────────────────────────────── │
-              │                edits early in the prompt re-send │
+ │ ●─╮ ╭─●   n╭ usage ──────────────────────────────────────[✗]──╮          │
+ │   ╰●╯     d│  1 Context   2 Usage   3 Session                 │          │
+ │ ●─╯ ╰─●   /│ ──────────────────────────────────────────────── │          │
+ ╰────────────│                edits early in the prompt re-send │──────────╯
               │                everything.                       │
-              │ ██████▍░  80%  of spend on model-x  $4.10        │
+   / commands │ ██████▍░  80%  of spend on model-x  $4.10        │
               │                Use a cheaper model for routine   │
               │                steps.                            │
               │ █▊░░░░░░  22%  RACE left out 1.20M               │

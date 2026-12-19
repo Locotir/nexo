@@ -51,8 +51,8 @@ fn a_toast_slides_in_stays_and_fades_out() {
     a.drop_banner();
     a.fx.clock = Some(t0);
     a.toast(Kind::Success, "copied 3 lines");
-    let start = rows_of(&draw(&mut a))[0].clone();
-    assert!(start.contains("copied") && !start.ends_with("lines "), "two cells from home: {start}");
+    let start = rows_of(&draw(&mut a))[1].clone();
+    assert!(start.contains("copied 3 lines"), "one row below home: {start}");
     a.fx.clock = Some(ms(t0, 75));
     let mid = rows_of(&draw(&mut a))[0].clone();
     assert!(mid.contains("copied") || mid.trim_end().ends_with("ok") || !mid.trim().is_empty(), "{mid}");
@@ -269,5 +269,23 @@ fn with_animations_off_a_changed_context_cell_does_not_blink() {
             assert_eq!(lit, 0, "nothing blinks");
             assert!(!a.moving, "the loop is not kept moving");
         }
+    }
+}
+
+#[test]
+fn reduced_toast_fades_in_place_while_off_is_immediate() {
+    for reduced in [true, false] {
+        let t0 = Instant::now();
+        let mut a = app(false);
+        a.opts.reduced_motion = reduced;
+        a.drop_banner();
+        a.fx.clock = Some(t0);
+        a.toast(Kind::Success, "copied");
+        let start = draw(&mut a);
+        assert!(rows_of(&start)[0].contains("✓ copied"));
+        a.fx.clock = Some(ms(t0, 120));
+        let settled = draw(&mut a);
+        assert_eq!(rows_of(&start)[0], rows_of(&settled)[0]);
+        assert_eq!(start[(77, 0)].fg != settled[(77, 0)].fg, reduced);
     }
 }

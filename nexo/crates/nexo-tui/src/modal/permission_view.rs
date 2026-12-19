@@ -52,6 +52,7 @@ pub(super) fn two_columns(
     w: usize,
     theme: &Theme,
 ) -> Vec<Line<'static>> {
+    let col = col.min((w / 2).max(1));
     let desc_w = w.saturating_sub(col).max(1);
     let mut body = crate::render::wrap::wrap_plain(desc, desc_w, theme.base(), &[]);
     if body.is_empty() {
@@ -63,7 +64,9 @@ pub(super) fn two_columns(
         if used + tail_w <= desc_w {
             last.spans.extend(tail.iter().cloned());
         } else if !tail.is_empty() {
-            body.push(Line::from(tail.to_vec()));
+            for span in tail {
+                body.extend(crate::render::wrap::wrap_plain(span.content.trim(), desc_w, span.style, &[]));
+            }
         }
     }
     let lw = crate::render::wrap::width(&left.content);
@@ -74,7 +77,7 @@ pub(super) fn two_columns(
         first.extend(rows.next().map(|l| l.spans).unwrap_or_default());
         out.push(Line::from(first));
     } else {
-        out.push(Line::from(left));
+        out.extend(crate::render::wrap::wrap_plain(&left.content, w.max(1), left.style, &[]));
     }
     for l in rows {
         let mut v = vec![Span::raw(" ".repeat(col))];

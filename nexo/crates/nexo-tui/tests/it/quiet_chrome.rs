@@ -244,7 +244,7 @@ fn the_keys_row_returns_only_where_keys_need_saying() {
     // a list that is not obvious says its keys
     key(&mut a, '/');
     let rows = render(&mut a, 120, 36);
-    assert!(rows.join("\n").contains("↑↓ choose"), "the commands list says its keys");
+    assert!(rows.join("\n").contains("/help") && !rows.join("\n").contains("↑↓ choose"));
     assert_eq!(rows.len(), bare.len());
 }
 

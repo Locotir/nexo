@@ -90,8 +90,12 @@ fn draw_all(f: &mut Frame, app: &mut App) {
     let base = app.theme.base();
     let buf = f.buffer_mut();
     if buf.area == area {
-        for cell in &mut buf.content {
-            cell.set_style(base);
+        // Theme::base sets only the two colours, or neither in mono.
+        if let (Some(fg), Some(bg)) = (base.fg, base.bg) {
+            for cell in &mut buf.content {
+                cell.fg = fg;
+                cell.bg = bg;
+            }
         }
     } else {
         buf.set_style(area, base);
@@ -289,7 +293,8 @@ pub fn scrub(buf: &mut ratatui::buffer::Buffer) {
     for cell in buf.content.iter_mut() {
         let s = cell.symbol();
         let bytes = s.as_bytes();
-        if bytes.len() == 1 && (0x20..0x7f).contains(&bytes[0]) {
+        // Single box drawing and block glyphs are stable, printable cells.
+        if matches!(bytes, [0x20..=0x7e] | [0xe2, 0x94..=0x96, _]) {
             continue;
         }
         if s.chars().any(crate::render::wrap::unsafe_char) {

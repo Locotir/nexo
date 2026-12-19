@@ -47,7 +47,7 @@
 
 
 
- /model                [name|effort|fast|pricing|logout]  model, effort, fast mode, prices, sign-out
+▌/model                [name|effort|fast|pricing|logout]  model, effort, fast mode, prices, sign-out
  /permissions  (mode)  [ask|accept-edits|plan|yolo…       set the permission mode
  /memory               [user|add <text>|share|init…       instructions, notes, system prompt
  /plan                 [text|off]                         plan mode: reads only, plan to approve
@@ -56,5 +56,5 @@
  /project              [new|list|off|archive|delete]      mount detached projects (DAG + vault)
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 › /mo
- ↑↓ choose · Tab complete · Enter run · PgUp/PgDn page · Esc close
+ Tab complete
  nexo │ deepseek/deepseek-chat │ /tmp/project │ ask │ ━━━━━━━━ 69% 6.2k/9.0k │ session ⠋ counting…                                                                      Σ 6.5k billed · $0.0031  │ 10:00

@@ -132,7 +132,7 @@ fn ctrl_r_finds_an_earlier_request_and_the_history_outlives_the_run() {
 }
 
 #[test]
-fn the_cost_rolls_up_like_a_meter_and_settles_on_the_spend() {
+fn the_spend_is_exact_while_the_highlight_settles() {
     let (mut a, _rx) = app();
     a.opts.animations = true;
     let t0 = Instant::now();
@@ -140,7 +140,7 @@ fn the_cost_rolls_up_like_a_meter_and_settles_on_the_spend() {
     a.tick();
     a.cost = 0.0123;
     let first = frame(&mut a, 120, 10).last().unwrap().clone();
-    assert!(first.contains("$0.0000"), "starts where it was: {first}");
+    assert!(first.contains("$0.0123"), "exact from first frame: {first}");
     let mut seen = vec![];
     for ms in (0..=500u64).step_by(25) {
         a.fx.clock = Some(t0 + std::time::Duration::from_millis(ms));

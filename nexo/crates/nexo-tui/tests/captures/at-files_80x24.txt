@@ -13,12 +13,12 @@
                                                                                ┃
   ◈ model deepseek/deepseek-chat · 9.0k context · no prices (/pricing) · from  ┃
     config                                                                     ┃
- crates/nexo-bench/src/tasks/mod.rs
+▌crates/nexo-bench/src/tasks/mod.rs
  crates/nexo-bench/src/tasks/realm.rs
  crates/nexo-bench/src/tasks/small.rs
  crates/nexo-bench/src/tasks/inventory.rs
  crates/nexo-bench/src/tasks/realm_game.rs
 ─ ask ──────────────────────────────────────────────────────────────────────────
 › @ta
- ↑↓ choose · Tab or Enter insert · PgUp/PgDn page · Esc close             10:00
+ Tab insert                                                               10:00
  nexo │ deepseek/deepseek-chat │ ask │ ━━━━━━━━ 69%     Σ 6.5k billed · $0.0031
