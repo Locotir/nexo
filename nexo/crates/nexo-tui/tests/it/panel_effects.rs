@@ -21,6 +21,7 @@ const NOW: i64 = 1_000_000;
 fn app(animations: bool, theme: &str) -> App {
     let (tx, _rx) = mpsc::unbounded_channel();
     let opts = TuiOptions {
+        reduced_motion: false,
         cwd: PathBuf::from("/tmp/project"),
         provider: "deepseek".into(),
         model: "deepseek-chat".into(),

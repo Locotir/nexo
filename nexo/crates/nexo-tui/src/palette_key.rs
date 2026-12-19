@@ -75,6 +75,7 @@ mod tests {
     fn app() -> (App, mpsc::UnboundedReceiver<AgentCommand>) {
         let (tx, rx) = mpsc::unbounded_channel();
         let opts = TuiOptions {
+            reduced_motion: false,
             cwd: PathBuf::from("."),
             provider: "mock".into(),
             model: "m".into(),

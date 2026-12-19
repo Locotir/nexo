@@ -19,6 +19,7 @@ const NOTE: &str = "[background jobs ended]\n- job 7 sub-agent \"Revisar la vist
 fn app() -> App {
     let (tx, _rx) = mpsc::unbounded_channel();
     let opts = TuiOptions {
+        reduced_motion: false,
         cwd: PathBuf::from("/tmp/project"),
         provider: "deepseek".into(),
         model: "deepseek-chat".into(),

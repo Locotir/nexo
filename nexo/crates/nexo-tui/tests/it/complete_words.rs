@@ -17,6 +17,7 @@ const HASH: &str = "e23b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b785
 fn app_with(theme: &str, complete: bool) -> App {
     let (tx, _rx) = mpsc::unbounded_channel();
     let opts = TuiOptions {
+        reduced_motion: false,
         cwd: PathBuf::from("/tmp/project"),
         provider: "deepseek".into(),
         model: "deepseek-chat".into(),

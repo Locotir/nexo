@@ -163,6 +163,7 @@ fn label_row(cols: u16, rows: u16) -> Vec<char> {
     use nexo_core::agent::AgentEvent;
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     let opts = crate::TuiOptions {
+        reduced_motion: false,
         cwd: std::path::PathBuf::from("/tmp/project"),
         provider: "deepseek".into(),
         model: "deepseek-chat".into(),

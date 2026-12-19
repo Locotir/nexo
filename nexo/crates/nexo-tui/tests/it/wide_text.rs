@@ -24,6 +24,7 @@ fn app() -> (App, mpsc::UnboundedReceiver<nexo_core::agent::AgentCommand>) {
     std::env::set_var("NEXO_COMPAT_HOME", "");
     let (tx, rx) = mpsc::unbounded_channel();
     let opts = TuiOptions {
+        reduced_motion: false,
         cwd: PathBuf::from("/tmp/プロジェクト"),
         provider: "deepseek".into(),
         model: "deepseek-chat".into(),

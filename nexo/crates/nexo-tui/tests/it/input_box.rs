@@ -12,6 +12,7 @@ use tokio::sync::mpsc;
 fn app() -> App {
     let (tx, _rx) = mpsc::unbounded_channel();
     let opts = TuiOptions {
+        reduced_motion: false,
         cwd: PathBuf::from("/tmp/project"),
         provider: "deepseek".into(),
         model: "deepseek-chat".into(),

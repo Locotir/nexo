@@ -12,6 +12,7 @@ fn row(id: &str, title: &str) -> nexo_core::agent::SessionRow {
 pub(super) fn app() -> (App, mpsc::UnboundedReceiver<AgentCommand>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let opts = TuiOptions {
+        reduced_motion: false,
         cwd: PathBuf::from("."),
         provider: "mock".into(),
         model: "m".into(),

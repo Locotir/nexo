@@ -194,8 +194,9 @@ pub enum Motion {
 }
 
 impl UiConfig {
-    /// Both static policies keep all the labels and marks, but request no tween frames.
-    pub fn full_motion(&self) -> bool {
+    pub fn full_motion(&self) -> bool { self.effective_motion() == Motion::Full }
+    pub fn reduced_motion(&self) -> bool { self.effective_motion() == Motion::Reduced }
+    fn effective_motion(&self) -> Motion {
         let present = |name| std::env::var_os(name).is_some();
         let term = std::env::var("TERM").unwrap_or_default();
         let remote = present("SSH_CONNECTION") || present("TMUX");
@@ -203,11 +204,13 @@ impl UiConfig {
             std::env::var("COLORTERM").unwrap_or_default().to_ascii_lowercase().as_str(),
             "truecolor" | "24bit"
         ) || present("WT_SESSION");
-        !present("NO_COLOR")
+        let capable = !present("NO_COLOR")
             && term != "dumb"
             && self.theme != "mono"
             && (rgb || term.contains("256color") || term.contains("direct"))
-            && self.motion.map_or(self.animations && !remote, |m| m == Motion::Full)
+            ;
+        if !capable { return Motion::Off; }
+        self.motion.unwrap_or(if !self.animations {Motion::Off} else if remote {Motion::Reduced} else {Motion::Full})
     }
 }
 

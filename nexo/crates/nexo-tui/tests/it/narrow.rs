@@ -14,6 +14,7 @@ fn app() -> App {
     std::env::set_var("NEXO_COMPAT_HOME", "");
     let (tx, _rx) = mpsc::unbounded_channel();
     let opts = TuiOptions {
+        reduced_motion: false,
         cwd: PathBuf::from("/tmp/project"),
         provider: "deepseek".into(),
         model: "deepseek-chat".into(),

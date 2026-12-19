@@ -204,7 +204,7 @@ impl App {
                 || fx.queue_gone.iter().any(|(_, t)| motion::within(Some(*t), now, crate::ui::TAKEN_MS)));
         // a toast that only stays on screen asks for the beat (see `load`), not for frames; with the motion off
         // it is still looked after on every tick, so it leaves when its time is up
-        let toasts = self.fx_on() && self.toasts.moving(now);
+        let toasts = (self.fx_on() && self.toasts.moving(now)) || (self.opts.reduced_motion && !self.theme.mono && self.toasts.fading(now));
         t_moving || c_moving || glow || mode || cmd || cut || changed || still || toasts
     }
 

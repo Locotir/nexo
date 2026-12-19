@@ -120,6 +120,13 @@ impl Toasts {
             })
     }
 
+    pub(crate) fn fading(&self, now: Instant) -> bool {
+        self.items.iter().any(|t| {
+            let age = now.saturating_duration_since(t.at).as_millis() as u64;
+            age < 100 || (LIFE_MS-100..LIFE_MS).contains(&age)
+        })
+    }
+
     pub fn texts(&self) -> Vec<&str> {
         self.items.iter().map(|t| t.text.as_str()).collect()
     }
@@ -185,7 +192,7 @@ pub fn mark_frame(ms: u64, kind: Kind) -> (char, bool, f32) {
 }
 
 /// Draws the stack in the top right corner of `area` (the transcript: never the input box).
-pub fn draw(f: &mut Frame, toasts: &Toasts, theme: &Theme, area: Rect, now: Instant, animate: bool) {
+pub fn draw(f: &mut Frame, toasts: &Toasts, theme: &Theme, area: Rect, now: Instant, animate: bool, reduced: bool) {
     if toasts.items.is_empty() || area.width < 12 || area.height == 0 {
         return;
     }
@@ -226,7 +233,10 @@ pub fn draw(f: &mut Frame, toasts: &Toasts, theme: &Theme, area: Rect, now: Inst
         // survivors climb into the place of one that left instead of snapping up
         let climb = if narrow { 0.0 } else { lift(toasts, t.seq, now, animate) };
         let y = area.y + ((row as f64 + climb + rise).round() as u16).min(area.height - 1);
-        let k = opacity(ms, animate);
+        let k = if reduced {
+            let ramp = ms.min(LIFE_MS.saturating_sub(ms)).min(100) as f32 / 100.0;
+            0.68 + 0.32 * ramp
+        } else { opacity(ms, animate) };
         let bg = theme.modal_bg;
         // a repeat pulses the colour instead of sliding in again
         let pulse = if t.count > 1 && animate { crate::motion::hump(Some(t.at), now, 300) } else { 0.0 };
@@ -287,6 +297,10 @@ mod tests {
         assert!(!s.moving(at(t0, 1500)));
         assert!(s.alive(at(t0, 1500)));
         assert!(s.moving(at(t0, LIFE_MS - 100)));
+        assert!(s.fading(at(t0, 50)));
+        assert!(!s.fading(at(t0, 100)));
+        assert!(s.fading(at(t0, LIFE_MS - 50)));
+        assert!(!s.fading(at(t0, LIFE_MS)));
     }
 
     #[test]
@@ -345,7 +359,7 @@ mod motion_tests {
 
     fn rows(t: &Toasts, theme: &Theme, now: Instant) -> Vec<(u16, String)> {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 6)).unwrap();
-        term.draw(|f| draw(f, t, theme, Rect::new(0, 0, 60, 6), now, true)).unwrap();
+        term.draw(|f| draw(f, t, theme, Rect::new(0, 0, 60, 6), now, true, false)).unwrap();
         let b = term.backend().buffer();
         (0..6u16)
             .map(|y| (y, (0..60u16).map(|x| b[(x, y)].symbol().to_string()).collect::<String>()))

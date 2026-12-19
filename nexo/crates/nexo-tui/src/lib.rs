@@ -136,6 +136,8 @@ pub struct TuiOptions {
     pub keys: std::collections::BTreeMap<String, String>,
     /// Smooth scrolling, fades, pulses and the other motion (`[ui] animations`).
     pub animations: bool,
+    /// Stationary confirmation fades without the full animation engine.
+    pub reduced_motion: bool,
     /// The figure of dots on the welcome screen (`[ui] figure`).
     pub figure: nexo_core::config::Figure,
     /// Faint stars drifting across an empty session (`[ui] home_stars`).
@@ -184,6 +186,7 @@ impl Default for TuiOptions {
             hints: true,
             keys: Default::default(),
             animations: true,
+            reduced_motion: false,
             figure: nexo_core::config::Figure::Galaxy,
             home_stars: true,
             bursts: true,

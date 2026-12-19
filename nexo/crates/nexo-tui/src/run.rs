@@ -142,7 +142,7 @@ pub async fn run_with_configured_providers(
     }
     let mut events = Keys::spawn();
     let mut hangup = Hangup::new();
-    let mut pacer = frame::Pacer::new(Instant::now(), app.opts.animations);
+    let mut pacer = frame::Pacer::new(Instant::now(), app.opts.animations || app.opts.reduced_motion);
     frame_report.draw(|| frame::draw_synced(&mut term.terminal, &mut app))?;
     app.dirty = false;
     // what the window title was built from: the title is rebuilt only when one of these changes

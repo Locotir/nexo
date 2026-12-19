@@ -87,6 +87,7 @@ pub(super) async fn interactive(
         hints: config.ui.hints,
         keys: config.ui.keys.clone(),
         animations: config.ui.full_motion(),
+        reduced_motion: config.ui.reduced_motion(),
         figure: config.ui.figure,
         home_stars: config.ui.home_stars,
         bursts: config.ui.bursts,

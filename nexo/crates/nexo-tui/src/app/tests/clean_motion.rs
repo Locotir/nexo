@@ -113,7 +113,7 @@ fn a_toast_that_only_stays_asks_for_the_beat_and_one_that_moves_for_frames() {
     fx_at(&mut a, t0, 1500);
     a.tick();
     assert_eq!(a.load(), Load::Beat, "it sits still");
-    fx_at(&mut a, t0, 2800);
+    fx_at(&mut a, t0, crate::toast::LIFE_MS - 80);
     a.tick();
     assert_eq!(a.load(), Load::Motion, "it fades out");
     fx_at(&mut a, t0, 3600);
