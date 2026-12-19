@@ -238,10 +238,15 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
                 && matches!(status, ToolStatus::Failed)
                 && matches!(output, Some(o) if matches!(o.display, ToolDisplay::Shell { .. }))
             {
+                // Repeated progress rows need only one search. Compare with the last row actually
+                // checked: an identical wrapped fragment may have been skipped.
+                let mut checked = None;
                 body.iter().enumerate().position(|(i, line)| {
-                    body_meta.cont_of(i).is_none()
-                        && body_meta.cont_of(i + 1).is_none()
-                        && is_error_row(&markdown::text_of(line))
+                    if body_meta.cont_of(i).is_some() || body_meta.cont_of(i + 1).is_some() || checked == Some(line) {
+                        return false;
+                    }
+                    checked = Some(line);
+                    is_error_row(&markdown::text_of(line))
                 })
             } else {
                 None
