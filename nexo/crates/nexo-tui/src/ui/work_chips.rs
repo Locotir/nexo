@@ -203,7 +203,13 @@ fn named(theme: &Theme, chips: &[Chip], cap: usize) -> Vec<Span<'static>> {
         if i > 0 {
             spans.push(Span::raw("  "));
         }
-        spans.extend(spans_of(theme, c, cap));
+        let mut lane = spans_of(theme, c, cap);
+        if !theme.mono {
+            let tint = lane[0].style.fg.unwrap_or(theme.accent);
+            let bg = crate::motion::fade(theme,theme.bg_alt,tint,if c.fresh {0.16} else {0.07});
+            for span in &mut lane { span.style = span.style.bg(bg); }
+        }
+        spans.extend(lane);
     }
     spans
 }
