@@ -220,8 +220,20 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
             viewport: height,
             offset: scroll,
         };
+        let (top,size) = bar.thumb();
+        if on && area.width > 40 {
+            if let Some((old,len))=app.fx.thumb {
+                if old!=top {app.fx.wake=Some((if old<top {top-1} else {top+size},now_fx));}
+                else if len!=size {app.fx.wake=None;}
+            }
+            app.fx.thumb=Some((top,size));
+        } else { app.fx.thumb=None; app.fx.wake=None; }
         let look = scrollbar::Look { hot: app.bar_hot(Target::Transcript), pulse, track: true };
         scrollbar::draw(f.buffer_mut(), &bar, &theme, look);
+        if let Some((row,at))=app.fx.wake.filter(|(row,at)| *row<bar.len && crate::motion::within(Some(*at),now_fx,100)) {
+            let k=crate::fx_chrome::fade_out(Some(at),now_fx,100);
+            f.buffer_mut()[(bar.x,bar.y+row)].set_fg(crate::motion::fade(&theme,theme.border,theme.accent2,k));
+        }
         app.transcript_bar = Some(bar);
     }
     app.pill = Rect::default();

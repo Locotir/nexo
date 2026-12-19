@@ -99,6 +99,8 @@ pub struct Fx {
     /// The transcript offset last drawn and since when the view last scrolled: the thumb is lit.
     pub bar_off: Option<Option<usize>>,
     pub bar_lit: Option<Instant>,
+    pub thumb: Option<(u16,u16)>,
+    pub wake: Option<(u16,Instant)>,
     /// The chips of the draft (folded pastes, pasted attachments) and when each was first drawn.
     pub chip_seen: Vec<(String, Instant)>,
     /// When a draft was last rejected (a command that does not exist): the rule flashes.

@@ -21,7 +21,7 @@ pub const STEP_MS: u64 = 300;
 /// The band-crossing edge runs over the gauge in this long.
 pub const CROSS_MS: u64 = 450;
 /// The scrollbar thumb fades back to its resting colour this long after the last scroll.
-pub const BAR_MS: u64 = 600;
+pub const BAR_MS: u64 = 167;
 /// A new chip in the draft is lit once for this long.
 pub const CHIP_MS: u64 = 300;
 /// The rule over the draft flashes the error colour once for this long when the draft is rejected.
@@ -197,7 +197,7 @@ mod tests {
         let t0 = Instant::now();
         assert_eq!(fade_out(None, t0, BAR_MS), 0.0);
         assert_eq!(fade_out(Some(t0), t0, BAR_MS), 1.0);
-        let mid = fade_out(Some(t0), at(t0, 300), BAR_MS);
+        let mid = fade_out(Some(t0), at(t0, 83), BAR_MS);
         assert!(mid > 0.0 && mid < 1.0);
         assert_eq!(fade_out(Some(t0), at(t0, BAR_MS), BAR_MS), 0.0);
     }

@@ -173,6 +173,17 @@ mod tests {
     }
 
     #[test]
+    fn sixty_idle_seconds_never_queue_a_frame() {
+        let start=Instant::now(); let mut p=Pacer::new(start,true);
+        for i in 1..=60000 {
+            let now=start+ms(i);
+            p.tick(now, Load::Idle);
+            assert!(!p.draw(now,false));
+            assert!(p.sleep(now,Load::Idle,false,None).is_some_and(|gap|gap>Duration::ZERO));
+        }
+    }
+
+    #[test]
     fn idle_sleeps_until_the_slow_tick_only() {
         let t0 = Instant::now();
         let p = Pacer::new(t0, true);
