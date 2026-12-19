@@ -43,9 +43,7 @@ pub(super) fn draw_palette(f: &mut Frame, app: &mut App, transcript: Rect) {
     let full_h = full_h.max(1);
     // Rise from the prompt, clipping the trailing rows rather than moving the prompt.
     // The row map and the window both use this frame's rectangle.
-    let lift = if on && transcript.width >= 64 && full_h > 4 {
-        ((1.0 - pop) * 2.0).round() as u16
-    } else { 0 };
+    let lift = if on && transcript.width >= 64 && full_h > 4 { ((1.0 - pop) * 2.0).round() as u16 } else { 0 };
     let h = full_h.saturating_sub(lift).max(1);
     let r = Rect::new(transcript.x, transcript.y + transcript.height - h, tw, h);
     app.dialog_size.palette.drawn = r;

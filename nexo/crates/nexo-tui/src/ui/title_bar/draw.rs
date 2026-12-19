@@ -158,7 +158,11 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
             right.push(Seg { text: " ·".to_string(), style: base.fg(theme.border) });
         }
         // Exact billable totals; only their ink follows the eased counters.
-        let delta = if app.fx_on() { (app.session_usage.total_input()+app.session_usage.output).abs_diff(app.tok_shown) } else {0};
+        let delta = if app.fx_on() {
+            (app.session_usage.total_input() + app.session_usage.output).abs_diff(app.tok_shown)
+        } else {
+            0
+        };
         let glow = glow.max(0.55 * delta as f32 / (delta as f32 + 12.0));
         let tstyle = if glow > 0.0 {
             base.fg(crate::motion::fade(theme, theme.bar_fg, theme.accent2, glow)).add_modifier(Modifier::BOLD)
@@ -200,7 +204,11 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
         // Keep the amount exact from the first frame; ease only its highlight.
         let rolling = app.opts.animations && (app.cost - app.cost_shown).abs() > 0.000_05;
         let delta = (app.cost - app.cost_shown).abs();
-        let colour = if rolling && app.fx_on() { crate::motion::fade(theme,colour,theme.fg,(0.32*delta/(delta+0.001)) as f32) } else { colour };
+        let colour = if rolling && app.fx_on() {
+            crate::motion::fade(theme, colour, theme.fg, (0.32 * delta / (delta + 0.001)) as f32)
+        } else {
+            colour
+        };
         let style = if rolling || glow > 0.0 { base.fg(colour).add_modifier(Modifier::BOLD) } else { base.fg(colour) };
         right.push(Seg { text, style });
     }

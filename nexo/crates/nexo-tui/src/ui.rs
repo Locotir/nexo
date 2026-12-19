@@ -233,7 +233,15 @@ fn draw_all(f: &mut Frame, app: &mut App) {
         toast_area.y += card.height;
         toast_area.height -= card.height;
     }
-    crate::toast::draw(f, &app.toasts, &app.theme, toast_area, app.now(), app.fx_on(), app.opts.reduced_motion && !app.theme.mono);
+    crate::toast::draw(
+        f,
+        &app.toasts,
+        &app.theme,
+        toast_area,
+        app.now(),
+        app.fx_on(),
+        app.opts.reduced_motion && !app.theme.mono,
+    );
     if app.palette.is_some() {
         draw_palette(f, app, transcript);
     }

@@ -194,8 +194,12 @@ pub enum Motion {
 }
 
 impl UiConfig {
-    pub fn full_motion(&self) -> bool { self.effective_motion() == Motion::Full }
-    pub fn reduced_motion(&self) -> bool { self.effective_motion() == Motion::Reduced }
+    pub fn full_motion(&self) -> bool {
+        self.effective_motion() == Motion::Full
+    }
+    pub fn reduced_motion(&self) -> bool {
+        self.effective_motion() == Motion::Reduced
+    }
     fn effective_motion(&self) -> Motion {
         let present = |name| std::env::var_os(name).is_some();
         let term = std::env::var("TERM").unwrap_or_default();
@@ -207,10 +211,17 @@ impl UiConfig {
         let capable = !present("NO_COLOR")
             && term != "dumb"
             && self.theme != "mono"
-            && (rgb || term.contains("256color") || term.contains("direct"))
-            ;
-        if !capable { return Motion::Off; }
-        self.motion.unwrap_or(if !self.animations {Motion::Off} else if remote {Motion::Reduced} else {Motion::Full})
+            && (rgb || term.contains("256color") || term.contains("direct"));
+        if !capable {
+            return Motion::Off;
+        }
+        self.motion.unwrap_or(if !self.animations {
+            Motion::Off
+        } else if remote {
+            Motion::Reduced
+        } else {
+            Motion::Full
+        })
     }
 }
 

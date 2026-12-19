@@ -123,7 +123,7 @@ impl Toasts {
     pub(crate) fn fading(&self, now: Instant) -> bool {
         self.items.iter().any(|t| {
             let age = now.saturating_duration_since(t.at).as_millis() as u64;
-            age < 100 || (LIFE_MS-100..LIFE_MS).contains(&age)
+            age < 100 || (LIFE_MS - 100..LIFE_MS).contains(&age)
         })
     }
 
@@ -173,7 +173,7 @@ pub fn opacity(ms: u64, animate: bool) -> f32 {
         return 1.0;
     }
     let t = (LIFE_MS.saturating_sub(ms) as f32 / FADE_MS as f32).clamp(0.0, 1.0);
-    t*t*(3.0-2.0*t)
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// The mark of a toast `ms` after it appeared: the glyph, whether it is dim, and how far the colour pass has
@@ -228,7 +228,7 @@ pub fn draw(f: &mut Frame, toasts: &Toasts, theme: &Theme, area: Rect, now: Inst
         };
         let w = (UnicodeWidthStr::width(label.as_str()) as u16).min(area.width);
         let born = now.saturating_duration_since(t.born).as_millis() as u64;
-        let rise = if !narrow && shown.len() == 1 && area.height > 1 {1.0 - slide(born, animate)} else {0.0};
+        let rise = if !narrow && shown.len() == 1 && area.height > 1 { 1.0 - slide(born, animate) } else { 0.0 };
         let x = area.x + area.width - w;
         // survivors climb into the place of one that left instead of snapping up
         let climb = if narrow { 0.0 } else { lift(toasts, t.seq, now, animate) };
@@ -236,7 +236,9 @@ pub fn draw(f: &mut Frame, toasts: &Toasts, theme: &Theme, area: Rect, now: Inst
         let k = if reduced {
             let ramp = ms.min(LIFE_MS.saturating_sub(ms)).min(100) as f32 / 100.0;
             0.68 + 0.32 * ramp
-        } else { opacity(ms, animate) };
+        } else {
+            opacity(ms, animate)
+        };
         let bg = theme.modal_bg;
         // a repeat pulses the colour instead of sliding in again
         let pulse = if t.count > 1 && animate { crate::motion::hump(Some(t.at), now, 300) } else { 0.0 };

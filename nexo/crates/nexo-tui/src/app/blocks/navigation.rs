@@ -83,11 +83,13 @@ impl App {
         let (at, before) = self.looks.get(i)?.opened?;
         let ms = now.saturating_duration_since(at).as_secs_f32() * 1000.0;
         let closing = before > rows;
-        let t = ms / if closing {100.0} else {167.0};
-        if t >= 1.0 {return None;}
+        let t = ms / if closing { 100.0 } else { 167.0 };
+        if t >= 1.0 {
+            return None;
+        }
         let step = row as f32 / rows.saturating_sub(1).max(1) as f32;
-        let pos = if closing {0.0} else {1.0 - (1.0-t).powi(3)};
-        Some((1.0 - (pos-step).abs()*3.0).max(0.0)*(1.0-t*t))
+        let pos = if closing { 0.0 } else { 1.0 - (1.0 - t).powi(3) };
+        Some((1.0 - (pos - step).abs() * 3.0).max(0.0) * (1.0 - t * t))
     }
 
     pub(super) fn opening(&self, i: usize, n: usize) -> usize {
