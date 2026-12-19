@@ -282,8 +282,8 @@ fn latency() {
             samples.sort_unstable();
             let n = samples.len();
             let us = |pct: usize| samples[(n * pct / 100) - 1].as_micros();
-            assert_eq!(n,TURNS.len()*40);
-            assert!(us(95)<33_000,"{w}x{h} {label}: {} us exceeds frame budget",us(95));
+            assert_eq!(n, TURNS.len() * 40);
+            assert!(us(95) < 33_000, "{w}x{h} {label}: {} us exceeds frame budget", us(95));
             eprintln!("latency {w}x{h} {label} n={n} p50={} p95={} us", us(50), us(95));
         }
     }

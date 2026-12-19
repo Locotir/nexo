@@ -214,9 +214,7 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
             }
             Some(Modal::Question(_)) => " ↑↓ choose · 1-9 pick · Enter send · PgUp/PgDn scroll · Esc close".to_string(),
             Some(Modal::Trust(_)) => " ↑↓ choose · Enter pick · y yes · n or Esc no".to_string(),
-            Some(Modal::Picker(p)) if p.multi => {
-                " Space tick · Enter take ticked".to_string()
-            }
+            Some(Modal::Picker(p)) if p.multi => " Space tick · Enter take ticked".to_string(),
             Some(Modal::Picker(_)) => String::new(),
             Some(Modal::Setup(s)) => s.hints().to_string(),
             // the window's own last row is the filter

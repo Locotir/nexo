@@ -234,8 +234,10 @@ impl Pulses {
                 let k = level(row.shape, x as f32 + 0.5, n as f32, *t) * row.peak;
                 if k > 0.01 {
                     let light = if row.cue == Cue::ToolStarted {
-                        fade(theme,theme.accent,theme.accent2,*t)
-                    } else { tone(theme, row.tone) };
+                        fade(theme, theme.accent, theme.accent2, *t)
+                    } else {
+                        tone(theme, row.tone)
+                    };
                     if matches!(row.cue, Cue::ToolStarted | Cue::ToolAnswered) && k > 0.45 && !crate::ascii::wanted() {
                         cell.set_symbol("▀");
                     }

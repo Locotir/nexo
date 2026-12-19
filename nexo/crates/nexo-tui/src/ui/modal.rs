@@ -553,7 +553,9 @@ fn trust_rows(t: &crate::modal::Trust, w: usize, theme: &Theme) -> (Vec<Line<'st
 }
 
 /// Keep the content and its hit targets fixed; only the surface light changes.
-pub fn pop_rect(r: Rect, _t: f64) -> Rect {r}
+pub fn pop_rect(r: Rect, _t: f64) -> Rect {
+    r
+}
 
 /// A border that comes out of the dialog's ground while it pops open.
 pub(super) fn pop_style(theme: &Theme, colour: ratatui::style::Color, t: f64) -> Style {

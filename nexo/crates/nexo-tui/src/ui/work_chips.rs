@@ -317,13 +317,19 @@ pub(crate) fn overlay(app: &App, line: Line<'static>, w: usize, idle: bool) -> (
     let room = dashes.saturating_sub(reserve + 4 + lead);
     let mut spans = fit(&app.theme, &list, room);
     // Never invent progress. These marks indicate concurrent work, not a percentage.
-    if app.fx_on() && w>=120 && !crate::ascii::wanted() && app.modal.is_none() && app.palette.is_none() && row_cols(&list,NAME_CAP)+4<=room {
-        let mut active=list.iter().filter(|c|matches!(c.mark,Mark::Sub(_) | Mark::Shell));
-        if let Some(first)=active.next() {
-            let beat=first.secs.unwrap_or(0) as usize%3;
+    if app.fx_on()
+        && w >= 120
+        && !crate::ascii::wanted()
+        && app.modal.is_none()
+        && app.palette.is_none()
+        && row_cols(&list, NAME_CAP) + 4 <= room
+    {
+        let mut active = list.iter().filter(|c| matches!(c.mark, Mark::Sub(_) | Mark::Shell));
+        if let Some(first) = active.next() {
+            let beat = first.secs.unwrap_or(0) as usize % 3;
             for i in 0..3 {
-                let c=if i==beat {app.theme.accent} else {app.theme.accent2};
-                spans.push(Span::styled(if i==beat {"▄"} else {"▂"},app.theme.style(c)));
+                let c = if i == beat { app.theme.accent } else { app.theme.accent2 };
+                spans.push(Span::styled(if i == beat { "▄" } else { "▂" }, app.theme.style(c)));
             }
         }
     }

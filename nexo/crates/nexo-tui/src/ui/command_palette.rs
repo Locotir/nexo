@@ -52,7 +52,7 @@ pub(super) fn draw_palette(f: &mut Frame, app: &mut App, transcript: Rect) {
     let avail = list_w as usize;
     let mut ground = theme.code_block();
     if on && pop < 1.0 {
-        ground.bg = Some(crate::motion::fade(&theme,theme.bg,ground.bg.unwrap_or(theme.bg_alt),pop as f32));
+        ground.bg = Some(crate::motion::fade(&theme, theme.bg, ground.bg.unwrap_or(theme.bg_alt), pop as f32));
     }
     let (name_cols, args_cols) = p.columns();
     let slash = matches!(p.kind, PaletteKind::Commands);
@@ -106,9 +106,15 @@ pub(super) fn draw_palette(f: &mut Frame, app: &mut App, transcript: Rect) {
             ground
         };
         let lit = style.fg(theme.accent).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-        let mut spans = vec![Span::styled(match (slash,abs==p.selected && !crate::ascii::wanted()) {
-            (true,true)=>"▌/",(false,true)=>"▌",(true,false)=>" /",(false,false)=>" "
-        }, style.fg(theme.accent))];
+        let mut spans = vec![Span::styled(
+            match (slash, abs == p.selected && !crate::ascii::wanted()) {
+                (true, true) => "▌/",
+                (false, true) => "▌",
+                (true, false) => " /",
+                (false, false) => " ",
+            },
+            style.fg(theme.accent),
+        )];
         let lead = if slash { 2 } else { 1 };
         // a path keeps its end, the file name: `…/render/markdown.rs`
         let (label, shifted) = if is_files {

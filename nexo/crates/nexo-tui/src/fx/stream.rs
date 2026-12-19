@@ -50,7 +50,9 @@ impl Ink {
     pub fn note(&mut self, now: Instant, chars: usize) {
         self.deltas.retain(|(t, _)| within_ms(*t, now, INK_MS));
         if chars > 0 {
-            if self.deltas.len() == 6 { self.deltas.remove(0); }
+            if self.deltas.len() == 6 {
+                self.deltas.remove(0);
+            }
             self.deltas.push((now, chars.min(6)));
         }
     }
@@ -75,7 +77,9 @@ impl Ink {
             }
             upto = (upto + n).min(6);
             out.push(Seg { upto, level: ease_out(age as f64 / INK_MS as f64) as f32 });
-            if upto == 6 {break;}
+            if upto == 6 {
+                break;
+            }
         }
         out
     }
@@ -252,12 +256,13 @@ mod tests {
 
     #[test]
     fn light_never_splits_a_cluster_or_survives_idle() {
-        let now=Instant::now(); let mut ink=Ink::default();
-        ink.note(now,100);
-        let mut line=Line::from("before👩‍💻abcde");
-        ink_tail(&mut line,&ink.segments(now),&th(),0,false);
-        assert_eq!(line.spans[1].content,"👩‍💻abcde");
-        assert!(!ink.alive(now+Duration::from_secs(60)));
+        let now = Instant::now();
+        let mut ink = Ink::default();
+        ink.note(now, 100);
+        let mut line = Line::from("before👩‍💻abcde");
+        ink_tail(&mut line, &ink.segments(now), &th(), 0, false);
+        assert_eq!(line.spans[1].content, "👩‍💻abcde");
+        assert!(!ink.alive(now + Duration::from_secs(60)));
     }
 
     #[test]
