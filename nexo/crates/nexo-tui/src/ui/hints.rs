@@ -215,12 +215,12 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
             Some(Modal::Question(_)) => " ↑↓ choose · 1-9 pick · Enter send · PgUp/PgDn scroll · Esc close".to_string(),
             Some(Modal::Trust(_)) => " ↑↓ choose · Enter pick · y yes · n or Esc no".to_string(),
             Some(Modal::Picker(p)) if p.multi => {
-                " type to filter · ↑↓ choose · Space tick · Enter take ticked · Esc close".to_string()
+                " Space tick · Enter take ticked".to_string()
             }
-            Some(Modal::Picker(_)) => " type to filter · ↑↓ choose · Enter pick · Esc close".to_string(),
+            Some(Modal::Picker(_)) => String::new(),
             Some(Modal::Setup(s)) => s.hints().to_string(),
             // the window's own last row is the filter
-            Some(Modal::Help { .. }) => " ↑↓ PgUp/PgDn scroll · Esc close".to_string(),
+            Some(Modal::Help { .. }) => String::new(),
             // the work view has no keys row of its own
             Some(Modal::Work(_)) => " Esc close".to_string(),
             // every other window names its keys, Esc close among them, on its own last row
@@ -228,9 +228,9 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
         }
     } else if let Some(p) = &app.palette {
         match p.kind {
-            PaletteKind::Files => " ↑↓ choose · Tab or Enter insert · PgUp/PgDn page · Esc close".to_string(),
-            _ if !p.runs_selection() => " ↑↓ choose · Tab complete · Enter send as typed · Esc close".to_string(),
-            _ => " ↑↓ choose · Tab complete · Enter run · PgUp/PgDn page · Esc close".to_string(),
+            PaletteKind::Files => " Tab insert".to_string(),
+            _ if !p.runs_selection() => " Tab complete · Enter send as typed".to_string(),
+            _ => " Tab complete".to_string(),
         }
     } else if app.search.as_ref().is_some_and(|s| s.focused) {
         " type to search · Enter next · Shift+Enter previous · Esc close".to_string()

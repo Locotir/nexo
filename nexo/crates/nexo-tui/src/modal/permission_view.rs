@@ -52,8 +52,8 @@ pub(super) fn two_columns(
     w: usize,
     theme: &Theme,
 ) -> Vec<Line<'static>> {
-    let desc_w = w.saturating_sub(col).max(12);
-    let mut body = crate::render::markdown::md_lines(desc, desc_w, theme, Style::default(), false, &[]);
+    let desc_w = w.saturating_sub(col).max(1);
+    let mut body = crate::render::wrap::wrap_plain(desc, desc_w, theme.base(), &[]);
     if body.is_empty() {
         body.push(Line::default());
     }

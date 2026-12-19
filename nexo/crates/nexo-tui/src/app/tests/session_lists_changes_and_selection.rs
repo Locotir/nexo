@@ -570,7 +570,7 @@ fn the_bar_watch_hashes_again_only_when_a_value_changes() {
 #[test]
 fn the_help_wraps_inside_the_width_it_is_given_and_loses_no_word() {
     let th = crate::theme::Theme::dark();
-    for w in [74usize, 100, 116, 140] {
+    for w in [32usize, 74, 100, 116, 140] {
         let lines = Modal::help_lines(&th, w, "");
         for l in &lines {
             let text = crate::render::markdown::text_of(l);

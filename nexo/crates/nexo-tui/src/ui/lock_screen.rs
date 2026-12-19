@@ -31,7 +31,7 @@ pub(super) fn draw_lock(f: &mut Frame, app: &App, area: Rect, away: f64) {
         lines.extend(why.into_iter().map(|l| (l, Style::default().fg(theme.fg))));
     }
     lines.push((String::new(), Style::default()));
-    lines.push(("Enter setup · /help commands · Ctrl+D quit".to_string(), theme.dim()));
+    lines.push(("Enter setup".to_string(), theme.dim()));
     let h = lines.len() as u16;
     let came = if away == 0.0 { app.welcome_at(app.now()) } else { None };
     let slide = (away * 4.0).round() as u16;

@@ -321,7 +321,7 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
     };
     // forms (a permission, the setup steps, lists with a typed filter) keep the full width; windows fit their content
     let want_w = match modal {
-        Modal::Permission(_) | Modal::Setup(_) | Modal::Picker(_) | Modal::Trust(_) => w,
+        Modal::Permission(_) | Modal::Setup(_) | Modal::Picker(_) | Modal::Trust(_) | Modal::Help { .. } => w,
         _ => crate::dialog_size::fit_width(area.width, asked, body.iter().chain(pinned.iter())),
     };
     let room = Rect::new(0, 0, area.width, max_h.max(5));
