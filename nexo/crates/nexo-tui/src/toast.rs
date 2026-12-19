@@ -1,5 +1,5 @@
 //! Toasts: small confirmations (copied, saved, an error) stacked at the top right of the
-//! transcript. A toast slides in from the right, stays about three seconds and fades out.
+//! transcript. A toast rises one line, stays about three seconds and fades out.
 //! Time is always passed in, so the frames are deterministic.
 
 use std::collections::VecDeque;
@@ -165,7 +165,8 @@ pub fn opacity(ms: u64, animate: bool) -> f32 {
     if !animate || ms + FADE_MS < LIFE_MS {
         return 1.0;
     }
-    (LIFE_MS.saturating_sub(ms) as f32 / FADE_MS as f32).clamp(0.0, 1.0)
+    let t = (LIFE_MS.saturating_sub(ms) as f32 / FADE_MS as f32).clamp(0.0, 1.0);
+    t*t*(3.0-2.0*t)
 }
 
 /// The mark of a toast `ms` after it appeared: the glyph, whether it is dim, and how far the colour pass has
@@ -220,11 +221,11 @@ pub fn draw(f: &mut Frame, toasts: &Toasts, theme: &Theme, area: Rect, now: Inst
         };
         let w = (UnicodeWidthStr::width(label.as_str()) as u16).min(area.width);
         let born = now.saturating_duration_since(t.born).as_millis() as u64;
-        let off = ((1.0 - slide(born, animate)) * w.min(2) as f64).round() as u16;
-        let x = area.x + area.width - w + off;
+        let rise = if !narrow && shown.len() == 1 && area.height > 1 {1.0 - slide(born, animate)} else {0.0};
+        let x = area.x + area.width - w;
         // survivors climb into the place of one that left instead of snapping up
         let climb = if narrow { 0.0 } else { lift(toasts, t.seq, now, animate) };
-        let y = area.y + ((row as f64 + climb).round() as u16).min(area.height - 1);
+        let y = area.y + ((row as f64 + climb + rise).round() as u16).min(area.height - 1);
         let k = opacity(ms, animate);
         let bg = theme.modal_bg;
         // a repeat pulses the colour instead of sliding in again
