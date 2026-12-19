@@ -186,7 +186,7 @@ async fn a_png_comes_back_as_an_image_with_a_size_line() {
     match out.images.as_slice() {
         [ImageSource::Base64 { media_type, data }] => {
             assert_eq!(media_type, "image/png");
-            let back = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
+            let back = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).unwrap();
             assert_eq!(back, std::fs::read(d.path().join("n.png")).unwrap());
         }
         other => panic!("{other:?}"),
@@ -241,7 +241,7 @@ async fn a_ppm_and_a_bmp_come_back_as_png_images() {
     match out.images.as_slice() {
         [ImageSource::Base64 { media_type, data }] => {
             assert_eq!(media_type, "image/png");
-            let png = base64::engine::general_purpose::STANDARD.decode(data).unwrap();
+            let png = base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).unwrap();
             let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap().to_rgb8();
             assert_eq!(img.into_raw(), vec![10, 20, 30, 40, 50, 60]);
         }

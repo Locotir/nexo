@@ -402,7 +402,7 @@ async fn an_attached_image_goes_as_an_image_part() {
     assert!(user.content.iter().any(|p| matches!(
         p,
         Part::Image { source: nexo_core::message::ImageSource::Base64 { media_type, data } }
-            if media_type == "image/png" && data == "iVBORw0KGgo="
+            if media_type == "image/png" && data.as_str() == "iVBORw0KGgo="
     )));
     r.stop().await;
 }

@@ -512,7 +512,7 @@ fn picture() -> nexo_core::message::Part {
     // a 1000 by 800 PNG as `read` returns it; the estimate never looks at the bytes
     let data = "iVBORw0KGgo".repeat(2000);
     nexo_core::message::Part::Image {
-        source: nexo_core::message::ImageSource::Base64 { media_type: "image/png".into(), data },
+        source: nexo_core::message::ImageSource::Base64 { media_type: "image/png".into(), data: data.into() },
     }
 }
 
@@ -565,7 +565,7 @@ async fn the_view_counts_an_image_in_a_tool_result() {
                     content[1] = nexo_core::message::Part::Image {
                         source: nexo_core::message::ImageSource::Base64 {
                             media_type: "image/png".into(),
-                            data: "A".repeat(n),
+                            data: "A".repeat(n).into(),
                         },
                     }
                 }

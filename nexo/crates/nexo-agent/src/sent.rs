@@ -192,7 +192,7 @@ mod tests {
         *content = vec![
             Part::text("before"),
             Part::Image {
-                source: ImageSource::Base64 { media_type: "image/png".into(), data: "secret-base64".into() },
+                source: ImageSource::Base64 { media_type: "image/png".into(), data: "secret-base64".to_owned().into() },
             },
             Part::text("after"),
             Part::Image { source: ImageSource::Url { url: "https://example.com/image.png".into() } },

@@ -199,7 +199,7 @@ pub(super) async fn screenshot(b: &Browser, full: bool, vision: bool) -> ToolOut
                 if full { "full page" } else { "viewport" },
                 png.len()
             ))
-            .with_images(vec![ImageSource::Base64 { media_type: "image/png".into(), data }])
+            .with_images(vec![ImageSource::Base64 { media_type: "image/png".into(), data: data.into() }])
         }
         Err(e) => ToolOutput::error(format!("browser screenshot: {e}")),
     }

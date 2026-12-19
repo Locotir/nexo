@@ -472,7 +472,9 @@ mod tests {
     fn tool_output_excludes_images() {
         use crate::tool::ToolOutput;
         let mut output = ToolOutput::ok("visible");
-        output.images.push(ImageSource::Base64 { media_type: "image/png".into(), data: "secret-image".into() });
+        output
+            .images
+            .push(ImageSource::Base64 { media_type: "image/png".into(), data: "secret-image".to_owned().into() });
         let (_, json, truncated) = project(&AgentEvent::ToolDone { id: "tool".into(), output, elapsed_ms: 4 }).unwrap();
         assert!(!truncated);
         assert!(!json.contains("secret-image"));

@@ -20,7 +20,19 @@ fn next_version() -> u64 {
 
 /// The bytes of a message as the model API sees it (its JSON).
 pub fn size_of(m: &Message) -> u64 {
-    serde_json::to_string(m).map(|s| s.len() as u64).unwrap_or(0)
+    // Don't materialize a second copy of every image on each replay worker.
+    struct Count(u64);
+    impl std::io::Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len() as u64;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, m).map(|()| count.0).unwrap_or(0)
 }
 
 fn sizes(m: &Message) -> (u64, u64, u64) {
@@ -208,6 +220,16 @@ impl History {
 mod tests {
     use super::*;
     use nexo_core::message::estimate_tokens;
+
+    #[test]
+    fn byte_count_includes_escapes_and_inline_media() {
+        use nexo_core::{ImageSource, Part};
+        let mut m = Message::user("é\n\t\"\\");
+        m.content.push(Part::Image {
+            source: ImageSource::Base64 { media_type: "image/png".into(), data: "AAAA".repeat(65536).into() },
+        });
+        assert_eq!(size_of(&m), serde_json::to_vec(&m).unwrap().len() as u64);
+    }
 
     fn msg(i: usize) -> Message {
         Message::user("x".repeat(i % 37 + i))

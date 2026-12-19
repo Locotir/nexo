@@ -94,11 +94,13 @@ fn est_part_matches_json_est_for_all_part_variants() {
             name: Some("bash".into()),
             content: vec![
                 Part::text("failed"),
-                Part::Image { source: ImageSource::Base64 { media_type: "image/png".into(), data: "AAAA".into() } },
+                Part::Image {
+                    source: ImageSource::Base64 { media_type: "image/png".into(), data: "AAAA".to_owned().into() },
+                },
             ],
             is_error: true,
         },
-        Part::Image { source: ImageSource::Base64 { media_type: "image/jpeg".into(), data: "BBBB".into() } },
+        Part::Image { source: ImageSource::Base64 { media_type: "image/jpeg".into(), data: "BBBB".to_owned().into() } },
         Part::Image { source: ImageSource::Url { url: "https://example.com/a.png".into() } },
     ];
     for p in &parts {

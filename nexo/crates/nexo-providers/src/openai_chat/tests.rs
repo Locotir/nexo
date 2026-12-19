@@ -242,7 +242,9 @@ fn a_picture_in_a_tool_result_follows_the_tool_message_as_an_image_url() {
                 name: Some("read".into()),
                 content: vec![
                     Part::text("n.png: PNG image"),
-                    Part::Image { source: ImageSource::Base64 { media_type: "image/png".into(), data: "AAAA".into() } },
+                    Part::Image {
+                        source: ImageSource::Base64 { media_type: "image/png".into(), data: "AAAA".to_owned().into() },
+                    },
                 ],
                 is_error: false,
             }]),

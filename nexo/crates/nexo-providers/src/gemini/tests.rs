@@ -179,7 +179,9 @@ fn a_picture_in_a_tool_result_rides_as_inline_data_after_the_response() {
             name: Some("read".into()),
             content: vec![
                 Part::text("n.png: PNG image"),
-                Part::Image { source: ImageSource::Base64 { media_type: "image/png".into(), data: "AAAA".into() } },
+                Part::Image {
+                    source: ImageSource::Base64 { media_type: "image/png".into(), data: "AAAA".to_owned().into() },
+                },
             ],
             is_error: false,
         }]),

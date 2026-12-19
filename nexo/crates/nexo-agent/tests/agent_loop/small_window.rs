@@ -1243,6 +1243,7 @@ async fn audit_boundary_duplicate_humans_current_media_and_rewind() {
             source: nexo_core::message::ImageSource::Base64 {
                 media_type: "image/png".into(),
                 data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXioAAAAASUVORK5CYII="
+                    .to_owned()
                     .into(),
             },
         };
@@ -1259,8 +1260,11 @@ async fn audit_boundary_duplicate_humans_current_media_and_rewind() {
         let Part::Image { source: nexo_core::message::ImageSource::Base64 { data, .. } } = &picture else {
             unreachable!()
         };
-        std::fs::write(d.path().join("shot.png"), base64::engine::general_purpose::STANDARD.decode(data).unwrap())
-            .unwrap();
+        std::fs::write(
+            d.path().join("shot.png"),
+            base64::engine::general_purpose::STANDARD.decode(data.as_bytes()).unwrap(),
+        )
+        .unwrap();
         let client =
             Scripted::new(vec![Reply::Events(uncounted(text("ok"))), Reply::Events(uncounted(text("rewound ok")))]);
         let mut cfg = cfg_window(8_000);

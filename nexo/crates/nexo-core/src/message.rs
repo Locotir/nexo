@@ -6,6 +6,8 @@
 //! {"type": "tool_result", "tool_use_id": ..., "content": ...}, ...]}`.
 //! A plain string `content` is accepted on input and read as one text part.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
@@ -85,8 +87,15 @@ fn empty_object() -> Value {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ImageSource {
-    Base64 { media_type: String, data: String },
-    Url { url: String },
+    /// Replay and the curator clone messages. Share the large payload, keeping
+    /// the decoded String's allocation and the same JSON string on the wire.
+    Base64 {
+        media_type: String,
+        data: Arc<String>,
+    },
+    Url {
+        url: String,
+    },
 }
 
 impl Part {

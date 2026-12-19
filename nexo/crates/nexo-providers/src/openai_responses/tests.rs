@@ -417,7 +417,7 @@ fn a_picture_in_a_tool_result_is_an_input_image_in_its_output() {
                     Part::Image {
                         source: nexo_core::message::ImageSource::Base64 {
                             media_type: "image/png".into(),
-                            data: "AAAA".into(),
+                            data: "AAAA".to_owned().into(),
                         },
                     },
                 ],

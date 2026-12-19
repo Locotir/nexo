@@ -19,7 +19,7 @@ pub(super) fn show_picture(shown: &str, pic: picture::Picture, bytes: &[u8], vis
     }
     let data = base64::engine::general_purpose::STANDARD.encode(bytes);
     ToolOutput::ok(format!("{shown}: {what}"))
-        .with_images(vec![ImageSource::Base64 { media_type: pic.media_type.into(), data }])
+        .with_images(vec![ImageSource::Base64 { media_type: pic.media_type.into(), data: data.into() }])
 }
 
 /// A PPM, PGM or BMP as a PNG the model looks at; same caps and wording as `show_picture`.
@@ -61,5 +61,5 @@ pub(super) fn show_raster(
     }
     let data = base64::engine::general_purpose::STANDARD.encode(&png);
     ToolOutput::ok(format!("{shown}: {what}, shown as PNG"))
-        .with_images(vec![ImageSource::Base64 { media_type: "image/png".into(), data }])
+        .with_images(vec![ImageSource::Base64 { media_type: "image/png".into(), data: data.into() }])
 }

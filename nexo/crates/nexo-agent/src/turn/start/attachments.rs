@@ -70,7 +70,9 @@ pub(in crate::turn) fn expand_attachments(
                 )),
                 Ok(bytes) => {
                     let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
-                    images.push(Part::Image { source: ImageSource::Base64 { media_type: media_type.into(), data } });
+                    images.push(Part::Image {
+                        source: ImageSource::Base64 { media_type: media_type.into(), data: data.into() },
+                    });
                     out.push_str(&format!("\n\n@{shown}: attached as an image"));
                 }
                 Err(e) => out.push_str(&format!("\n\n@{shown}: not attached ({e})")),

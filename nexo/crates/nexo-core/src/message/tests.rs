@@ -1,11 +1,22 @@
 use super::*;
 
 #[test]
+fn replay_shares_image_data_without_changing_its_json() {
+    let wire = r#"{"type":"base64","media_type":"image/png","data":"AA+/AA=="}"#;
+    let source: ImageSource = serde_json::from_str(wire).unwrap();
+    let copy = source.clone();
+    assert_eq!(serde_json::to_string(&copy).unwrap(), wire);
+    let ImageSource::Base64 { data, .. } = source else { unreachable!() };
+    let ImageSource::Base64 { data: other, .. } = copy else { unreachable!() };
+    assert!(Arc::ptr_eq(&data, &other));
+}
+
+#[test]
 fn token_estimate_counts_characters_and_gives_media_a_nominal_size() {
     let text = |s: &str| estimate_tokens(&[Message::user(s.to_string())]);
     assert_eq!(text(&"é".repeat(400)), text(&"e".repeat(400)), "characters, not bytes");
     let image = |n: usize| {
-        let source = ImageSource::Base64 { media_type: "image/png".into(), data: "A".repeat(n) };
+        let source = ImageSource::Base64 { media_type: "image/png".into(), data: "A".repeat(n).into() };
         estimate_tokens(&[Message::new(Role::User, vec![Part::Image { source }])])
     };
     assert_eq!(image(10), image(4_000_000), "the picture's bytes are not counted");
@@ -64,7 +75,7 @@ fn an_image_in_a_tool_result_costs_the_nominal_size_and_its_bytes_nothing() {
     };
     // a 1000 by 800 picture: only the header of its data would tell, and the estimate never reads it
     let png = |n: usize| Part::Image {
-        source: ImageSource::Base64 { media_type: "image/png".into(), data: "iVBORw0KGgo".repeat(n) },
+        source: ImageSource::Base64 { media_type: "image/png".into(), data: "iVBORw0KGgo".repeat(n).into() },
     };
     let bare = result(vec![Part::text("shot")]);
     // the nominal size and the few characters of the block that stands in for the picture
