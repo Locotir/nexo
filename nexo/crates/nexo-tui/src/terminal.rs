@@ -31,6 +31,10 @@ static KEYS_PROBE: AtomicU8 = AtomicU8::new(PROBE_UNKNOWN);
 const PROBE_UNKNOWN: u8 = 0;
 const PROBE_YES: u8 = 1;
 const PROBE_NO: u8 = 2;
+#[cfg(unix)]
+static REASK_KEYS: AtomicBool = AtomicBool::new(false);
+#[cfg(unix)]
+const KEY_QUERY: &[u8] = b"\x1b[?u\x1b[c";
 
 /// The thread that drives the interface while it holds the terminal. The process-wide panic hook (in `nexo-cli`)
 /// leaves raw mode only for a panic on this thread: tokio catches a panic in a spawned task and the interface keeps
@@ -105,7 +109,7 @@ fn enter_screen(out: &mut Stdout) -> std::io::Result<()> {
     // the question goes out here, on the thread that draws, so it never lands inside a frame's escape codes
     #[cfg(unix)]
     if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_UNKNOWN {
-        out.write_all(b"\x1b[?u\x1b[c")?;
+        out.write_all(KEY_QUERY)?;
         out.flush()?;
     }
     push_keys(out)
@@ -119,6 +123,11 @@ fn probe_keys() {
 
 /// Pushes the kitty keyboard flags once the terminal said it takes them.
 fn push_keys(out: &mut impl Write) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if REASK_KEYS.swap(false, Ordering::Relaxed) && KEYS_PROBE.load(Ordering::Relaxed) == PROBE_UNKNOWN {
+        out.write_all(KEY_QUERY)?;
+        out.flush()?;
+    }
     if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_YES && !KEYS.load(Ordering::Relaxed) {
         execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
         KEYS.store(true, Ordering::Relaxed);
@@ -156,23 +165,37 @@ pub(crate) fn probe_keys_from_input_thread(mut forward: impl FnMut(std::io::Resu
         return;
     };
     let fd = tty.as_ref().map_or(libc::STDIN_FILENO, |f| f.as_raw_fd());
-    let mut keys = false;
-    let answered =
-        wait_answer(fd, PROBE_BOUND, || match crossterm::event::poll(std::time::Duration::from_millis(10)) {
-            Ok(true) => {
-                keys = true;
-                Some(forward(crossterm::event::read()))
+    let mut retried = false;
+    let answered = wait_answer(fd, PROBE_BOUND, || {
+        let mut took_key = false;
+        loop {
+            // Drain the burst crossterm already took off the descriptor, not just its first key.
+            let timeout = std::time::Duration::from_millis(if took_key { 1 } else { 10 });
+            match crossterm::event::poll(timeout) {
+                Ok(true) => {
+                    if !forward(crossterm::event::read()) {
+                        return Some(false);
+                    }
+                    took_key = true;
+                }
+                Ok(false) if !took_key => return None,
+                Ok(false) => {
+                    // A reply may have come with a key. Ask once more between frames rather
+                    // than treating a key as proof of a reply: that stalls a silent tty for 2 s.
+                    if !retried {
+                        retried = true;
+                        REASK_KEYS.store(true, Ordering::Relaxed);
+                    }
+                    return Some(true);
+                }
+                Err(e) => {
+                    forward(Err(e));
+                    return Some(false);
+                }
             }
-            Ok(false) => None,
-            Err(e) => {
-                forward(Err(e));
-                Some(false)
-            }
-        });
-    // a key read together with the answer leaves the answer in crossterm's own queue and the descriptor
-    // empty: crossterm is asked then too, and that queued answer settles it at once (a silent terminal
-    // with a key typed in these 200 ms costs crossterm's own wait, as before this bound existed)
-    if answered || keys {
+        }
+    });
+    if answered {
         probe_keys();
     } else {
         KEYS_PROBE.store(PROBE_NO, Ordering::Relaxed);

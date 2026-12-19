@@ -30,7 +30,8 @@ impl App {
             self.preview = None;
             self.preview_scroll = 0;
         }
-        self.follow = self.replay_remaining == 0 && self.total_lines <= self.transcript_area.height as usize;
+        self.follow =
+            (self.in_sub() || self.replay_remaining == 0) && self.total_lines <= self.transcript_area.height as usize;
         self.wished = true;
         self.dirty = true;
     }
