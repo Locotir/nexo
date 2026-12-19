@@ -1,8 +1,8 @@
  ╭────────────────────────────────────╮
- │╭ Sessions · 3 · Del delete ───────╮│
- ││ › ▏                              ┃│
- ││                                  ┃│
- ╰│  fix the parser                  ┃╯
+  ╭ Sessions · 3 · Del delete ───────╮
+  │ › ▏                              ┃
+  │                                  ┃
+  │  fix the parser                  ┃
   │  add a retry to the fetcher      │
   ╰──────────────────────────────────╯
 

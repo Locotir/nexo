@@ -1,10 +1,10 @@
   ◈ model deepseek/deepseek-chat · 9.0k│
-  ╭ help · nexo 0.3.0 ───────────────╮ │
-  │ Stop                             ┃ │
-  │ Esc            stop the turn ·   │ │
-  │                again: clear      │ │
-  │ filter ▏                         │ │
-  ╰──────────────────────────────────╯ ┃
+  ╭ help · nexo 0.3.0 ───────────────╮
+  │ Stop                             ┃
+  │ Esc            stop the turn ·   │
+  │                again: clear      │
+  │ filter ▏                         │
+  ╰──────────────────────────────────╯
                                        ┃
 ─ ask ──────────────────────────────────
 ›   ask anything

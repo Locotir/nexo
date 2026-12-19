@@ -289,3 +289,115 @@ fn reduced_toast_fades_in_place_while_off_is_immediate() {
         assert_eq!(start[(77, 0)].fg != settled[(77, 0)].fg, reduced);
     }
 }
+
+// Export the actual cells as well as text: a highlight in flight can change
+// colour without changing a single glyph.
+fn save_motion(name: &str, b: &Buffer) {
+    if let Some(dir) = std::env::var_os("NEXO_MOTION_DIR") {
+        let root = PathBuf::from(dir).join(format!("{}x{}", b.area.width, b.area.height));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join(format!("{name}.txt")), rows_of(b).join("\n")).unwrap();
+        std::fs::write(root.join(format!("{name}.cells")), format!("{b:?}")).unwrap();
+    }
+}
+
+#[test]
+fn parallel_tools_land_independently() {
+    let mut a = app(true);
+    a.drop_banner();
+    a.opts.group_tools = false;
+    let t = Instant::now();
+    a.fx.clock = Some(t);
+    with_turn(&mut a);
+    a.handle_agent(AgentEvent::ToolCall {
+        id: "c2".into(),
+        name: "bash".into(),
+        args: serde_json::json!({"command":"cargo test"}),
+        summary: "cargo test".into(),
+    });
+    a.handle_agent(AgentEvent::ToolStart { id: "c2".into() });
+    for (id, line) in [("c1", "listing"), ("c2", "testing")] {
+        a.handle_agent(AgentEvent::ToolProgress { id: id.into(), line: line.into() });
+    }
+    let mut frames = Vec::new();
+    for n in [0, 80, 400, 480, 850, 930, 3000] {
+        a.fx.clock = Some(ms(t, n));
+        if n == 400 || n == 850 {
+            let (id, output) =
+                if n == 400 { ("c1", ToolOutput::ok("listed")) } else { ("c2", ToolOutput::error("failed")) };
+            a.handle_agent(AgentEvent::ToolDone { id: id.into(), output, elapsed_ms: n });
+        }
+        a.tick();
+        let b = draw(&mut a);
+        save_motion(&format!("parallel-{n:04}"), &b);
+        frames.push(b);
+    }
+    let running = rows_of(&frames[1]).join("\n");
+    assert!(running.contains("ls") && running.contains("cargo test"), "{running}");
+    for i in [2, 4] {
+        assert_ne!(rail_colours(&frames[i]), rail_colours(&frames[i + 1]));
+    }
+}
+
+#[test]
+fn compact_windows_leave_no_letters_in_side_gutters() {
+    use nexo_tui::commands::Command;
+    for (w, h) in [(40, 15), (120, 40)] {
+        for (name, command) in [
+            ("help", Command::Help),
+            ("jobs", Command::Jobs(None)),
+            ("todo", Command::Todo),
+            ("settings", Command::Settings),
+            ("theme", Command::Theme(None)),
+            ("context", Command::Context),
+            ("usage", Command::Cost),
+            ("mcp", Command::Mcp),
+            ("goal", Command::Help),
+            ("palette", Command::Help),
+            ("toast", Command::Help),
+        ] {
+            let mut a = app(true);
+            let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+            let t = Instant::now();
+            a.fx.clock = Some(t);
+            draw_frame(&mut term, &mut a).unwrap();
+            match name {
+                "goal" => {
+                    a.goal = Some(nexo_tui::app::Goal {
+                        text: "Run the checks".into(),
+                        round: 1,
+                        max: 5,
+                        state: nexo_core::agent::GoalState::Active,
+                    });
+                    a.open_goal();
+                }
+                "palette" => {
+                    a.input.set_text("/");
+                    a.refresh_palette();
+                }
+                "toast" => a.toast(Kind::Success, "saved"),
+                _ => a.run_command(command),
+            }
+            for n in [0, 80, 500] {
+                a.fx.clock = Some(ms(t, n));
+                a.tick();
+                draw_frame(&mut term, &mut a).unwrap();
+                let b = term.backend().buffer();
+                save_motion(&format!("direct-{name}-{n:03}"), b);
+                if n != 500 || name == "toast" {
+                    continue;
+                }
+                let r = if name == "palette" { a.dialog_size.palette.drawn } else { a.dialog_size.modal.drawn };
+                for (lo, hi) in [(0, r.left()), (r.right(), w)] {
+                    if hi - lo <= 2 {
+                        for y in r.top()..r.bottom() {
+                            for x in lo..hi {
+                                assert_eq!(b[(x, y)].symbol(), " ", "{name} at {x},{y}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -237,6 +237,9 @@ fn draw_all(f: &mut Frame, app: &mut App) {
         toast_area.y += card.height;
         toast_area.height -= card.height;
     }
+    if !app.toasts.is_empty() && toast_area.width >= 12 && app.modal.is_none() && app.palette.is_none() {
+        dim_backdrop(f.buffer_mut(), transcript);
+    }
     crate::toast::draw(
         f,
         &app.toasts,
@@ -330,6 +333,19 @@ fn window_ground(f: &mut Frame, r: Rect, theme: &Theme) {
             let cell = &mut buf[(r.x - 1, y)];
             if width(cell.symbol()) > 1 {
                 cell.set_symbol(" ");
+            }
+        }
+    }
+    // A one- or two-column sliver cannot carry readable context. Preserve
+    // its dim ground, but never show fragments of words beside the frame.
+    let screen = f.area();
+    let buf = f.buffer_mut();
+    for (lo, hi) in [(screen.left(), r.left()), (r.right(), screen.right())] {
+        if hi.saturating_sub(lo) <= 2 {
+            for y in r.top()..r.bottom() {
+                for x in lo..hi {
+                    buf[(x, y)].set_symbol(" ");
+                }
             }
         }
     }

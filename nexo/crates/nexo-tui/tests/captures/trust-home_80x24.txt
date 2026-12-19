@@ -2,7 +2,7 @@
  │ ●─╮ ╭─●   nexo 0.3.0                                                     │
  │   ╰●╯     deepseek/deepseek-chat · ask                                   │
  │ ●─╯ ╰─●   /tmp/project                                                   │
- ╰╭ trust this folder ───────────────────────────────────────────────────────╮
+  ╭ trust this folder ───────────────────────────────────────────────────────╮
   │ Do you trust the files in this folder?                                   │
   │                                                                          │
   │ /home/ana                                                                │

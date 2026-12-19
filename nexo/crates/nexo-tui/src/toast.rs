@@ -261,6 +261,7 @@ pub fn draw(f: &mut Frame, toasts: &Toasts, theme: &Theme, area: Rect, now: Inst
                 break;
             }
             if let Some(cell) = buf.cell_mut((cx, y)) {
+                cell.modifier.remove(Modifier::DIM);
                 cell.set_char(ch).set_style(if n == 1 { mark_style } else { style });
             }
             cx += cw;
