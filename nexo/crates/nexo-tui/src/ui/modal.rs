@@ -552,16 +552,8 @@ fn trust_rows(t: &crate::modal::Trust, w: usize, theme: &Theme) -> (Vec<Line<'st
     (lines, rows)
 }
 
-/// A dialog's rectangle `r` while it pops open (`t` 0..1): smaller, around the same middle.
-pub fn pop_rect(r: Rect, t: f64) -> Rect {
-    if t >= 1.0 {
-        return r;
-    }
-    let s = 0.85 + 0.15 * t.clamp(0.0, 1.0);
-    let w = ((r.width as f64 * s).round() as u16).clamp(r.width.min(3), r.width);
-    let h = ((r.height as f64 * s).round() as u16).clamp(r.height.min(3), r.height);
-    Rect::new(r.x + (r.width - w) / 2, r.y + (r.height - h) / 2, w, h)
-}
+/// Keep the content and its hit targets fixed; only the surface light changes.
+pub fn pop_rect(r: Rect, _t: f64) -> Rect {r}
 
 /// A border that comes out of the dialog's ground while it pops open.
 pub(super) fn pop_style(theme: &Theme, colour: ratatui::style::Color, t: f64) -> Style {

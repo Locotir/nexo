@@ -12,7 +12,7 @@ pub const PULSE_MS: u64 = 1200;
 /// One beat of a pulse.
 const BEAT_MS: f32 = 400.0;
 /// How long a palette or a dialog takes to open.
-pub const POP_MS: u64 = 140;
+pub const POP_MS: u64 = 133;
 
 /// Cubic ease-out: fast at first, settling softly. `t` is clamped to 0..1.
 pub fn ease_out(t: f64) -> f64 {

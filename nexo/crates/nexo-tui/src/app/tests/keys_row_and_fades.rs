@@ -253,7 +253,7 @@ fn dialogs_and_the_palette_pop_in_unless_the_animations_are_off() {
     frame(&mut a, 70, 16);
     assert!(a.modal_at.is_some() && a.modal_pop() < 1.0, "just opened");
     let r = crate::ui::pop_rect(Rect::new(10, 10, 40, 20), 0.0);
-    assert!(r.width < 40 && r.height < 20 && r.x > 10 && r.y > 10);
+    assert_eq!(r, Rect::new(10,10,40,20));
     assert_eq!(crate::ui::pop_rect(Rect::new(10, 10, 40, 20), 1.0), Rect::new(10, 10, 40, 20));
 
     let (mut a, _rx) = app();

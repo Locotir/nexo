@@ -706,7 +706,7 @@ fn the_keys_row_says_neither_the_session_time_the_status_bar_ends_with_nor_the_h
         let rows = capture(&mut a, w, h);
         let keys = &rows[h as usize - 2];
         // the window's own last row is the filter
-        assert!(!keys.contains("type to filter") && keys.contains("Esc close"), "{keys}");
+        assert!(!keys.contains("type to filter") && !keys.contains("Esc close"), "{keys}");
         assert!(rows.iter().any(|r| r.contains("filter ▏")), "{}", rows.join("\n"));
     }
 }

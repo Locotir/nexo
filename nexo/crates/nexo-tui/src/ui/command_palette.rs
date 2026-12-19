@@ -41,8 +41,7 @@ pub(super) fn draw_palette(f: &mut Frame, app: &mut App, transcript: Rect) {
     };
     let (_, full_h) = app.dialog_size.palette.keep(key, f.area(), transcript, || (tw, want_h));
     let full_h = full_h.max(1);
-    // it rises from the input: a few rows more each frame while it opens
-    let h = ((full_h as f64 * pop).ceil() as u16).clamp(1, full_h);
+    let h = full_h;
     let r = Rect::new(transcript.x, transcript.y + transcript.height - h, tw, h);
     app.dialog_size.palette.drawn = r;
     // on a short screen a sliver of conversation above the list only distracts: clear it
@@ -51,7 +50,10 @@ pub(super) fn draw_palette(f: &mut Frame, app: &mut App, transcript: Rect) {
     }
     clear_bg(f, r, &theme);
     let avail = list_w as usize;
-    let ground = theme.code_block();
+    let mut ground = theme.code_block();
+    if on && pop < 1.0 {
+        ground.bg = Some(crate::motion::fade(&theme,theme.bg,ground.bg.unwrap_or(theme.bg_alt),pop as f32));
+    }
     let (name_cols, args_cols) = p.columns();
     let slash = matches!(p.kind, PaletteKind::Commands);
     // aligned columns: the name, the argument hint (when wide enough), what it does
@@ -104,7 +106,9 @@ pub(super) fn draw_palette(f: &mut Frame, app: &mut App, transcript: Rect) {
             ground
         };
         let lit = style.fg(theme.accent).add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-        let mut spans = vec![Span::styled(if slash { " /" } else { " " }, style.fg(theme.accent))];
+        let mut spans = vec![Span::styled(match (slash,abs==p.selected && !crate::ascii::wanted()) {
+            (true,true)=>"▌/",(false,true)=>"▌",(true,false)=>" /",(false,false)=>" "
+        }, style.fg(theme.accent))];
         let lead = if slash { 2 } else { 1 };
         // a path keeps its end, the file name: `…/render/markdown.rs`
         let (label, shifted) = if is_files {

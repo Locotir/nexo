@@ -52,7 +52,7 @@ fn a_toast_slides_in_stays_and_fades_out() {
     a.fx.clock = Some(t0);
     a.toast(Kind::Success, "copied 3 lines");
     let start = rows_of(&draw(&mut a))[0].clone();
-    assert!(!start.contains("copied"), "starts off screen: {start}");
+    assert!(start.contains("copied") && !start.ends_with("lines "), "two cells from home: {start}");
     a.fx.clock = Some(ms(t0, 75));
     let mid = rows_of(&draw(&mut a))[0].clone();
     assert!(mid.contains("copied") || mid.trim_end().ends_with("ok") || !mid.trim().is_empty(), "{mid}");
