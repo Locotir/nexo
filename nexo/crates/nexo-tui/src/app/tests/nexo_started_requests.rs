@@ -140,3 +140,15 @@ fn a_message_with_words_of_the_persons_still_counts_after_a_jobs_note() {
     assert_eq!(a.user_messages.len(), 1);
     assert!(a.blocks.iter().any(|b| matches!(b, Block::User { text, .. } if text == "now fix it")));
 }
+
+#[test]
+fn a_brief_success_does_not_hide_the_start_note_that_came_with_it() {
+    let (mut a, _rx) = bare();
+    a.opts.detail = nexo_core::config::Detail::Quiet;
+    let quick = JOBS.replace("4s, 2 lines", "50 ms, 0 lines");
+    a.history(0, Message::user(format!("{quick}\n\n{START}")));
+    let folded = a.lines(0, 40).iter().map(crate::render::markdown::text_of).collect::<String>();
+    assert!(folded.contains("#3 done") && folded.contains("start note"), "{folded}");
+    let copied = a.blocks[0].copy_text().unwrap();
+    assert!(copied.contains(&quick) && copied.contains(START), "{copied}");
+}

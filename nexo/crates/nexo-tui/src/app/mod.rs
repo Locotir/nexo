@@ -519,6 +519,9 @@ const OPEN_MS: u64 = 160;
 struct Look {
     /// Folded to its first line (blocks with no fold of their own).
     folded: bool,
+    /// Old job numbers can be reused. Only compact rows of this run can retire a live alert.
+    replayed: bool,
+    job_rows: bool,
     /// When it arrived, for the fade.
     born: Option<Instant>,
     /// When it last opened, and how many lines it had before.

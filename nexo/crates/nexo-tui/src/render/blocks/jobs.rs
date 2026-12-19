@@ -18,6 +18,7 @@ pub(super) struct JobRow<'a> {
     stopped: bool,
     how: String,
     facts: String,
+    unknown: bool,
     brief: bool,
     shell: bool,
 }
@@ -50,29 +51,33 @@ pub(super) fn parse_job_row(line: &str) -> Option<JobRow<'_>> {
         && how == "exit 0"
         && n == "0"
         && dur.strip_suffix(" ms").and_then(|n| n.parse::<u64>().ok()).is_some_and(|ms| ms < 1000);
+    // A held command's pipes closed. Neither the old nor the new status says the command failed.
+    let unknown = how == "its output closed; the exit status of what the command left running is not known";
     let what = what.strip_prefix('`').and_then(|w| w.strip_suffix('`')).unwrap_or(what);
     let unit = if n == "1" { "line" } else { "lines" };
-    let how = if ok || how == "stopped" || how == "failed" || how.starts_with("exit ") {
+    let how = if ok || unknown || how == "stopped" || how == "failed" || how.starts_with("exit ") {
         how
     } else {
         format!("failed: {how}")
     };
-    Some(JobRow { id, what, ok, stopped, brief, shell, facts: format!("{how} · {dur} · {n} {unit}"), how })
+    Some(JobRow { id, what, ok, stopped, unknown, brief, shell, facts: format!("{how} · {dur} · {n} {unit}"), how })
 }
 
-/// `agent` and the title of a sub-agent row (`sub-agent "review"`), `shell` and the command of the others.
-fn kind_and_title(what: &str) -> (&'static str, &str) {
-    match what.strip_prefix("sub-agent ") {
+/// Keep the producer's delimiters authoritative: even a command named `sub-agent` is a shell.
+fn kind_and_title<'a>(row: &JobRow<'a>) -> (&'static str, &'a str) {
+    match row.what.strip_prefix("sub-agent ").filter(|_| !row.shell) {
         Some(t) => ("agent", t.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(t)),
-        None => ("shell", what),
+        None => ("shell", row.what),
     }
 }
 
-/// Only a standalone job receipt gets the one-line-per-job layout.
+/// Keep other kinds on the original layout. A start note can follow the jobs.
 fn receipt(parts: &[nexo_core::agent::AddedPart]) -> Option<&str> {
     use nexo_core::agent::AddedKind;
-    let mut notes = parts.iter().filter(|p| p.kind != AddedKind::StartNote);
-    let note = notes.next().filter(|p| p.kind == AddedKind::Jobs && notes.next().is_none())?;
+    let (note, rest) = parts.split_first()?;
+    if note.kind != AddedKind::Jobs || !rest.iter().all(|p| p.kind == AddedKind::StartNote) {
+        return None;
+    }
     note.text.strip_prefix(JOB_NOTE)
 }
 
@@ -85,7 +90,7 @@ pub(crate) fn show_receipt(block: &Block, visible: std::ops::Range<usize>, toast
     let Some(body) = receipt(parts) else { return };
     let rows = body.lines().take_while(|s| s.starts_with("- job "));
     for row in rows.skip(visible.start).take(visible.len()) {
-        if let Some(id) = parse_job_row(row).and_then(|r| r.id.parse().ok()) {
+        if let Some(id) = row.strip_prefix("- job ").and_then(|s| s.split_once(' ')?.0.parse().ok()) {
             toasts.received(id);
         }
     }
@@ -105,11 +110,13 @@ pub(crate) fn job_heads(
         let (line, rest) = body.split_once('\n').unwrap_or((body, ""));
         let r = parse_job_row(line)?;
         let id = r.id.parse::<u32>().ok()?;
-        if !r.shell && !r.what.starts_with("sub-agent ") {
+        if !(r.shell || r.what.starts_with("sub-agent \"") && r.what.ends_with('"')) {
             return None;
         }
         let (mark, tone, state) = if r.stopped {
             ("■", theme.dim(), "stopped")
+        } else if r.unknown {
+            ("?", theme.dim(), "exit unknown")
         } else if !r.ok {
             let exit = r.how.strip_prefix("exit ").and_then(|s| s.parse::<u32>().ok());
             ("✗", theme.style(theme.error), if exit.is_some_and(|code| code > 0) { r.how.as_str() } else { "failed" })
@@ -121,19 +128,26 @@ pub(crate) fn job_heads(
         let title = if r.shell {
             describe(id, r.what).unwrap_or_else(|| crate::render::summary::shell_name(r.what))
         } else {
-            kind_and_title(r.what).1.to_string()
+            kind_and_title(&r).1.to_string()
         };
         let head = truncate(&format!("▸ {mark} #{id} {state} · "), w);
         let name = truncate(&crate::render::wrap::clean(&title), w.saturating_sub(width(&head)));
         rows.push(Line::from(vec![Span::styled(head, tone), Span::raw(name)]));
         body = rest;
-        if rows.len() == 1 && r.brief && body.trim() == INSTRUCTION {
+        if rows.len() == 1 && r.brief && parts.len() == 1 && body.trim() == INSTRUCTION {
             return Some(Vec::new());
         }
     }
     let rest = body.trim();
     let known = rest.is_empty() || rest == INSTRUCTION || rest.starts_with("--- report of job ");
-    (known && !rows.is_empty()).then_some(rows)
+    if !known || rows.is_empty() {
+        return None;
+    }
+    if parts.len() > 1 {
+        let more = format!("… and {}", crate::render::added::what(&parts[1..]));
+        rows.push(Line::from(Span::styled(truncate(&more, w), theme.dim2())));
+    }
+    Some(rows)
 }
 
 const INSTRUCTION: &str = "Read the output with the `jobs` tool (action \"output\", the job's id).";
@@ -173,6 +187,8 @@ pub fn job_note(text: &str, w: usize, theme: &Theme) -> JobNote {
     for r in parsed.iter().filter_map(|(_, r)| r.as_ref()) {
         let mark = if r.ok {
             "✓"
+        } else if r.unknown {
+            "?"
         } else if r.stopped {
             "■"
         } else {
@@ -180,19 +196,19 @@ pub fn job_note(text: &str, w: usize, theme: &Theme) -> JobNote {
         };
         let tone = if r.ok {
             theme.style(theme.success)
-        } else if r.stopped {
+        } else if r.stopped || r.unknown {
             dim
         } else {
             theme.style(theme.error)
         };
-        let (kind, title) = kind_and_title(r.what);
+        let (kind, title) = kind_and_title(r);
         let lead = vec![
             Span::styled(format!("{mark} "), tone),
             Span::styled(format!("{:>idw$}  ", r.id), dim),
             Span::styled(format!("{kind}  "), theme.dim2()),
         ];
         let lead_w: usize = lead.iter().map(|s| width(&s.content)).sum();
-        let facts_style = if r.ok || r.stopped { dim } else { tone };
+        let facts_style = if r.ok || r.stopped || r.unknown { dim } else { tone };
         let one = lead_w + width(title) + 2 + width(&r.facts);
         if one <= w {
             let mut spans = lead;

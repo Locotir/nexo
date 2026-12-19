@@ -199,10 +199,7 @@ fn presentation() {
         for name in TURNS.into_iter().chain(["work", "permission", "home"]) {
             let (mut a, start) = scene(name);
             let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
-            draw_frame(&mut t, &mut a).unwrap();
-            let buf = t.backend().buffer();
-            let rows = rows_of(buf);
-            let text = rows.join("\n") + "\n";
+            // Capture the alert first: drawing the settled receipt can retire its toast.
             if matches!(name, "quick" | "failure" | "report" | "batch") {
                 if let Some(dir) = &dir {
                     a.fx.clock = Some(a.opened + Duration::from_secs(11));
@@ -211,10 +208,12 @@ fn presentation() {
                     let toast = rows_of(buf).join("\n") + "\n";
                     export(Path::new(dir), &format!("{name}_notice"), buf, &toast);
                     a.fx.clock = Some(a.opened + Duration::from_secs(16));
-                    draw_frame(&mut t, &mut a).unwrap();
                 }
             }
+            draw_frame(&mut t, &mut a).unwrap();
             let buf = t.backend().buffer();
+            let rows = rows_of(buf);
+            let text = rows.join("\n") + "\n";
             assert!(rows.last().unwrap().contains("nexo") && text.contains('›'), "{name} {w}x{h}\n{text}");
             if let Some(dir) = &dir {
                 export(Path::new(dir), name, buf, &text);

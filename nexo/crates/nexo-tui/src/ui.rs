@@ -85,8 +85,17 @@ fn draw_all(f: &mut Frame, app: &mut App) {
     app.todo_shown = false;
     app.hint_hits.clear();
     app.note_popups();
-    // the theme's ground under everything: no cell is left to the terminal's own colours
-    f.render_widget(Box_::default().style(app.theme.base()), area);
+    // The theme's ground under everything. On a whole frame, avoid translating every
+    // (x, y) back into a buffer index. Keep symbols, modifiers and the viewport intact.
+    let base = app.theme.base();
+    let buf = f.buffer_mut();
+    if buf.area == area {
+        for cell in &mut buf.content {
+            cell.set_style(base);
+        }
+    } else {
+        buf.set_style(area, base);
+    }
     if let Some(dv) = &mut app.diffview {
         dv.fx.now = Some(now0);
         dv.fx.on = on0;

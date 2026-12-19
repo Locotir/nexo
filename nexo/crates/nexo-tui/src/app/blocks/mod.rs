@@ -31,7 +31,8 @@ impl App {
         self.blocks.push(b);
         self.cache.push(None);
         let born = self.opts.animations.then(|| self.now());
-        self.looks.push(Look { born, task_back, ..Look::default() });
+        let replayed = self.replay_remaining > 0;
+        self.looks.push(Look { born, task_back, replayed, ..Look::default() });
         self.layout_ver = self.layout_ver.wrapping_add(1);
         self.dirty = true;
         if is_call {

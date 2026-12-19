@@ -123,7 +123,7 @@ impl App {
                 if self.quiet() {
                     // A quick, silent shell success is still in /jobs. Otherwise one toast suffices:
                     // don't also flash a second copy over the draft.
-                    if matches!(&j.status, JobStatus::Done {ok:true, how} if how == "exit 0")
+                    if matches!(&j.status, JobStatus::Done { ok: true, how } if how == "exit 0")
                         && j.kind == JobKind::Shell
                         && j.lines == 0
                         && j.elapsed_ms < 1000
@@ -132,10 +132,10 @@ impl App {
                     {
                         continue;
                     }
-                    let word = if matches!(&j.status, JobStatus::Done {ok:true, how} if how == "reported") {
-                        "report"
-                    } else {
-                        word
+                    let (kind, word) = match &j.status {
+                        JobStatus::Done { ok: true, how } if how == "reported" => (kind, "report"),
+                        JobStatus::Done { ok: true, .. } if j.held => (crate::toast::Kind::Info, "exit unknown"),
+                        _ => (kind, word),
                     };
                     let title = crate::render::wrap::truncate(&self.job_title(j), 40);
                     self.toasts.push_for(kind, &format!("job {} {word} · {title}", j.id), self.now(), Some(j.id));

@@ -231,7 +231,10 @@ pub const MORE_ALL: &str = "→ all";
 
 /// Whether a row of output reads as a failure, which a bounded view never leaves out.
 pub(super) fn is_error_row(text: &str) -> bool {
-    let t = text.to_ascii_lowercase();
+    has_error_word(&text.to_ascii_lowercase())
+}
+
+pub(super) fn has_error_word(t: &str) -> bool {
     ["error", "failed", "panicked", "fatal", "exception", "traceback"].iter().any(|w| t.contains(w))
 }
 

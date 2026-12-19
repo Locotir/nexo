@@ -142,3 +142,40 @@ fn quiet_shell_failure_shows_and_copies_the_diagnostic_then_opens_the_whole_log(
     let full = texts(&b.render(60, &Theme::nexo(), opts)).join("\n");
     assert!(full.contains("starting") && full.contains("missing file") && full.contains("$ make"), "{full}");
 }
+
+#[test]
+fn quiet_diagnostics_keep_nearby_errors_and_whole_wrapped_rows() {
+    let render = |log: &str| {
+        let b = Block::Tool {
+            id: "call".into(),
+            name: "bash".into(),
+            summary: "make".into(),
+            args: Value::Null,
+            status: ToolStatus::Failed,
+            progress: vec![],
+            started: None,
+            elapsed_ms: Some(5),
+            folded: true,
+            output: Some(ToolOutput::error(log).with_display(ToolDisplay::Shell {
+                command: "make".into(),
+                stdout: log.into(),
+                stderr: String::new(),
+                exit_code: Some(2),
+            })),
+        };
+        let opts = RenderOpts { detail: nexo_core::config::Detail::Quiet, ..opts() };
+        b.render_meta(36, &Theme::nexo(), opts)
+    };
+    let (lines, _) = render("error: first\nerror: second\ncontext\nmore\nlast");
+    let rows = texts(&lines);
+    assert!(rows[1].contains("first") && rows[2].contains("second") && rows[3].contains("context"), "{rows:?}");
+    let (lines, meta) = render(concat!(
+        "test result: ok. 1 passed; 0 failed\nstep 1\nstep 2\nstep 3\n",
+        "error: the requested translation file does not exist\nlast",
+    ));
+    let rows = texts(&lines);
+    assert!(rows[1].contains("error:") && rows[2].contains("exist"), "{rows:?}");
+    assert!(meta.cont_of(2).is_some());
+    assert_eq!(meta.region_of(2), Some(0));
+    assert_eq!(meta.region_of(3), None);
+}

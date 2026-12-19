@@ -19,6 +19,10 @@ impl App {
     /// A description is a screen label only. Match the launch, not a nearby call or a similar title.
     pub(crate) fn job_description(&self, id: u32, command: &str, before: usize) -> Option<String> {
         let at = self.tasks.launches.get(&id)?.iter().rev().find(|&&i| i < before)?;
+        // The live registry can reuse a saved job's number, even for the same command.
+        if self.looks.get(*at)?.replayed != self.looks.get(before).is_some_and(|l| l.replayed) {
+            return None;
+        }
         let Block::Tool { args, .. } = self.blocks.get(*at)? else { return None };
         let source = ["command", "cmd", "script"].iter().find_map(|k| args.get(*k)?.as_str())?.trim();
         // Match the exact on-wire title (one line, at most 80 characters), not any prefix.

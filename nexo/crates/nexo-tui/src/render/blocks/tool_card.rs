@@ -232,41 +232,28 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
     }
     if body.len() > preview {
         if preview > 0 {
-            // Skip a wall of build progress when there is a self-contained diagnostic. A wrapped
-            // row cannot stand on its own. Leave the original command and output intact on open.
-            let diagnostic = if o.detail == nexo_core::config::Detail::Quiet
+            // Keep the original preview (including any errors already there), or a whole
+            // diagnostic from further down the log. Never copy the row it replaced.
+            let mut shown = 0..preview;
+            if o.detail == nexo_core::config::Detail::Quiet
                 && matches!(status, ToolStatus::Failed)
                 && matches!(output, Some(o) if matches!(o.display, ToolDisplay::Shell { .. }))
             {
-                // Repeated progress rows need only one search. Compare with the last row actually
-                // checked: an identical wrapped fragment may have been skipped.
-                let mut checked = None;
-                body.iter().enumerate().position(|(i, line)| {
-                    if body_meta.cont_of(i).is_some() || body_meta.cont_of(i + 1).is_some() || checked == Some(line) {
-                        return false;
-                    }
-                    checked = Some(line);
-                    is_error_row(&markdown::text_of(line))
-                })
-            } else {
-                None
-            };
-            let hidden = body.len() - if diagnostic.is_some() { 1 } else { preview };
-            if let Some(i) = diagnostic {
-                let mut region = Region::new(Kind::Output, 1, 1, 2);
-                region.src = body_meta
-                    .regions
-                    .first()
-                    .and_then(|r| r.src.as_ref())
-                    .and_then(|s| s.get(i))
-                    .map(|line| std::sync::Arc::new(vec![line.clone()]));
-                meta.regions.push(region);
-                lines.push(body[i].clone());
-            } else {
-                body_meta.truncate(preview);
-                meta.append(body_meta, 1);
-                lines.extend(body.into_iter().take(preview));
+                if let Some(rows) = diagnostic(&body, &body_meta, preview) {
+                    shown = rows;
+                }
             }
+            let hidden = body.len() - shown.len();
+            if shown.start != 0 {
+                body_meta.drop_front(shown.start);
+                if let Some(region) = body_meta.regions.first_mut() {
+                    region.src =
+                        region.src.as_ref().and_then(|s| s.get(shown.clone())).map(|s| std::sync::Arc::new(s.to_vec()));
+                }
+            }
+            body_meta.truncate(shown.len());
+            meta.append(body_meta, 1);
+            lines.extend(body.into_iter().skip(shown.start).take(shown.len()));
             lines.push(Line::from(vec![
                 Span::styled("│ ", theme.style(rail_color)),
                 Span::styled(format!("▸ {hidden} more {}", if hidden == 1 { "line" } else { "lines" }), theme.dim()),
@@ -278,4 +265,42 @@ pub(super) fn card(block: &Block, w: usize, theme: &Theme, o: RenderOpts, meta: 
     }
     close_guide(&mut lines);
     lines
+}
+
+/// Find a complete error within the folded row budget, not an isolated wrap fragment.
+fn diagnostic(body: &[Line<'_>], meta: &Meta, limit: usize) -> Option<std::ops::Range<usize>> {
+    let mut checked = None;
+    let mut text = String::new();
+    let mut i = 0;
+    while i < body.len() {
+        let start = i;
+        i += 1;
+        while meta.cont_of(i).is_some() {
+            i += 1;
+        }
+        let rows = &body[start..i];
+        if checked == Some(rows) {
+            continue;
+        }
+        checked = Some(rows);
+        text.clear();
+        for row in rows {
+            for span in row.spans.iter().skip(1) {
+                text.push_str(&span.content);
+            }
+        }
+        text.make_ascii_lowercase();
+        if text.starts_with("test result: ok.") {
+            continue;
+        }
+        if has_error_word(&text) {
+            if start < limit {
+                return None;
+            }
+            if rows.len() <= limit {
+                return Some(start..i);
+            }
+        }
+    }
+    None
 }

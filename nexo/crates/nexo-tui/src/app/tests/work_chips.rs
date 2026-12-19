@@ -249,3 +249,66 @@ fn a_visible_job_row_takes_over_only_its_own_toast_in_either_event_order() {
         assert_eq!(a.toasts.len(), 1);
     }
 }
+
+#[test]
+fn a_saved_receipt_never_cancels_a_live_failure_with_the_same_number() {
+    let (mut a, _rx) = bare();
+    a.opts.detail = nexo_core::config::Detail::Quiet;
+    a.opts.animations = false;
+    let mut j = job(7, JobKind::Shell, "make test");
+    j.status = JobStatus::Done { ok: true, how: "exit 0".into() };
+    a.replay_remaining = 1;
+    let note = nexo_core::jobs::ended_note(std::slice::from_ref(&j));
+    a.handle_agent(AgentEvent::History { index: 0, message: Message::user(note) });
+    j.status = JobStatus::Running;
+    a.on_jobs(vec![j.clone()]);
+    j.status = JobStatus::Done { ok: false, how: "exit 2".into() };
+    a.on_jobs(vec![j.clone()]);
+    super::screen(&mut a, 40, 15);
+    assert!(a.toasts.texts().contains(&"job 7 failed · make test"));
+    a.history(1, Message::user(nexo_core::jobs::ended_note(&[j])));
+    a.open_jobs();
+    super::screen(&mut a, 40, 15);
+    assert_eq!(a.toasts.len(), 1, "the receipt is behind the jobs window");
+    a.modal = None;
+    let rows = super::screen(&mut a, 40, 15).join("\n");
+    assert!(rows.contains("#7 exit 2") && a.toasts.is_empty(), "{rows}");
+}
+
+#[test]
+fn a_narrow_batch_retires_only_the_jobs_that_fit() {
+    let (mut a, _rx) = bare();
+    a.opts.detail = nexo_core::config::Detail::Quiet;
+    a.opts.animations = false;
+    let mut jobs: Vec<_> = (1..=24).map(|id| job(id, JobKind::Shell, "make test")).collect();
+    a.on_jobs(vec![jobs[0].clone(), jobs[23].clone()]);
+    for j in &mut jobs {
+        j.status = JobStatus::Done { ok: false, how: "exit 2".into() };
+    }
+    a.on_jobs(jobs.clone());
+    a.history(0, Message::user(nexo_core::jobs::ended_note(&jobs)));
+    let rows = super::screen(&mut a, 40, 15).join("\n");
+    assert!(rows.contains("#24 exit 2") && !rows.contains("#1 exit 2"), "{rows}");
+    assert_eq!(a.toasts.texts(), ["job 1 failed · make test"]);
+}
+
+#[test]
+fn a_held_shell_has_no_exit_code_and_its_command_is_not_an_agent() {
+    let (mut a, _rx) = bare();
+    a.opts.detail = nexo_core::config::Detail::Quiet;
+    a.opts.animations = false;
+    let mut j = job(7, JobKind::Shell, "sub-agent build");
+    j.held = true;
+    a.on_jobs(vec![j.clone()]);
+    j.status = JobStatus::Done {
+        ok: true,
+        how: "its output closed; the exit status of what the command left running is not known".into(),
+    };
+    a.on_jobs(vec![j.clone()]);
+    assert!(a.toasts.texts()[0].contains("exit unknown"));
+    a.history(0, Message::user(nexo_core::jobs::ended_note(&[j])));
+    assert!(head(&mut a, 0).contains("#7 exit unknown"));
+    a.toggle_block(0);
+    let opened = a.lines(0, 40).iter().map(crate::render::markdown::text_of).collect::<String>();
+    assert!(opened.contains("shell  sub-agent build") && !opened.contains("failed"), "{opened}");
+}

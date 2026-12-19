@@ -151,8 +151,11 @@ impl App {
                 Block::Started { why, parts, folded: true } if self.quiet() && why == "background jobs ended" => {
                     // Keep the original block for copying, opening and identifying the turn boundary.
                     let w = (width - indent).max(8);
-                    crate::render::blocks::job_heads(parts, w, &self.theme, |id, cmd| self.job_description(id, cmd, i))
-                        .unwrap_or_else(|| crate::render::added::started_lines(why, parts, true, w, &self.theme))
+                    let heads = crate::render::blocks::job_heads(parts, w, &self.theme, |id, cmd| {
+                        self.job_description(id, cmd, i)
+                    });
+                    self.looks[i].job_rows = heads.is_some();
+                    heads.unwrap_or_else(|| crate::render::added::started_lines(why, parts, true, w, &self.theme))
                 }
                 // a group's line is made from the calls it stands for
                 Block::Group { folded, len } => {
@@ -380,6 +383,13 @@ impl App {
             self.cache[i] = Some((width, lines.len(), Some(lines), meta));
         }
         self.cache[i].as_ref().and_then(|(_, _, l, _)| l.as_deref()).unwrap_or(&[])
+    }
+
+    /// A replay or a fallback layout (header, wrapped rows) isn't a row-for-row live receipt.
+    pub(crate) fn show_receipt(&mut self, i: usize, visible: std::ops::Range<usize>) {
+        if self.looks[i].job_rows && !self.looks[i].replayed {
+            crate::render::blocks::show_receipt(&self.blocks[i], visible, &mut self.toasts);
+        }
     }
 
     /// Recomputes offsets at `width`. A blank line follows every non-empty block, two come
