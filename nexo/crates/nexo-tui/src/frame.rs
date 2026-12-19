@@ -1,6 +1,6 @@
 //! The frame scheduler: when to tick, when to draw and how long to sleep.
 //! Pure functions of an injected clock, so the run loop only has to obey it.
-//! Nothing changed: no wakeup but the slow tick. Something moves: frames at ~60 fps.
+//! Nothing changed: no wakeup but the slow tick. Something moves: ornamental ticks at ~30 fps.
 //! A burst of changes (streaming deltas) is drawn as one frame.
 
 use std::io::Stdout;
@@ -31,7 +31,7 @@ pub enum Load {
     Second,
     /// A spinner or a toast: one step per beat.
     Beat,
-    /// A glide, a fade or a pulse: a frame every ~16 ms.
+    /// A glide, a fade or a pulse: a frame every ~33 ms.
     Motion,
     /// Work queued for the ticks (a resumed history being indexed): a tick every ~16 ms, even with
     /// `[ui] animations=false`, since nothing is drawn for it but the work must not crawl.
@@ -94,7 +94,7 @@ impl Pacer {
             (Load::Idle, _) => SLOW,
             (Load::Second, _) => STILL,
             (Load::Beat, true) => BEAT,
-            (Load::Motion, true) => FRAME,
+            (Load::Motion, true) => Duration::from_millis(33),
             (Load::Work, _) => FRAME,
             (Load::Beat | Load::Motion, false) => STILL,
         }
@@ -195,17 +195,17 @@ mod tests {
     }
 
     #[test]
-    fn motion_runs_at_sixteen_ms() {
+    fn motion_runs_at_thirty_hz() {
         let t0 = Instant::now();
         let mut p = Pacer::new(t0, true);
-        assert_eq!(p.sleep(t0, Load::Motion, false, None), Some(FRAME));
+        assert_eq!(p.sleep(t0, Load::Motion, false, None), Some(ms(33)));
         let mut ticks = 0;
         for i in 1..=100 {
             if p.tick(t0 + ms(i), Load::Motion).run {
                 ticks += 1;
             }
         }
-        assert_eq!(ticks, 100 / 16);
+        assert_eq!(ticks, 100 / 33);
     }
 
     #[test]

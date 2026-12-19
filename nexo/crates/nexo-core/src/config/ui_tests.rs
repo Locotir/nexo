@@ -88,3 +88,13 @@ fn an_untrusted_project_cannot_switch_mail_back_on() {
     let t = load_pair("[mail]\nenabled = false\n", "[mail]\nenabled = true\n", true);
     assert!(t.mail.enabled, "a trusted project may");
 }
+
+#[test]
+fn motion_policy_is_typed_and_optional() {
+    for value in ["full", "reduced", "off"] {
+        let c: Config = toml::from_str(&format!("[ui]\nmotion = '{value}'")).unwrap();
+        assert!(c.ui.motion.is_some());
+        if value != "full" {assert!(!c.ui.full_motion());}
+    }
+    assert!(toml::from_str::<Config>("[ui]\nmotion = 'invalid'").is_err());
+}

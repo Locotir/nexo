@@ -141,6 +141,7 @@ pub struct UiConfig {
     /// Smooth scrolling, fades and the other motion of the interface (off: every
     /// change shows at once).
     pub animations: bool,
+    pub motion: Option<Motion>,
     /// The figure of dots on the welcome screen: `galaxy` (default), `constellation` or `none`.
     pub figure: Figure,
     /// Faint stars drift across an empty session until its first message.
@@ -184,6 +185,21 @@ pub struct UiConfig {
 pub const DEFAULT_STATUS_LINE: [&str; 11] =
     ["model", "effort", "dir", "branch", "mode", "context", "curator", "mem", "plan", "tokens", "cost"];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all="lowercase")]
+pub enum Motion { Full, Reduced, Off }
+
+impl UiConfig {
+    /// Both static policies keep all the labels and marks, but request no tween frames.
+    pub fn full_motion(&self) -> bool {
+        let present = |name| std::env::var_os(name).is_some();
+        let term = std::env::var("TERM").unwrap_or_default();
+        let remote = present("SSH_CONNECTION") || present("TMUX");
+        let rgb = matches!(std::env::var("COLORTERM").unwrap_or_default().to_ascii_lowercase().as_str(), "truecolor"|"24bit") || present("WT_SESSION");
+        !present("NO_COLOR") && term != "dumb" && self.theme != "mono" && (rgb || term.contains("256color") || term.contains("direct")) && self.motion.map_or(self.animations && !remote, |m| m == Motion::Full)
+    }
+}
+
 impl Default for UiConfig {
     fn default() -> UiConfig {
         UiConfig {
@@ -200,6 +216,7 @@ impl Default for UiConfig {
             away_summary: true,
             tab_progress: TabProgress::Auto,
             animations: true,
+            motion: None,
             figure: Figure::Galaxy,
             home_stars: true,
             bursts: true,

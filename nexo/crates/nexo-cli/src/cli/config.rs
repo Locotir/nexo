@@ -79,7 +79,7 @@ pub(super) async fn trust_asked(args: &Args, cwd: &std::path::Path, config: &nex
         cwd: cwd.to_path_buf(),
         theme: args.theme.clone().unwrap_or_else(|| config.ui.theme.clone()),
         mouse: config.ui.mouse && !args.no_mouse,
-        animations: config.ui.animations,
+        animations: config.ui.full_motion(),
         detail: config.ui.detail,
         ..Default::default()
     };
