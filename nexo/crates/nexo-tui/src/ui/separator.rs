@@ -100,7 +100,7 @@ pub(super) fn draw_separator(f: &mut Frame, app: &mut App, area: Rect) {
             }
         }
     }
-    if on {
+    if on && app.modal.is_none() && app.palette.is_none() && area.width > 40 {
         app.fx.pulses.paint(f.buffer_mut(), area, &app.theme, now);
     }
     // the curator let context go: a light carries it out of the map, down the panel's border and along the

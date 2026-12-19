@@ -59,7 +59,7 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
     let query = app.search.as_ref().filter(|s| !s.query.is_empty()).map(|s| s.query.to_lowercase());
     let current_match = app.search.as_ref().and_then(|s| s.matches.get(s.current).copied());
     let selected = app.selected;
-    let (now, on) = (app.now(), app.fx_on());
+    let (now, on) = (app.now(), app.fx_on() && app.modal.is_none() && app.palette.is_none());
     app.fx.block_sel.note(selected, now, on);
     let glide = app.fx.block_sel;
     let selection = app.selection.clone();
