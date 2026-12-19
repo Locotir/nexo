@@ -50,10 +50,18 @@ pub struct MemoryCell {
     pub state: String,
 }
 
+pub type Overhead = Box<dyn FnOnce(&[Message], usize) -> Vec<u64> + Send>;
+
 #[async_trait]
 pub trait ContextPolicy: Send {
     fn name(&self) -> &str;
     async fn view(&mut self, system_tokens: u64, history: &[Message]) -> anyhow::Result<View>;
+    /// Meter after validating any saved state. Only a permanently evicted prefix (except the
+    /// anchor) can be left out of the count. Other policies get the full count as before.
+    async fn view_metered(&mut self, system_tokens: u64, history: &[Message], meter: Overhead) -> anyhow::Result<View> {
+        self.msg_overhead(meter(history, 0));
+        self.view(system_tokens, history).await
+    }
     /// The version of the history the next `view` gets (see `History::version`): the same version
     /// as the last view's, with no fewer messages, says only appends happened. Optional; without it
     /// the policy compares the whole history.

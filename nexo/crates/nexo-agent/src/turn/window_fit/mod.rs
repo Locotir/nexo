@@ -11,6 +11,7 @@ mod images;
 #[cfg(test)]
 mod tests;
 
+pub(super) use admission::view_overheads;
 use admission::*;
 pub(crate) use admission::{count, learn_counts, reasoning_overheads};
 use curator::*;

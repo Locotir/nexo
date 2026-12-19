@@ -36,14 +36,43 @@ pub(crate) fn reasoning_overheads(
     messages: &[Message],
     ratio: Option<f64>,
 ) -> Vec<u64> {
-    if !messages.iter().any(|m| has_reasoning_part(&m.content)) {
+    view_overheads(meters, cfg, model, messages, ratio, 0)
+}
+
+pub(in crate::turn) fn view_overheads(
+    meters: &crate::meter::Meters,
+    cfg: &ProviderConfig,
+    model: &str,
+    messages: &[Message],
+    ratio: Option<f64>,
+    start: usize,
+) -> Vec<u64> {
+    // Message zero is always retained. If it has reasoning, use the ordinary complete path.
+    let start = if start > 1 && !has_reasoning_part(&messages[0].content) { start } else { 0 };
+    let tail = &messages[start..];
+    if !tail.iter().any(|m| has_reasoning_part(&m.content)) {
         return vec![0; messages.len()];
     }
-    let req = ModelRequest::new(model, "", messages.to_vec());
+    // String matching is global: a dropped field can match text elsewhere in the body.
+    // Only project when the adapter guarantees that every reasoning field survives on its own.
+    let signed = start > 0
+        && cfg.protocol == "anthropic"
+        && tail.iter().flat_map(|m| &m.content).all(|p| {
+            !p.is_foreign_reasoning(model)
+                && match p {
+                    Part::Reasoning { signature, encrypted, .. } => signature.is_some() && encrypted.is_none(),
+                    Part::ToolResult { content, .. } => !has_reasoning_part(content),
+                    _ => true,
+                }
+        });
+    let input = if signed { tail } else { messages };
+    let req = ModelRequest::new(model, "", input.to_vec());
     let c = nexo_providers::compiled::compile(cfg, &req);
-    let sent = meters.with(cfg, model, |m| m.sent_reasoning(&c, messages));
+    let sent = meters.with(cfg, model, |m| m.sent_reasoning(&c, tail));
     let r = ratio.unwrap_or(1.0).max(f64::EPSILON);
-    sent.into_iter().map(|n| (n as f64 / r).ceil() as u64).collect()
+    let mut extra = vec![0; start];
+    extra.extend(sent.into_iter().map(|n| (n as f64 / r).ceil() as u64));
+    extra
 }
 
 /// Estimated tokens (four characters a token) of `m` without its reasoning: what the curator's own estimate counts.

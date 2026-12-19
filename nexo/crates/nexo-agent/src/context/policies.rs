@@ -121,6 +121,24 @@ struct BuiltInInner {
 }
 
 impl BuiltInInner {
+    // Only the masking engine evicts a contiguous prefix after the anchor. Unlike masked
+    // outputs these messages cannot return on append. Never trust a rewritten prefix.
+    fn meter_start(&self, verified: usize) -> usize {
+        if verified <= 1 || !self.cur.is_masking() {
+            return 0;
+        }
+        let (mut lo, mut hi) = (1, verified);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if matches!(self.cur.fate(mid, ""), Some((_, "evict"))) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        lo
+    }
+
     fn take_saved(&mut self) -> usize {
         let Some(bytes) = self.pending.take() else { return 0 };
         let t = std::time::Instant::now();
@@ -374,11 +392,15 @@ impl ContextPolicy for BuiltIn {
         history: &[Message],
         values: Vec<serde_json::Value>,
     ) -> anyhow::Result<View> {
-        self.view_prepared(system_tokens, history, Some(values)).await
+        self.view_prepared(system_tokens, history, Some(values), None).await
     }
 
     async fn view(&mut self, system_tokens: u64, history: &[Message]) -> anyhow::Result<View> {
-        self.view_prepared(system_tokens, history, None).await
+        self.view_prepared(system_tokens, history, None, None).await
+    }
+
+    async fn view_metered(&mut self, system_tokens: u64, history: &[Message], meter: Overhead) -> anyhow::Result<View> {
+        self.view_prepared(system_tokens, history, None, Some(meter)).await
     }
 
     async fn force_trim(
@@ -477,6 +499,7 @@ impl ContextPolicy for BuiltIn {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.saved_at = 0;
         g.cur.compacted();
+        g.compact_pending = true;
     }
 
     fn prepare_compaction_snapshot(
@@ -528,6 +551,7 @@ impl BuiltIn {
         system_tokens: u64,
         history: &[Message],
         prepared: Option<Vec<serde_json::Value>>,
+        meter: Option<Overhead>,
     ) -> anyhow::Result<View> {
         let (same, tail) = {
             let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -551,7 +575,6 @@ impl BuiltIn {
             let was_compacted = g.compact_pending;
             let replay = g.seen.is_empty() && !was_compacted;
             g.compact_pending = false;
-            let fresh = g.seen.is_empty();
             g.seen_version = None;
             // A rewrite may cover the same number of messages as the last snapshot.
             // Length alone does not identify the state that was saved.
@@ -573,25 +596,32 @@ impl BuiltIn {
                 g.seen.push(m);
             }
             g.seen_version = hint;
+            // A matching snapshot supplies the prior cuts. Replay only replies after it.
+            let mut verified = if replay {
+                g.take_saved()
+            } else if !was_compacted && same == prev_len && prev_len == g.cur.covered() {
+                prev_len
+            } else {
+                0
+            };
+            if let Some(meter) = meter {
+                let start = g.meter_start(verified);
+                g.cur.msg_overhead(meter(&g.seen, start));
+            }
             if replay {
-                // a resumed session starts from the curator saved with it, when it still fits the history, and
-                // takes only the replies after the messages it covers
-                let from = if fresh { g.take_saved() } else { 0 };
-                g.pending = None;
                 // Rebuild recent decisions one reply at a time. The older replies that do not fit
                 // the work budget are ingested together, so the cuts can differ from an open session.
-                let points = replay_points(&g.seen, from);
+                let points = replay_points(&g.seen, verified);
                 for p in points {
                     g.views += 1;
                     let BuiltInInner { cur, values, .. } = &mut *g;
-                    if let Err(e) = cur.view(system_tokens, &values[..p], now) {
+                    if let Err(e) = cur.view_with_prefix(system_tokens, &values[..p], verified, now) {
                         anyhow::bail!("the built-in curator failed: {e}");
                     }
+                    verified = p;
                 }
             }
             g.views += 1;
-            let verified =
-                if !replay && !was_compacted && same == prev_len && prev_len == g.cur.covered() { prev_len } else { 0 };
             let r = {
                 let BuiltInInner { cur, values, .. } = &mut *g;
                 match cur.view_with_prefix(system_tokens, values, verified, now) {

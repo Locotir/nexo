@@ -40,6 +40,63 @@ mod wire_tests {
         ProviderConfig { protocol: protocol.into(), base_url: url.into(), ..Default::default() }
     }
 
+    #[tokio::test]
+    async fn resumed_signed_history_sends_the_same_first_body_and_prefix_as_full_metering() {
+        use crate::context::{BuiltIn, ContextPolicy};
+        let model = "claude-opus-5-5";
+        let cfg = cfg("anthropic", "https://example.invalid");
+        let mut history = vec![Message::user("start")];
+        for i in 0..50 {
+            history.push(Message::new(
+                Role::Assistant,
+                vec![
+                    Part::Reasoning {
+                        text: String::new(),
+                        signature: Some(format!("signature-{i}")),
+                        encrypted: None,
+                        model: Some(model.into()),
+                    },
+                    Part::text(format!("{i} {}", "answer ".repeat(80))),
+                ],
+            ));
+            history.push(Message::user(format!("question {i}")));
+        }
+        let policy = || {
+            let mut p = BuiltIn::new("").unwrap();
+            p.window(2400);
+            p
+        };
+        let mut open = policy();
+        open.view(300, &history).await.unwrap();
+        let bytes = open.save().unwrap()();
+        let (mut full, mut fast) = (policy(), policy());
+        full.restore(bytes.clone());
+        fast.restore(bytes);
+        for step in 0..3 {
+            match step {
+                1 => history.push(Message::user("continue")),
+                2 => history[1] = Message::assistant("rewritten"),
+                _ => {}
+            }
+            let overhead = reasoning_overheads(&Meters::default(), &cfg, model, &history, None);
+            full.msg_overhead(overhead);
+            let a = full.view(300, &history).await.unwrap();
+            let provider = cfg.clone();
+            let meter = Box::new(move |h: &[Message], start| {
+                assert_eq!(start > 1, step < 2);
+                view_overheads(&Meters::default(), &provider, model, h, None, start)
+            });
+            let b = fast.view_metered(300, &history, meter).await.unwrap();
+            assert_eq!(a.tokens, b.tokens);
+            assert_eq!(a.messages, b.messages);
+            let wire = |messages| {
+                let req = ModelRequest::new(model, "system", messages);
+                serde_json::to_vec(&nexo_providers::compiled::compile(&cfg, &req).body).unwrap()
+            };
+            assert_eq!(wire(a.messages), wire(b.messages));
+        }
+    }
+
     fn bare(run: &[Message]) -> Vec<Message> {
         run.iter()
             .map(|m| Message {

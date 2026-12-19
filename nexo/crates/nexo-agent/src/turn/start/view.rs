@@ -135,8 +135,6 @@ pub(in crate::turn) async fn view_with_map(st: &mut State, extra_tokens: u64, an
         );
         st.policy.host_tail(None);
     }
-    let overhead = super::window_fit::reasoning_overheads(&st.meters, &cfg, &model, &st.history, st.tok_ratio);
-    st.policy.msg_overhead(overhead);
     let has_images = st.history.iter().any(|m| contains_media(&m.content));
     let view_ratio = if has_images { st.tok_ratio.map(|r| r.max(1.0)) } else { st.tok_ratio };
     // the view never passes the model's window (what it takes less the reply, in estimated tokens through the ratio
@@ -179,7 +177,10 @@ pub(in crate::turn) async fn view_with_map(st: &mut State, extra_tokens: u64, an
     st.policy.cache_ttl(cache_ttl_secs);
     st.policy.history_version(st.history.version());
     let mut failed = None;
-    let mut view = match st.policy.view(system_tokens, &st.history).await {
+    let (meters, ratio) = (st.meters.clone(), st.tok_ratio);
+    let meter: crate::context::Overhead =
+        Box::new(move |history, start| super::window_fit::view_overheads(&meters, &cfg, &model, history, ratio, start));
+    let mut view = match st.policy.view_metered(system_tokens, &st.history, meter).await {
         Ok(v) => {
             // Current-turn images are never silently dropped by policy paging: if tight-window
             // paging evicted a current-turn image, hand the raw history to `window_fit::fit`
