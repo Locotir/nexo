@@ -100,6 +100,14 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
         }
         let mut t = app.fade(bi);
         if on && j < n {
+            if area.width >= 64 && matches!(app.blocks[bi], Block::Tool { .. } | Block::Group { .. }) {
+                if let Some(k) = app.fold_light(bi,j,n,now).filter(|v| *v > 0.0) {
+                    if let Some(rail) = l.spans.iter_mut().find(|s| !s.content.trim().is_empty()) {
+                        let base = rail.style.fg.unwrap_or(theme.fg);
+                        rail.style = rail.style.fg(crate::motion::fade(&theme,base,theme.accent,k*0.65));
+                    }
+                }
+            }
             if j == 0 || sticky_head {
                 if let Some((position, colour)) = app.handoff(bi, now) {
                     // Travel between the chat margin and the agent's target, never through a badge.
