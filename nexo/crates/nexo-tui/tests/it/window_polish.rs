@@ -1,4 +1,4 @@
-//! The look shared by the windows: clear ground around them, keys in a row of their own, a small
+//! The look shared by the windows: a dim backdrop, keys in a row of their own, a small
 //! empty state.
 
 use std::path::PathBuf;
@@ -61,20 +61,12 @@ fn draw(a: &mut App, w: u16, h: u16) -> Vec<String> {
 }
 
 #[test]
-fn help_and_jobs_leave_nothing_of_the_welcome_card_beside_them() {
-    for (w, h) in [(60u16, 24u16), (100, 32)] {
-        for cmd in [Command::Help, Command::Jobs(None)] {
-            let mut a = app();
-            a.run_command(cmd.clone());
-            let rows = draw(&mut a, w, h);
-            let text = rows.join("\n");
-            // the version is in the help window's own title, nowhere else: no piece of the card is left
-            let card = rows.iter().filter(|r| r.contains(SHOWN) && !r.contains(&format!(" help · {SHOWN} ")));
-            assert!(card.count() == 0 && !text.contains("●─╮"), "{w}x{h} {cmd:?}\n{text}");
-            if cmd == Command::Help {
-                assert!(text.contains(&format!(" help · {SHOWN} ")), "{w}x{h}: help names the version\n{text}");
-            }
-        }
+fn help_names_the_version_in_its_title() {
+    for (w, h) in [(60, 24), (100, 32)] {
+        let mut a = app();
+        a.run_command(Command::Help);
+        let text = draw(&mut a, w, h).join("\n");
+        assert!(text.contains(&format!(" help · {SHOWN} ")), "{w}x{h}\n{text}");
     }
 }
 
@@ -84,7 +76,7 @@ fn an_empty_jobs_window_is_small_and_keeps_its_keys_in_their_own_row() {
     a.run_command(Command::Jobs(None));
     let rows = draw(&mut a, 60, 24);
     let top = rows.iter().position(|r| r.contains("background jobs")).unwrap();
-    let bottom = rows.iter().position(|r| r.contains('╰') && r.contains('╯')).unwrap();
+    let bottom = usize::from(a.dialog_size.modal.drawn.bottom()) - 1;
     assert!(bottom - top <= 7, "a box for one line of text\n{}", rows.join("\n"));
     let title = &rows[top];
     assert!(!title.contains("Enter opens") && title.contains('╮'), "{title:?}");
@@ -103,18 +95,49 @@ fn the_theme_picker_leaves_the_chat_in_sight() {
 }
 
 #[test]
-fn a_window_over_the_welcome_card_leaves_no_piece_of_its_frame_beside_it() {
-    for cmd in [Command::Effort(None), Command::Model(None), Command::Context] {
+fn windows_preserve_the_welcome_card_and_dim_it_except_for_theme_preview() {
+    use ratatui::style::Modifier;
+    for cmd in [Command::Jobs(None), Command::Model(None), Command::Context, Command::Theme(None)] {
         let mut a = app();
+        let mut t = Terminal::new(TestBackend::new(140, 40)).unwrap();
+        draw_frame(&mut t, &mut a).unwrap();
+        let before = t.backend().buffer().clone();
         a.run_command(cmd.clone());
-        let rows = draw(&mut a, 80, 24);
-        let all = rows.join("\n");
-        let top = rows.iter().position(|r| r.contains('╭') && !r.contains(SHOWN) && !r.starts_with('╭')).expect(&all);
-        let bottom = rows.iter().rposition(|r| r.contains('╰') && r.contains('╯')).expect(&all);
-        // in the rows of the window, the card's left edge and corners are gone (the card's own rows above and below stay)
-        for (y, r) in rows.iter().enumerate().take(bottom + 1).skip(top) {
-            let first = r.chars().next().unwrap_or(' ');
-            assert!(first == ' ', "{cmd:?} row {y}: column 0 shows {first:?}\n{all}");
+        draw_frame(&mut t, &mut a).unwrap();
+        let after = t.backend().buffer();
+        let r = a.dialog_size.modal.drawn;
+        assert!(!r.is_empty());
+        let mut checked = 0;
+        let t = a.transcript_area;
+        for y in t.top()..t.bottom() {
+            for x in t.left()..t.right() {
+                if (r.left()..r.right()).contains(&x) && (r.top()..r.bottom()).contains(&y) {
+                    continue;
+                }
+                let c = &before[(x, y)];
+                if matches!(c.symbol(), "╭" | "─" | "╮") {
+                    let bg = &after[(x, y)];
+                    assert_eq!(bg.symbol(), c.symbol(), "{cmd:?} at {x},{y}");
+                    let dim = cmd != Command::Theme(None) || c.modifier.contains(Modifier::DIM);
+                    assert_eq!(bg.modifier.contains(Modifier::DIM), dim, "{cmd:?}");
+                    checked += 1;
+                }
+            }
         }
+        assert!(checked > 0, "{cmd:?}");
     }
+}
+
+#[test]
+fn a_short_palette_dims_the_strip_beside_the_list() {
+    let mut a = app();
+    a.input.set_text("/");
+    a.refresh_palette();
+    let mut t = Terminal::new(TestBackend::new(160, 12)).unwrap();
+    draw_frame(&mut t, &mut a).unwrap();
+    let r = a.dialog_size.palette.drawn;
+    let text = a.transcript_area;
+    assert!(!r.is_empty() && r.top() - text.top() < 5 && r.right() < text.right());
+    let cell = &t.backend().buffer()[(r.right(), r.top())];
+    assert!(cell.modifier.contains(ratatui::style::Modifier::DIM));
 }

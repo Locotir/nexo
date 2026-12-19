@@ -106,7 +106,6 @@ pub(super) fn draw_question(f: &mut Frame, app: &mut App, area: Rect) {
     let theme = app.theme.clone();
     let pop = app.modal_pop();
     let key = app.modal.as_ref().map_or(0, crate::dialog_size::modal_key);
-    let card = card_rect(app);
     let Some(Modal::Question(a)) = &mut app.modal else { return };
     if area.width < 20 || area.height < 6 {
         return draw_too_narrow(f, &theme, area, area.width < 20);
@@ -134,8 +133,7 @@ pub(super) fn draw_question(f: &mut Frame, app: &mut App, area: Rect) {
     let still = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
     let r = pop_rect(still, pop);
     app.dialog_size.modal.drawn = r;
-    clear_card_beside(f, card, still, &theme);
-    clear_bg(f, r, &theme);
+    window_ground(f, r, &theme);
     let title = if a.q.plan.is_some() { " plan ".to_string() } else { format!(" {} ", a.q.header.to_lowercase()) };
     // a plan wears the colour of plan mode; any other question the warning colour
     let frame_c = if a.q.plan.is_some() { theme.accent2 } else { theme.warn };

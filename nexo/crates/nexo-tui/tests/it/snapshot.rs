@@ -1360,8 +1360,9 @@ fn the_jobs_window_lists_running_then_ended_jobs_with_their_output_and_opens_one
 }
 
 #[test]
-fn the_permission_dialog_at_80x24_is_drawn_over_clear_ground_not_over_the_welcome_box() {
+fn the_permission_dialog_at_80x24_preserves_the_welcome_box_above_it() {
     let mut a = app();
+    let before = draw(&mut a, 80, 24);
     a.handle_agent(AgentEvent::PermissionAsk {
         request: PermissionRequest {
             agent: None,
@@ -1381,16 +1382,9 @@ fn the_permission_dialog_at_80x24_is_drawn_over_clear_ground_not_over_the_welcom
     let rows = draw(&mut a, 80, 24);
     let all = rows.join("\n");
     assert!(all.contains(" permission · bash ") && all.contains("[y] allow"), "{all}");
-    // nothing of the welcome box (its title and corner marks) shows around the dialog
-    assert!(!all.contains("nexo ╭") && !all.contains("/resume picks a session"), "{all}");
-    let top = rows.iter().position(|r| r.contains(" permission · bash ")).unwrap();
-    for r in &rows[..top] {
-        assert!(r.trim().is_empty(), "welcome box left above the dialog: {r:?}");
-    }
-    for r in &rows[top..top + 9] {
-        let inner: String = r.chars().skip(1).take(78).collect();
-        assert!(!inner.contains('●'), "welcome box cell beside the dialog: {r:?}");
-    }
+    let top = usize::from(a.dialog_size.modal.drawn.top());
+    assert!(top > 0);
+    assert_eq!(rows[..top], before[..top]);
 }
 
 #[test]

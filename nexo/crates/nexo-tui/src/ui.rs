@@ -248,28 +248,7 @@ fn draw_all(f: &mut Frame, app: &mut App) {
             _ if middle.height >= 5 => middle,
             _ => area,
         };
-        // a permission dialog over the welcome card (the first screen) clears the rows of the card. The to-do and jobs windows get it, so no piece of the welcome card shows beside them; the
-        // others keep the text in sight (a theme preview needs it) and clear only the cells beside the box
-        if matches!(
-            app.modal,
-            Some(
-                Modal::Todo(_)
-                    | Modal::Jobs(_)
-                    | Modal::Mcp(_)
-                    | Modal::Chrome(_)
-                    | Modal::Goal(_)
-                    | Modal::Sent(_)
-                    | Modal::Trust(_)
-            )
-        ) {
-            clear_bg(f, area_for, &app.theme);
-        } else if app.has_welcome() && !app.hidden(0) && matches!(app.modal, Some(Modal::Permission(_))) {
-            // only the rows the card holds, so the text around a dialog stays in sight
-            let card_end = app.offsets.get(1).copied().unwrap_or(app.total_lines);
-            let rows = card_end.saturating_sub(app.view_top()).min(usize::from(area_for.height)) as u16;
-            clear_bg(f, Rect { height: rows, ..area_for }, &app.theme);
-        }
-        // the windows sit on a dimmed backdrop; a permission and a theme preview keep the text in full sight
+        // Keep the transcript readable for decisions and live theme previews.
         let keep_lit = match &app.modal {
             Some(Modal::Permission(_) | Modal::Question(_)) => true,
             Some(Modal::Picker(p)) => p.kind == PickKind::Theme,
@@ -330,11 +309,18 @@ fn dim_backdrop(buf: &mut ratatui::buffer::Buffer, r: Rect) {
     }
 }
 
-/// One cell of clear ground on each side of a dialog, so the transcript's markers do not peek out beside it.
-fn clear_margin(f: &mut Frame, r: Rect, area: Rect, theme: &Theme) {
-    let x = r.x.saturating_sub(1).max(area.x);
-    let end = (r.x + r.width + 1).min(area.x + area.width);
-    clear_bg(f, Rect::new(x, r.y, end - x, r.height), theme);
+/// Only erase the box. A wide glyph straddling its left edge would hide the border.
+fn window_ground(f: &mut Frame, r: Rect, theme: &Theme) {
+    if r.x > f.area().x && !r.is_empty() {
+        let buf = f.buffer_mut();
+        for y in r.top()..r.bottom() {
+            let cell = &mut buf[(r.x - 1, y)];
+            if width(cell.symbol()) > 1 {
+                cell.set_symbol(" ");
+            }
+        }
+    }
+    clear_bg(f, r, theme);
 }
 
 /// Where the welcome card is on the screen (an empty rectangle when it is not in sight).
@@ -346,16 +332,6 @@ fn card_rect(app: &App) -> Rect {
     let card_end = app.offsets.get(1).copied().unwrap_or(app.total_lines);
     let rows = card_end.saturating_sub(app.view_top()).min(usize::from(t.height)) as u16;
     Rect { height: rows, ..t }
-}
-
-/// A window over the welcome card clears the card's rows it spans, across the card: no piece of
-/// the card's frame (its edge, its corners) is left beside the window. Rows of the card the window
-/// does not reach, and every other kind of text, stay in sight.
-fn clear_card_beside(f: &mut Frame, card: Rect, window: Rect, theme: &Theme) {
-    let (top, bottom) = (window.y.max(card.y), (window.y + window.height).min(card.y + card.height));
-    if top < bottom {
-        clear_bg(f, Rect::new(card.x, top, card.width, bottom - top), theme);
-    }
 }
 
 /// The text of a drawn buffer, row by row (tests).

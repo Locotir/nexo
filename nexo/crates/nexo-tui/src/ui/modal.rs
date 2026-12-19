@@ -7,32 +7,7 @@ fn permission_border(theme: &Theme, opened: Option<std::time::Instant>, now: std
     crate::motion::fade(theme, theme.border, theme.accent, 0.55 * k)
 }
 
-/// The screen rows the "Update ready" cards in sight take, across the transcript. A window over the
-/// transcript would slice such a card by its edge, so its rows are cleared while a window is open; the
-/// card is part of the transcript and is drawn again as soon as the window closes.
-pub(super) fn update_card_rows(app: &App, area: Rect) -> Vec<Rect> {
-    let t = app.transcript_area.intersection(area);
-    let top = app.view_top() as i64;
-    let mut rows = Vec::new();
-    for (i, b) in app.blocks.iter().enumerate() {
-        if !matches!(b, crate::render::blocks::Block::Update { .. }) {
-            continue;
-        }
-        let Some(&start) = app.offsets.get(i) else { continue };
-        let end = app.offsets.get(i + 1).copied().unwrap_or(app.total_lines);
-        let first = (start as i64 - top).max(0);
-        let last = (end as i64 - top).min(i64::from(t.height));
-        if last > first {
-            rows.push(Rect::new(t.x, t.y + first as u16, t.width, (last - first) as u16));
-        }
-    }
-    rows
-}
-
 pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
-    for r in update_card_rows(app, area) {
-        clear_bg(f, r, &app.theme);
-    }
     app.picker_rows.clear();
     app.modal_bar = None;
     if matches!(app.modal, Some(Modal::Agents(_))) {
@@ -60,7 +35,6 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let key = app.modal.as_ref().map_or(0, crate::dialog_size::modal_key);
     let gfx = matches!(app.modal, Some(Modal::Goal(_))).then(|| app.fx.goal.clone()).unwrap_or_default();
     let quiet = app.quiet();
-    let card = card_rect(app);
     let Some(modal) = &mut app.modal else { return };
     if area.width < 12 || area.height < 5 {
         return draw_too_narrow(f, &theme, area, area.width < 12);
@@ -331,9 +305,7 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let y = area.y + (area.height - h) / 2;
     let r = pop_rect(Rect::new(x, y, w, h), pop);
     app.dialog_size.modal.drawn = r;
-    clear_card_beside(f, card, Rect::new(x, y, w, h), &theme);
-    clear_margin(f, r, area, &theme);
-    clear_bg(f, r, &theme);
+    window_ground(f, r, &theme);
     let border = if matches!(modal, Modal::Permission(_)) {
         permission_border(&theme, app.modal_at, now, on)
     } else {

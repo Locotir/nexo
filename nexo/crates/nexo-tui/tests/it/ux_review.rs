@@ -197,7 +197,7 @@ fn a_window_over_the_transcript_dims_what_is_behind_it() {
     let mut t = Terminal::new(TestBackend::new(170, 48)).unwrap();
     draw_frame(&mut t, &mut a).unwrap();
     let buf = t.backend().buffer().clone();
-    // rows 1-12 hold the welcome/update card, cleared under a window on purpose; row 30 is plain transcript
+    // Row 30 is plain transcript below the welcome card.
     let dimmed = |x: u16, y: u16| buf[(x, y)].modifier.contains(Modifier::DIM);
     assert!(dimmed(2, 30) && dimmed(168, 30), "the cells beside the window are dimmed");
 }

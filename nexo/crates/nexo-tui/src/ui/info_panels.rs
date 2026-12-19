@@ -32,8 +32,7 @@ pub(super) fn draw_info(f: &mut Frame, app: &mut App, area: Rect) {
     let h = (3.0 + (full.height.saturating_sub(3)) as f64 * grow).round() as u16;
     let r = Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h);
     app.dialog_size.modal.drawn = r;
-    clear_card_beside(f, card_rect(app), full, &theme);
-    clear_bg(f, r, &theme);
+    window_ground(f, r, &theme);
     let block = Box_::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)

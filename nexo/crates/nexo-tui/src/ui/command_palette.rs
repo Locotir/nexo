@@ -44,11 +44,8 @@ pub(super) fn draw_palette(f: &mut Frame, app: &mut App, transcript: Rect) {
     let h = full_h;
     let r = Rect::new(transcript.x, transcript.y + transcript.height - h, tw, h);
     app.dialog_size.palette.drawn = r;
-    // on a short screen a sliver of conversation above the list only distracts: clear it
-    if transcript.height.saturating_sub(full_h) < 5 {
-        clear_bg(f, transcript, &theme);
-    }
-    clear_bg(f, r, &theme);
+    dim_backdrop(f.buffer_mut(), transcript);
+    window_ground(f, r, &theme);
     let avail = list_w as usize;
     let mut ground = theme.code_block();
     if on && pop < 1.0 {
