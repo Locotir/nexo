@@ -51,8 +51,7 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
     let base = theme.bar();
     // quiet, with the bar's pieces not listed by hand: no billed-token total, no curator figures
     let lean = app.quiet() && app.opts.status_line.is_empty();
-    let tok_real = fmt_k(app.session_usage.total_input() + app.session_usage.output);
-    let tok = if app.opts.animations { crate::motion::fixed(&fmt_k(app.tok_shown), &tok_real) } else { tok_real };
+    let tok = fmt_k(app.session_usage.total_input() + app.session_usage.output);
     let glow = if app.opts.animations {
         crate::motion::hump(app.fx.turn_done, app.now(), crate::motion::GLOW_MS)
     } else {
@@ -158,6 +157,9 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
         if !right.is_empty() {
             right.push(Seg { text: " ·".to_string(), style: base.fg(theme.border) });
         }
+        // Exact billable totals; only their ink follows the eased counters.
+        let delta = if app.fx_on() { (app.session_usage.total_input()+app.session_usage.output).abs_diff(app.tok_shown) } else {0};
+        let glow = glow.max(0.55 * delta as f32 / (delta as f32 + 12.0));
         let tstyle = if glow > 0.0 {
             base.fg(crate::motion::fade(theme, theme.bar_fg, theme.accent2, glow)).add_modifier(Modifier::BOLD)
         } else {
@@ -170,7 +172,6 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
     }
     // the cost, against the session's limit when there is one, coloured as it nears it
     let limit = app.budget.and_then(|(_, _, l, _)| l);
-    let shown = if app.opts.animations { app.cost_shown } else { app.cost };
     // the cost ("API value") is the one right-side piece the name is allowed to push off a narrow bar
     let cost_at = right.len();
     if pieces.contains(&"cost") && app.on_plan() && app.cost > 0.0 {
@@ -191,13 +192,15 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
                 } else {
                     theme.money
                 };
-                (format!("{}/{l:.2}", crate::motion::fixed(&format!("${shown:.4}"), &format!("${:.4}", app.cost))), c)
+                (format!("${:.4}/{l:.2}", app.cost), c)
             }
             // no limit: money reads in the money green, never the plain text colour
-            None => (crate::motion::fixed(&format!("${shown:.4}"), &format!("${:.4}", app.cost)), theme.money),
+            None => (format!("${:.4}", app.cost), theme.money),
         };
-        // while it rolls or glows the figure keeps its colour and turns bold
-        let rolling = (app.cost - shown).abs() > 0.000_05;
+        // Keep the amount exact from the first frame; ease only its highlight.
+        let rolling = app.opts.animations && (app.cost - app.cost_shown).abs() > 0.000_05;
+        let delta = (app.cost - app.cost_shown).abs();
+        let colour = if rolling && app.fx_on() { crate::motion::fade(theme,colour,theme.fg,(0.32*delta/(delta+0.001)) as f32) } else { colour };
         let style = if rolling || glow > 0.0 { base.fg(colour).add_modifier(Modifier::BOLD) } else { base.fg(colour) };
         right.push(Seg { text, style });
     }

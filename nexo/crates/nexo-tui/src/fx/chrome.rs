@@ -15,7 +15,7 @@ pub const WELCOME_MS: u64 = 350;
 /// One line of the welcome card fades in over this long.
 const LINE_MS: f32 = 150.0;
 /// The context gauge eases to a new fill, and fades to a new colour band, in this long.
-pub const GAUGE_MS: u64 = 300;
+pub const GAUGE_MS: u64 = 200;
 /// The leading cell of the gauge lights once when the fill reaches a new eighth, and goes back in this long.
 pub const STEP_MS: u64 = 300;
 /// The band-crossing edge runs over the gauge in this long.
