@@ -5,6 +5,7 @@
 //! moves a cell.
 
 use std::time::Instant;
+use unicode_segmentation::UnicodeSegmentation;
 
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
@@ -13,16 +14,16 @@ use crate::anim::ease_out;
 use crate::motion::{fade, lit_style};
 use crate::theme::Theme;
 
-/// Text that arrived this recently is drawn dimmer and eases to its colour.
-pub const INK_MS: u64 = 150;
+/// Text that arrived this recently is accented and eases to its colour.
+pub const INK_MS: u64 = 100;
 /// How dim a letter is the moment it lands (0 = the dim colour, 1 = its own colour).
-const INK_FLOOR: f32 = 0.55;
+const INK_FLOOR: f32 = 0.15;
 /// The thinking header settles from its active colour to dim in this long.
 pub const THINK_MS: u64 = 300;
 /// A failed card's mark flashes twice in this long.
 pub const FAIL_MS: u64 = 360;
 /// The note at the end of a finished card's head lights up once in this long.
-pub const NOTE_MS: u64 = 300;
+pub const NOTE_MS: u64 = 200;
 /// The person's message fades in from the input background in this long.
 pub const SEND_MS: u64 = 200;
 /// The rail of an interrupted block turns to the warning colour and back in this long.
@@ -49,7 +50,8 @@ impl Ink {
     pub fn note(&mut self, now: Instant, chars: usize) {
         self.deltas.retain(|(t, _)| within_ms(*t, now, INK_MS));
         if chars > 0 {
-            self.deltas.push((now, chars));
+            if self.deltas.len() == 6 { self.deltas.remove(0); }
+            self.deltas.push((now, chars.min(6)));
         }
     }
 
@@ -71,8 +73,9 @@ impl Ink {
             if age >= INK_MS {
                 break;
             }
-            upto += n;
+            upto = (upto + n).min(6);
             out.push(Seg { upto, level: ease_out(age as f64 / INK_MS as f64) as f32 });
+            if upto == 6 {break;}
         }
         out
     }
@@ -93,7 +96,7 @@ fn is_tail_mark(span: &Span<'_>) -> bool {
     c == "▍" || c.trim().is_empty()
 }
 
-/// Dims the letters of `line` that `segs` call fresh, counted from its end. Spans before `head` (the
+/// Lights the letters of `line` that `segs` call fresh, counted from its end. Spans before `head` (the
 /// block's marker) are left alone. `stamp` is true when the renderer put a time stamp as the last
 /// span (it knows; the text is never guessed from). Cost is the size of the fresh tail.
 pub fn ink_tail(line: &mut Line<'static>, segs: &[Seg], theme: &Theme, head: usize, stamp: bool) {
@@ -111,7 +114,7 @@ pub fn ink_tail(line: &mut Line<'static>, segs: &[Seg], theme: &Theme, head: usi
     while k > head && consumed < total {
         k -= 1;
         let span = &line.spans[k];
-        let n = span.content.chars().count();
+        let n = span.content.graphemes(true).count();
         // letters of this span that are fresh: the last `fresh`
         let fresh = n.min(total - consumed);
         let skip = n - fresh;
@@ -131,7 +134,7 @@ pub fn ink_tail(line: &mut Line<'static>, segs: &[Seg], theme: &Theme, head: usi
             };
             pieces.push(Span::styled(text, st));
         };
-        for (idx, ch) in span.content.chars().enumerate() {
+        for (idx, ch) in span.content.graphemes(true).enumerate() {
             let lvl = (idx >= skip).then(|| {
                 let d = consumed + (n - 1 - idx);
                 segs.iter().position(|s| d < s.upto).unwrap_or(segs.len() - 1)
@@ -140,7 +143,7 @@ pub fn ink_tail(line: &mut Line<'static>, segs: &[Seg], theme: &Theme, head: usi
                 flush(&mut run, run_level, &mut pieces);
                 run_level = lvl;
             }
-            run.push(ch);
+            run.push_str(ch);
         }
         flush(&mut run, run_level, &mut pieces);
         consumed += n;
@@ -150,7 +153,7 @@ pub fn ink_tail(line: &mut Line<'static>, segs: &[Seg], theme: &Theme, head: usi
 
 /// The colour of a letter `level` (0..1) of the way from freshly landed to settled.
 pub fn ink_colour(theme: &Theme, fg: Color, level: f32) -> Color {
-    fade(theme, theme.dim2, fg, INK_FLOOR + (1.0 - INK_FLOOR) * level)
+    fade(theme, theme.accent, fg, INK_FLOOR + (1.0 - INK_FLOOR) * level)
 }
 
 /// The caret at the end of the streaming text: it breathes between the dim and the accent colour on the
@@ -248,6 +251,16 @@ mod tests {
     }
 
     #[test]
+    fn light_never_splits_a_cluster_or_survives_idle() {
+        let now=Instant::now(); let mut ink=Ink::default();
+        ink.note(now,100);
+        let mut line=Line::from("before👩‍💻abcde");
+        ink_tail(&mut line,&ink.segments(now),&th(),0,false);
+        assert_eq!(line.spans[1].content,"👩‍💻abcde");
+        assert!(!ink.alive(now+Duration::from_secs(60)));
+    }
+
+    #[test]
     fn ink_is_fresh_then_settles_and_rests() {
         let t0 = Instant::now();
         let mut ink = Ink::default();
@@ -264,12 +277,12 @@ mod tests {
     }
 
     #[test]
-    fn newest_letters_are_the_dimmest() {
+    fn newest_letters_have_the_most_accent() {
         let t0 = Instant::now();
         let mut ink = Ink::default();
         ink.note(t0, 3);
-        ink.note(t0 + Duration::from_millis(100), 2);
-        let segs = ink.segments(t0 + Duration::from_millis(100));
+        ink.note(t0 + Duration::from_millis(50), 2);
+        let segs = ink.segments(t0 + Duration::from_millis(50));
         assert_eq!(segs.len(), 2);
         assert_eq!(segs[0].upto, 2);
         assert_eq!(segs[1].upto, 5);
@@ -277,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn ink_dims_only_the_tail_and_keeps_the_text() {
+    fn ink_lights_only_the_tail_and_keeps_the_text() {
         let th = th();
         let mut line = Line::from(vec![Span::raw("◆ "), Span::raw("hello world"), Span::raw("▍")]);
         let segs = [Seg { upto: 5, level: 0.0 }];

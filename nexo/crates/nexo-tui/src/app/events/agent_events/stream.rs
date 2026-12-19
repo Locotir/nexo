@@ -84,7 +84,8 @@ impl App {
         self.streamed_chars += text.len();
         if self.fx_on() {
             let now = self.now();
-            self.fx.ink.note(now, text.chars().filter(|c| *c != '\n').count());
+            use unicode_segmentation::UnicodeSegmentation;
+            self.fx.ink.note(now, text.graphemes(true).rev().filter(|g| *g != "\n").take(6).count());
         }
         self.close_reasoning();
         let was_empty_reply = match self.stream_tail() {
