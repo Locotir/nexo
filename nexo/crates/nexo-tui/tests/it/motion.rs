@@ -458,3 +458,48 @@ fn completion_resizes_without_a_travelling_band_and_goes_idle() {
         }
     }
 }
+
+#[test]
+fn a_completed_job_fades_in_place_in_both_detail_modes() {
+    use nexo_core::config::Detail;
+    use nexo_core::jobs::{JobInfo, JobKind, JobStatus};
+    let t = Instant::now();
+    let jobs = |status| AgentEvent::Jobs {
+        jobs: vec![JobInfo {
+            id: 7,
+            kind: JobKind::Shell,
+            label: "cargo test".into(),
+            status,
+            elapsed_ms: 4200,
+            lines: 5,
+            held: false,
+        }],
+    };
+    for (name, detail) in [("quiet", Detail::Quiet), ("full", Detail::Full)] {
+        for (depth, theme) in
+            [("rgb", nexo_tui::theme::Theme::dark()), ("256", nexo_tui::theme::Theme::dark().downsampled())]
+        {
+            let mut a = app(true);
+            a.opts.detail = detail;
+            a.drop_banner();
+            a.theme = theme;
+            a.fx.clock = Some(t);
+            a.handle_agent(jobs(JobStatus::Running));
+            a.handle_agent(jobs(JobStatus::Done { ok: true, how: "exit 0".into() }));
+            for (w, h) in [(80, 24), (40, 15)] {
+                let mut colours = Vec::new();
+                for elapsed in [0, 400, 800, 1000] {
+                    a.fx.clock = Some(ms(t, elapsed));
+                    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+                    draw_frame(&mut term, &mut a).unwrap();
+                    let b = term.backend().buffer();
+                    save_motion(&format!("job-{name}-{depth}-{elapsed}"), b);
+                    assert!(rows_of(b)[0].trim_end().ends_with("✓ job 7 done · cargo test"));
+                    colours.push(b[(w - 2, 0)].fg);
+                }
+                assert_ne!(colours[0], colours[2]);
+                assert_eq!(colours[2], colours[3]);
+            }
+        }
+    }
+}

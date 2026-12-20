@@ -323,24 +323,7 @@ pub(crate) fn overlay(app: &App, line: Line<'static>, w: usize, idle: bool) -> (
     let reserve = rule_tag(app, w.min(u16::MAX as usize) as u16).map_or(0, |(x, _)| w.saturating_sub(x as usize));
     let lead = if idle { width("idle · ") } else { 0 };
     let room = dashes.saturating_sub(reserve + 4 + lead);
-    let mut spans = fit(&app.theme, &list, room);
-    // Never invent progress. These marks indicate concurrent work, not a percentage.
-    if app.fx_on()
-        && w >= 120
-        && !crate::ascii::wanted()
-        && app.modal.is_none()
-        && app.palette.is_none()
-        && row_cols(&list, NAME_CAP) + 4 <= room
-    {
-        let mut active = list.iter().filter(|c| matches!(c.mark, Mark::Sub(_) | Mark::Shell));
-        if let Some(first) = active.next() {
-            let beat = first.secs.unwrap_or(0) as usize % 3;
-            for i in 0..3 {
-                let c = if i == beat { app.theme.accent } else { app.theme.accent2 };
-                spans.push(Span::styled(if i == beat { "▄" } else { "▂" }, app.theme.style(c)));
-            }
-        }
-    }
+    let spans = fit(&app.theme, &list, room);
     if spans.is_empty() {
         return (line, None);
     }

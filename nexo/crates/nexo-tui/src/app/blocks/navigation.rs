@@ -78,7 +78,7 @@ impl App {
         self.opening(i, n)
     }
 
-    /// The height of block `i` of `n` lines while it opens or closes.
+    /// How brightly the visible edge of this row lights while folding.
     pub(crate) fn fold_light(&self, i: usize, row: usize, rows: usize, now: Instant) -> Option<f32> {
         let (at, before) = self.looks.get(i)?.opened?;
         let ms = now.saturating_duration_since(at).as_secs_f32() * 1000.0;
@@ -92,6 +92,7 @@ impl App {
         Some((1.0 - (pos - step).abs() * 3.0).max(0.0) * (1.0 - t * t))
     }
 
+    /// The height of block `i` of `n` lines while it opens or closes.
     pub(super) fn opening(&self, i: usize, n: usize) -> usize {
         match self.looks.get(i).and_then(|l| l.opened) {
             Some((at, from)) if from < n => {
@@ -131,8 +132,16 @@ impl App {
             _ => (look.born?, self.theme.accent2),
         };
         let duration = if run.running { FADE_MS } else { crate::motion::RAIL_MS };
-        let t = now.saturating_duration_since(at).as_millis() as f32 / duration as f32;
-        (t < 1.0).then_some((if run.running { t } else { 1.0 - t }, colour))
+        let t = crate::anim::progress(Some(at), now, duration);
+        if t >= 1.0 {
+            return None;
+        }
+        // The launch travels out; a result settles on the status mark without crossing the title.
+        if run.running {
+            Some((t as f32, colour))
+        } else {
+            Some((0.0, crate::motion::fade(&self.theme, colour, self.theme.dim, crate::motion::ease_in_out(t) as f32)))
+        }
     }
 
     /// Output arrives later than its header. A replay has no live-to-done transition.

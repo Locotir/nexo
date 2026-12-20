@@ -11,7 +11,7 @@ use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
 use crate::anim::ease_out;
-use crate::motion::fade;
+use crate::motion::{fade, RAIL_MS};
 use crate::render::wrap::truncate;
 use crate::theme::Theme;
 
@@ -114,9 +114,8 @@ impl Toasts {
         let age = |at: Instant| now.saturating_duration_since(at).as_millis() as u64;
         self.gone.iter().any(|(_, at)| age(*at) < SLIDE_MS)
             || self.items.iter().any(|t| {
-                age(t.born) < TICK_MS + PASS_MS
-                    || age(t.at) < PASS_MS
-                    || (age(t.at) + FADE_MS >= LIFE_MS && age(t.at) < LIFE_MS)
+                let settle = if t.job.is_some() { RAIL_MS } else { TICK_MS + PASS_MS };
+                age(t.born) < settle || age(t.at) < PASS_MS || (age(t.at) + FADE_MS >= LIFE_MS && age(t.at) < LIFE_MS)
             })
     }
 
@@ -212,7 +211,15 @@ pub fn draw(f: &mut Frame, toasts: &Toasts, theme: &Theme, area: Rect, now: Inst
         };
         // one cell each, and three shapes: the kind reads without colour too; a new one draws its mark in
         let age = now.saturating_duration_since(t.born).as_millis() as u64;
-        let (icon, dim, pass) = if animate { mark_frame(age, t.kind) } else { mark_frame(u64::MAX, t.kind) };
+        // Jobs land on the same clock as tool results. The mark and label stay put from frame one.
+        let job = t.job.is_some();
+        let colour = if animate && job && age < RAIL_MS {
+            let k = crate::motion::ease_in_out(age as f64 / RAIL_MS as f64);
+            fade(theme, colour, theme.fg, 0.55 * (1.0 - k as f32))
+        } else {
+            colour
+        };
+        let (icon, dim, pass) = mark_frame(if animate && !job { age } else { u64::MAX }, t.kind);
         let room = area.width.saturating_sub(2) as usize;
         let text = crate::render::markdown::strip_md(&Toasts::label(t));
         let body = truncate(&text, room.saturating_sub(5).max(1));
@@ -227,8 +234,7 @@ pub fn draw(f: &mut Frame, toasts: &Toasts, theme: &Theme, area: Rect, now: Inst
             colour
         };
         let w = (UnicodeWidthStr::width(label.as_str()) as u16).min(area.width);
-        let born = now.saturating_duration_since(t.born).as_millis() as u64;
-        let rise = if !narrow && shown.len() == 1 && area.height > 1 { 1.0 - slide(born, animate) } else { 0.0 };
+        let rise = if !job && !narrow && shown.len() == 1 && area.height > 1 { 1.0 - slide(age, animate) } else { 0.0 };
         let x = area.x + area.width - w;
         // survivors climb into the place of one that left instead of snapping up
         let climb = if narrow { 0.0 } else { lift(toasts, t.seq, now, animate) };

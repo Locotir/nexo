@@ -120,8 +120,8 @@ const fn fx(cue: Cue, shape: Shape, tone: Tone, ms: u64, peak: f32, gap_ms: u64,
 /// Every event and its pulse. One row per `Cue`, in the order of the enum.
 pub const TABLE: [Effect; 15] = [
     fx(Cue::SubLaunched, Shape::Split, Tone::Accent2, 900, 0.95, 0, false),
-    fx(Cue::SubDone, Shape::Merge, Tone::Success, 800, 0.9, 0, false),
-    fx(Cue::SubFailed, Shape::Merge, Tone::Error, 900, 0.95, 0, false),
+    fx(Cue::SubDone, Shape::Flash, Tone::Success, crate::motion::RAIL_MS, 0.32, 0, false),
+    fx(Cue::SubFailed, Shape::Flash, Tone::Error, crate::motion::RAIL_MS, 0.38, 0, false),
     fx(Cue::SkillLoaded, Shape::Ripple { at: 15 }, Tone::Warn, 800, 0.85, 0, true),
     fx(Cue::ToolStarted, Shape::Run { rev: false, width: 10.0 }, Tone::Accent, 450, 0.5, 80, true),
     fx(Cue::ToolProgress, Shape::Ripple { at: 85 }, Tone::Info, 350, 0.7, 800, true),
@@ -201,12 +201,7 @@ impl Pulses {
             let row = c.row();
             let ms = now.saturating_duration_since(*t).as_millis() as u64;
             if ms < row.ms {
-                let mut t = ms as f32 / row.ms as f32;
-                if matches!(c, Cue::SubDone | Cue::SubFailed) {
-                    // Ease into the meeting point before the two trails disappear.
-                    t *= 1.5 - 0.5 * t;
-                }
-                act[m] = (row, t);
+                act[m] = (row, ms as f32 / row.ms as f32);
                 m += 1;
             }
         }
@@ -409,7 +404,7 @@ mod tests {
     fn a_single_pulse_matches_a_full_scan_and_never_replaces_the_rule() {
         let now = Instant::now();
         let th = theme();
-        for cue in [Cue::Streaming, Cue::ToolAnswered, Cue::ToolFailed] {
+        for cue in [Cue::Streaming, Cue::ToolAnswered, Cue::ToolFailed, Cue::SubDone, Cue::SubFailed] {
             let mut p = Pulses::default();
             p.push(cue, now);
             let row = cue.row();
@@ -425,6 +420,9 @@ mod tests {
                 }
                 p.paint(&mut b, area, &th, at(now, ms));
                 assert_eq!(b, expected);
+                if cue != Cue::Streaming {
+                    assert!(b.content.windows(2).all(|pair| pair[0] == pair[1]), "{cue:?} moved at {ms} ms");
+                }
             }
         }
     }

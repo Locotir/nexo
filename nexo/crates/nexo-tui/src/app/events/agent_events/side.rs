@@ -142,7 +142,7 @@ impl App {
                     continue;
                 }
                 let first: String = j.label.lines().next().unwrap_or("").chars().take(40).collect();
-                self.toast(kind, &format!("job {} {word} · {first}", j.id));
+                self.toasts.push_for(kind, &format!("job {} {word} · {first}", j.id), self.now(), Some(j.id));
                 // its chip on the work line shows how it ended, then leaves
                 if !self.monitor_ids.contains(&j.id) && !j.held && !matches!(j.status, JobStatus::Killed) {
                     let ok = matches!(j.status, JobStatus::Done { ok: true, .. });
