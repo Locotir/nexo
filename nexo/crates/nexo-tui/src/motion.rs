@@ -38,7 +38,8 @@ impl Settle {
 
 /// A finished card's mark settles in this long.
 pub const POP_MS: u64 = LAND.ms;
-pub const RAIL_MS: u64 = 350;
+pub const RAIL_MS: u64 = 800;
+pub(crate) const REDUCED_MS: u64 = 160;
 /// The search label or the activity verb rises from the rule in this long.
 pub const MODE_MS: u64 = 700;
 /// A slash command lights up once, in this long, when the draft first names a real one.
@@ -184,22 +185,11 @@ pub fn within(at: Option<Instant>, now: Instant, ms: u64) -> bool {
     at.is_some_and(|t| (now.saturating_duration_since(t).as_millis() as u64) < ms)
 }
 
-/// The rule of `n` cells with a glow sweeping once from left to right (`GLOW_MS`) after `at`.
+/// A quiet wash over the whole rule; a long terminal should not make a faster sweep.
 pub fn sweep(theme: &Theme, n: usize, at: Instant, now: Instant) -> Vec<Span<'static>> {
-    const TAIL: f32 = 10.0;
-    let p = crate::anim::progress(Some(at), now, GLOW_MS) as f32;
-    let head = -TAIL + p * (n as f32 + 2.0 * TAIL);
-    let mut out: Vec<Span<'static>> = Vec::new();
-    for i in 0..n {
-        let d = head - i as f32;
-        let glow = if d < 0.0 { (1.0 + d).max(0.0) } else { (1.0 - d / TAIL).max(0.0) };
-        let style = theme.style(fade(theme, theme.border, theme.accent, glow));
-        match out.last_mut() {
-            Some(last) if last.style == style => last.content.to_mut().push('─'),
-            _ => out.push(Span::styled("─".to_string(), style)),
-        }
-    }
-    out
+    let t = crate::anim::progress(Some(at), now, GLOW_MS) as f32;
+    let glow = 0.45 * (1.0 - t) * (1.0 - t);
+    vec![Span::styled("─".repeat(n), theme.style(fade(theme, theme.border, theme.accent, glow)))]
 }
 
 /// A highlight that moves from one thing to another (a palette row, a selected block): the old one
@@ -256,7 +246,7 @@ pub fn lit_style(theme: &Theme, base: Style, level: f32) -> Style {
 pub enum Card {
     /// Running: one ignition from the top of the rail, then the live mark alone moves.
     Running { since_ms: u64 },
-    /// Finished `since_ms` ago (`ok`: with no failure): the mark pops, a band climbs the rail and it settles.
+    /// Finished `since_ms` ago (`ok`: with no failure): the mark pops, the rail settles in place.
     Done { since_ms: u64, ok: bool },
 }
 
@@ -265,10 +255,6 @@ const RAIL: &str = "│ ";
 pub const IGNITE_MS: u64 = 180;
 const IGNITE_FALL_MS: f32 = 120.0;
 pub(crate) const IGNITION_END_MS: u64 = IGNITE_MS + IGNITE_FALL_MS as u64;
-/// Rows of the bright band that climbs a finished card's rail, and of the trail it leaves.
-const BAND_ROWS: f32 = 2.0;
-const BAND_TRAIL: f32 = 2.0;
-
 /// How lit the rail row `row` of `rows` is `ms` after its call started, 0..1, and whether the ignition has
 /// reached it yet: row `i` lights once `ease_out(ms / IGNITE_MS) >= i / rows`, and eases back `IGNITE_FALL_MS` later.
 pub fn ignite(ms: u64, row: usize, rows: usize) -> Option<f32> {
@@ -280,22 +266,33 @@ pub fn ignite(ms: u64, row: usize, rows: usize) -> Option<f32> {
     Some((1.0 - (ms - lit_at) / IGNITE_FALL_MS).clamp(0.0, 1.0))
 }
 
-/// What the climbing band does to rail row `row` of `rows` `ms` after the card ended: `Some(0.0)` while the
-/// band is on the row, `Some(k)` (0..1) in its trail, where `k` is how far the row went back to its colour,
-/// and `None` before the band got there. The band takes `RAIL_MS` whatever the height of the card.
-pub fn band(ms: u64, row: usize, rows: usize) -> Option<f32> {
-    let t = (ms as f32 / RAIL_MS as f32).clamp(0.0, 1.0);
-    let rows = rows as f32;
-    // the top edge of the band: just below the last row at the start, past the trail above the first at the end
-    let head = rows - (rows + BAND_ROWS + BAND_TRAIL) * t;
-    let r = row as f32;
-    if r < head {
-        None
-    } else if r < head + BAND_ROWS {
-        Some(0.0)
-    } else {
-        Some(((r - head - BAND_ROWS) / BAND_TRAIL).clamp(0.0, 1.0))
+/// Colour the entire rail at once, independently of height, wrapping and scroll position.
+/// The result then eases into the static ink (a quiet success, a persistent error).
+fn landing(lines: &mut [Line<'static>], theme: &Theme, ok: bool, ms: u64, duration: u64) {
+    if ms >= duration || theme.mono {
+        return;
     }
+    let result = if ok { theme.success } else { theme.error };
+    let t = ms as f32 / duration as f32;
+    let ink = fade(theme, theme.accent, result, LAND.level((t * 2.0).min(1.0)));
+    let settle = LAND.level((t * 2.0 - 1.0).max(0.0));
+    for span in lines.iter_mut().flat_map(|l| &mut l.spans).filter(|s| s.content == RAIL) {
+        if let Some(end) = span.style.fg {
+            span.style = span.style.fg(fade(theme, ink, end, settle));
+            if rgb_of(result).is_none() && (0.25..=0.5).contains(&t) {
+                span.style = span.style.add_modifier(Modifier::BOLD);
+            }
+        }
+    }
+    // A folded card may have only a kind glyph and no rail.
+    if let Some(mark) = lines.first_mut().and_then(|l| l.spans.first_mut()) {
+        let base = mark.style.fg.unwrap_or(theme.fg);
+        mark.style = mark.style.fg(fade(theme, result, base, settle));
+    }
+}
+
+pub(crate) fn reduced_landing(lines: &mut [Line<'static>], theme: &Theme, ok: bool, ms: u64) {
+    landing(lines, theme, ok, ms, REDUCED_MS);
 }
 
 /// Applies the card's motion to its rendered lines: the rail is the `│ ` spans, the mark the first span of the head.
@@ -315,9 +312,9 @@ pub fn card_fx(lines: &mut [Line<'static>], card: Card, theme: &Theme) {
     if matches!(card, Card::Running { since_ms } if since_ms >= IGNITION_END_MS) {
         return;
     }
-    let rows = lines.iter().flat_map(|l| &l.spans).filter(|s| s.content == RAIL).count();
     match card {
         Card::Running { since_ms } => {
+            let rows = lines.iter().flat_map(|l| &l.spans).filter(|s| s.content == RAIL).count();
             for (row, s) in lines.iter_mut().flat_map(|l| &mut l.spans).filter(|s| s.content == RAIL).enumerate() {
                 let base = s.style.fg.unwrap_or(theme.accent);
                 let colour =
@@ -326,35 +323,12 @@ pub fn card_fx(lines: &mut [Line<'static>], card: Card, theme: &Theme) {
             }
         }
         Card::Done { since_ms, ok } => {
-            if since_ms < RAIL_MS {
-                let lit = if ok { theme.success } else { theme.error };
-                // on 16 colours there is no gradient: the band is bold instead
-                let plain = !matches!(lit, Color::Rgb(..) | Color::Indexed(_));
-                let mut row = 0;
-                for line in lines.iter_mut() {
-                    for s in line.spans.iter_mut().filter(|s| s.content == RAIL) {
-                        if let Some(end) = s.style.fg {
-                            s.style = match band(since_ms, row, rows) {
-                                None => s.style.fg(theme.accent),
-                                Some(k) => {
-                                    let st = s.style.fg(fade(theme, lit, end, k));
-                                    if k == 0.0 && plain {
-                                        st.add_modifier(Modifier::BOLD)
-                                    } else {
-                                        st
-                                    }
-                                }
-                            };
-                        }
-                        row += 1;
-                    }
-                }
-            }
+            landing(lines, theme, ok, since_ms, RAIL_MS);
             if since_ms < POP_MS {
                 if let Some(s) = lines.first_mut().and_then(|l| l.spans.first_mut()) {
                     let k = LAND.remaining(since_ms);
                     let base = s.style.fg.unwrap_or(theme.fg);
-                    s.style = Style { fg: Some(fade(theme, base, theme.fg, 0.32 * k)), ..s.style }
+                    s.style = Style { fg: Some(fade(theme, base, theme.fg, 0.18 * k)), ..s.style }
                         .add_modifier(Modifier::BOLD);
                 }
             }
@@ -441,7 +415,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sweep_is_as_wide_as_asked_and_moves() {
+    fn the_rule_is_as_wide_as_asked_and_fades() {
         let th = Theme::dark();
         let t0 = Instant::now();
         let cells = |ms| -> (usize, Vec<Style>) {
@@ -451,7 +425,7 @@ mod tests {
         let (w1, a) = cells(100);
         let (w2, b) = cells(300);
         assert_eq!((w1, w2), (40, 40));
-        assert_ne!(a, b, "the glow has moved");
+        assert_ne!(a, b, "the glow has faded");
     }
 
     fn rail_card(th: &Theme) -> Vec<Line<'static>> {
@@ -536,7 +510,7 @@ mod tests {
     }
 
     #[test]
-    fn the_ignition_and_the_band_move_only_the_rail_colour() {
+    fn card_motion_leaves_the_output_alone() {
         let th = Theme::dark();
         let text = |c: &[Line<'static>]| -> Vec<Vec<(String, Style)>> {
             c.iter().map(|l| l.spans.iter().skip(1).map(|s| (s.content.to_string(), s.style)).collect()).collect()
@@ -553,33 +527,28 @@ mod tests {
     }
 
     #[test]
-    fn the_band_climbs_the_rail_in_one_rail_time_whatever_the_height() {
-        let th = Theme::dark();
-        let at = |ms, ok| {
-            let mut c = tall(&th, 3);
-            card_fx(&mut c, Card::Done { since_ms: ms, ok }, &th);
-            rail_fgs(&c)
-        };
-        // halfway the band is on the middle row, in the colour of the result
-        let mid = at(RAIL_MS / 2, true);
-        assert_eq!(mid[1], Some(th.success));
-        assert_eq!(at(RAIL_MS / 2, false)[1], Some(th.error));
-        // below it the rail is going back to its colour, above it it still waits on the running colour
-        assert_ne!(mid[2], Some(th.success));
-        assert_eq!(mid[0], Some(th.success), "the band is two rows high");
-        assert_eq!(at(0, true)[0], Some(th.accent));
-        // the last frame before the end is already the rail's own colour, so nothing snaps when the band is over
-        assert!((0..3).all(|r| band(RAIL_MS - 1, r, 3).is_some_and(|k| k > 0.97)));
-        // a tall card takes as long: its top row is reached only at the end, never later
-        for n in [1usize, 3, 40] {
-            let top = |ms| band(ms, 0, n);
-            assert!(top(RAIL_MS - 1).is_some_and(|k| k > 0.9), "n={n}");
-            assert!(top(0).is_none() || n == 1, "n={n}");
+    fn every_row_lands_together_even_on_a_tall_card() {
+        for th in [Theme::dark(), Theme::dark().downsampled()] {
+            for ok in [true, false] {
+                for n in [1, 3, 40] {
+                    let at = |ms| {
+                        let mut c = tall(&th, n);
+                        card_fx(&mut c, Card::Done { since_ms: ms, ok }, &th);
+                        rail_fgs(&c)
+                    };
+                    for ms in (0..RAIL_MS).step_by(17) {
+                        assert!(at(ms).windows(2).all(|w| w[0] == w[1]), "{ms} ms, {n} rows");
+                    }
+                    assert_eq!(at(0), vec![Some(th.accent); n]);
+                    assert_eq!(at(RAIL_MS / 2), vec![Some(if ok { th.success } else { th.error }); n]);
+                    assert_eq!(at(RAIL_MS - 1), at(RAIL_MS));
+                }
+            }
         }
     }
 
     #[test]
-    fn a_band_on_sixteen_colours_is_bold_and_has_no_gradient() {
+    fn a_rail_on_sixteen_colours_is_bold_and_has_no_gradient() {
         let mut th = Theme::dark();
         th.success = Color::Green;
         th.error = Color::Red;

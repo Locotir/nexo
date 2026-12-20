@@ -174,7 +174,7 @@ fn the_end_of_a_turn_glows_along_the_rule_and_the_figures_count_up() {
     a.fx.clock = Some(ms(t0, 400));
     a.tick();
     let later = draw(&mut a);
-    assert_ne!(colours(&early), colours(&later), "the glow moves");
+    assert_ne!(colours(&early), colours(&later), "the glow fades");
     // the figure is rolling at 200 ms and settled by the end
     let bar = |b: &Buffer| rows_of(b).last().unwrap().clone();
     assert!(bar(&early).contains('Σ'));
@@ -398,6 +398,63 @@ fn compact_windows_leave_no_letters_in_side_gutters() {
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn completion_resizes_without_a_travelling_band_and_goes_idle() {
+    use nexo_tui::render::blocks::Block;
+    for (mode, full, reduced) in [("full", true, false), ("reduced", false, true), ("off", false, false)] {
+        for indexed in [false, true] {
+            let mut a = app(full);
+            a.opts.reduced_motion = reduced;
+            a.opts.home_stars = false;
+            a.drop_banner();
+            a.theme = nexo_tui::theme::Theme::dark();
+            if indexed {
+                a.theme = a.theme.downsampled();
+            }
+            let t = Instant::now();
+            a.fx.clock = Some(t);
+            with_turn(&mut a);
+            a.tick();
+            a.fx.clock = Some(ms(t, 600));
+            a.handle_agent(AgentEvent::ToolDone {
+                id: "c1".into(),
+                output: ToolOutput::ok("checked 界\nvalidated\nready"),
+                elapsed_ms: 600,
+            });
+            if let Some(Block::Tool { folded, .. }) = a.blocks.last_mut() {
+                *folded = false;
+            }
+            let mut frames = Vec::new();
+            for elapsed in [0, 80, 320, 400, 800, 3000] {
+                a.fx.clock = Some(ms(t, 600 + elapsed));
+                a.tick_frame(false);
+                for (w, h) in [(80, 24), (40, 15)] {
+                    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+                    draw_frame(&mut term, &mut a).unwrap();
+                    let b = term.backend().buffer();
+                    assert!(b.content.iter().all(|c| c.symbol() != "▀"));
+                    let depth = if indexed { "256" } else { "rgb" };
+                    save_motion(&format!("land-{mode}-{depth}-{elapsed}"), b);
+                    if w == 80 {
+                        let rails: Vec<_> = (0..9)
+                            .flat_map(|y| (0..16).map(move |x| &b[(x, y)]))
+                            .filter(|c| c.symbol() == "│")
+                            .map(|c| c.fg)
+                            .collect();
+                        assert!(rails.len() >= 2, "{:?}", rows_of(b));
+                        assert!(rails.windows(2).all(|w| w[0] == w[1]));
+                        frames.push(rails[0]);
+                    }
+                }
+            }
+            assert_eq!(frames[0] != frames[1], full || reduced);
+            assert_eq!(frames[3] != frames[5], full);
+            assert_eq!(frames[4], frames[5]);
+            assert!(!a.moving, "{mode} still requesting frames");
         }
     }
 }

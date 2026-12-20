@@ -311,7 +311,9 @@ impl App {
                     }
                 }
             }
-            if self.opts.animations && matches!(self.blocks[i], Block::Tool { .. } | Block::Group { .. }) {
+            if (self.opts.animations || self.opts.reduced_motion)
+                && matches!(self.blocks[i], Block::Tool { .. } | Block::Group { .. })
+            {
                 let now = self.now();
                 let card = if self.blocks[i].is_live()
                     || matches!(&self.blocks[i], Block::Group { len, .. } if self.blocks.iter().skip(i + 1).take(*len).any(|b| matches!(b, Block::Tool { .. }) && b.is_live()))
@@ -322,7 +324,7 @@ impl App {
                         .get(i)
                         .and_then(|l| l.born)
                         .map_or(u64::MAX, |t| now.saturating_duration_since(t).as_millis() as u64);
-                    Some(crate::motion::Card::Running { since_ms: born })
+                    self.opts.animations.then_some(crate::motion::Card::Running { since_ms: born })
                 } else {
                     let ok = self.card_ok(i);
                     self.looks.get(i).and_then(|l| l.done_at).map(|t| crate::motion::Card::Done {
@@ -331,7 +333,11 @@ impl App {
                     })
                 };
                 if let Some(card) = card {
-                    crate::motion::card_fx(&mut lines, card, &self.theme);
+                    if self.opts.animations {
+                        crate::motion::card_fx(&mut lines, card, &self.theme);
+                    } else if let crate::motion::Card::Done { since_ms, ok } = card {
+                        crate::motion::reduced_landing(&mut lines, &self.theme, ok, since_ms);
+                    }
                 }
             }
             if self.fx_on() && self.is_error_block(i) {

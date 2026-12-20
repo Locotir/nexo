@@ -123,10 +123,10 @@ pub const TABLE: [Effect; 15] = [
     fx(Cue::SubDone, Shape::Merge, Tone::Success, 800, 0.9, 0, false),
     fx(Cue::SubFailed, Shape::Merge, Tone::Error, 900, 0.95, 0, false),
     fx(Cue::SkillLoaded, Shape::Ripple { at: 15 }, Tone::Warn, 800, 0.85, 0, true),
-    fx(Cue::ToolStarted, Shape::Run { rev: false, width: 10.0 }, Tone::Accent, 167, 0.9, 80, true),
+    fx(Cue::ToolStarted, Shape::Run { rev: false, width: 10.0 }, Tone::Accent, 450, 0.5, 80, true),
     fx(Cue::ToolProgress, Shape::Ripple { at: 85 }, Tone::Info, 350, 0.7, 800, true),
-    fx(Cue::ToolAnswered, Shape::Run { rev: true, width: 7.0 }, Tone::Success, 200, 0.8, 80, true),
-    fx(Cue::ToolFailed, Shape::Run { rev: true, width: 12.0 }, Tone::Error, 133, 0.8, 80, true),
+    fx(Cue::ToolAnswered, Shape::Flash, Tone::Success, crate::motion::RAIL_MS, 0.32, 80, true),
+    fx(Cue::ToolFailed, Shape::Flash, Tone::Error, crate::motion::RAIL_MS, 0.38, 80, true),
     fx(Cue::UserSent, Shape::Ripple { at: 90 }, Tone::Accent2, 750, 0.9, 0, false),
     fx(Cue::UserQueued, Shape::Ripple { at: 90 }, Tone::Warn, 750, 0.8, 0, false),
     fx(Cue::Thinking, Shape::Merge, Tone::Info, 750, 0.42, 1000, true),
@@ -238,9 +238,6 @@ impl Pulses {
                     } else {
                         tone(theme, row.tone)
                     };
-                    if matches!(row.cue, Cue::ToolStarted | Cue::ToolAnswered) && k > 0.45 && !crate::ascii::wanted() {
-                        cell.set_symbol("▀");
-                    }
                     fg = fade(theme, fg, light, k);
                 }
             }
@@ -409,10 +406,10 @@ mod tests {
     }
 
     #[test]
-    fn a_single_trail_matches_a_full_scan_in_both_directions() {
+    fn a_single_pulse_matches_a_full_scan_and_never_replaces_the_rule() {
         let now = Instant::now();
         let th = theme();
-        for cue in [Cue::Streaming, Cue::ToolFailed] {
+        for cue in [Cue::Streaming, Cue::ToolAnswered, Cue::ToolFailed] {
             let mut p = Pulses::default();
             p.push(cue, now);
             let row = cue.row();
@@ -439,7 +436,9 @@ mod tests {
         let mut p = Pulses::default();
         p.push(Cue::ToolFailed, t0);
         let (plain, area) = rule(50);
-        for (ms, tinted) in [(0, false), (50, true), (90, true), (133, false), (2000, false)] {
+        for (ms, tinted) in
+            [(0, false), (50, true), (90, true), (133, true), (400, true), (700, true), (800, false), (2000, false)]
+        {
             let mut b = plain.clone();
             p.paint(&mut b, area, &th, at(t0, ms));
             assert_eq!(b != plain, tinted, "at {ms} ms");

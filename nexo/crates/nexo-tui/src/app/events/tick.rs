@@ -82,7 +82,13 @@ impl App {
         let mut any = false;
         let now = self.now();
         let on = self.opts.animations;
-        let card_settle = crate::motion::RAIL_MS.max(crate::motion::POP_MS) + 30;
+        let card_settle = if on {
+            crate::motion::RAIL_MS.max(crate::motion::POP_MS)
+        } else if self.opts.reduced_motion && !self.theme.mono {
+            crate::motion::REDUCED_MS
+        } else {
+            0
+        };
         let start = self.live_scan_from.min(self.blocks.len());
         let mut live_ix: Vec<usize> = Vec::new();
         let mut next_scan_from = self.blocks.len();
@@ -186,7 +192,7 @@ impl App {
                     _ => self.blocks[i].is_live(),
                 };
                 let look = &mut self.looks[i];
-                if look.was_live && !is_live && on {
+                if look.was_live && !is_live && card_settle > 0 {
                     look.done_at = Some(now);
                     self.clear_cache_at(i);
                 }
