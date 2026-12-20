@@ -8,5 +8,5 @@
              1/26             19 more ↓
 ─ ask ──────────────────────────────────
 › /
- Tab complete                     10:00
+ Tab complete
  nexo │ deepseek-chat │ ask      │ 10:00

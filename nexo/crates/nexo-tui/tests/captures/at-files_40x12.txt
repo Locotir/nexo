@@ -8,5 +8,5 @@
  realm_game.rs  …s/nexo-bench/src/tasks
 ─ ask ──────────────────────────────────
 › @ta
- Tab insert                       10:00
+ Tab insert
  nexo │ deepseek-chat │ ask      │ 10:00

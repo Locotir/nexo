@@ -8,5 +8,5 @@
  /project         mount detached proje…
 ─ ask ──────────────────────────────────
 › /mo
- Tab complete                     10:00
+ Tab complete
  nexo │ deepseek-chat │ ask      │ 10:00
