@@ -89,6 +89,26 @@ fn search_and_copy_resolve_unseen_blocks() {
 }
 
 #[test]
+fn replay_bookmarks_follow_group_headers_and_late_results() {
+    let (mut a, _rx) = bare();
+    a.opts.group_tools = true;
+    for i in 0..6 {
+        let message = match i {
+            2 => Message::user("next"),
+            4 => Message::tool_results(vec![Part::tool_result("c0", "late", false)]),
+            _ => Message::new(Role::Assistant, vec![Part::tool_call(format!("c{i}"), "read", serde_json::json!({}))]),
+        };
+        a.handle_agent(AgentEvent::History { index: i, message });
+    }
+    for (index, id) in [(0, "c0"), (3, "c3"), (4, "c0")] {
+        let at = a.history_blocks[&index];
+        assert_eq!(a.tasks.tools[id], at);
+        assert!(matches!(&a.blocks[at], Block::Tool { id: actual, .. } if actual == id));
+        assert!(a.group_of(at).is_some());
+    }
+}
+
+#[test]
 fn grouped_tool_results_remain_visible_after_replay() {
     let (mut a, _rx) = bare();
     a.opts.group_tools = true;

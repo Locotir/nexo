@@ -149,6 +149,8 @@ pub struct App {
     race_items: Vec<nexo_core::agent::RaceItem>,
     race_request: u64,
     history_blocks: std::collections::HashMap<usize, usize>,
+    /// Message keys added since the last tool group header was inserted.
+    ungrouped_history: std::collections::HashSet<usize>,
     /// `/diff`: the full-screen change viewer, when open.
     pub diffview: Option<crate::diffview::DiffView>,
     pending_permissions: VecDeque<PermissionRequest>,

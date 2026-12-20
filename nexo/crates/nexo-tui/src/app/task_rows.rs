@@ -115,9 +115,11 @@ impl TaskRows {
     }
 
     pub(super) fn shift(&mut self, from: usize, up: bool) {
-        for at in self
-            .tools
-            .values_mut()
+        // Group insertion already moved the two affected tools in join_group.
+        let tools = (!up).then(|| self.tools.values_mut());
+        for at in tools
+            .into_iter()
+            .flatten()
             .chain(self.cards.values_mut())
             .chain(self.launches.values_mut().flatten())
             .chain(self.by_run.values_mut())

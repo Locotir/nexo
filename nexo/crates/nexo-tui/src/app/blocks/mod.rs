@@ -70,6 +70,15 @@ impl App {
             return at;
         }
         let born = self.looks[prev].born;
+        // Only these two tools move; any intervening blocks are reasoning. Do not
+        // scan every earlier call for every pair in a long replay.
+        for i in [prev, at] {
+            if let Block::Tool { id, .. } = &self.blocks[i] {
+                if let Some(pos) = self.tasks.tools.get_mut(id).filter(|pos| **pos == i) {
+                    *pos += 1;
+                }
+            }
+        }
         self.tasks.shift(prev, true);
         self.blocks.insert(prev, Block::Group { folded: true, len: at + 1 - prev });
         self.cache.insert(prev, None);
@@ -86,7 +95,13 @@ impl App {
         self.selected.iter_mut().for_each(shift);
         self.reveal.iter_mut().for_each(shift);
         if !self.in_sub() {
-            self.history_blocks.values_mut().for_each(shift);
+            // The next group starts strictly after this one, so each bookmark
+            // only needs checking once, including results pointing to older calls.
+            for id in self.ungrouped_history.drain() {
+                if let Some(block) = self.history_blocks.get_mut(&id) {
+                    shift(block);
+                }
+            }
         }
         if matches!(self.hover, Hover::Head(_)) {
             self.hover = Hover::Nothing;

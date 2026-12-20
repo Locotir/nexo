@@ -44,6 +44,9 @@ impl App {
         }
         if let Some(block) = tool.or_else(|| (self.blocks.len() > before).then_some(before)) {
             self.history_blocks.insert(index, block);
+            if self.opts.group_tools {
+                self.ungrouped_history.insert(index);
+            }
         }
         drop(t);
         self.note_resume_load();
