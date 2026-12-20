@@ -34,6 +34,14 @@ struct StreamGuard {
     bytes: usize,
     events: usize,
     deadline: tokio::time::Instant,
+    // Only open calls. A digest lets us recognize an exact replay without buffering the arguments again.
+    fragments: std::collections::HashMap<String, Fragments>,
+}
+
+#[derive(Default)]
+struct Fragments {
+    len: usize,
+    digest: sha2::Sha256,
 }
 
 impl StreamGuard {
@@ -42,19 +50,25 @@ impl StreamGuard {
             bytes: (req.max_tokens as usize).saturating_mul(16).clamp(1024, 8 * 1024 * 1024),
             events: (req.max_tokens as usize).saturating_mul(4).clamp(1024, 262_144),
             deadline: tokio::time::Instant::now() + Duration::from_secs(300),
+            fragments: Default::default(),
         }
     }
 
     fn observe(&mut self, ev: &StreamEvent) -> Result<(), &'static str> {
+        // Bound the per-event cost of matching an id (up to a 256-bit hex string). Larger
+        // or missing ids keep their full byte charges, including on orphan deltas.
+        let track = |id: &str| !id.is_empty() && id.len() <= 64;
+        use sha2::{Digest, Sha256};
         use std::io::Write;
         // Serializing into a bounded counter avoids allocating another copy of a completed argument.
-        struct Counter(usize);
+        struct Counter(usize, Sha256);
         impl Write for Counter {
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
                 if bytes.len() > self.0 {
                     return Err(std::io::Error::other("stream byte budget exhausted"));
                 }
                 self.0 -= bytes.len();
+                self.1.update(bytes);
                 Ok(bytes.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
@@ -71,16 +85,39 @@ impl StreamGuard {
                 (d.len(), "byte limit during reasoning")
             }
             StreamEvent::ToolCallStart { id, name } => {
+                // Parsers copy the opening id onto each delta. Remember only bounded open
+                // calls. A duplicate start discards prior credit; an orphan can't create any.
+                if track(id)
+                    && self.fragments.remove(id).is_none()
+                    && self.fragments.len() < self.bytes / size_of::<Fragments>()
+                {
+                    self.fragments.insert(id.clone(), Fragments::default());
+                }
                 (id.len().saturating_add(name.len()), "byte limit opening tool call")
             }
             StreamEvent::ToolCallDelta { id, partial_json } => {
-                (id.len().saturating_add(partial_json.len()), "byte limit streaming tool arguments")
+                let reason = "byte limit streaming tool arguments";
+                let part = if track(id) { self.fragments.get_mut(id) } else { None };
+                if let Some(part) = part {
+                    self.bytes = self.bytes.checked_sub(partial_json.len()).ok_or(reason)?;
+                    part.len += partial_json.len();
+                    part.digest.update(partial_json);
+                    return Ok(());
+                }
+                (id.len().saturating_add(partial_json.len()), reason)
             }
             StreamEvent::ToolCallEnd { id, name, args } => {
-                let mut counter = Counter(self.bytes);
+                // A provider can replace the fragments at completion. Only identical JSON gets
+                // credit, once, for this call. Even the comparison is limited to the available bytes.
+                let part = if track(id) { self.fragments.remove(id) } else { None };
+                let limit = self.bytes + part.as_ref().map_or(0, |p| p.len);
+                let mut counter = Counter(limit, Sha256::new());
                 let reason = "byte limit completing tool call";
                 serde_json::to_writer(&mut counter, args).map_err(|_| reason)?;
-                self.bytes = counter.0;
+                let len = limit - counter.0;
+                if !part.is_some_and(|p| p.len == len && p.digest.finalize() == counter.1.finalize()) {
+                    self.bytes = self.bytes.checked_sub(len).ok_or(reason)?;
+                }
                 (id.len().saturating_add(name.len()), reason)
             }
             StreamEvent::ReasoningMeta { signature, encrypted } => (
@@ -315,6 +352,9 @@ mod lifecycle;
 mod rounds;
 mod stream;
 mod tools;
+
+#[cfg(test)]
+mod argument_guard_tests;
 
 #[cfg(test)]
 mod late_login_guard_tests;
