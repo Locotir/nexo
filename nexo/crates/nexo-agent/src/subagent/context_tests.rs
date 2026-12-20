@@ -711,6 +711,17 @@ async fn codex_uncapped_stream_is_bounded_terminal_and_keeps_previous_tool_progr
         } else {
             assert!(out.is_error && out.content.contains("what they changed stays"), "{mode}: {out:?}");
             if mode != "error" {
+                let reason = match mode {
+                    "events" => "event limit",
+                    "text" => "byte limit during text",
+                    "reason" => "byte limit during reasoning",
+                    "meta" => "byte limit during reasoning metadata",
+                    "arguments" | "wire_arguments" => "byte limit streaming tool arguments",
+                    "end" => "byte limit completing tool call",
+                    "usage" => "reported output exceeded local allowance",
+                    _ => unreachable!(),
+                };
+                assert!(out.content.contains(&format!("({reason})")), "{mode}: {out:?}");
                 assert!(
                     out.content.contains("local stream guard") && out.content.contains("Remote generation/cost"),
                     "{mode}: {out:?}"

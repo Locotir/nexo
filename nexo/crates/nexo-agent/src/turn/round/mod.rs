@@ -5,12 +5,21 @@ use super::*;
 mod run;
 pub(super) use run::run_turn;
 
+/// A provider's preferred thinking allowance must not undo a budget reduction.
+pub(super) fn apply_budget_cap(req: &mut ModelRequest, cap: u32) {
+    if cap < req.max_tokens {
+        req.max_tokens = cap;
+        req.output_ceiling = Some(cap.min(req.output_ceiling.unwrap_or(cap)));
+    }
+}
+
 /// Copy only fields changed after `prepare`, without cloning the prompt a second time.
 pub(super) fn sync_prepared(snapshot: &mut Option<ModelRequest>, req: &ModelRequest) {
     if let Some(last) = snapshot {
         last.temperature = req.temperature;
         last.reasoning = req.reasoning;
         last.max_tokens = req.max_tokens;
+        last.output_ceiling = req.output_ceiling;
     }
 }
 

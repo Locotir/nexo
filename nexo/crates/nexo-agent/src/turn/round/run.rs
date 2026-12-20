@@ -89,7 +89,7 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
                 _ => {}
             }
         }
-        let (mut req, cfg, client, retries, request_pricing) =
+        let (mut req, cfg, client, retries, request_pricing, request_window) =
             match super::start::prepare_priced(&state, &cancel, answer == Answer::Forced).await {
                 Ok(x) => x,
                 Err(e) => {
@@ -154,8 +154,14 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
             // counting a long request takes a moment: once per round, and not under the lock the screen reads. The
             // likeliest count of the body as it goes out, the provider's own where it reaches (`crate::meter`)
             let meters = state.lock().await.meters.clone();
-            let input = crate::cpu::run(|| window_fit::count(&meters, &cfg, &req).best);
+            let sent = crate::cpu::run(|| window_fit::count(&meters, &cfg, &req));
+            let input = sent.best;
             let mut st = state.lock().await;
+            if let Err(e) = window_fit::cap_reply(&st, &cfg, request_window, &mut req, sent.upper) {
+                notice(&events, Level::Error, e.to_string());
+                return TurnEnd::Error;
+            }
+            st.sent = sent;
             st.estimated_input = Some(input);
             let priced = request_pricing;
             let admitted = budget::admit(
@@ -170,7 +176,7 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
             drop(st);
             match admitted {
                 Ok((cap, hold)) => {
-                    req.max_tokens = cap;
+                    super::apply_budget_cap(&mut req, cap);
                     sync_prepared(&mut state.lock().await.last_request, &req);
                     hold
                 }

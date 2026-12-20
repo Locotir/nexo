@@ -53,8 +53,10 @@ impl Run {
                         return (Err(Failure::Guarded("reported output exceeded local allowance")), usage);
                     }
                 }
-                if ev.as_ref().is_some_and(|ev| !g.observe(ev)) {
-                    return (Err(Failure::Guarded("byte/event allowance")), usage);
+                if let Some(event) = &ev {
+                    if let Err(reason) = g.observe(event) {
+                        return (Err(Failure::Guarded(reason)), usage);
+                    }
                 }
             }
             match ev {

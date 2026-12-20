@@ -122,11 +122,10 @@ pub(super) fn continued_view(
 
 /// The notice of a request that goes over the window: its parts in the provider's tokens as the meter counts the
 /// body it would go out as, against the window, how much of it the provider has counted, and its largest part.
-pub(super) fn over_window(st: &State, req: &ModelRequest, window: u64) -> String {
-    let (_, cfg, _) = st.target.get();
-    let c = nexo_providers::compiled::compile(&cfg, req);
+pub(super) fn over_window(st: &State, cfg: &ProviderConfig, req: &ModelRequest, window: u64) -> String {
+    let c = nexo_providers::compiled::compile(cfg, req);
     let tools = serde_json::to_string(&req.tools).unwrap_or_default();
-    let (count, system, tools, parts) = st.meters.with(&cfg, &req.model, |m| {
+    let (count, system, tools, parts) = st.meters.with(cfg, &req.model, |m| {
         let count = m.count(&c);
         let reasoning = m.sent_reasoning(&c, &req.messages);
         let parts: Vec<u64> = req.messages.iter().zip(reasoning).map(|(msg, r)| m.message_tokens(msg) + r).collect();

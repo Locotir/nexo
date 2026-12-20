@@ -45,7 +45,7 @@ impl StreamGuard {
         }
     }
 
-    fn observe(&mut self, ev: &StreamEvent) -> bool {
+    fn observe(&mut self, ev: &StreamEvent) -> Result<(), &'static str> {
         use std::io::Write;
         // Serializing into a bounded counter avoids allocating another copy of a completed argument.
         struct Counter(usize);
@@ -62,38 +62,39 @@ impl StreamGuard {
             }
         }
         if self.events == 0 {
-            return false;
+            return Err("event limit");
         }
         self.events -= 1;
-        let size = match ev {
-            StreamEvent::TextDelta(d) | StreamEvent::ReasoningDelta(d) | StreamEvent::RedactedReasoning { data: d } => {
-                d.len()
+        let (size, reason) = match ev {
+            StreamEvent::TextDelta(d) => (d.len(), "byte limit during text"),
+            StreamEvent::ReasoningDelta(d) | StreamEvent::RedactedReasoning { data: d } => {
+                (d.len(), "byte limit during reasoning")
             }
-            StreamEvent::ToolCallStart { id, name } => id.len().saturating_add(name.len()),
-            StreamEvent::ToolCallDelta { id, partial_json } => id.len().saturating_add(partial_json.len()),
+            StreamEvent::ToolCallStart { id, name } => {
+                (id.len().saturating_add(name.len()), "byte limit opening tool call")
+            }
+            StreamEvent::ToolCallDelta { id, partial_json } => {
+                (id.len().saturating_add(partial_json.len()), "byte limit streaming tool arguments")
+            }
             StreamEvent::ToolCallEnd { id, name, args } => {
                 let mut counter = Counter(self.bytes);
-                if serde_json::to_writer(&mut counter, args).is_err() {
-                    return false;
-                }
+                let reason = "byte limit completing tool call";
+                serde_json::to_writer(&mut counter, args).map_err(|_| reason)?;
                 self.bytes = counter.0;
-                id.len().saturating_add(name.len())
+                (id.len().saturating_add(name.len()), reason)
             }
-            StreamEvent::ReasoningMeta { signature, encrypted } => {
-                signature.as_ref().map_or(0, String::len).saturating_add(encrypted.as_ref().map_or(0, String::len))
-            }
-            StreamEvent::Start { response_id, model } => {
-                response_id.as_ref().map_or(0, String::len).saturating_add(model.as_ref().map_or(0, String::len))
-            }
-            _ => 0,
+            StreamEvent::ReasoningMeta { signature, encrypted } => (
+                signature.as_ref().map_or(0, String::len).saturating_add(encrypted.as_ref().map_or(0, String::len)),
+                "byte limit during reasoning metadata",
+            ),
+            StreamEvent::Start { response_id, model } => (
+                response_id.as_ref().map_or(0, String::len).saturating_add(model.as_ref().map_or(0, String::len)),
+                "byte limit during response metadata",
+            ),
+            _ => return Ok(()),
         };
-        match self.bytes.checked_sub(size) {
-            Some(left) => {
-                self.bytes = left;
-                true
-            }
-            None => false,
-        }
+        self.bytes = self.bytes.checked_sub(size).ok_or(reason)?;
+        Ok(())
     }
 }
 

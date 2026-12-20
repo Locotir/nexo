@@ -241,16 +241,16 @@ pub(in crate::turn) async fn prepare(
     cancel: &CancellationToken,
     no_tool_call: bool,
 ) -> anyhow::Result<(ModelRequest, ProviderConfig, Arc<dyn ModelClient>, u32)> {
-    let (req, cfg, client, retries, _) = prepare_priced(state, cancel, no_tool_call).await?;
+    let (req, cfg, client, retries, ..) = prepare_priced(state, cancel, no_tool_call).await?;
     Ok((req, cfg, client, retries))
 }
 
-/// Like `prepare`, retaining the request's prices before a concurrent model switch can change them.
+/// Like `prepare`, retaining the request's prices and window across concurrent model switches.
 pub(in crate::turn) async fn prepare_priced(
     state: &Shared,
     cancel: &CancellationToken,
     no_tool_call: bool,
-) -> anyhow::Result<(ModelRequest, ProviderConfig, Arc<dyn ModelClient>, u32, Option<Pricing>)> {
+) -> anyhow::Result<(ModelRequest, ProviderConfig, Arc<dyn ModelClient>, u32, Option<Pricing>, Option<u32>)> {
     let mut guard = state.lock().await;
     let st = &mut *guard;
     let specs = offered(st);
@@ -371,6 +371,29 @@ pub(in crate::turn) async fn prepare_priced(
     req.tools = specs;
     req.no_tool_call = no_tool_call;
     req.max_tokens = reply_tokens(st);
+    // Measure the actual adapter settings too: effort, session cache key and tier can take
+    // the last tokens of a request whose reply will be capped to the remaining room.
+    if st.constraints.omit_temperature {
+        req.temperature = None;
+        for k in ["temperature", "top_p", "top_k"] {
+            req.extra.remove(k);
+        }
+    } else {
+        req.temperature = st.config.agent.temperature;
+    }
+    if st.constraints.omit_reasoning {
+        req.reasoning = None;
+        req.named_effort = None;
+    } else {
+        req.reasoning = reasoning_of(&effort);
+        if req.reasoning.is_none() {
+            req.named_effort = effort;
+        }
+    }
+    req.session_id = Some(st.session.id().to_string());
+    if let (true, Some((key, value))) = (st.fast, fast::option(&cfg)) {
+        req.extra.insert(key.into(), Value::from(value));
+    }
     // the request and its reply within the window, or the person told why not
     let fit_changed = super::window_fit::fit(st, &mut req, notes.as_deref(), extra).await?;
     // Strip only the known request-only note for history attribution. Keep the actual
@@ -403,24 +426,6 @@ pub(in crate::turn) async fn prepare_priced(
             emit(&st.events, AgentEvent::Meter { meter });
         }
         st.last_sent.follow(&req.messages);
-        if st.constraints.omit_temperature {
-            req.temperature = None;
-            for k in ["temperature", "top_p", "top_k"] {
-                req.extra.remove(k);
-            }
-        } else {
-            req.temperature = st.config.agent.temperature;
-        }
-        if st.constraints.omit_reasoning {
-            req.reasoning = None;
-            req.named_effort = None;
-        } else {
-            req.reasoning = reasoning_of(&effort);
-            if req.reasoning.is_none() {
-                req.named_effort = effort;
-            }
-        }
-        req.session_id = Some(st.session.id().to_string());
         // the hour write is for a conversation that has shown it pauses: the prices and the pauses seen decide, the
         // provider decides whether it has one
         st.pauses.start(Instant::now());
@@ -431,11 +436,8 @@ pub(in crate::turn) async fn prepare_priced(
             st.config.agent.long_cache_over,
             prices.as_ref(),
         );
-        if let (true, Some((key, value))) = (st.fast, fast::option(&cfg)) {
-            req.extra.insert(key.into(), Value::from(value));
-        }
         st.last_request = Some(req.clone());
-        Ok((req, cfg, st.client.clone(), st.config.agent.retries, prices))
+        Ok((req, cfg, st.client.clone(), st.config.agent.retries, prices, st.limits.context_window))
     })
 }
 

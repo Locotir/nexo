@@ -2396,6 +2396,122 @@ impl ModelClient for Counter {
     }
 }
 
+/// A rolling view cannot page past an instruction carried beside a result. The reply can
+/// still use the remaining room, even when it is a few tokens short of the preferred reserve.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn reply_reserve_does_not_veto_a_measured_request() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    let cfg = ProviderConfig::new("openai-responses", "http://mock", None);
+    st.target.set("mock", cfg.clone(), "m1");
+    st.system = " a".repeat(7754);
+    st.limits.max_output = Some(8192);
+    st.policy = Box::new(context::BuiltIn::lenient(""));
+    let mut history = vec![Message::user("read these files")];
+    for i in 0..10 {
+        let id = format!("c{i}");
+        let path = " x".repeat(match i {
+            0 => 1,
+            4 => 21_670,
+            9 => 19_763,
+            _ => 19_970,
+        });
+        let call = Part::tool_call(&id, "read", serde_json::json!({"path":path}));
+        history.push(Message::new(Role::Assistant, vec![call]));
+        let mut result = Message::tool_results(vec![Part::tool_result(&id, "ok", false)]);
+        if i == 1 {
+            result.content.push(Part::text("queued instruction"));
+        }
+        history.push(result);
+    }
+    st.history.replace(history.clone());
+    st.person_turn_version = Some(st.history.version());
+    st.page_rounds = Some(2);
+    let mut original = ModelRequest::new("m1", &st.system, history.clone());
+    original.tools.push(nexo_core::provider::ToolSpec {
+        name: "read".into(),
+        description: " t".repeat(8719),
+        parameters: serde_json::json!({"type":"object"}),
+    });
+    let n = window_fit::count(&st.meters, &cfg, &original);
+    assert!(!n.exact && n.counted == 0);
+    let used = n.upper as u32;
+    assert_eq!(used, 267_808);
+    for room in [4192, 4250, 4249, limits::REPLY_FLOOR] {
+        let window = used + room;
+        st.limits.context_window = Some(window);
+        let mut req = original.clone();
+        let result = window_fit::fit(&mut st, &mut req, None, 0).await;
+        assert_eq!(&*st.history, history.as_slice());
+        assert!(!result.unwrap());
+        assert!(req.messages == original.messages);
+        assert_eq!(req.tools, original.tools);
+        assert_eq!(req.system, original.system);
+        assert_eq!(req.max_tokens, room);
+        assert_eq!(req.output_ceiling, Some(room));
+        assert_eq!(window_fit::count(&st.meters, &cfg, &req).upper + u64::from(req.max_tokens), u64::from(window));
+    }
+    // Just one pair can be paged: the next carries an instruction. Count the omission
+    // note too, then try the exact minimum and one token less on that last legal view.
+    let mut paged = original.clone();
+    paged.messages.drain(1..3);
+    paged
+        .system
+        .push_str("\n\n[curator] Earlier completed tool rounds of this turn omitted to fit the context window.");
+    let least = window_fit::count(&st.meters, &cfg, &paged).upper as u32 + limits::REPLY_FLOOR;
+    st.limits.context_window = Some(least);
+    let mut req = original.clone();
+    assert!(window_fit::fit(&mut st, &mut req, None, 0).await.unwrap());
+    assert_eq!(req.max_tokens, limits::REPLY_FLOOR);
+    assert!(req.messages == paged.messages);
+    assert_eq!(req.tools, original.tools);
+    st.limits.context_window = Some(least - 1);
+    let err = window_fit::fit(&mut st, &mut original, None, 0).await.unwrap_err();
+    assert!(err.to_string().contains("request over the window"));
+    assert_eq!(&*st.history, history.as_slice());
+    std::env::remove_var("NEXO_DATA_DIR");
+}
+
+#[test]
+fn a_budget_cut_bounds_the_actual_claude_body() {
+    let cfg = ProviderConfig::default();
+    let mut req = ModelRequest::new("claude-opus-5-5", "", vec![]);
+    req.max_tokens = 4192;
+    req.output_ceiling = Some(4192);
+    let mut before = req.clone();
+    before.max_tokens = 1024;
+    assert_eq!(nexo_providers::anthropic::Anthropic::body(&cfg, &before)["max_tokens"], 4096);
+    round::apply_budget_cap(&mut req, 1024);
+    assert_eq!(nexo_providers::anthropic::Anthropic::body(&cfg, &req)["max_tokens"], 1024);
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn count_when_only_the_minimum_reply_might_fit_and_keep_the_prepared_window() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    let mut st = rt.state.lock().await;
+    let client = Counter::new(vec![]);
+    let (mut req, _) = in_doubt(&mut st, client.clone());
+    req.messages = vec![Message::user("the quick brown fox jumps over the lazy dog. ".repeat(8000))];
+    req.max_tokens = 4096;
+    let (_, cfg, _) = st.target.get();
+    let n = window_fit::count(&st.meters, &cfg, &req);
+    let window = n.best as u32 + limits::REPLY_FLOOR;
+    assert!(window / 64 > limits::REPLY_FLOOR && n.upper > u64::from(window));
+    st.limits.context_window = Some(window);
+    client.answers.lock().unwrap().push_back(Ok(Some(n.best)));
+    assert!(!window_fit::fit(&mut st, &mut req, None, 0).await.unwrap());
+    assert_eq!(client.asked(), 1);
+    st.limits.context_window = Some(1);
+    window_fit::cap_reply(&st, &cfg, Some(window), &mut req, n.best).unwrap();
+    assert_eq!(req.max_tokens, limits::REPLY_FLOOR);
+}
+
 /// A session whose one request is in doubt at the window's edge: its upper count is over the window with the
 /// reply's room, its likeliest is under. Returns the request and its count before any provider counted it.
 fn in_doubt(st: &mut State, client: Arc<Counter>) -> (ModelRequest, crate::meter::Count) {

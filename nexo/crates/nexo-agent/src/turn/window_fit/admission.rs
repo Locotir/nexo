@@ -126,19 +126,20 @@ fn never_counts(e: &ProviderError) -> bool {
 /// The longest a request waits for the provider's count of it.
 const COUNT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// The count `req` is admitted by when the meter's own leaves it in doubt: its upper count passes `limit` and its
-/// likeliest does not, so the provider is asked for the exact one, once. That count becomes the meter's for this
+/// The count `req` is admitted by when the meter's own leaves it in doubt: its upper count crosses the preferred
+/// reserve but its likeliest leaves at least the minimum reply, so the provider is asked for the exact one, once. That count becomes the meter's for this
 /// request and for the ones that extend it. An endpoint that does not count is asked only the first time.
 pub(super) async fn settled(
     client: &dyn nexo_core::model_client::ModelClient,
     meters: &crate::meter::Meters,
     cfg: &ProviderConfig,
     req: &ModelRequest,
-    limit: u64,
+    preferred_limit: u64,
+    hard_limit: u64,
 ) -> Count {
     let c = nexo_providers::compiled::compile(cfg, req);
     let (n, endpoint) = meters.with(cfg, &req.model, |m| (m.count(&c), m.count_endpoint));
-    if n.exact || n.upper <= limit || n.best > limit || endpoint == Some(false) {
+    if n.exact || n.upper <= preferred_limit || n.best > hard_limit || endpoint == Some(false) {
         return n;
     }
     // the session waits on this call, so it is given up on after a time whatever the client does
@@ -160,7 +161,7 @@ pub(super) async fn settled(
     if nexo_providers::wire::on() {
         nexo_providers::wire::note(
             "count",
-            serde_json::json!({"best": n.best, "upper": n.upper, "limit": limit, "provider": said, "used": after.upper}),
+            serde_json::json!({"best": n.best, "upper": n.upper, "limit": preferred_limit, "hard_limit": hard_limit, "provider": said, "used": after.upper}),
         );
     }
     after

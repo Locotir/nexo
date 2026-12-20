@@ -66,7 +66,7 @@ async fn late_login_is_guarded_and_the_usage_crossing_event_limit_is_preserved()
         let mut req = ModelRequest::new("m", "", vec![]);
         req.max_tokens = 128;
         let (result, usage) = sub.ask(&cfg, &req, &ToolContext::new(std::env::temp_dir())).await;
-        assert!(matches!(result, Err(Failure::Guarded("byte/event allowance"))));
+        assert!(matches!(result, Err(Failure::Guarded("event limit"))));
         assert_eq!((usage.input, usage.output), (11, 7));
     }
     let mut capped = cfg;
