@@ -162,6 +162,7 @@ pub async fn run_with_configured_providers(
         let mut by_event = true;
         let mut by_input = false;
         let mut usage_notified = false;
+        let mut preview_arrived = false;
         let wake = {
             let now = Instant::now();
             let paste_deadline = pasting.as_ref().map(|p| p.last + event::PASTE_GAP * 2);
@@ -212,7 +213,9 @@ pub async fn run_with_configured_providers(
             }
             ev = handle.events.recv() => match ev {
                 Some(e) => {
+                    let preview = app.showing_preview();
                     app.drain_events(e, &mut handle.events, DRAIN_BUDGET);
+                    preview_arrived = !preview && app.showing_preview();
                 }
                 None => break,
             },
@@ -298,7 +301,7 @@ pub async fn run_with_configured_providers(
             end_paste(&mut app, &mut pasting);
         }
         // what a key or the mouse changed is drawn at once, not at the next frame of the streaming pace
-        if by_input && app.dirty {
+        if (by_input || preview_arrived) && app.dirty {
             pacer.input();
         }
         if by_event && resting && ((app.dirty && !dirty_before) || app.load() != frame::Load::Idle) {
@@ -313,9 +316,12 @@ pub async fn run_with_configured_providers(
             app.sync_plan_usage();
         }
         // Avoid laying out intermediate tails that disappear on the next replay slice.
-        // Always draw input, the final tail and a periodic progress frame.
-        let partial =
-            app.replay_remaining > 0 && !by_input && !app.in_sub() && last_draw.elapsed() < Duration::from_millis(150);
+        // Always draw input, the first preview, the final tail and a periodic progress frame.
+        let partial = app.replay_remaining > 0
+            && !preview_arrived
+            && !by_input
+            && !app.in_sub()
+            && last_draw.elapsed() < Duration::from_millis(150);
         if pacer.draw(now, app.dirty) && !partial {
             last_draw = now;
             app.dirty = false;

@@ -33,14 +33,13 @@ impl App {
         ) {
             self.clear_progress_flash();
         }
-        // A replayed tool is not a new step or a live build result. In particular,
-        // don't parse the entire archive of shell outputs into the supervisor queue.
+        // A replayed tool is neither a live build result nor a new step. Publishing
+        // those pairs also rewrites the session heartbeat twice per archived call.
         if self.resume_load.is_none() || !matches!(ev, AgentEvent::ToolCall { .. } | AgentEvent::ToolDone { .. }) {
             self.nexo_src.observe(&ev, nexo_supervise::run::now_secs());
-        }
-        // the heartbeat tells the other sessions the step, model, cost and goal (metadata only)
-        if let Some(m) = crate::mailbox() {
-            m.observe(&ev);
+            if let Some(m) = crate::mailbox() {
+                m.observe(&ev);
+            }
         }
         match ev {
             AgentEvent::RaceSnapshot { request, items } => self.on_race_snapshot(request, items),
