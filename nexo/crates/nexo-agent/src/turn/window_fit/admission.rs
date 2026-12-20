@@ -126,9 +126,10 @@ fn never_counts(e: &ProviderError) -> bool {
 /// The longest a request waits for the provider's count of it.
 const COUNT_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// The count `req` is admitted by when the meter's own leaves it in doubt: its upper count crosses the preferred
-/// reserve but its likeliest leaves at least the minimum reply, so the provider is asked for the exact one, once. That count becomes the meter's for this
-/// request and for the ones that extend it. An endpoint that does not count is asked only the first time.
+/// Ask for an exact count only when the meter's range straddles the preferred or the minimum
+/// reply boundary. Don't hold up an admissible short reply for a count when both estimates agree.
+/// The provider's count becomes the meter's for this request and for the ones that extend it.
+/// An endpoint that does not count is asked only the first time.
 pub(super) async fn settled(
     client: &dyn nexo_core::model_client::ModelClient,
     meters: &crate::meter::Meters,
@@ -139,7 +140,8 @@ pub(super) async fn settled(
 ) -> Count {
     let c = nexo_providers::compiled::compile(cfg, req);
     let (n, endpoint) = meters.with(cfg, &req.model, |m| (m.count(&c), m.count_endpoint));
-    if n.exact || n.upper <= preferred_limit || n.best > hard_limit || endpoint == Some(false) {
+    let in_doubt = |limit| n.best <= limit && n.upper > limit;
+    if n.exact || endpoint == Some(false) || !(in_doubt(preferred_limit) || in_doubt(hard_limit)) {
         return n;
     }
     // the session waits on this call, so it is given up on after a time whatever the client does

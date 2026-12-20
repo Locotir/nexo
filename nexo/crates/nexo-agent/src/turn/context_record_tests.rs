@@ -2510,6 +2510,19 @@ async fn count_when_only_the_minimum_reply_might_fit_and_keep_the_prepared_windo
     st.limits.context_window = Some(1);
     window_fit::cap_reply(&st, &cfg, Some(window), &mut req, n.best).unwrap();
     assert_eq!(req.max_tokens, limits::REPLY_FLOOR);
+
+    // Both estimates now admit a short reply but not the preferred reserve. No extra round trip.
+    req.messages.push(Message::user("one more thing"));
+    req.max_tokens = 4096;
+    req.output_ceiling = None;
+    let n = window_fit::count(&st.meters, &cfg, &req);
+    let window = n.upper as u32 + limits::REPLY_FLOOR;
+    assert!(!n.exact && n.best + u64::from(window / 64) > u64::from(window));
+    st.limits.context_window = Some(window);
+    assert!(!window_fit::fit(&mut st, &mut req, None, 0).await.unwrap());
+    assert_eq!(client.asked(), 1);
+    assert_eq!(req.max_tokens, limits::REPLY_FLOOR);
+    std::env::remove_var("NEXO_DATA_DIR");
 }
 
 /// A session whose one request is in doubt at the window's edge: its upper count is over the window with the
