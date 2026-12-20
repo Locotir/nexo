@@ -400,3 +400,39 @@ fn monitor_consumption_suppresses_future_completion() {
     job.finish(true, "done");
     assert!(jobs.take_ended().is_empty());
 }
+
+#[test]
+fn agent_stop_is_visible_only_after_cleanup() {
+    let jobs = Jobs::new();
+    for action in ["kill", "stop", "review"] {
+        let h = jobs.start(JobKind::Agent, action);
+        let id = h.id();
+        let mut changes = jobs.changes();
+        assert!(match action {
+            "kill" => jobs.kill(id),
+            "stop" => jobs.stop(id, action),
+            _ => jobs.stop_for_review(id, jobs.review_generation(id).unwrap(), action),
+        });
+        assert!(h.cancel().is_cancelled());
+        assert!(!jobs.kill(id));
+        assert!(jobs.list().iter().find(|j| j.id == id).unwrap().status.running());
+        assert_eq!((jobs.running(), jobs.awaited()), (1, 1));
+        assert!(changes.try_recv().is_err());
+        assert!(jobs.take_ended().is_empty());
+        if action == "stop" {
+            h.finish(true, "late success");
+        } else {
+            drop(h);
+        }
+        assert_eq!(changes.try_recv().unwrap().0, jobs.get(id).unwrap());
+        assert!(changes.try_recv().is_err());
+        if action == "kill" {
+            assert_eq!(jobs.get(id).unwrap().status, JobStatus::Killed);
+            assert!(jobs.take_ended().is_empty());
+        } else {
+            let stopped = JobStatus::Done { ok: false, how: format!("stopped: {action}") };
+            assert_eq!(jobs.get(id).unwrap().status, stopped);
+            assert_eq!(jobs.take_ended()[0].status, stopped);
+        }
+    }
+}

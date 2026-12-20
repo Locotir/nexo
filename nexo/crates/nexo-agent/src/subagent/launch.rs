@@ -415,7 +415,6 @@ impl SubAgent {
         let progress = if asked || !detachable { None } else { ctx.progress.as_ref().map(|p| p.downgrade()) };
         jctx.progress = None;
         let attached = Arc::new(AtomicBool::new(!asked));
-        let release = Release { claims: ctx.claims.clone(), owner: run_id.clone() };
         let detach = ctx.detach.clone();
         // one asked to run in the background is one from the start: its questions stay open on Esc
         if let (Some(d), true) = (&detach, detachable) {
@@ -429,8 +428,6 @@ impl SubAgent {
             // Keep the launch gate until the runner and its cleanup have finished.
             let _active_guard = active_guard;
             let _exclusive_guard = exclusive_guard;
-            // whatever it held is free again when it ends, is stopped, or the task is dropped
-            let release = release;
             let job = Arc::new(job);
             let say = {
                 let job = job.clone();
@@ -459,7 +456,11 @@ impl SubAgent {
             if let Some(b) = &briefing {
                 say(b.line());
             }
-            let res = run.go(&prompt, briefing.as_ref(), parent, &jctx, &say).await;
+            let res = {
+                // Only go can claim files. Release them before the job handle drops, even on panic or task abort.
+                let _release = Release { claims: run.claims.clone(), owner: run.id.clone() };
+                run.go(&prompt, briefing.as_ref(), parent, &jctx, &say).await
+            };
             // its lane is closed, and flushed off the runtime, before anyone hears that it ended
             let kept = match run.lane.clone() {
                 Some(l) => {
@@ -480,8 +481,6 @@ impl SubAgent {
                     Err(_) => SubState::Failed,
                 })
             });
-            // its files are free before anyone is told it ended (the note starts a turn that may write them)
-            drop(release);
             // an isolated one is finished here, also when it was stopped: no worktree is left behind
             let tail = match isolated {
                 Some(wt) => tokio::task::spawn_blocking(move || worktree_note(&wt)).await.unwrap_or_default(),
@@ -509,7 +508,7 @@ impl SubAgent {
                     job.finish(true, "reported");
                     Ended::Report(full)
                 }
-                // killed: the registry already says so
+                // Drop publishes the requested outcome.
                 Err(e) if jctx.cancel.is_cancelled() => {
                     drop(job);
                     Ended::Stopped(e, tail)

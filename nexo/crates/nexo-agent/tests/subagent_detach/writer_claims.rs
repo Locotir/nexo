@@ -62,10 +62,6 @@ async fn killing_the_holder_frees_its_file_for_the_main_agent_and_for_a_new_sub_
     until_tool(&client, 1).await;
     r.send(AgentCommand::KillJob { id: Some(1) });
     r.until(job_ended(1)).await;
-    // let the stopped run finish its own cleanup (a current-thread runtime runs it when this task yields)
-    for _ in 0..50 {
-        tokio::task::yield_now().await;
-    }
     r.submit("again");
     release(d.path(), "g3");
     let evs = r.turn().await;
@@ -101,9 +97,6 @@ async fn clear_frees_the_file_of_a_background_writer_too() {
     until_tool(&client, 1).await;
     r.send(AgentCommand::Clear);
     r.until(job_ended(1)).await;
-    for _ in 0..50 {
-        tokio::task::yield_now().await;
-    }
     r.submit("again");
     release(d.path(), "g3");
     let evs = r.turn().await;

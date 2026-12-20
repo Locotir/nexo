@@ -35,6 +35,12 @@ pub struct MonitorClaim {
     token: u64,
 }
 
+struct State {
+    visible: JobStatus,
+    // An agent still owns its files until the runner unwinds.
+    requested: Option<JobStatus>,
+}
+
 struct Entry {
     id: u32,
     kind: JobKind,
@@ -44,7 +50,7 @@ struct Entry {
     started: Instant,
     ended: Mutex<Option<Instant>>,
     out: Mutex<Out>,
-    status: Mutex<JobStatus>,
+    status: Mutex<State>,
     /// Ownership of the terminal notification, shared by ordinary and monitor delivery.
     completion: Mutex<Completion>,
     /// Changes on every monitor registration, invalidating in-flight reviews.
@@ -57,6 +63,19 @@ struct Entry {
 }
 
 impl Entry {
+    fn request_stop(&self, outcome: JobStatus) -> bool {
+        let mut state = self.status.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.visible.running() || state.requested.is_some() {
+            return false;
+        }
+        if self.kind == JobKind::Agent {
+            state.requested = Some(outcome);
+        } else {
+            state.visible = outcome;
+        }
+        true
+    }
+
     pub(super) fn info(&self) -> JobInfo {
         let end = self.ended.lock().unwrap_or_else(|e| e.into_inner()).unwrap_or_else(Instant::now);
         let out = self.out.lock().unwrap_or_else(|e| e.into_inner());
@@ -64,7 +83,7 @@ impl Entry {
             id: self.id,
             kind: self.kind,
             label: self.label.clone(),
-            status: self.status.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+            status: self.status.lock().unwrap_or_else(|e| e.into_inner()).visible.clone(),
             elapsed_ms: end.duration_since(self.started).as_millis() as u64,
             lines: out.dropped + out.lines.len(),
             held: self.held,
@@ -159,17 +178,16 @@ impl JobHandle {
 
     /// The job ended by itself. A job killed or stopped stays so.
     pub fn finish(self, ok: bool, how: impl Into<String>) {
-        // the check and the write share one lock, so a kill cannot land between them
-        {
-            let mut status = self.entry.status.lock().unwrap_or_else(|e| e.into_inner());
-            if status.running() {
-                *status = JobStatus::Done { ok, how: how.into() };
-            }
-        }
-        self.end();
+        self.end(JobStatus::Done { ok, how: how.into() });
     }
 
-    pub(super) fn end(&self) {
+    fn end(&self, outcome: JobStatus) {
+        {
+            let mut state = self.entry.status.lock().unwrap_or_else(|e| e.into_inner());
+            if state.visible.running() {
+                state.visible = state.requested.take().unwrap_or(outcome);
+            }
+        }
         let mut e = self.entry.ended.lock().unwrap_or_else(|e| e.into_inner());
         if e.is_none() {
             *e = Some(Instant::now());
@@ -183,13 +201,7 @@ impl JobHandle {
 impl Drop for JobHandle {
     /// A runner that stops without saying how (a panic, a dropped task) ends the job as killed.
     fn drop(&mut self) {
-        {
-            let mut status = self.entry.status.lock().unwrap_or_else(|e| e.into_inner());
-            if status.running() {
-                *status = JobStatus::Killed;
-            }
-        }
-        self.end();
+        self.end(JobStatus::Killed);
     }
 }
 
@@ -264,7 +276,7 @@ impl Jobs {
             started: Instant::now(),
             ended: Mutex::new(None),
             out: Mutex::new(Out { lines: VecDeque::new(), chars: 0, dropped: 0, read: 0 }),
-            status: Mutex::new(JobStatus::Running),
+            status: Mutex::new(State { visible: JobStatus::Running, requested: None }),
             completion: Mutex::new(Completion::Available),
             monitor_generation: AtomicU64::new(0),
             monitor_active: AtomicBool::new(false),
@@ -296,7 +308,7 @@ impl Jobs {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .values()
-            .filter(|e| e.status.lock().unwrap_or_else(|e| e.into_inner()).running())
+            .filter(|e| e.status.lock().unwrap_or_else(|e| e.into_inner()).visible.running())
             .count()
     }
 
@@ -307,7 +319,7 @@ impl Jobs {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .values()
-            .filter(|e| !e.held && e.status.lock().unwrap_or_else(|e| e.into_inner()).running())
+            .filter(|e| !e.held && e.status.lock().unwrap_or_else(|e| e.into_inner()).visible.running())
             .count()
     }
 
@@ -413,34 +425,29 @@ impl Jobs {
             .collect()
     }
 
-    /// Stops job `id`. False when there is no such job or it had ended.
+    /// Requests a stop. An agent stays visibly running until its runner releases its files.
+    /// False for an unknown, already stopping or ended job.
     pub fn kill(&self, id: u32) -> bool {
         let Some(e) = self.entry(id) else { return false };
-        let mut s = e.status.lock().unwrap_or_else(|e| e.into_inner());
-        if !s.running() {
+        let mut completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
+        if !e.request_stop(JobStatus::Killed) {
             return false;
         }
-        *s = JobStatus::Killed;
-        drop(s);
         // the model asked for it: no notice
-        let mut completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
         if *completion == Completion::Available {
             *completion = Completion::Delivered;
         }
+        drop(completion);
         e.cancel.cancel();
         true
     }
 
-    /// Ends job `id` for a reason the model is told when it learns the job ended (unlike `kill`, which
-    /// the model asked for). False when there is no such job or it had ended.
+    /// Like `kill`, but the model is told why when the job ends.
     pub fn stop(&self, id: u32, why: &str) -> bool {
         let Some(e) = self.entry(id) else { return false };
-        let mut s = e.status.lock().unwrap_or_else(|e| e.into_inner());
-        if !s.running() {
+        if !e.request_stop(JobStatus::Done { ok: false, how: format!("stopped: {why}") }) {
             return false;
         }
-        *s = JobStatus::Done { ok: false, how: format!("stopped: {why}") };
-        drop(s);
         e.cancel.cancel();
         true
     }
@@ -459,24 +466,22 @@ impl Jobs {
     /// Atomically reject a stale review or one whose job is currently monitored.
     pub fn stop_for_review(&self, id: u32, generation: u64, why: &str) -> bool {
         let Some(e) = self.entry(id) else { return false };
-        let _completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
+        let completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
         if e.held
             || e.monitor_active.load(Ordering::Relaxed)
             || e.monitor_generation.load(Ordering::Relaxed) != generation
         {
             return false;
         }
-        let mut status = e.status.lock().unwrap_or_else(|e| e.into_inner());
-        if !status.running() {
+        if !e.request_stop(JobStatus::Done { ok: false, how: format!("stopped: {why}") }) {
             return false;
         }
-        *status = JobStatus::Done { ok: false, how: format!("stopped: {why}") };
-        drop(status);
+        drop(completion);
         e.cancel.cancel();
         true
     }
 
-    /// Stops every job still running.
+    /// Requests a stop for every job still running.
     pub fn kill_all(&self) -> usize {
         let ids: Vec<u32> = self.list().iter().filter(|j| j.status.running()).map(|j| j.id).collect();
         ids.into_iter().filter(|id| self.kill(*id)).count()

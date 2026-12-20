@@ -637,9 +637,9 @@ fn on_kill_job(rt: &mut Runtime, id: Option<u32>) {
         None => rt.jobs.kill_all(),
     };
     let what = match id {
-        Some(id) if n == 0 => format!("job {id} is not running"),
-        Some(id) => format!("job {id} stopped"),
-        None => format!("{} stopped", nexo_core::count(n, "job")),
+        Some(id) if n == 0 => format!("job {id} is not running or already stopping"),
+        Some(id) => format!("stop requested for job {id}"),
+        None => format!("stop requested for {}", nexo_core::count(n, "job")),
     };
     notice(&rt.events, Level::Info, what);
     emit(&rt.events, AgentEvent::Jobs { jobs: rt.jobs.list() });

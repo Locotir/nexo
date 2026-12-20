@@ -186,8 +186,13 @@ impl Tool for Jobs {
                 Some(j) if !j.status.running() => {
                     ToolOutput::ok(format!("job {id} had already ended: {}", j.status.word()))
                 }
-                Some(_) if ctx.jobs.kill(id) => ToolOutput::ok(format!("job {id} stopped")),
-                Some(_) => ToolOutput::error(format!("jobs: job {id} ended before it could be stopped")),
+                Some(j) if ctx.jobs.kill(id) => match j.kind {
+                    JobKind::Agent => ToolOutput::ok(format!(
+                        "job {id}: stop requested; use output with wait before reusing its files"
+                    )),
+                    JobKind::Shell => ToolOutput::ok(format!("job {id} stopped")),
+                },
+                Some(_) => ToolOutput::error(format!("jobs: job {id} ended or is already stopping")),
             },
             (other, _) => ToolOutput::error(format!("jobs: unknown action `{other}` (list, output or kill)")),
         }
