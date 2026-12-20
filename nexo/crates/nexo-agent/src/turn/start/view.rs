@@ -223,7 +223,9 @@ pub(in crate::turn) async fn view_with_map(st: &mut State, extra_tokens: u64, an
         }
         // a request with a call and no result, or a result and no call, fails on every provider: the view
         // is mended (what it holds stays, as text when it must) and each mend is said once
-        let mends = mend_view(&mut view);
+        let unchanged_fallback =
+            st.view_failed && st.last_sent.is_empty() && nexo_core::message::is_well_formed(&view.messages);
+        let mends = if unchanged_fallback { Vec::new() } else { mend_view(&mut view) };
         for m in mends {
             if st.mended.insert(m.clone()) {
                 notice(&st.events, Level::Warn, format!("history mended before sending: {m}"));
@@ -232,7 +234,13 @@ pub(in crate::turn) async fn view_with_map(st: &mut State, extra_tokens: u64, an
         st.reads.note_view(&view.messages);
         st.outputs.note_view(&view.messages);
         // what repeats the last request is neither copied nor measured again
-        let (same, view_bytes) = st.last_sent.compare(&view.messages);
+        let (same, view_bytes) = if unchanged_fallback {
+            // Media admission can leave the entire raw history here on resume. Its
+            // exact serialized sizes are already cached, and there is no prior prefix.
+            (0, st.history.bytes())
+        } else {
+            st.last_sent.compare(&view.messages)
+        };
         let history_tokens = st.history.tokens();
         let last = std::mem::replace(&mut st.last_view, (history_tokens, view.tokens));
         st.fit_tokens = None;
