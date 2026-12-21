@@ -668,6 +668,28 @@ async fn a_reasoning_level_set_by_the_person_skips_the_budget() {
     r.stop().await;
 }
 
+/// `nexo -p --effort max`: the level of the run counts as one set, and `--effort default` over a saved one as none.
+#[tokio::test]
+async fn an_effort_given_for_the_run_decides_whether_the_budget_holds() {
+    for (saved, asked, requests) in [(None, "max", 1), (Some("high"), "default", 2)] {
+        let d = test_tmpdir().unwrap();
+        let mut cfg = config(PermissionMode::Ask);
+        cfg.agent.reasoning = saved.map(String::from);
+        cfg.agent.requested_effort = Some(asked.into());
+        let client = Scripted::new(vec![
+            Reply::Events(long_thought(40_000, then_text("answer"))),
+            Reply::Events(then_text("answer")),
+        ]);
+        let mut r = start(client.clone(), cfg, None, d.path()).await;
+        r.next().await;
+        r.send(AgentCommand::Submit { text: "implement it".into(), attachments: vec![] });
+        let evs = r.turn().await;
+        assert_eq!(end_of(&evs), TurnEnd::Done);
+        assert_eq!(client.requests().len(), requests, "--effort {asked}: {:?}", notices(&evs));
+        r.stop().await;
+    }
+}
+
 #[tokio::test]
 async fn a_cut_stream_is_billed_from_what_was_streamed() {
     let d = test_tmpdir().unwrap();
