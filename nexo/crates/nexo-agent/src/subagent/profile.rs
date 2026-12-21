@@ -21,6 +21,11 @@ pub(super) const LAST_ROUND: &str =
     "[nexo] No rounds left for tools. Answer now with your report: what you found, with \
 path:line, and what you could not settle.";
 
+/// Said once to a sub-agent whose reply was cut while it was still reasoning, so the rounds before it are not lost.
+pub(super) const CUT_REASONING: &str =
+    "[nexo] Your last reply reached the output limit while it was still reasoning, and none of it was kept. Keep \
+reasoning brief: make the next tool call, or answer now with your report of what you have found so far.";
+
 /// Added to a report the last round forced out, for the model that handed the task over: the report alone cannot
 /// say it was cut, and the live round count is the one fact that sizes the next hand-off.
 pub(super) fn cut_note(rounds: usize) -> String {

@@ -181,7 +181,10 @@ impl Run {
         let cache_id = format!("{}-sub-{}", ctx.session_id, &uuid::Uuid::new_v4().simple().to_string()[..8]);
         let mut history_ver: u64 = 0;
         let mut last_activity_at: Option<std::time::Instant> = None;
-        for round in 0..=rounds {
+        // The reply before was cut inside its reasoning and asked for again with `CUT_REASONING`. The rounds go one
+        // past the last for the case where that one was cut.
+        let mut cut_asked = false;
+        for round in 0..=rounds + 1 {
             // what a person wrote to this sub-agent joins it here, between its rounds
             let mut inbox_words = Vec::new();
             if let Some(s) = &self.sub {
@@ -198,8 +201,8 @@ impl Run {
                 }
             }
             // the rounds are over: one more request, told to report what it has
-            let last = round == rounds;
-            if last {
+            let last = round >= rounds;
+            if round == rounds {
                 if let Some(m) = messages.last_mut() {
                     m.content.push(Part::text(LAST_ROUND));
                     history_ver = history_ver.wrapping_add(1);
@@ -230,7 +233,7 @@ impl Run {
             });
             let (input, cache_read, cache_write, long_above) = crate::context::told_prices(cfg.billing(), told);
             policy.cache_pricing(input, cache_read, cache_write, long_above);
-            policy.calls_left(Some((rounds - round + 1) as u64));
+            policy.calls_left(Some((rounds - round.min(rounds) + 1) as u64));
             policy.history_version(history_ver);
             // A curator must not discard the explicitly requested skill before the first request.
             let view = if round == 0 && self.skill.is_some() {
@@ -422,6 +425,15 @@ impl Run {
                     }
                 }
             }
+            // the model thought up to the limit and wrote nothing: with work behind it, that is asked for once more
+            let thought = calls.is_empty() && text.trim().is_empty() && matches!(cut_at, Some((_, None)));
+            if thought && !cut_asked && ledger::Effects::of(&messages).calls > 0 {
+                cut_asked = true;
+                say("the reply was cut while still reasoning; asking for the next step or the report".into());
+                join_person(&mut messages, CUT_REASONING.into());
+                history_ver = history_ver.wrapping_add(1);
+                continue;
+            }
             if calls.is_empty() || last {
                 let report = text.trim();
                 // the reply a run ends with is not one of its messages: the lane keeps it too, and whole
@@ -460,6 +472,7 @@ impl Run {
                     Ok(if last { format!("{said}\n\n{}", cut_note(rounds)) } else { said })
                 };
             }
+            cut_asked = false;
             let mut asked = vec![];
             if !text.is_empty() {
                 asked.push(Part::text(text));
