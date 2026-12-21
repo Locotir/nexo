@@ -518,7 +518,13 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
             continue;
         }
         cut_calls = 0;
-        if calls.is_empty() && msg.text().trim().is_empty() && !msg.reasoning().trim().is_empty() && mute < mute_asks {
+        // a reply the provider stopped over its content is not one that thought too long: it is not asked again, and
+        // the notice below says why it ended
+        let only_thought = calls.is_empty()
+            && msg.text().trim().is_empty()
+            && msg.has_reasoning()
+            && c.finish != Some(FinishReason::ContentFilter);
+        if only_thought && mute < mute_asks {
             // the model thought and stopped before writing anything: ending here would leave the request
             // undone with nothing said, so it is asked to go on from its reasoning
             mute += 1;
@@ -582,7 +588,7 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
             }
         }
         if calls.is_empty() {
-            if msg.text().trim().is_empty() && !msg.reasoning().trim().is_empty() && ck.stopping.is_none() {
+            if only_thought && ck.stopping.is_none() {
                 let n = mute_asks + 1;
                 let why = if over_budget {
                     let then = if alone {
@@ -597,7 +603,8 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
                     "The model reasoned without answering. Send \"continue\" or raise agent.reasoning_budget."
                         .to_string()
                 };
-                notice(&events, Level::Warn, why);
+                // with nobody there it is the reason the run gives for having no answer
+                notice(&events, if alone { Level::Error } else { Level::Warn }, why);
             }
             if cut {
                 notice(&events, Level::Warn, "the reply was cut at max_tokens (agent.max_tokens)");

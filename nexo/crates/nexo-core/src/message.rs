@@ -190,6 +190,17 @@ impl Message {
             .join("\n")
     }
 
+    /// Whether the model reasoned, also where the provider keeps the text and sends only its signature or data.
+    pub fn has_reasoning(&self) -> bool {
+        self.content.iter().any(|p| match p {
+            Part::Reasoning { text, signature, encrypted, .. } => {
+                !text.trim().is_empty() || signature.is_some() || encrypted.is_some()
+            }
+            Part::RedactedReasoning { .. } => true,
+            _ => false,
+        })
+    }
+
     pub fn tool_calls(&self) -> impl Iterator<Item = (&str, &str, &Value)> {
         self.content.iter().filter_map(|p| match p {
             Part::ToolCall { id, name, args } => Some((id.as_str(), name.as_str(), args)),
