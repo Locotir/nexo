@@ -31,6 +31,32 @@ async fn a_reply_of_only_reasoning_is_asked_to_go_on() {
     r.stop().await;
 }
 
+/// Claude 5.5 and later may send a thinking block with its signature and no text.
+#[tokio::test]
+async fn a_reply_of_only_hidden_reasoning_is_asked_to_go_on_too() {
+    let hidden = || {
+        let mut evs = thought("");
+        evs[1] = StreamEvent::ReasoningMeta { signature: Some("s".into()), encrypted: None };
+        Reply::Events(evs)
+    };
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![hidden(), Reply::Events(text("done"))]);
+    let mut r = start_alone(client.clone(), config(PermissionMode::Auto), d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "implement it".into(), attachments: vec![] });
+    let evs = r.turn().await;
+    assert_eq!((client.requests().len(), text_of(&evs).as_str()), (2, "done"), "{:?}", notices(&evs));
+    // never an answer: the run says so as an error, which `nexo -p` turns into its exit code
+    client.push((0..5).map(|_| hidden()).collect());
+    r.send(AgentCommand::Submit { text: "again".into(), attachments: vec![] });
+    let evs = r.turn().await;
+    assert_eq!(client.requests().len(), 7);
+    let failed =
+        |e: &AgentEvent| matches!(e, AgentEvent::Notice { level: Level::Error, text, .. } if text.contains("5 times"));
+    assert!(evs.iter().any(failed), "{:?}", notices(&evs));
+    r.stop().await;
+}
+
 #[tokio::test]
 async fn replies_of_only_reasoning_stop_after_two_asks() {
     let d = test_tmpdir().unwrap();
@@ -740,6 +766,31 @@ async fn an_empty_reply_is_not_called_reasoning() {
     let evs = r.turn().await;
     assert!(!notices(&evs).iter().any(|n| n.contains("reasoned without answering")), "{:?}", notices(&evs));
     r.stop().await;
+}
+
+/// Stopped over its content after some thinking, hidden or not: asked once, and the reason given is the provider's.
+#[tokio::test]
+async fn a_reply_the_provider_flagged_after_thinking_is_not_asked_again() {
+    for said in ["", "let me see"] {
+        let mut flagged = thought(said);
+        flagged.insert(2, StreamEvent::ReasoningMeta { signature: Some("s".into()), encrypted: None });
+        for e in &mut flagged {
+            if matches!(e, StreamEvent::Finish(_)) {
+                *e = StreamEvent::Finish(FinishReason::ContentFilter);
+            }
+        }
+        let d = test_tmpdir().unwrap();
+        let client = Scripted::new(vec![Reply::Events(flagged), Reply::Events(text("never asked"))]);
+        let mut r = start_alone(client.clone(), config(PermissionMode::Auto), d.path()).await;
+        r.next().await;
+        r.send(AgentCommand::Submit { text: "go".into(), attachments: vec![] });
+        let evs = r.turn().await;
+        assert_eq!(client.requests().len(), 1, "{:?}", notices(&evs));
+        let said = notices(&evs);
+        assert!(said.iter().any(|n| n.contains("it flagged the content")), "{said:?}");
+        assert!(!said.iter().any(|n| n.contains("reasoned") || n.contains("only reasoning")), "{said:?}");
+        r.stop().await;
+    }
 }
 
 #[tokio::test]

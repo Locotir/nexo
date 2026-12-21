@@ -45,7 +45,7 @@ Nobody can be asked in a headless run: a tool call that needs permission is refu
 | Code | Meaning |
 | --- | --- |
 | 0 | Done. |
-| 1 | The run failed or the model hit an error (provider error, a session that cannot be resumed). |
+| 1 | The run failed or the model hit an error (provider error, a session that cannot be resumed), or it only reasoned and never answered. |
 | 2 | Bad usage: unknown flag or value, unreadable schema or `--add-dir`, no prompt, a line of the input stream that is not a user message, or piped input that came after the request went out without it (it was not used). |
 | 3 | The final answer does not match `--json-schema` after one retry. |
 | 4 | The turn limit (`--max-turns`, or `agent.max_turns` in the configuration) was reached. |
