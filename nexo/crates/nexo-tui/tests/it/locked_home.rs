@@ -245,6 +245,38 @@ fn quit_works_on_the_first_screen() {
 }
 
 #[test]
+fn a_setting_that_cannot_work_is_named_on_the_locked_home() {
+    let local = |protocol: &str, url: &str| ProviderConfig::new(protocol, url, None);
+    for (cfg, said) in [
+        (local("openai", "http://localhost:1/v1"), ["[providers.local] protocol = \"openai\"", "accepted: anthropic"]),
+        (local("openai-chat", ""), ["[providers.local] base_url = \"\" is not an address", "http://localhost:8080/v1"]),
+    ] {
+        let mut a = app("local", cfg);
+        a.handle_agent(AgentEvent::LocalServers { found: vec![] });
+        let s = screen(&mut a);
+        assert!(a.locked && said.iter().all(|t| s.contains(t)), "{s}");
+        assert!(!s.contains("did not answer"), "{s}");
+        press(&mut a, KeyCode::Enter);
+        assert!(matches!(a.modal, Some(Modal::Setup(_))), "the setup is one key away");
+    }
+}
+
+#[test]
+fn a_chosen_provider_with_no_model_opens_on_the_locked_home() {
+    std::env::set_var("NEXO_AUTH_FILE", "/nonexistent/nexo-test-auth.json");
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let providers = vec![("far".to_string(), ProviderConfig::new("openai-chat", "https://far.example/v1", None))];
+    let opts = TuiOptions { provider: "far".into(), providers, animations: false, ..TuiOptions::default() };
+    let mut a = App::new(opts, tx);
+    a.root = false;
+    assert!(a.locked, "nothing can be asked of a provider with no model");
+    a.handle_agent(AgentEvent::LocalServers { found: vec![("far".into(), "https://far.example/v1".into())] });
+    assert!(a.locked, "a server that answers does not say which model");
+    let s = screen(&mut a);
+    assert!(s.contains("[providers.far] has no model"), "{s}");
+}
+
+#[test]
 fn a_chosen_provider_that_did_not_answer_is_named_with_its_address() {
     let mut a = app("ollama", ollama());
     assert!(a.locked);

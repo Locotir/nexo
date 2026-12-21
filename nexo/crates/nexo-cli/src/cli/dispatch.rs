@@ -229,8 +229,25 @@ pub(super) async fn run_in(args: Args, cwd: PathBuf) -> anyhow::Result<i32> {
     let picked: Picked = if unset {
         setup::placeholder(&config)
     } else {
-        setup::pick(&config, args.provider.as_deref(), args.model.as_deref())?
+        let chosen = setup::without_model(&config, args.provider.as_deref()).filter(|_| args.model.is_none());
+        match chosen {
+            Some(p) => p,
+            None => setup::pick(&config, args.provider.as_deref(), args.model.as_deref())?,
+        }
     };
+    let unusable = crate::first_use::unusable_provider(&cwd, &config, &picked.provider, &picked.model);
+    if let Some(why) = unusable.filter(|_| !unset) {
+        // the interface opens with it as one more warning: it is where the setting can be put right
+        if args.prompt.is_some() || args.cmd.is_some() {
+            // the agent says these at its start, and one of them may be why (a project that is not trusted)
+            for n in &config.notices {
+                let line = crate::headless::notice_line(nexo_core::agent::Level::Warn, n, false, false);
+                eprintln!("{line}");
+            }
+            anyhow::bail!(why);
+        }
+        config.notices.push(why);
+    }
     let resume = if args.continue_ {
         // `nexo -p -c` may chain on the last script run; an interactive `-c` prefers the person's own conversation
         // and falls back to a script's session when that is all the folder has

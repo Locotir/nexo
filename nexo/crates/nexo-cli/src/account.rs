@@ -431,6 +431,10 @@ pub async fn doctor(cwd: &std::path::Path, cfg: &Config, offline: bool) -> anyho
     if let Some(a) = asked.filter(|a| *a != name) {
         println!("FIX  provider {a:?} is asked for but cannot be used: {}", unlock_or_unknown(cfg, a));
     }
+    if let Some(why) = crate::first_use::unusable_provider(cwd, cfg, &name, &model) {
+        println!("{} {why}", mark(false));
+        return Ok(1);
+    }
     println!("{} provider         {name} ({}, {})", mark(true), p.protocol, p.base_url);
     match crate::first_use::unknown_model(cfg) {
         Some(w) => println!("warn model            {w}"),

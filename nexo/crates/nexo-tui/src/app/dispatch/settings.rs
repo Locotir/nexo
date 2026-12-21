@@ -40,6 +40,13 @@ impl App {
             return None;
         }
         let (_, c) = self.opts.providers.iter().find(|(n, _)| n == name)?;
+        // no server was asked: a setting stands in the way (the warning in the transcript names its file)
+        if let Some(why) = nexo_providers::unusable(c) {
+            return Some(format!("[providers.{name}] {why}").split("; ").map(String::from).collect());
+        }
+        if self.opts.model.is_empty() {
+            return Some(vec![format!("[providers.{name}] has no model")]);
+        }
         if let Some(var) = c.api_key_env.as_deref() {
             return Some(vec![format!("{name} has no key: set ${var} or sign in with the setup")]);
         }
