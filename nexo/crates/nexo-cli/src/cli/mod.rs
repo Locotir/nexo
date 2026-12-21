@@ -78,6 +78,16 @@ pub async fn main() -> i32 {
             Err(e) => eprintln!("nexo: cannot open log file {}: {e}", f.display()),
         }
     }
+    // known before anything can stop the run, so a stale trajectory never outlives a refused one
+    let print_fmt = args.prompt.is_some().then(|| crate::headless::format_asked(&args.headless, args.json));
+    let trajectory = print_fmt.and_then(|_| args.headless.trajectory_path());
+    // a subcommand runs instead of the request: say so rather than leave the trajectory of an earlier run
+    if let (Some(path), Some(_)) = (&trajectory, &args.cmd) {
+        let why = "--trajectory records a -p request, not a subcommand";
+        eprintln!("nexo: {why}");
+        crate::headless::startup_trajectory(path, crate::headless::EXIT_USAGE, why);
+        return crate::headless::EXIT_USAGE;
+    }
     if let Some(Cmd::Supervise { what }) = &args.cmd {
         return match what {
             Some(SuperviseCmd::Hook { kind }) => crate::supervise::hook(kind),
@@ -117,11 +127,12 @@ pub async fn main() -> i32 {
             Args::command().get_subcommands().filter(|c| !c.is_hide_set()).map(|c| c.get_name().to_string()).collect();
         if let Some(why) = crate::first_use::mistyped_command(word, &names) {
             eprintln!("nexo: {why}");
+            if let Some(path) = &trajectory {
+                crate::headless::startup_trajectory(path, crate::headless::EXIT_USAGE, &why);
+            }
             return crate::headless::EXIT_USAGE;
         }
     }
-    let print_fmt = args.prompt.is_some().then(|| crate::headless::format_asked(&args.headless, args.json));
-    let trajectory = print_fmt.and_then(|_| args.headless.trajectory_path());
     match run(args).await {
         Ok(code) => code,
         Err(e) => {

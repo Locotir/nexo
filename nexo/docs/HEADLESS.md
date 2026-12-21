@@ -38,7 +38,7 @@ Headless runs are saved as sessions but marked, so they stay out of `/resume`.
 
 Nobody can be asked in a headless run: a tool call that needs permission is refused (the model sees "Permission denied") unless the mode is `yolo` or an allow rule covers it.
 
-`--output-format`, `--input-format`, `--max-turns`, `--max-budget-usd`, `--bare`, `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt`, `--json-schema`, `--effort`, `--prompt-file` and `--trajectory` are refused (exit 2) without `-p`.
+`--output-format`, `--input-format`, `--max-turns`, `--max-budget-usd`, `--bare`, `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt`, `--json-schema`, `--effort`, `--prompt-file` and `--trajectory` are refused (exit 2) without `-p`. `--trajectory` (or `NEXO_ATIF_PATH`) with a subcommand is refused (exit 2) too.
 
 ## Exit codes
 
@@ -132,7 +132,7 @@ A request does not end while a background job (`bash` with `background: true`, o
 - `metrics` on agent steps: `prompt_tokens` counts all input tokens, cached ones included; `cached_tokens` is the cache read; `cost_usd` is what that step's model calls cost. Reasoning tokens are in `metrics.extra.reasoning_tokens`.
 - `final_metrics` totals this run, excluding any spending replayed from a resumed session. Its `extra` has the result's `subtype`, `stop_reason` and `exit_code`.
 - A context compaction is a `system` step with `extra.context_management.type = "compaction"`.
-- The file is replaced atomically at checkpoints and on exit, including a refusal, a limit or Ctrl-C. Short runs checkpoint each step; longer runs checkpoint after about another quarter as many steps. A hard kill can lose work since the last checkpoint. On a startup failure after argument parsing, a single `system` step records that there was no request.
+- The file is replaced atomically at checkpoints and on exit, including a refusal, a limit or Ctrl-C. Short runs checkpoint each step; longer runs checkpoint after about another quarter as many steps. A hard kill can lose work since the last checkpoint. On a startup failure or refusal after argument parsing (a mistyped command, a subcommand, a bad flag value), a single `system` step records that there was no request.
 
 Paths are relative to the directory you started nexo in. Use a separate file for each run. **Treat it as sensitive:** it can contain prompts, model reasoning, commands and file contents. A write error goes to stderr and does not change the run's exit code.
 

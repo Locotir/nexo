@@ -408,6 +408,29 @@ fn a_trajectory_replaces_stale_output_even_when_startup_fails() {
 }
 
 #[test]
+fn a_refused_command_line_replaces_a_stale_trajectory_too() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("t.json");
+    // a mistyped command, and a subcommand, which is not a request
+    for (args, said) in [
+        (&["sesions", "-p", "--trajectory", "t.json"][..], "did you mean `nexo sessions`"),
+        (&["-p", "hi", "--trajectory", "t.json", "sessions"][..], "not a subcommand"),
+    ] {
+        std::fs::write(&path, "old run").unwrap();
+        let out = nexo(d.path(), args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", err(&out));
+        assert!(err(&out).contains(said), "{args:?}: {}", err(&out));
+        assert!(out.stdout.is_empty(), "{args:?}");
+        let t: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(t["final_metrics"]["extra"]["exit_code"], 2, "{args:?}");
+        assert_eq!(t["steps"].as_array().unwrap().len(), 1);
+        assert_eq!(t["steps"][0]["source"], "system");
+        assert_eq!(t["steps"][0]["step_id"], 1);
+        assert!(t["steps"][0].get("metrics").is_none());
+    }
+}
+
+#[test]
 fn a_denial_has_the_same_exit_code_and_call_id_in_the_trajectory() {
     let d = tempfile::tempdir().unwrap();
     let out = nexo(
