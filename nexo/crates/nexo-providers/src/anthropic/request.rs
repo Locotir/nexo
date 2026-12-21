@@ -16,6 +16,16 @@ pub(super) const MODERN_MAX_TOKENS: u32 = 64_000;
 /// The largest reply of a Claude 5.5 model.
 pub const MODERN_MAX_OUTPUT: u32 = 128_000;
 
+/// The reply size `model` is asked for when `wanted` is: Claude 5.5 and later get room for thinking, which counts
+/// inside the reply. Under the default `wanted` is the person's own cap and is kept, down to 4096.
+pub fn reply_size(model: &str, wanted: u32) -> u32 {
+    if !modern(model) {
+        return wanted;
+    }
+    let floor = if wanted >= nexo_core::config::DEFAULT_MAX_TOKENS { MODERN_MAX_TOKENS } else { 4096 };
+    wanted.max(floor).min(MODERN_MAX_OUTPUT)
+}
+
 /// Whether `model` takes `xhigh`: its own list says so when it has one, else the family table.
 fn xhigh_offered(cfg: &ProviderConfig, model: &str) -> bool {
     match cfg.efforts.get(model).filter(|l| !l.is_empty()) {
@@ -97,12 +107,7 @@ impl Anthropic {
         // Modern Claude normally gets extra room for thinking. A known model/window limit is harder than this
         // floor and than a request overlay; use the final limit also when sizing manual thinking below.
         let modern = modern(&req.model);
-        let preferred = if modern {
-            let floor = if req.max_tokens >= nexo_core::config::DEFAULT_MAX_TOKENS { MODERN_MAX_TOKENS } else { 4096 };
-            req.max_tokens.max(floor).min(MODERN_MAX_OUTPUT)
-        } else {
-            req.max_tokens
-        };
+        let preferred = reply_size(&req.model, req.max_tokens);
         let limit = req.output_ceiling.map_or(preferred, |cap| {
             let cap = if modern { cap.min(MODERN_MAX_OUTPUT) } else { cap };
             crate::output::bounded(req.extra.get("max_tokens"), preferred, cap)

@@ -64,7 +64,15 @@ impl Run {
         if let Some(lane) = &self.lane {
             lane.begin(name, &model);
         }
-        let limits = crate::limits::resolve(name, &cfg, &model, None);
+        // with what the provider's own list says of the model, as the main agent has it: a smaller largest reply than
+        // the presets know, or the only one known for a model newer than them
+        let (limits, announced) = {
+            let listed = nexo_providers::modellist::Snapshot::load();
+            let listed = listed.models(name, &cfg);
+            // a larger reply set in the configuration wins in `limits`, but no request grows past this one
+            let announced = listed.iter().find(|m| m.id == model).and_then(|m| m.max_output).unwrap_or(u32::MAX);
+            (crate::limits::resolve(name, &cfg, &model, Some(listed)), announced)
+        };
         // one set of prices for the reserve and for the bill, so what is held back is what is spent
         let prices = limits.pricing.or_else(|| cfg.pricing_for(&model));
         say(format!(
@@ -109,7 +117,25 @@ impl Run {
         let system_tokens = crate::turn::fixed_tokens(&system, &specs);
         // the reply it asks for: the main agent's size, under its model's own limits; the task is cut to what its
         // window leaves
-        let reply = limits.reply_room(self.max_tokens, 1);
+        let default = self.max_tokens == nexo_core::config::DEFAULT_MAX_TOKENS;
+        // only the default grows: a size the person set is the one asked for
+        let mut reply =
+            if default { limits.reply_room(self.max_tokens, 1) } else { limits.max_tokens(self.max_tokens) };
+        // this size is also the ceiling, which would undo the room the Claude adapter adds for thinking: asked here,
+        // when the model is known to take it
+        let claude = matches!(cfg.protocol.as_str(), nexo_providers::anthropic::ID | nexo_providers::copilot::ID);
+        let limited = match &self.host {
+            Some(h) => h.spend_limited().await,
+            None => false,
+        };
+        if limited {
+            // a spend limit holds back the whole reply of every call in flight: a few sub-agents at once would use it
+            // up before they wrote a word, so neither that room nor what the list adds makes the reply larger
+            reply = reply.min(crate::limits::resolve(name, &cfg, &model, None).reply_room(self.max_tokens, 1));
+        } else if claude && default && limits.max_output.is_some() {
+            let room = limits.max_tokens(nexo_providers::anthropic::reply_size(&model, reply));
+            reply = reply.max(room.min(announced));
+        }
         let brief_tokens = brief.map_or(0, |b| b.tokens as u64);
         let (task, note) = fit_task(prompt, limits.context_window, reply, system_tokens, brief_tokens);
         if let Some(n) = &note {
@@ -355,7 +381,7 @@ impl Run {
                             }
                             None => {
                                 // twice the room, and no more than the window leaves after what is sent
-                                let room = limits.reply_room(self.max_tokens, 2).min(output_room);
+                                let room = limits.max_tokens(n.saturating_mul(2)).min(announced).min(output_room);
                                 // (a reserve that lowered the first ask would lower this one too)
                                 if uncapped(&cfg) || room <= n || n < reply {
                                     cut_at = Some((n, None));
