@@ -1,5 +1,5 @@
   ▌ fix the failing test in the parser
-                                  ╭ help · nexo 0.3.0 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+                                  ╭ help · nexo 0.3.1 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
     ▸ thinking · 1 line · 0ms     │ Stop                                                            Blocks                                                           ┃
                                   │ Esc                    stop the turn · again: clear the draft   Shift+↑ / Tab          select the last block (empty draft)       ┃
   ◆ I will read the test first.   │                        or close                                 ↑ / ↓                  select the previous / next block          ┃
