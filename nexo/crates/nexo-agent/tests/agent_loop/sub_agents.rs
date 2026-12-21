@@ -736,6 +736,29 @@ async fn a_cut_reply_with_no_text_says_it_was_cut_while_reasoning() {
 }
 
 #[tokio::test]
+async fn a_reply_cut_while_reasoning_does_not_lose_the_rounds_before_it() {
+    // cut in its second round, and in the one after its last (explore has 16)
+    for reads in [1, 16] {
+        let mut sub: Vec<Reply> = (0..reads)
+            .map(|n| Reply::Events(call(&format!("s{n}"), "read", json!({"path": format!("{n}.txt")}))))
+            .collect();
+        sub.extend([cut_reply(""), cut_reply(""), Reply::Events(text("x is kept in a.rs"))]);
+        let (out, reqs) = task_result(sub, config(PermissionMode::Ask)).await;
+        assert!(!out.is_error && out.content.starts_with("x is kept in a.rs"), "{reads}: {out:?}");
+        assert_eq!(reqs.len(), reads + 5, "the main agent's two, the reads, two cut replies, the report");
+        let asked = &reqs[reads + 3].messages;
+        assert!(asked.last().unwrap().text().contains("while it was still reasoning"), "{asked:?}");
+        assert_eq!(asked.len(), reqs[reads + 2].messages.len(), "the ask joins the last results");
+    }
+    // the same again is not asked for ever
+    let read = Reply::Events(call("s", "read", json!({"path": "a.txt"})));
+    let cuts = [cut_reply(""), cut_reply(""), cut_reply(""), cut_reply("")];
+    let (out, reqs) = task_result([read].into_iter().chain(cuts).collect(), config(PermissionMode::Ask)).await;
+    assert!(out.is_error && out.content.contains("Before that it made 1 calls"), "{out:?}");
+    assert_eq!(reqs.len(), 7);
+}
+
+#[tokio::test]
 async fn a_sub_agent_asks_for_the_reply_size_the_person_set() {
     let mut cfg = config(PermissionMode::Ask);
     cfg.agent.max_tokens = 3_000;
