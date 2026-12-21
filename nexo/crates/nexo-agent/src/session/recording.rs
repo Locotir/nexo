@@ -100,6 +100,7 @@ impl Session {
             return Ok(());
         }
         let done = self.write_lines_now(lines);
+        self.missed_append |= done.is_err();
         self.track(&done);
         done
     }

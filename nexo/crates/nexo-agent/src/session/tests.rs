@@ -1291,6 +1291,22 @@ fn one_empty_or_damaged_file_does_not_hide_the_good_sessions() {
     assert_eq!(l[0].messages, 12);
 }
 
+#[test]
+fn a_clean_exit_fills_the_gap_after_a_transient_append_failure() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::create_in(d.path(), Path::new("/p"), "mock", "m1").unwrap();
+    s.append(&Message::user("before")).unwrap();
+    FAIL_WRITE.with(|v| v.set(true));
+    let missed = s.append(&Message::user("missing"));
+    FAIL_WRITE.with(|v| v.set(false));
+    assert!(missed.is_err());
+    s.append(&Message::assistant("after")).unwrap();
+    s.release();
+    let back = Session::open_path(s.path()).unwrap();
+    assert_eq!(back.messages().iter().map(Message::text).collect::<Vec<_>>(), ["before", "missing", "after"]);
+    assert_eq!(back.skipped_lines(), 0);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_full_disk_fails_each_write_but_tells_the_person_once_and_again_when_it_works() {
