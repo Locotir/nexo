@@ -523,6 +523,27 @@ fn schema_retry_then_pass() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), r#"{"name":"ok"}"#, "{}", err(&out));
 }
 
+/// Nobody is there to ask, so a request goes on through four replies of only reasoning and ends at the fifth.
+#[test]
+fn a_run_that_only_reasoned_gets_the_schema_retry_too() {
+    let schema = r#"{"type":"object","required":["name"],"properties":{"name":{"type":"string"}}}"#;
+    let only_reasoned = |n: usize| vec![r#"[{"reasoning":"hm"}]"#; n].join(",");
+    let args = ["-p", "who", "--json-schema", schema, "--output-format", "json"];
+    let d = tempfile::tempdir().unwrap();
+    let out = scripted(d.path(), &format!(r#"[{},[{{"text":"{{\"name\": \"ok\"}}"}}]]"#, only_reasoned(5)), &args);
+    assert_eq!(out.status.code(), Some(0), "{} {}", String::from_utf8_lossy(&out.stdout), err(&out));
+    assert_eq!(lines(&out)[0]["structured_output"]["name"], "ok");
+    // the retry only reasons as well: the answer does not match, as the exit codes say
+    let d = tempfile::tempdir().unwrap();
+    let out = scripted(d.path(), &format!("[{}]", only_reasoned(10)), &args);
+    assert_eq!(out.status.code(), Some(3), "{} {}", String::from_utf8_lossy(&out.stdout), err(&out));
+    // without a schema there is no retry, and the run says it has no answer
+    let d = tempfile::tempdir().unwrap();
+    let out = scripted(d.path(), &format!("[{}]", only_reasoned(10)), &["-p", "who", "--output-format", "json"]);
+    assert_eq!(out.status.code(), Some(1), "{} {}", String::from_utf8_lossy(&out.stdout), err(&out));
+    assert!(lines(&out)[0]["error"].as_str().unwrap().contains("reasoned without answering"));
+}
+
 #[test]
 fn schema_failure_exits_3_after_one_retry() {
     let d = tempfile::tempdir().unwrap();
