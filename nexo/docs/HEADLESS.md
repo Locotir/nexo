@@ -38,7 +38,7 @@ Headless runs are saved as sessions but marked, so they stay out of `/resume`.
 
 Nobody can be asked in a headless run: a tool call that needs permission is refused (the model sees "Permission denied") unless the mode is `yolo` or an allow rule covers it.
 
-`--output-format`, `--input-format`, `--max-turns`, `--max-budget-usd`, `--bare`, `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt`, `--json-schema`, `--effort`, `--prompt-file` and `--trajectory` are refused (exit 2) without `-p`. `--trajectory` (or `NEXO_ATIF_PATH`) with a subcommand is refused (exit 2) too.
+`--output-format`, `--input-format`, `--max-turns`, `--max-budget-usd`, `--bare`, `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt`, `--json-schema`, `--effort`, `--prompt-file` and `--trajectory` are refused (exit 2) without `-p`. A subcommand with `--trajectory` is refused (exit 2) too. `NEXO_ATIF_PATH` is only read with `-p`, where the same refusal applies.
 
 ## Exit codes
 

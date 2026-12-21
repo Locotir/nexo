@@ -81,12 +81,17 @@ pub async fn main() -> i32 {
     // known before anything can stop the run, so a stale trajectory never outlives a refused one
     let print_fmt = args.prompt.is_some().then(|| crate::headless::format_asked(&args.headless, args.json));
     let trajectory = print_fmt.and_then(|_| args.headless.trajectory_path());
-    // a subcommand runs instead of the request: say so rather than leave the trajectory of an earlier run
-    if let (Some(path), Some(_)) = (&trajectory, &args.cmd) {
-        let why = "--trajectory records a -p request, not a subcommand";
+    // Check an explicit path before any subcommand can run. An inherited path applies only to -p.
+    let refuse = |path: &std::path::Path, why: &str| {
         eprintln!("nexo: {why}");
         crate::headless::startup_trajectory(path, crate::headless::EXIT_USAGE, why);
-        return crate::headless::EXIT_USAGE;
+        crate::headless::EXIT_USAGE
+    };
+    if let (None, Some(path)) = (&args.prompt, &args.headless.trajectory) {
+        return refuse(path, "--trajectory needs --print (-p)");
+    }
+    if let (Some(path), Some(_)) = (&trajectory, &args.cmd) {
+        return refuse(path, "--trajectory records a -p request, not a subcommand");
     }
     if let Some(Cmd::Supervise { what }) = &args.cmd {
         return match what {
@@ -126,10 +131,10 @@ pub async fn main() -> i32 {
         let names: Vec<String> =
             Args::command().get_subcommands().filter(|c| !c.is_hide_set()).map(|c| c.get_name().to_string()).collect();
         if let Some(why) = crate::first_use::mistyped_command(word, &names) {
-            eprintln!("nexo: {why}");
             if let Some(path) = &trajectory {
-                crate::headless::startup_trajectory(path, crate::headless::EXIT_USAGE, &why);
+                return refuse(path, &why);
             }
+            eprintln!("nexo: {why}");
             return crate::headless::EXIT_USAGE;
         }
     }

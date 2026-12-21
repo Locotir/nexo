@@ -411,8 +411,10 @@ fn a_trajectory_replaces_stale_output_even_when_startup_fails() {
 fn a_refused_command_line_replaces_a_stale_trajectory_too() {
     let d = tempfile::tempdir().unwrap();
     let path = d.path().join("t.json");
-    // a mistyped command, and a subcommand, which is not a request
+    // missing -p (even with a subcommand), a mistyped command, and a subcommand instead of a request
     for (args, said) in [
+        (&["--trajectory", "t.json"][..], "needs --print (-p)"),
+        (&["--trajectory", "t.json", "sessions"][..], "needs --print (-p)"),
         (&["sesions", "-p", "--trajectory", "t.json"][..], "did you mean `nexo sessions`"),
         (&["-p", "hi", "--trajectory", "t.json", "sessions"][..], "not a subcommand"),
     ] {
