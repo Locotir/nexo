@@ -33,6 +33,8 @@ impl Req {
             Some(TurnEnd::MaxTurns) => EXIT_MAX_TURNS,
             Some(TurnEnd::Interrupted) => EXIT_INTERRUPTED,
             _ if self.denied.is_some() => EXIT_DENIED,
+            // the turn ended on its own with an error said and no answer (the model only reasoned)
+            _ if self.error.is_some() && self.text.trim().is_empty() => EXIT_FAILED,
             _ => 0,
         }
     }
@@ -511,6 +513,19 @@ mod tests {
         assert_eq!(v["result"], "the job finished");
         assert_eq!(v["num_turns"], 2);
         assert!(v.get("killed_jobs").is_none() && v.get("error").is_none(), "{v}");
+    }
+
+    #[test]
+    pub(super) fn a_request_that_ends_with_an_error_and_no_answer_is_no_success() {
+        let mut run = super::Run::new(super::Fmt::Json, vec![], false, None);
+        run.on_event(&AgentEvent::TurnStart { turn: 1 });
+        say(&mut run, "");
+        let text = "The model reasoned without answering".to_string();
+        run.on_event(&AgentEvent::Notice { level: Level::Error, text, problem: None });
+        run.on_event(&AgentEvent::TurnEnd { reason: TurnEnd::Done });
+        assert_eq!(run.r.code(), super::EXIT_FAILED);
+        say(&mut run, "the answer");
+        assert_eq!(run.r.code(), 0, "an answer after it is one");
     }
 
     #[test]
