@@ -20,11 +20,14 @@ pub(super) enum Failure {
 }
 
 fn uncapped(cfg: &ProviderConfig) -> bool {
-    // Credential shaping happens inside the client, after this decision. A stored
-    // credential may add Codex's default even without a login hint. Guard all
-    // unresolved store-backed configurations conservatively; explicit false is
-    // preserved by login::apply. This is not a remote token/spend guarantee.
-    cfg.extra.get("omit_max_tokens").and_then(|v| v.as_bool()).unwrap_or(cfg.auth.is_some())
+    // Only the Responses adapter can leave the limit out, and only a Codex credential makes it. That credential is
+    // read inside the client, after this decision, so a Responses provider that names neither a login nor a key is
+    // guarded conservatively. `auth` alone says nothing: loading the configuration gives one to every provider.
+    // Explicit false is preserved by login::apply. This is not a remote token/spend guarantee.
+    cfg.extra.get("omit_max_tokens").and_then(|v| v.as_bool()).unwrap_or_else(|| {
+        cfg.protocol == nexo_providers::openai_responses::ID
+            && cfg.login.as_deref().map_or(cfg.auth.is_some() && !cfg.needs_key(), |l| l == "codex")
+    })
 }
 
 /// A local byte/event/time bound, NOT a token limit or a guarantee of remote spend. Count even
