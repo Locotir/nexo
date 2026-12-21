@@ -6,6 +6,29 @@ enum SeqStep {
     Note { text: String },
 }
 
+/// A cell that the wide character to its left covers: a row skips it when it is drawn.
+const COVERED: char = '\0';
+
+/// Writes `text` into `row` from column `col`, each character in as many cells as it is wide, so that a row is as
+/// wide on screen as it has cells. A character that does not fit whole, and one of no width, is left out.
+fn put(row: &mut [(char, Style)], col: usize, text: &str, st: Style) {
+    let mut at = col;
+    for ch in text.chars() {
+        let w = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
+        if w == 0 {
+            continue;
+        }
+        if at + w > row.len() {
+            break;
+        }
+        row[at] = (ch, st);
+        for cell in &mut row[at + 1..at + w] {
+            *cell = (COVERED, st);
+        }
+        at += w;
+    }
+}
+
 pub(super) fn render_sequence(src: &str, max_w: usize, theme: &Theme) -> Option<Vec<Line<'static>>> {
     let mut actors: Vec<(String, String)> = Vec::new();
     let mut idx: HashMap<String, usize> = HashMap::new();
@@ -140,7 +163,7 @@ pub(super) fn render_sequence(src: &str, max_w: usize, theme: &Theme) -> Option<
         };
         let to_line = |buf: Vec<(char, Style)>| -> Line<'static> {
             let mut spans: Vec<Span<'static>> = Vec::new();
-            for (ch, st) in buf {
+            for (ch, st) in buf.into_iter().filter(|&(ch, _)| ch != COVERED) {
                 match spans.last_mut() {
                     Some(last) if last.style == st => last.content.to_mut().push(ch),
                     _ => spans.push(Span::styled(ch.to_string(), st)),
@@ -156,12 +179,7 @@ pub(super) fn render_sequence(src: &str, max_w: usize, theme: &Theme) -> Option<
                     draw_lifelines(&mut buf);
                     let note = truncate(text, total_cols.saturating_sub(4).max(4));
                     let st = if theme.mono { theme.dim() } else { theme.style(theme.warn) };
-                    let start = 2.min(total_cols);
-                    for (k, ch) in note.chars().enumerate() {
-                        if start + k < total_cols {
-                            buf[start + k] = (ch, st);
-                        }
-                    }
+                    put(&mut buf, 2, &note, st);
                     out.push(to_line(buf));
                 }
                 SeqStep::Msg { from, to, label, dashed } => {
@@ -175,12 +193,7 @@ pub(super) fn render_sequence(src: &str, max_w: usize, theme: &Theme) -> Option<
                         draw_lifelines(&mut buf);
                         let room = total_cols.saturating_sub(a_col + 4).max(3);
                         let lbl = truncate(label, room);
-                        let tag = format!("↻ {lbl}");
-                        for (k, ch) in tag.chars().enumerate() {
-                            if a_col + 2 + k < total_cols {
-                                buf[a_col + 2 + k] = (ch, arrow_st);
-                            }
-                        }
+                        put(&mut buf, a_col + 2, &format!("↻ {lbl}"), arrow_st);
                         out.push(to_line(buf));
                         continue;
                     }
@@ -192,15 +205,7 @@ pub(super) fn render_sequence(src: &str, max_w: usize, theme: &Theme) -> Option<
                         draw_lifelines(&mut lbuf);
                         let lbl = truncate(label, span_w.saturating_sub(1).max(2));
                         let lw = width(&lbl);
-                        let start = lo + 1 + span_w.saturating_sub(lw) / 2;
-                        let mut col = start;
-                        for ch in lbl.chars() {
-                            let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(1);
-                            if col + cw <= total_cols && cw == 1 {
-                                lbuf[col] = (ch, lbl_st);
-                            }
-                            col += cw;
-                        }
+                        put(&mut lbuf, lo + 1 + span_w.saturating_sub(lw) / 2, &lbl, lbl_st);
                         out.push(to_line(lbuf));
                     }
                     // Arrow row

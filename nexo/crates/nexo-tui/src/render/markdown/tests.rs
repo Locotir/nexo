@@ -355,3 +355,26 @@ fn mermaid_fences_and_titled_code_fences_render_cleanly_without_italics() {
     assert!(all.contains("mermaid · diagram"), "{all}");
     assert!(all.contains("Client") && all.contains("DB") && all.contains('▶'), "{all}");
 }
+
+/// Text a model writes reaches every renderer with characters wider than a byte at any place (`·` in a diagram
+/// ended nexo once). No renderer may panic on it, not even where the panic is caught and the block shown plainer.
+#[test]
+fn a_wide_character_anywhere_in_a_reply_draws_without_a_panic() {
+    let reply =
+        "# Título\n\n| a | b |\n|---|--:|\n| x | 12 |\n\n- item `code` **b** $x^2$ [l](u)\n\n> [!NOTE]\n> q\n\n\
+                 ```mermaid\nflowchart LR\n  A --> B -.-> C\n```\n\n```chart\nA: 3\nB: 5\n```\n\n\
+                 ```\nsrc/\n├── a.rs\n└── b/\n```\n\n```http\nGET /x HTTP/1.1\nHost: h\n```\n\n\
+                 ```log\n2026-01-01 ERROR x\n```\n\n```diff\n-a\n+b\n```\n\n```math\n\\frac{a}{b}\n```\n";
+    let theme = Theme::dark();
+    let before = crate::terminal::caught();
+    for ch in ['·', '🦀'] {
+        for at in (0..=reply.len()).filter(|&i| reply.is_char_boundary(i)) {
+            let mut s = reply.to_string();
+            s.insert(at, ch);
+            for w in [16, 60] {
+                let _ = render_whole(&s, w, &theme, false);
+            }
+        }
+    }
+    assert_eq!(crate::terminal::caught(), before, "a renderer panicked on a wide character");
+}

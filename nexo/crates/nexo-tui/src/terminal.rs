@@ -62,6 +62,38 @@ pub fn holds_terminal() -> bool {
     TUI_THREAD.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
+thread_local! {
+    /// How many [`contained`] calls the calling thread is inside.
+    static CONTAINED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// How many panics [`contained`] caught on the calling thread.
+    static CAUGHT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// `f`'s result, or None when it panicked. What is drawn from text a model or a tool wrote (a reply, a diagram, a
+/// table) goes through here: a bug in drawing one block shows that block plainer instead of ending nexo, and a
+/// session whose transcript holds the block can still be opened. The panic hook (in `nexo-cli`) sees
+/// [`panic_is_contained`], writes the report and leaves the screen as it is.
+pub fn contained<T>(f: impl FnOnce() -> T) -> Option<T> {
+    CONTAINED.with(|c| c.set(c.get() + 1));
+    let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok();
+    CONTAINED.with(|c| c.set(c.get().saturating_sub(1)));
+    if out.is_none() {
+        CAUGHT.with(|c| c.set(c.get().saturating_add(1)));
+    }
+    out
+}
+
+/// How many panics [`contained`] caught on the calling thread: a test that draws text sees that nothing failed.
+#[cfg(test)]
+pub(crate) fn caught() -> u32 {
+    CAUGHT.with(std::cell::Cell::get)
+}
+
+/// Whether a panic on the calling thread now is caught by a [`contained`] call.
+pub fn panic_is_contained() -> bool {
+    CONTAINED.with(|c| c.get() > 0)
+}
+
 /// Records the session `nexo --resume` can bring back (None while nothing was said in it), for the panic hook.
 pub fn note_session(id: Option<&str>) {
     let mut held = SESSION.lock().unwrap_or_else(|e| e.into_inner());
@@ -539,6 +571,21 @@ mod tests {
         let t = Instant::now();
         assert!(!super::within(Duration::from_millis(50), || std::thread::sleep(Duration::from_secs(3))));
         assert!(t.elapsed() < Duration::from_millis(1000), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_contained_panic_comes_back_as_none_and_the_count_unwinds() {
+        assert_eq!(super::contained(|| 7), Some(7));
+        let seen = super::contained(|| {
+            let inner = super::contained(|| -> u8 {
+                assert!(super::panic_is_contained());
+                panic!("drawing failed")
+            });
+            (inner, super::panic_is_contained())
+        });
+        assert_eq!(seen, Some((None, true)), "a nested panic stays in the inner call");
+        assert_eq!(super::caught(), 1);
+        assert!(!super::panic_is_contained(), "nothing is contained once the calls returned");
     }
 
     #[test]

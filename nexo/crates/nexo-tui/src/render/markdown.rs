@@ -364,7 +364,11 @@ pub fn render_as(md: &str, width: usize, theme: &Theme, interpreted: bool) -> Ve
 /// [`render_as`] and the boxes and wrapped rows of its lines. A reply that keeps growing is not parsed again
 /// from its first byte: see [`stream`].
 pub fn render_as_meta(md: &str, width: usize, theme: &Theme, interpreted: bool) -> (Vec<Line<'static>>, Meta) {
-    stream::render(md, width, theme, interpreted, stream::MIN_LEN)
+    crate::terminal::contained(|| stream::render(md, width, theme, interpreted, stream::MIN_LEN)).unwrap_or_else(|| {
+        // a bug in drawing this text: it is shown as it was written, wrapped, and the rest of the screen lives on
+        let style = ratatui::style::Style::default().fg(theme.fg);
+        (crate::render::wrap::wrap_plain(md, width.max(8), style, &[]), Meta::default())
+    })
 }
 
 /// The whole of `md`, from its first byte.

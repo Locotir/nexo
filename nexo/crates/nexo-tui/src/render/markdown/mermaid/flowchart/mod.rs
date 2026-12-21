@@ -277,7 +277,9 @@ fn split_next_edge(s: &str) -> Option<(&str, (EdgeSpec, &str))> {
             }
             _ => {}
         }
-        if depth == 0 && i > 0 {
+        // an arrow starts with an ASCII byte; any other byte may sit inside a wider character (`·`, `é`, an emoji),
+        // where slicing would cut it in two
+        if depth == 0 && i > 0 && bytes[i].is_ascii() {
             if let Some((spec, consumed)) = match_arrow(&s[i..]) {
                 let left = s[..i].trim();
                 let right = s[i + consumed..].trim();

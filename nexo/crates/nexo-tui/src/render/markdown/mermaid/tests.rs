@@ -45,3 +45,33 @@ fn narrow_widths_never_overflow_or_panic() {
         assert!(lines.iter().all(|l| width(&text_of(l)) <= w), "overflow at {w}");
     }
 }
+
+/// A model writes `·`, accents, CJK and emoji in its diagrams. Each renderer cuts the text it parses, and a cut
+/// inside a character ended nexo (`A --> B · C`): a wide character at any place of any diagram is drawn, or the
+/// diagram is left as source, and from 40 columns up nothing it draws is wider than asked (narrower, the code
+/// block's box clips what a diagram cannot fit).
+#[test]
+fn a_wide_character_anywhere_in_a_diagram_never_panics_or_overflows() {
+    let diagrams = [
+        "flowchart LR\n  A[Client] -->|HTTPS| B{Router} -.-> C[(DB)]\n  B -- ok --> D & E\n  D <--> E",
+        "graph TD\n  subgraph S [Group]\n  A((x)) ==> B([y])\n  end\n  B --- C{{z}} -.- D",
+        "sequenceDiagram\n  participant C as Client\n  C->>S: POST /login\n  S-->>C: 200 OK\n  Note over C: done",
+        "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running : start\n  Running --> [*]",
+        "pie title Split\n  \"Cached\" : 74\n  \"Fresh\" : 26",
+    ];
+    let theme = Theme::nexo();
+    for src in diagrams {
+        for ch in ['·', 'é', '漢', '🦀'] {
+            for at in (0..=src.len()).filter(|&i| src.is_char_boundary(i)) {
+                let mut s = src.to_string();
+                s.insert(at, ch);
+                for w in [12, 40, 100] {
+                    if let Some(lines) = render(&s, w, &theme) {
+                        let fits = w < 40 || lines.iter().all(|l| width(&text_of(l)) <= w);
+                        assert!(fits, "wider than {w}: {s:?}");
+                    }
+                }
+            }
+        }
+    }
+}

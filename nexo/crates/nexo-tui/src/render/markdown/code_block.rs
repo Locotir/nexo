@@ -19,29 +19,33 @@ impl<'t> Renderer<'t> {
         let lower = lang.to_ascii_lowercase();
         let body = text.strip_suffix('\n').unwrap_or(text);
 
-        // Specialized visual renderers for content LLMs emit beyond plain source code.
-        let (lines, shown, badge_tag): (Vec<Line<'static>>, bool, Option<&str>) = match lower.as_str() {
-            "mermaid" => match mermaid::render(body, inner, self.theme) {
+        // Specialized visual renderers for content LLMs emit beyond plain source code. Each parses free text a model
+        // wrote: one that fails on it leaves the block as highlighted source instead of ending nexo.
+        let (theme, interpreted) = (self.theme, self.interpreted);
+        let drawn = crate::terminal::contained(|| match lower.as_str() {
+            "mermaid" => match mermaid::render(body, inner, theme) {
                 Some(rendered) => (rendered, true, Some(mermaid::diagram_kind(body))),
-                None => (code::highlight(body, lang, self.theme), false, None),
+                None => (code::highlight(body, lang, theme), false, None),
             },
-            "math" | "latex" | "tex" => (math::render_display(body, inner, self.theme), true, Some("math")),
-            "diff" | "patch" => (visuals::render_diff_fence(body, self.theme), false, None),
-            "tree" => (visuals::render_tree(body, self.theme), false, None),
-            "http" => (visuals::render_http(body, self.theme), false, None),
-            "log" | "logs" => (visuals::render_log(body, self.theme), false, None),
-            "chart" | "bar" => match visuals::render_chart(body, inner, self.theme) {
+            "math" | "latex" | "tex" => (math::render_display(body, inner, theme), true, Some("math")),
+            "diff" | "patch" => (visuals::render_diff_fence(body, theme), false, None),
+            "tree" => (visuals::render_tree(body, theme), false, None),
+            "http" => (visuals::render_http(body, theme), false, None),
+            "log" | "logs" => (visuals::render_log(body, theme), false, None),
+            "chart" | "bar" => match visuals::render_chart(body, inner, theme) {
                 Some(rendered) => (rendered, true, Some("chart")),
-                None => (code::highlight(body, lang, self.theme), false, None),
+                None => (code::highlight(body, lang, theme), false, None),
             },
             "" | "text" | "txt" | "plain" if visuals::looks_like_tree(body) => {
-                (visuals::render_tree(body, self.theme), false, Some("tree"))
+                (visuals::render_tree(body, theme), false, Some("tree"))
             }
             _ => {
-                let (l, s) = code::view(lang, body, inner, self.theme, self.interpreted);
+                let (l, s) = code::view(lang, body, inner, theme, interpreted);
                 (l, s, s.then_some("view"))
             }
-        };
+        });
+        let (lines, shown, badge_tag): (Vec<Line<'static>>, bool, Option<&str>) =
+            drawn.unwrap_or_else(|| (code::highlight(body, lang, theme), false, None));
 
         let mut label = if lang.is_empty() { badge_tag.unwrap_or("code").to_string() } else { lang.to_string() };
         if let Some(t) = title {

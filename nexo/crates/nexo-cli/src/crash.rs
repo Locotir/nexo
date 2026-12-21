@@ -76,6 +76,23 @@ fn write_report_in(dir: &Path, stamp: &str, text: &str) -> Option<PathBuf> {
     None
 }
 
+/// Contained panics already reported, by place and message.
+static CONTAINED_SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// How many different contained panics get a report in one run.
+const CONTAINED_REPORTS: usize = 8;
+
+/// Whether this contained panic is the first of its place and message, and one of the few that get a report.
+fn first_contained(at: Option<(&str, u32)>, message: &str) -> bool {
+    let key = format!("{at:?} {message}");
+    let mut seen = CONTAINED_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.len() >= CONTAINED_REPORTS || seen.contains(&key) {
+        return false;
+    }
+    seen.push(key);
+    true
+}
+
 /// Keeps a crash line for `print_held`.
 fn hold(line: String) {
     HELD.lock().unwrap_or_else(|e| e.into_inner()).push(line);
@@ -116,6 +133,17 @@ fn hook(info: &std::panic::PanicHookInfo<'_>) {
         std::process::exit(141);
     }
     let at = info.location().map(|l| (l.file(), l.line()));
+    if nexo_tui::terminal::panic_is_contained() {
+        // Something failed to draw and is shown plainer: the screen stays, nothing is restored or flushed. The block
+        // is drawn again on every frame, so one report and one line per place and message, a few at most.
+        if first_contained(at, &message) {
+            let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
+            let trace = std::backtrace::Backtrace::force_capture().to_string();
+            let path = write_report(&crash_report(&thread, at, &message, &trace));
+            hold(crash_line(at, path.as_deref()));
+        }
+        return;
+    }
     let thread = std::thread::current().name().unwrap_or("unnamed").to_owned();
     let trace = std::backtrace::Backtrace::force_capture().to_string();
     let path = write_report(&crash_report(&thread, at, &message, &trace));
@@ -170,6 +198,19 @@ mod tests {
         for part in ["thread: tokio-runtime-worker", "at: a.rs:7", "message: index out of bounds", "0: frame"] {
             assert!(text.contains(part), "missing {part:?} in {text}");
         }
+    }
+
+    #[test]
+    fn a_contained_panic_drawn_again_every_frame_is_reported_once() {
+        CONTAINED_SEEN.lock().unwrap().clear();
+        assert!(first_contained(Some(("flowchart.rs", 281)), "not a char boundary"));
+        assert!(!first_contained(Some(("flowchart.rs", 281)), "not a char boundary"), "the next frame adds nothing");
+        assert!(first_contained(Some(("table.rs", 9)), "index out of bounds"), "another bug has its own report");
+        for n in 0..20 {
+            first_contained(Some(("many.rs", n)), "x");
+        }
+        assert_eq!(CONTAINED_SEEN.lock().unwrap().len(), CONTAINED_REPORTS, "a few reports at most");
+        CONTAINED_SEEN.lock().unwrap().clear();
     }
 
     #[test]
