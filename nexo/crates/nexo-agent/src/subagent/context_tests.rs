@@ -318,6 +318,74 @@ async fn a_spend_reservation_is_a_hard_wire_ceiling_even_for_modern_claude() {
     assert_wire_ceiling(&seen[0]);
 }
 
+/// The main agent's request to Claude 5.5 and later goes out with room for thinking; a sub-agent's does too, and
+/// a cut one is asked again with twice that.
+#[tokio::test]
+async fn a_sub_agent_on_modern_claude_asks_for_the_main_agents_room() {
+    let model = "claude-opus-5-5";
+    let mut cfg = ProviderConfig::new("anthropic", "https://example.invalid", None);
+    cfg.context_window.insert(model.into(), 1_000_000);
+    cfg.max_output.insert(model.into(), 128_000);
+    let mut main = ModelRequest::new(model, "", vec![Message::user("hi")]);
+    main.max_tokens = nexo_core::config::DEFAULT_MAX_TOKENS;
+    main.output_ceiling = Some(128_000);
+    let main = nexo_providers::anthropic::Anthropic::body(&cfg, &main)["max_tokens"].as_u64();
+    let dir = tempfile::tempdir().unwrap();
+    let client = Arc::new(CutClient(Mutex::new(Vec::new())));
+    let target = Target::new("p", cfg, model);
+    let sub = SubAgent::new(client.clone(), target, &ToolSet::new(), Vec::new(), Default::default());
+    let out = sub.run(json!({"prompt":BRIEF_TASK, "agent":"explore"}), &ToolContext::new(dir.path().into())).await;
+    assert!(!out.is_error, "{out:?}");
+    let seen = client.0.lock().unwrap();
+    let asked: Vec<_> = seen.iter().map(|r| r.max_tokens).collect();
+    assert_eq!(asked, [64_000, 128_000]);
+    assert_eq!(main, Some(64_000));
+    seen.iter().for_each(assert_wire_ceiling);
+}
+
+/// Never more than the model takes: its largest reply when that is smaller, the configured size when it is unknown.
+#[tokio::test]
+async fn a_sub_agent_never_asks_modern_claude_for_more_than_it_is_known_to_take() {
+    let model = "claude-opus-9-9"; // of the 5.5 line by its number, and in no catalogue
+    for (largest, first) in [(Some(32_000), 32_000), (None, nexo_core::config::DEFAULT_MAX_TOKENS)] {
+        let mut cfg = ProviderConfig::new("anthropic", "https://example.invalid", None);
+        if let Some(n) = largest {
+            cfg.max_output.insert(model.into(), n);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let client = Arc::new(CutClient(Mutex::new(Vec::new())));
+        let target = Target::new("p", cfg, model);
+        let sub = SubAgent::new(client.clone(), target, &ToolSet::new(), Vec::new(), Default::default());
+        let out = sub.run(json!({"prompt":BRIEF_TASK, "agent":"explore"}), &ToolContext::new(dir.path().into())).await;
+        assert!(!out.is_error, "{out:?}");
+        let seen = client.0.lock().unwrap();
+        assert_eq!(seen[0].max_tokens, first, "largest reply {largest:?}");
+        assert!(seen.iter().all(|r| r.max_tokens <= largest.unwrap_or(2 * first)));
+        seen.iter().for_each(assert_wire_ceiling);
+    }
+}
+
+/// Only the default grows to the room thinking needs: a size the person set, smaller or larger, is asked as it is.
+#[tokio::test]
+async fn a_reply_size_the_person_set_is_what_a_sub_agent_on_modern_claude_asks_for() {
+    let model = "claude-opus-5-5";
+    for set in [3000, 20_000] {
+        let mut cfg = ProviderConfig::new("anthropic", "https://example.invalid", None);
+        cfg.context_window.insert(model.into(), 1_000_000);
+        cfg.max_output.insert(model.into(), 128_000);
+        let dir = tempfile::tempdir().unwrap();
+        let client = Arc::new(CutClient(Mutex::new(Vec::new())));
+        let target = Target::new("p", cfg, model);
+        let sub =
+            SubAgent::new(client.clone(), target, &ToolSet::new(), Vec::new(), Default::default()).with_max_tokens(set);
+        let out = sub.run(json!({"prompt":BRIEF_TASK, "agent":"explore"}), &ToolContext::new(dir.path().into())).await;
+        assert!(!out.is_error, "{out:?}");
+        let seen = client.0.lock().unwrap();
+        assert_eq!(seen[0].max_tokens, set);
+        seen.iter().for_each(assert_wire_ceiling);
+    }
+}
+
 #[tokio::test]
 async fn a_short_sub_agent_run_sends_the_same_messages_as_plain() {
     let (cur, plain) = (Scripted::new(4, None), Scripted::new(4, None));
