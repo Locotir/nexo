@@ -421,7 +421,8 @@ pub async fn doctor(cwd: &std::path::Path, cfg: &Config, offline: bool) -> anyho
         println!("     or `nexo auth login <provider>`, then `nexo use <provider>`; `nexo guide` explains every way");
         Ok(1)
     };
-    let Some((name, model)) = cfg.pick() else { return none() };
+    let chosen = || crate::setup::without_model(cfg, None).map(|p| (p.provider, p.model));
+    let Some((name, model)) = cfg.pick().or_else(chosen) else { return none() };
     let p = &cfg.providers[&name];
     // with nothing chosen and no key anywhere, pick falls back to a name: say so instead
     if cfg.provider.is_none() && !p.ready(&name) {
@@ -430,6 +431,10 @@ pub async fn doctor(cwd: &std::path::Path, cfg: &Config, offline: bool) -> anyho
     let asked = cfg.provider.as_deref();
     if let Some(a) = asked.filter(|a| *a != name) {
         println!("FIX  provider {a:?} is asked for but cannot be used: {}", unlock_or_unknown(cfg, a));
+    }
+    if let Some(why) = crate::first_use::unusable_provider(cwd, cfg, &name, &model) {
+        println!("{} {why}", mark(false));
+        return Ok(1);
     }
     println!("{} provider         {name} ({}, {})", mark(true), p.protocol, p.base_url);
     match crate::first_use::unknown_model(cfg) {

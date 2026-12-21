@@ -19,6 +19,12 @@ use toml_edit::{Array, Value};
 
 use crate::config_edit;
 
+/// Whether `/model` offers it now, which is when a session opened again goes back to the model it last used.
+pub fn offered(config: &nexo_core::Config, provider: &str, model: &str) -> bool {
+    nexo_providers::modellist::choices(config).iter().any(|(p, m)| p == provider && m == model)
+        && config.check_model(provider, model).is_ok()
+}
+
 /// Reviews known facts and checks the chosen model with a test request.
 pub async fn check(
     client: Arc<dyn ModelClient>,

@@ -104,7 +104,7 @@ impl App {
 
     pub(super) fn on_local_servers(&mut self, found: Vec<(String, String)>) {
         self.scan = Some(found.clone());
-        if self.locked && found.iter().any(|(p, _)| *p == self.provider) {
+        if self.locked && !self.model.is_empty() && found.iter().any(|(p, _)| *p == self.provider) {
             self.unlock();
         }
         if let Some(Modal::Setup(s)) = &mut self.modal {

@@ -76,6 +76,17 @@ pub fn placeholder(cfg: &Config) -> Picked {
     Picked { provider: cfg.providers.keys().next().cloned().unwrap_or_default(), model: String::new(), named: false }
 }
 
+/// The provider that was chosen (`provider`, else the configured one) when no model is known for it: the interface
+/// opens on it with the model left empty, and a run that cannot ask names it.
+pub fn without_model(cfg: &Config, provider: Option<&str>) -> Option<Picked> {
+    let mut c = cfg.clone();
+    if let Some(p) = provider {
+        c.use_provider(p);
+    }
+    let name = c.provider.clone().filter(|p| c.providers.contains_key(p) && c.pick().is_none())?;
+    Some(Picked { provider: name, model: String::new(), named: false })
+}
+
 pub fn nothing_chosen_message() -> String {
     format!(
         "no provider chosen and no key found\nset a key (e.g. {}) or run `nexo auth login <provider>`\nthen `nexo use <provider>`; `nexo guide` lists every way",
@@ -115,6 +126,9 @@ pub(crate) fn pick_with(
     }
     let (provider, model) =
         c.pick().ok_or_else(|| {
+            if let Some(p) = c.provider.as_ref().filter(|p| c.providers.contains_key(*p)) {
+                return anyhow::anyhow!("provider {p:?} has no model: set `model = \"...\"` in the configuration or pass --model");
+            }
             anyhow::anyhow!(
                 "no provider can be used: set a key (e.g. {}) or run `nexo auth login <provider>`; `nexo guide` explains every way",
                 crate::account::KEY_IN_ENV
@@ -160,6 +174,22 @@ mod tests {
     fn at(c: &Config, provider: Option<&str>, model: &str) -> (String, String) {
         let p = pick(c, provider, Some(model)).unwrap();
         (p.provider, p.model)
+    }
+
+    #[test]
+    fn a_chosen_provider_with_no_model_is_told_apart_from_no_provider() {
+        let mut cfg = Config { provider: Some("local".into()), ..Default::default() };
+        cfg.providers
+            .insert("local".into(), nexo_core::ProviderConfig::new("openai-chat", "http://localhost:1/v1", None));
+        let why = pick(&cfg, None, None).err().unwrap().to_string();
+        assert!(why.contains("\"local\" has no model") && why.contains("--model"), "{why}");
+        assert_eq!(pick(&cfg, None, Some("m")).unwrap().model, "m");
+        for asked in [None, Some("local")] {
+            let p = without_model(&cfg, asked).unwrap();
+            assert_eq!((p.provider.as_str(), p.model.as_str()), ("local", ""));
+        }
+        cfg.providers.get_mut("local").unwrap().models = vec!["m".into()];
+        assert!(without_model(&cfg, None).is_none() && without_model(&cfg, Some("nosuch")).is_none());
     }
 
     #[test]
