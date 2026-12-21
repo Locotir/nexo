@@ -28,6 +28,8 @@ enum Reply {
     Hang(Vec<StreamEvent>),
     /// Sends the command as the request goes out, then yields the events slowly (a command that arrives mid-request).
     Midway(CommandTx, Box<AgentCommand>, Vec<StreamEvent>),
+    /// Yields the events once as many calls as the barrier counts are in flight, or after two seconds.
+    Together(Arc<tokio::sync::Barrier>, Vec<StreamEvent>),
 }
 
 struct Scripted {
@@ -77,6 +79,10 @@ impl ModelClient for Scripted {
             Reply::Events(evs) => Ok(Box::pin(futures::stream::iter(evs))),
             Reply::Err(e) => Err(e),
             Reply::Hang(evs) => Ok(Box::pin(futures::stream::iter(evs).chain(futures::stream::pending()))),
+            Reply::Together(all, evs) => {
+                let _ = tokio::time::timeout(Duration::from_secs(2), all.wait()).await;
+                Ok(Box::pin(futures::stream::iter(evs)))
+            }
             Reply::Midway(tx, c, evs) => {
                 tx.send(*c).unwrap();
                 Ok(Box::pin(futures::stream::iter(evs).then(|e| async move {

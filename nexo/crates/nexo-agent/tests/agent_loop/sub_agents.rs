@@ -697,6 +697,114 @@ async fn a_provider_read_from_the_configuration_has_its_failed_rounds_asked_agai
     }
 }
 
+/// What the provider's own list announces counts for a sub-agent as for the main agent: never more than that when the
+/// presets or the configuration know a larger reply, and the full room for a model only the list knows. Under a spend
+/// limit the list does not make the reply larger. Each first reply is cut: asked again with twice the room, within that.
+#[tokio::test]
+async fn a_sub_agent_asks_for_what_the_provider_announces() {
+    data_dir();
+    let (mut got, mut wanted) = (vec![], vec![]);
+    for (name, model, largest, own, limit, asked) in [
+        ("anthropic", "claude-opus-5-5", 32_000, None, None, vec![32_000]),
+        ("anthropic", "claude-opus-5-5", 32_000, Some(128_000), None, vec![32_000]),
+        // a window 16 times the configured reply, known only from the list, then from the presets
+        ("anthropic-oauth", "claude-opus-5-6", 32_000, Some(40_000), None, vec![32_000]),
+        ("anthropic", "claude-opus-5-5", 32_000, Some(40_000), Some(100.0), vec![32_000]),
+        ("anthropic-oauth", "claude-opus-5-6", 128_000, None, None, vec![64_000, 128_000]),
+        (
+            "anthropic",
+            "claude-opus-5-5",
+            32_000,
+            None,
+            Some(100.0),
+            vec![nexo_core::config::DEFAULT_MAX_TOKENS, 32_000],
+        ),
+        ("anthropic", "claude-opus-5-5", 8_000, None, Some(100.0), vec![8_000]),
+    ] {
+        let mut p = ProviderConfig::new("anthropic", "http://announced", None);
+        p.models = vec![model.into()];
+        if own.is_some() {
+            let set = nexo_core::config::ModelOverride { max_output: own, ..Default::default() };
+            p.model_overrides.insert(model.into(), set);
+        }
+        let info = ModelInfo {
+            id: model.into(),
+            context_window: Some(1_000_000),
+            max_output: Some(largest),
+            ..Default::default()
+        };
+        nexo_providers::modellist::remember(name, &p, vec![info]);
+        let mut cfg = config(PermissionMode::Ask);
+        cfg.agent.max_cost = limit;
+        cfg.providers.insert(name.into(), p);
+        let args = json!({"description": "map it", "prompt": "where is x kept?", "provider": name, "model": model});
+        let client = Scripted::new(vec![
+            Reply::Events(call("t1", "task", args)),
+            cut_reply("x is"),
+            Reply::Events(text("x is kept in a.rs")),
+            Reply::Events(text("noted")),
+        ]);
+        let d = test_tmpdir().unwrap();
+        let mut r = start(client.clone(), cfg, None, d.path()).await;
+        r.next().await;
+        r.send(AgentCommand::Submit { text: "where is x?".into(), attachments: vec![] });
+        r.turn().await;
+        let sizes: Vec<_> = client.requests().iter().filter(|q| q.model == model).map(|q| q.max_tokens).collect();
+        got.push((name, largest, own, limit.is_some(), sizes));
+        wanted.push((name, largest, own, limit.is_some(), asked));
+        r.stop().await;
+    }
+    assert_eq!(got, wanted);
+}
+
+/// A limit holds back the whole reply of each call in flight: with the larger one for Claude 5.5 and later, the
+/// fourth of these was refused before it asked anything. Without a limit they do ask for the larger one.
+#[tokio::test]
+async fn four_sub_agents_at_once_run_under_a_small_spend_limit() {
+    let model = "claude-opus-5-5";
+    let small = nexo_core::config::DEFAULT_MAX_TOKENS;
+    for (session, day, size) in [(Some(2.0), None, small), (None, Some(1000.0), small), (None, None, 64_000)] {
+        let d = test_tmpdir().unwrap();
+        let mut cfg = config(PermissionMode::Ask);
+        cfg.agent.max_cost = session;
+        cfg.agent.max_cost_day = day;
+        let p = cfg.providers.get_mut("mock").unwrap();
+        p.protocol = "anthropic".into();
+        p.models.push(model.into());
+        p.context_window.insert(model.into(), 1_000_000);
+        p.max_output.insert(model.into(), 128_000);
+        let price =
+            Pricing { input: 4.0, output: 20.0, cache_read: 0.2, cache_write: 5.0, cache_write_1h: 0.0, long: None };
+        p.pricing.insert(model.into(), price);
+        let mut four = Vec::new();
+        for n in 0..4 {
+            let args = json!({"description": format!("part {n}"), "prompt": format!("read part {n}"), "model": model});
+            four.extend(call(&format!("t{n}"), "task", args).into_iter().take(2));
+        }
+        four.extend([StreamEvent::Finish(FinishReason::ToolUse), StreamEvent::Done]);
+        let all = Arc::new(tokio::sync::Barrier::new(4));
+        let mut script = vec![Reply::Events(four)];
+        script.extend((0..4).map(|_| Reply::Together(all.clone(), text("read"))));
+        script.push(Reply::Events(text("noted")));
+        let client = Scripted::new(script);
+        let mut r = start(client.clone(), cfg, None, d.path()).await;
+        r.next().await;
+        r.send(AgentCommand::Submit { text: "read the four parts".into(), attachments: vec![] });
+        let evs = r.turn().await;
+        let failed: Vec<_> = evs
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::ToolDone { output, .. } if output.is_error => Some(output.content.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(failed.is_empty(), "{failed:?}");
+        let asked: Vec<_> = client.requests().iter().filter(|q| q.model == model).map(|q| q.max_tokens).collect();
+        assert_eq!(asked, [size; 4]);
+        r.stop().await;
+    }
+}
+
 #[tokio::test]
 async fn a_cut_reply_with_no_room_to_grow_is_kept_without_a_second_ask() {
     let mut cfg = config(PermissionMode::Ask);
