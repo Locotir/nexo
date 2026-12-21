@@ -259,7 +259,11 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
         let budget = {
             let st = state.lock().await;
             let (_, pcfg, model) = st.target.get();
-            match setup::effort_of(&pcfg, &model, &st.config.agent.reasoning) {
+            // as `prepare_priced` picks it: `--effort` and a level picked in the session win over the saved one, and
+            // `default` sends none
+            let picked = pcfg.requested_effort.get(&model).or(st.config.agent.requested_effort.as_ref()).cloned();
+            let set = picked.or_else(|| setup::effort_of(&pcfg, &model, &st.config.agent.reasoning));
+            match set.filter(|e| e != "default") {
                 Some(_) => 0,
                 None if mute >= 2 && !lowered => 0,
                 None => u64::from(st.config.agent.reasoning_budget),
