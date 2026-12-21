@@ -38,7 +38,8 @@ impl ModelClient for LateLogin {
 
 #[tokio::test]
 async fn late_login_is_guarded_and_the_usage_crossing_event_limit_is_preserved() {
-    let cfg = ProviderConfig { auth: Some("stored-login".into()), ..Default::default() };
+    let protocol = nexo_providers::openai_responses::ID.into();
+    let cfg = ProviderConfig { protocol, auth: Some("stored-login".into()), ..Default::default() };
     assert!(uncapped(&cfg));
     for retried in [false, true] {
         let sub = Run {
@@ -72,4 +73,17 @@ async fn late_login_is_guarded_and_the_usage_crossing_event_limit_is_preserved()
     let mut capped = cfg;
     capped.extra.insert("omit_max_tokens".into(), toml::Value::Boolean(false));
     assert!(!uncapped(&capped), "explicit false is respected by credential shaping too");
+}
+
+#[test]
+fn of_the_known_providers_as_the_configuration_loads_them_only_codex_is_uncapped() {
+    let mut cfg = nexo_core::Config { providers: nexo_providers::presets(), ..Default::default() };
+    for e in nexo_providers::directory::all() {
+        cfg.providers.entry(e.id.into()).or_insert_with(|| e.to_config());
+    }
+    cfg.name_auth_entries();
+    for (name, p) in &cfg.providers {
+        assert!(p.auth.is_some());
+        assert_eq!(uncapped(p), name == "codex", "{name}");
+    }
 }

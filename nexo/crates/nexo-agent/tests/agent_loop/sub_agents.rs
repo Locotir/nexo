@@ -685,6 +685,18 @@ async fn a_cut_reply_is_asked_again_with_twice_the_room() {
     assert!(!out.is_error && out.content == "x is kept in a.rs", "{out:?}");
 }
 
+/// `Config::load` names a credential entry for every provider, whatever its key comes from.
+#[tokio::test]
+async fn a_provider_read_from_the_configuration_has_its_failed_rounds_asked_again() {
+    for first in [cut_reply(""), Reply::Events(broke_off(ErrorKind::Overloaded))] {
+        let mut cfg = config(PermissionMode::Ask);
+        cfg.name_auth_entries();
+        let (out, reqs) = task_result(vec![first, Reply::Events(text("x is kept in a.rs"))], cfg).await;
+        assert!(!out.is_error && out.content == "x is kept in a.rs", "{out:?}");
+        assert_eq!(reqs.len(), 4);
+    }
+}
+
 #[tokio::test]
 async fn a_cut_reply_with_no_room_to_grow_is_kept_without_a_second_ask() {
     let mut cfg = config(PermissionMode::Ask);
