@@ -109,6 +109,10 @@ pub trait Host: Send + Sync {
     ) -> Result<(u32, crate::budget::Flight), String> {
         Ok((max_tokens, crate::budget::Flight::default()))
     }
+    /// Whether a spend limit is set, which `reserve` holds the calls in flight against.
+    async fn spend_limited(&self) -> bool {
+        false
+    }
     /// Bills a sub-agent's model call to the session and says what it cost. `pricing`: the prices the call was
     /// reserved at; none: priced as the main agent prices `model`. `other`: it ran on another provider than the
     /// main agent's (the audit log says so).

@@ -267,6 +267,12 @@ impl crate::subagent::Host for StateHost {
         }
     }
 
+    async fn spend_limited(&self) -> bool {
+        let Some(state) = self.state.upgrade() else { return false };
+        let st = state.lock().await;
+        [st.budget, st.config.agent.max_cost_day].into_iter().flatten().any(|l| l > 0.0)
+    }
+
     async fn spent(&self, model: &str, usage: Usage, pricing: Option<Pricing>, other: bool) -> f64 {
         let Some(state) = self.state.upgrade() else { return 0.0 };
         let (cost, session_cost, session_limit, day_limit) = {

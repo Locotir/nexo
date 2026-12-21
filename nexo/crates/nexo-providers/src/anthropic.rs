@@ -11,7 +11,7 @@ mod tests;
 
 pub use family::{binds_thinking, effort_levels, modern, off_thinks_less};
 pub use parser::MessagesParser;
-pub use request::MODERN_MAX_OUTPUT;
+pub use request::{reply_size, MODERN_MAX_OUTPUT};
 
 use async_trait::async_trait;
 use nexo_core::{EventStream, ModelInfo, ModelRequest, Protocol, ProviderConfig, ProviderError};
