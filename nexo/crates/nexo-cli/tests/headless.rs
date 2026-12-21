@@ -291,6 +291,51 @@ fn review_says_when_there_is_nothing_to_review() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("nothing to review"));
 }
 
+/// A default provider that cannot work stops only the runs that would ask it: not a session that goes back to its
+/// own, nor a review with nothing to review.
+#[test]
+fn a_run_is_checked_on_the_provider_it_will_ask() {
+    let bad = |name: &str, protocol: &str, models: &str| {
+        format!("[providers.{name}]\nprotocol = \"{protocol}\"\nbase_url = \"http://127.0.0.1:9/v1\"\n{models}")
+    };
+    let mock = "[providers.mock]\nprotocol = \"mock\"\nmodels = [\"mock\"]\n[context]\npolicy = \"plain\"\n";
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q", "-b", "main"]);
+    assert!(nexo(d.path(), &["-p", "first"]).status.success());
+    let sessions = std::fs::read_dir(d.path().join("data/sessions")).unwrap().map(|e| e.unwrap().path());
+    let file = sessions.into_iter().find(|p| p.extension().is_some_and(|x| x == "jsonl")).unwrap();
+    let id = file.file_stem().unwrap().to_str().unwrap();
+    for (table, said) in [
+        (bad("local", "openai", "models = [\"m\"]\n"), "[providers.local] protocol = \"openai\""),
+        (bad("local", "openai-chat", ""), "[providers.local] has no model"),
+    ] {
+        let cfg = format!("provider = \"local\"\n{table}{mock}");
+        for args in [&["-p", "again", "-c"][..], &["-p", "again", "--resume", id]] {
+            let out = nexo_with(d.path(), &cfg, args);
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {}", err(&out));
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "echo: again", "{args:?}");
+        }
+        let out = nexo_with(d.path(), &cfg, &["review", "--staged"]);
+        assert_eq!(out.status.code(), Some(0), "{}", err(&out));
+        assert!(err(&out).contains("nothing to review"), "{}", err(&out));
+        // what does ask it stops, with the setting named
+        std::fs::write(d.path().join("a.txt"), "x\n").unwrap();
+        git(d.path(), &["add", "a.txt"]);
+        for args in [&["review", "--staged"][..], &["-p", "new"], &["-p", "again", "-c", "--provider", "local"]] {
+            let out = nexo_with(d.path(), &cfg, args);
+            assert_eq!(out.status.code(), Some(1), "{args:?}: {}", err(&out));
+            assert!(err(&out).contains(said), "{args:?}: {}", err(&out));
+        }
+        git(d.path(), &["rm", "-q", "--cached", "a.txt"]);
+    }
+    // the other way round: the default works, and the session goes back to one that no longer does
+    let cfg = |protocol: &str| format!("provider = \"mock\"\n{}{mock}", bad("own", protocol, "models = [\"m\"]\n"));
+    assert!(nexo_with(d.path(), &cfg("mock"), &["-p", "second", "--provider", "own"]).status.success());
+    let out = nexo_with(d.path(), &cfg("openai"), &["-p", "again", "-c"]);
+    assert_eq!(out.status.code(), Some(1), "{}", err(&out));
+    assert!(err(&out).contains("[providers.own] protocol = \"openai\""), "{}", err(&out));
+}
+
 #[test]
 fn review_outside_a_repository_is_refused() {
     let d = tempfile::tempdir().unwrap();

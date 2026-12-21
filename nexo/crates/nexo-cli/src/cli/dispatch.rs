@@ -229,7 +229,11 @@ pub(super) async fn run_in(args: Args, cwd: PathBuf) -> anyhow::Result<i32> {
     let picked: Picked = if unset {
         setup::placeholder(&config)
     } else {
-        setup::pick(&config, args.provider.as_deref(), args.model.as_deref())?
+        let chosen = setup::without_model(&config, args.provider.as_deref()).filter(|_| args.model.is_none());
+        match chosen {
+            Some(p) => p,
+            None => setup::pick(&config, args.provider.as_deref(), args.model.as_deref())?,
+        }
     };
     let resume = if args.continue_ {
         // `nexo -p -c` may chain on the last script run; an interactive `-c` prefers the person's own conversation
@@ -263,6 +267,9 @@ pub(super) async fn run_in(args: Args, cwd: PathBuf) -> anyhow::Result<i32> {
                 return Ok(if e.starts_with("nothing to review") { 0 } else { 2 });
             }
         };
+        if let Some(why) = unusable(&cwd, &config, &picked, None).filter(|_| !unset) {
+            return Err(stopped(&config, why));
+        }
         // a review reads and never writes
         config.permissions.mode = PermissionMode::ReadOnly;
         let (text, code) = headless_collect(config, cwd, picked, prompt).await?;
@@ -286,11 +293,17 @@ pub(super) async fn run_in(args: Args, cwd: PathBuf) -> anyhow::Result<i32> {
         });
     }
 
+    let unusable = unusable(&cwd, &config, &picked, resume.as_deref()).filter(|_| !unset);
     if let Some(prompt) = args.prompt.clone() {
+        if let Some(why) = unusable {
+            return Err(stopped(&config, why));
+        }
         // `nexo "question" -p`: the question is the request
         let prompt = if prompt.is_empty() { args.first.clone().unwrap_or_default() } else { prompt };
         return crate::headless::run(config, cwd, picked, resume, prompt, args.json, args.headless).await;
     }
+    // the interface opens with it as one more warning: it is where the setting can be put right
+    config.notices.extend(unusable);
     if !args.headless.add_dir.is_empty() {
         let roots = match crate::headless::add_dirs(&mut config, &cwd, &args.headless.add_dir) {
             Ok(r) => r,
@@ -321,4 +334,31 @@ pub(super) async fn run_in(args: Args, cwd: PathBuf) -> anyhow::Result<i32> {
         }
     }
     interactive(config, cwd, picked, resume, unset, first).await
+}
+
+/// What keeps the provider this run will ask from being asked anything: the picked one, or the one the session
+/// `resume` goes back to when none was named for the run.
+fn unusable(
+    cwd: &std::path::Path,
+    config: &nexo_core::Config,
+    picked: &Picked,
+    resume: Option<&str>,
+) -> Option<String> {
+    // the whole file is read to know the session's model: only when a setting is wrong somewhere
+    let doubt = || picked.model.is_empty() || config.providers.values().any(|c| nexo_providers::unusable(c).is_some());
+    let session = resume.filter(|_| !picked.named && doubt()).and_then(|id| nexo_agent::Session::open(id).ok());
+    let own = session.as_ref().map(|s| (s.meta().provider.as_str(), s.meta().model.as_str()));
+    let (provider, model) = own
+        .filter(|(p, m)| nexo_agent::setup::offered(config, p, m))
+        .unwrap_or((picked.provider.as_str(), picked.model.as_str()));
+    crate::first_use::unusable_provider(cwd, config, provider, model)
+}
+
+/// The end of a run that cannot ask: the warnings the agent would have said at its start come first, since one of
+/// them may be the reason (a project that is not trusted).
+fn stopped(config: &nexo_core::Config, why: String) -> anyhow::Error {
+    for n in &config.notices {
+        eprintln!("{}", crate::headless::notice_line(nexo_core::agent::Level::Warn, n, false, false));
+    }
+    anyhow::anyhow!(why)
 }

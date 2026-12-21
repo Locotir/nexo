@@ -75,9 +75,7 @@ pub(super) async fn restore_model(state: &Shared, pinned: bool) {
             let _ = st.session.record_model(&now.0, &now.1);
             return;
         }
-        let usable = nexo_providers::modellist::choices(&st.config).iter().any(|(cp, cm)| *cp == p && *cm == m)
-            && st.config.check_model(&p, &m).is_ok();
-        if !usable {
+        if !setup::offered(&st.config, &p, &m) {
             let line =
                 format!("this session last used {p}/{m}, which is not available now; staying on {}/{}", now.0, now.1);
             notice(&st.events, Level::Info, line);
