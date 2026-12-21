@@ -52,6 +52,19 @@ pub fn registry() -> Registry {
     r
 }
 
+/// The key of `cfg` that leaves no protocol or address to send a request with, and what it takes instead. An address
+/// is read as the HTTP client reads it, so what works there passes here.
+pub fn unusable(cfg: &ProviderConfig) -> Option<String> {
+    let known = registry().ids();
+    if !known.contains(&cfg.protocol.as_str()) {
+        return Some(format!("protocol = {:?} is not one nexo speaks; accepted: {}", cfg.protocol, known.join(", ")));
+    }
+    let web = |u: reqwest::Url| matches!(u.scheme(), "http" | "https") && u.has_host();
+    let address = cfg.protocol == crate::mock::ID || reqwest::Url::parse(&cfg.base_url).is_ok_and(web);
+    let write = "write it whole, as \"http://localhost:8080/v1\"";
+    (!address).then(|| format!("base_url = {:?} is not an address; {write}", cfg.base_url))
+}
+
 /// A share between 0 and a quarter, from the clock's nanoseconds: enough to spread retries, with no
 /// random-number dependency.
 fn jitter_share() -> f64 {

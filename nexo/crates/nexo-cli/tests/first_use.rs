@@ -98,6 +98,123 @@ fn an_unknown_provider_in_the_config_names_the_file_the_key_and_the_value() {
     assert!(out(&o).contains("FIX ") && out(&o).contains("provider = \"nosuch\""), "{}", out(&o));
 }
 
+const BAD_PROTOCOL: &str = "provider = \"local\"\n[providers.local]\nprotocol = \"openai\"\n\
+     base_url = \"http://127.0.0.1:9/v1\"\nmodels = [\"m\"]\n[ui]\nanimations = false\n";
+
+#[test]
+fn a_provider_that_cannot_work_stops_a_run_before_its_first_request() {
+    let d = tempfile::tempdir().unwrap();
+    let no_model =
+        "provider = \"local\"\n[providers.local]\nprotocol = \"openai-chat\"\nbase_url = \"http://127.0.0.1:9/v1\"\n";
+    for (cfg, said) in [
+        (BAD_PROTOCOL.to_string(), "[providers.local] protocol = \"openai\" is not one nexo speaks"),
+        (
+            BAD_PROTOCOL.replace("openai", "openai-chat").replace("http://", ""),
+            "[providers.local] base_url = \"127.0.0.1:9/v1\"",
+        ),
+        (no_model.to_string(), "[providers.local] has no model"),
+    ] {
+        let o = nexo(d.path(), &cfg, &["-p", "hi"]);
+        let e = err(&o);
+        assert_eq!(o.status.code(), Some(1), "{e}");
+        assert!(e.contains("config.toml: ") && e.contains(said), "{e}");
+        assert_eq!(e.trim().lines().count(), 1, "{e}");
+    }
+    // a model named for the run is one: what stops it then is the address, which nothing answers at
+    let o = nexo(d.path(), no_model, &["-p", "hi", "--model", "m"]);
+    assert!(!err(&o).contains("has no model") && err(&o).contains("127.0.0.1:9"), "{}", err(&o));
+    // the warnings of the configuration come first: here one of them is the reason
+    let project = d.path().join("work/.nexo");
+    std::fs::create_dir_all(&project).unwrap();
+    let team = BAD_PROTOCOL.replace("local", "team").replace("openai", "openai-chat");
+    std::fs::write(project.join("config.toml"), team).unwrap();
+    let o = nexo(d.path(), MOCK, &["--cwd", "work", "-p", "hi", "--provider", "team"]);
+    let e = err(&o);
+    let at = |t: &str| e.find(t).unwrap_or_else(|| panic!("{t}: {e}"));
+    assert!(at("is not trusted") < at("[providers.team] protocol = \"\""), "{e}");
+    // the file named is the one that says it: not a project with another key of the same table, nor one whose own
+    // protocol is ignored
+    for line in ["default_model = \"m\"", "protocol = \"openai-chat\""] {
+        std::fs::write(project.join("config.toml"), format!("[providers.local]\n{line}\n")).unwrap();
+        let o = nexo(d.path(), BAD_PROTOCOL, &["--cwd", "work", "-p", "hi"]);
+        let e = err(&o);
+        let last = e.trim().lines().last().unwrap_or_default();
+        assert!(last.contains("config.toml: [providers.local] protocol = \"openai\""), "{line}: {e}");
+        assert!(!last.contains(".nexo"), "{line}: {e}");
+    }
+}
+
+/// The interface opens on such a provider and names the setting, so that it can be put right there: on the locked
+/// home, and with a key set as the first line of the conversation, which also names the file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_provider_that_cannot_work_does_not_keep_the_interface_from_opening() {
+    let named = "[providers.local]protocol=\"openai\"isnotonenexospeaks";
+    interface_shows(BAD_PROTOCOL, &[named, "Entersetup"]);
+    let keyed = BAD_PROTOCOL.replace("[ui]", "api_key_env = \"NEXO_TEST_KEY\"\n[ui]");
+    interface_shows(&keyed, &[&format!("config.toml:{named}")]);
+}
+
+/// Opens the interface on a terminal of its own and waits for all of `wanted`, written without blanks.
+#[cfg(target_os = "linux")]
+fn interface_shows(config: &str, wanted: &[&str]) {
+    use std::io::Read;
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(d.path().join("config.toml"), config).unwrap();
+    let (mut master, mut slave) = (0, 0);
+    let size = libc::winsize { ws_row: 40, ws_col: 140, ws_xpixel: 0, ws_ypixel: 0 };
+    // SAFETY: openpty fills two descriptors; the null name and termios pointers are allowed
+    let opened = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), &size) };
+    assert_eq!(opened, 0, "openpty: {}", std::io::Error::last_os_error());
+    // SAFETY: both were just opened and belong to nothing else
+    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nexo"))
+        .current_dir(d.path())
+        .env_clear()
+        .envs([
+            ("PATH", "/usr/bin:/bin"),
+            ("TERM", "xterm-256color"),
+            ("LANG", "C.UTF-8"),
+            ("NEXO_NO_UPDATE_CHECK", "1"),
+            ("NEXO_TEST_KEY", "k"),
+        ])
+        .env("HOME", d.path())
+        .env("NEXO_CONFIG_DIR", d.path())
+        .env("NEXO_DATA_DIR", d.path().join("data"))
+        .env("NEXO_CACHE_DIR", d.path().join("cache"))
+        .stdin(slave.try_clone().unwrap())
+        .stdout(slave.try_clone().unwrap())
+        .stderr(slave)
+        .spawn()
+        .expect("nexo runs");
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut tty, mut buf) = (std::fs::File::from(master), [0u8; 4096]);
+        while let Ok(n @ 1..) = tty.read(&mut buf) {
+            if tx.send(buf[..n].to_vec()).is_err() {
+                return;
+            }
+        }
+    });
+    // cells may come apart, with the cursor moved over blanks: compared without escapes and spaces
+    let (mut seen, until) = (Vec::new(), std::time::Instant::now() + std::time::Duration::from_secs(20));
+    let named = loop {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        let Ok(more) = rx.recv_timeout(left) else { break false };
+        seen.extend(more);
+        let text = String::from_utf8_lossy(&seen);
+        let text: String = nexo_tui::render::wrap::strip_escapes(&text).split_whitespace().collect();
+        if wanted.iter().all(|w| text.contains(w)) {
+            break true;
+        }
+    };
+    let ended = child.try_wait().unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(named && ended.is_none(), "exit {ended:?}: {}", String::from_utf8_lossy(&seen));
+}
+
 #[test]
 fn doctor_flags_an_unknown_theme_policy_and_model() {
     let d = tempfile::tempdir().unwrap();
@@ -111,6 +228,17 @@ fn doctor_flags_an_unknown_theme_policy_and_model() {
     // a good setting is not flagged
     let o = nexo(d.path(), MOCK, &["doctor", "--offline"]);
     assert!(!out(&o).contains("theme =") && !out(&o).contains("policy ="), "{}", out(&o));
+}
+
+#[test]
+fn doctor_says_which_chosen_provider_has_no_model() {
+    let d = tempfile::tempdir().unwrap();
+    let cfg =
+        "provider = \"local\"\n[providers.local]\nprotocol = \"openai-chat\"\nbase_url = \"http://127.0.0.1:9/v1\"\n";
+    let o = nexo(d.path(), cfg, &["doctor", "--offline"]);
+    let s = out(&o);
+    assert_eq!(o.status.code(), Some(1), "{s}");
+    assert!(s.contains("[providers.local] has no model") && !s.contains("no provider chosen"), "{s}");
 }
 
 #[test]
