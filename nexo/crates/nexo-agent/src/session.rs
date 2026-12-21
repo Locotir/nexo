@@ -336,6 +336,8 @@ pub struct Session {
     /// Lines of the file that could not be read when it was opened (a cut or garbled line): their
     /// content is not in this session.
     skipped: usize,
+    /// A failed append may have left a gap, even if later appends succeeded.
+    missed_append: bool,
     /// Saving is failing right now: the person has been told once, and is told again when it works.
     unsaved: bool,
     /// What the person has not yet been told about saving.
@@ -372,6 +374,13 @@ impl Session {
         // an output kept for the result of a round that never ended (the turn was dropped) is not lost with the
         // session: written before the session is marked closed, which refuses every write
         self.write_held_whole();
+        // Later appends can succeed without filling a hole. Reuse the atomic checkpoint on a
+        // clean exit, only while we still own this log; never resurrect a removed session.
+        if self.missed_append && self.locked && self.path.is_file() {
+            if let Err(e) = self.rewrite() {
+                tracing::warn!("could not save the missing part of the session: {e:#}");
+            }
+        }
         if let Some(f) = &self.file {
             let _ = f.sync_data();
         }

@@ -181,6 +181,7 @@ impl Session {
             Ok(()) => {
                 // Rename committed even when reopening fails: remember the replacement and
                 // clear held outputs so a later retry recognizes our own rewritten file.
+                self.missed_append = false;
                 self.held.clear();
                 self.open_tail = false;
                 self.cut_tail = None;
