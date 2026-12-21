@@ -183,7 +183,9 @@ fn end_request(
         // the refusal names the tool and what would allow it; a fixed text would hide both
         problem = run.r.denied.clone().filter(|d| !d.is_empty());
     }
-    if let (0, Some(s)) = (code, schema) {
+    // a turn that ended on its own with no answer (the model only reasoned) gets the retry of one that does not fit
+    let unanswered = code == EXIT_FAILED && run.r.end.is_none();
+    if let Some(s) = schema.filter(|_| code == 0 || unanswered) {
         let checked = crate::schema::extract(&text).and_then(|v| {
             let errs = crate::schema::validate(s, &v);
             if errs.is_empty() {
