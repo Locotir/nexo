@@ -213,7 +213,11 @@ pub(super) async fn run_in(args: Args, cwd: PathBuf) -> anyhow::Result<i32> {
     }
 
     if args.prompt.is_none() && args.headless.any() {
-        eprintln!("nexo: --output-format, --input-format, --max-turns, --allowed-tools, --disallowed-tools, --append-system-prompt, --json-schema, --effort and --prompt-file need --print (-p)");
+        if args.headless.trajectory.is_some() {
+            eprintln!("nexo: --trajectory needs --print (-p)");
+        } else {
+            eprintln!("nexo: --output-format, --input-format, --max-turns, --allowed-tools, --disallowed-tools, --append-system-prompt, --json-schema, --effort and --prompt-file need --print (-p)");
+        }
         return Ok(crate::headless::EXIT_USAGE);
     }
     if args.provider.is_none() {

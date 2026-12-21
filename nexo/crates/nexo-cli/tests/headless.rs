@@ -385,6 +385,58 @@ fn output_format_json_is_one_object_with_the_measures() {
 }
 
 #[test]
+fn a_trajectory_replaces_stale_output_even_when_startup_fails() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("trajectory.json");
+    for (flag, value, code) in [("--cwd", "absent", 1), ("--max-turns", "0", 2)] {
+        std::fs::write(&path, "old run").unwrap();
+        let out =
+            nexo(d.path(), &["-p", "hi", "--output-format", "json", "--trajectory", "trajectory.json", flag, value]);
+        assert_eq!(out.status.code(), Some(code), "{}", err(&out));
+        if code == 1 {
+            assert_eq!(lines(&out)[0]["exit_code"], code);
+        } else {
+            assert!(out.stdout.is_empty());
+        }
+        let t: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(t["final_metrics"]["extra"]["exit_code"], code);
+        assert_eq!(t["steps"].as_array().unwrap().len(), 1);
+        assert_eq!(t["steps"][0]["source"], "system");
+        assert_eq!(t["steps"][0]["step_id"], 1);
+        assert!(t["steps"][0].get("metrics").is_none());
+    }
+}
+
+#[test]
+fn a_denial_has_the_same_exit_code_and_call_id_in_the_trajectory() {
+    let d = tempfile::tempdir().unwrap();
+    let out = nexo(
+        d.path(),
+        &[
+            "-p",
+            r#"tool:bash {"command":"echo hi"}"#,
+            "--disallowed-tools",
+            "bash",
+            "--trajectory",
+            "out/t.json",
+            "--output-format",
+            "json",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(5), "{}", err(&out));
+    let stdout = lines(&out);
+    assert_eq!(stdout.len(), 1);
+    assert_eq!(stdout[0]["exit_code"], 5);
+    let t: serde_json::Value = serde_json::from_slice(&std::fs::read(d.path().join("out/t.json")).unwrap()).unwrap();
+    assert_eq!(t["final_metrics"]["extra"]["exit_code"], 5);
+    assert_eq!(t["final_metrics"]["extra"]["subtype"], stdout[0]["subtype"]);
+    let step = &t["steps"][1];
+    let result = &step["observation"]["results"][0];
+    assert_eq!(result["extra"]["is_error"], true);
+    assert_eq!(result["source_call_id"], step["tool_calls"][0]["tool_call_id"]);
+}
+
+#[test]
 fn output_format_stream_json_is_init_then_events_then_result() {
     let d = tempfile::tempdir().unwrap();
     std::fs::write(d.path().join("a.txt"), "hello file\n").unwrap();

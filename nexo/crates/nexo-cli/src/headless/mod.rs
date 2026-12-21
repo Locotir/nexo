@@ -103,6 +103,12 @@ pub struct Flags {
 }
 
 impl Flags {
+    pub(crate) fn trajectory_path(&self) -> Option<PathBuf> {
+        self.trajectory
+            .clone()
+            .or_else(|| std::env::var_os("NEXO_ATIF_PATH").filter(|p| !p.is_empty()).map(PathBuf::from))
+    }
+
     /// Whether any flag was given (they are refused without --print).
     pub fn any(&self) -> bool {
         self.output_format.is_some()
@@ -225,9 +231,6 @@ fn end_request(
         }
     }
     let result = run.result(code, &text, structured, problem);
-    if let Some(a) = run.atif.as_mut() {
-        a.finish(code, result.get("error").and_then(Value::as_str).map(String::from));
-    }
     run.last_kept = run.keeps_jobs;
     if fmt == Fmt::StreamJson {
         line(&result);
@@ -267,9 +270,9 @@ fn apply_bare(config: &mut nexo_core::Config) {
     config.mcp.clear();
 }
 
-fn usage(msg: &str) -> anyhow::Result<i32> {
-    eprintln!("nexo: {msg}");
-    Ok(EXIT_USAGE)
+/// Failures after argument parsing but before the agent loop also replace a previous run's file.
+pub(crate) fn startup_trajectory(path: &Path, code: i32, message: &str) {
+    atif::AtifRecorder::at(path).finish(code, Some(message.to_string()));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -283,6 +286,14 @@ pub async fn run(
     flags: Flags,
 ) -> anyhow::Result<i32> {
     use std::io::Write as _;
+    let trajectory = flags.trajectory_path();
+    let usage = |msg: &str| {
+        eprintln!("nexo: {msg}");
+        if let Some(path) = &trajectory {
+            startup_trajectory(path, EXIT_USAGE, msg);
+        }
+        Ok(EXIT_USAGE)
+    };
     let prompt = match request_text(prompt, flags.prompt_file.as_deref()) {
         Ok(p) => p,
         Err(e) => return usage(&e),
@@ -428,11 +439,6 @@ pub async fn run(
     let reach = config.providers.get(&picked.provider).map(|p| unreachable_note(&picked.provider, &p.base_url));
     let mut run = Run::new(fmt, tools, nexo_agent::context::from_config(&config.context).recall(), reach);
     run.quiet_text = schema.is_some();
-    // `NEXO_ATIF_PATH` serves a caller that can set the environment but not the command line
-    let trajectory = flags
-        .trajectory
-        .clone()
-        .or_else(|| std::env::var_os("NEXO_ATIF_PATH").filter(|p| !p.is_empty()).map(PathBuf::from));
     run.atif = trajectory.map(|p| atif::AtifRecorder::at(&p));
     let mut stdin_rx = stream_in.then(stdin_lines);
     let mut busy = false;
@@ -605,7 +611,7 @@ pub async fn run(
         _ if agent_gone && last.is_none() => Some("the agent stopped before it answered".to_string()),
         _ => None,
     };
-    // the trajectory's last word: how the whole run ended (a request's end wrote its own already)
+    // The trajectory covers the whole run, including input streams with more than one request.
     if let Some(a) = run.atif.as_mut() {
         let code = if failed.is_some() { EXIT_FAILED } else { late_exit(exit) };
         let said = last.as_ref().and_then(|v| v.get("error")).and_then(Value::as_str).map(String::from);

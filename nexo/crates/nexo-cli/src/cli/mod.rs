@@ -121,12 +121,17 @@ pub async fn main() -> i32 {
         }
     }
     let print_fmt = args.prompt.is_some().then(|| crate::headless::format_asked(&args.headless, args.json));
+    let trajectory = print_fmt.and_then(|_| args.headless.trajectory_path());
     match run(args).await {
         Ok(code) => code,
         Err(e) => {
             eprintln!("nexo: {e:#}");
             if let Some(fmt) = print_fmt {
-                crate::headless::print_startup_error(fmt, &format!("{e:#}"));
+                let message = format!("{e:#}");
+                if let Some(path) = trajectory {
+                    crate::headless::startup_trajectory(&path, crate::headless::EXIT_FAILED, &message);
+                }
+                crate::headless::print_startup_error(fmt, &message);
             }
             1
         }

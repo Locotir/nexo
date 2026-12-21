@@ -1,7 +1,7 @@
 //! `--trajectory PATH`: the run as an ATIF trajectory (Agent Trajectory Interchange Format, the JSON Harbor and
-//! the Harness Leaderboard read). Step 1 is the request; each model call is one agent step with its text,
-//! reasoning, tool calls, the results of those calls and what the call cost. The file is rewritten after each step
-//! and at every end of the run, so a run that is killed still leaves a valid prefix.
+//! the Harness Leaderboard read). Step 1 is the request; each model reply is one agent step with its text,
+//! reasoning, tool calls, the results of those calls and what the call cost. Atomic checkpoints leave a valid prefix if the
+//! run is killed; a normal or interrupted exit writes the whole run.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -155,6 +155,7 @@ pub(super) struct AtifRecorder {
     session_id: String,
     model: String,
     steps: Vec<Step>,
+    next_checkpoint: usize,
     /// A request of this run is under way: what came before (a resumed session's replay) is history.
     live: bool,
     /// The session's spend as the last `Usage` event gave it: those events carry the running total.
@@ -242,6 +243,7 @@ impl AtifRecorder {
             session_id: String::new(),
             model: String::new(),
             steps: Vec::new(),
+            next_checkpoint: 1,
             live: false,
             last_cost: 0.0,
             pending: Spent::default(),
@@ -277,10 +279,20 @@ impl AtifRecorder {
         self.steps.last_mut().expect("just pushed")
     }
 
+    /// Checkpoint every step at first, then after another quarter of the history. Rewriting the whole
+    /// file on every turn would copy the earliest (possibly large) tool results hundreds of times.
+    fn checkpoint(&mut self) {
+        let n = self.steps.len();
+        if n >= self.next_checkpoint {
+            self.write();
+            self.next_checkpoint = n + (n / 4).max(1);
+        }
+    }
+
     /// A message the run sends in the person's place (the request, a schema retry, a line of the input stream).
     pub(super) fn user(&mut self, text: &str) {
         self.push(Source::User, text.to_string());
-        self.write();
+        self.checkpoint();
     }
 
     pub(super) fn on_event(&mut self, ev: &AgentEvent) {
@@ -290,6 +302,7 @@ impl AtifRecorder {
                 self.model = model.clone();
             }
             AgentEvent::SessionChanged { session_id, .. } => self.session_id = session_id.clone(),
+            AgentEvent::ModelChanged { model, .. } => self.model.clone_from(model),
             AgentEvent::TurnStart { .. } => self.live = true,
             // a resumed session's replay sends the session's spend with nothing spent: the base the costs of this
             // run are counted from
@@ -313,9 +326,8 @@ impl AtifRecorder {
                     ("after_tokens", (*after_tokens).into()),
                 ]);
                 step.extra = Some(obj([("context_management", Value::Object(cm))]));
-                self.write();
+                self.checkpoint();
             }
-            AgentEvent::TurnEnd { .. } if self.live => self.write(),
             _ => {}
         }
     }
@@ -339,7 +351,7 @@ impl AtifRecorder {
         if let Some(s) = self.spent.last_mut() {
             *s = spent;
         }
-        self.write();
+        self.checkpoint();
     }
 
     /// A tool's result goes in the step whose call it answers.
@@ -368,8 +380,12 @@ impl AtifRecorder {
         });
     }
 
-    /// The request ended with `code` (see the exit codes); a later request of the same run may still add steps.
+    /// Only the end of the whole run gets an exit code, not each request of a stream.
     pub(super) fn finish(&mut self, code: i32, error: Option<String>) {
+        if self.steps.is_empty() {
+            // Harbor requires at least one step. Do not invent a request or model output on a startup error.
+            self.push(Source::System, "The run ended before the first request.".into());
+        }
         self.end = Some(End { code, error });
         self.write();
     }
@@ -451,23 +467,23 @@ impl AtifRecorder {
     }
 
     /// Writes the snapshot whole: to a file beside the target, then renamed over it, so a reader never sees half.
-    pub(super) fn write(&self) {
+    fn write(&self) {
         if let Err(e) = self.try_write() {
             eprintln!("nexo: --trajectory {}: {e}", self.path.display());
         }
     }
 
     fn try_write(&self) -> std::io::Result<()> {
-        let body = serde_json::to_vec_pretty(&self.snapshot()).map_err(std::io::Error::other)?;
-        if let Some(dir) = self.path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            std::fs::create_dir_all(dir)?;
+        let dir = self.path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        {
+            let mut out = std::io::BufWriter::new(&mut file);
+            serde_json::to_writer_pretty(&mut out, &self.snapshot()).map_err(std::io::Error::other)?;
+            out.flush()?;
         }
-        let name = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let tmp = self.path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-        std::fs::write(&tmp, body)?;
-        std::fs::rename(&tmp, &self.path).inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })
+        file.persist(&self.path)?;
+        Ok(())
     }
 }
 
@@ -635,6 +651,33 @@ mod tests {
         let kept = r.content.as_deref().unwrap().len();
         assert!(kept <= RESULT_CAP);
         assert_eq!(r.extra.as_ref().unwrap()["truncated_bytes"], (long.len() - kept) as u64);
+    }
+
+    #[test]
+    fn long_runs_checkpoint_less_often_but_finish_with_every_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rec = recorder(dir.path());
+        let mut checkpoints = 0;
+        for i in 1..=256 {
+            let before = rec.next_checkpoint;
+            if i == 128 {
+                rec.on_event(&AgentEvent::ModelChanged { provider: "p".into(), model: "m2".into() });
+            }
+            reply(&mut rec, "answer", &[]);
+            if before != rec.next_checkpoint {
+                checkpoints += 1;
+                let prefix = read(dir.path());
+                assert_eq!(prefix.steps.len(), i + 1);
+                assert!(prefix.final_metrics.unwrap().extra.is_none());
+            }
+        }
+        assert!((8..32).contains(&checkpoints), "{checkpoints} checkpoints");
+        rec.finish(0, None);
+        let t = read(dir.path());
+        assert_eq!(t.steps.len(), 257);
+        assert_eq!(t.steps[127].model_name.as_deref(), Some("m1"));
+        assert_eq!(t.steps[128].model_name.as_deref(), Some("m2"));
+        assert_eq!(t.final_metrics.unwrap().extra.unwrap()["exit_code"], 0);
     }
 
     #[test]
