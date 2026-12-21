@@ -32,12 +32,13 @@ Headless runs are saved as sessions but marked, so they stay out of `/resume`.
 | `--add-dir PATH` | One more folder the file tools may read and write without asking. Repeatable; it also works without `-p`, for the interactive screen; `/add-dir PATH` adds one mid-session. |
 | `--json-schema FILE\|JSON` | The final answer must be JSON that validates against the schema. |
 | `-i FILE`, `--image FILE` | Attach an image (PNG, JPEG, GIF or WebP) to the first request. Repeatable; it also works without `-p`. |
+| `--trajectory PATH` | Also write the run as an [ATIF](#trajectory-atif) trajectory to PATH. `NEXO_ATIF_PATH` does the same when the flag is absent. |
 | `--permission-mode`, `--yolo`, `--model`, `--provider`, `--cwd`, `--continue`, `--resume` | As in the interface. `--provider` alone runs that provider's own default model, not the model set for the previous one; `--model provider/model` switches the provider too. |
 | `-n TITLE`, `--name TITLE` | Name the session this run writes (or, with `--resume` or `--continue`, rename that one). Empty is refused with exit 2. |
 
 Nobody can be asked in a headless run: a tool call that needs permission is refused (the model sees "Permission denied") unless the mode is `yolo` or an allow rule covers it.
 
-`--output-format`, `--input-format`, `--max-turns`, `--max-budget-usd`, `--bare`, `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt`, `--json-schema`, `--effort` and `--prompt-file` are refused (exit 2) without `-p`.
+`--output-format`, `--input-format`, `--max-turns`, `--max-budget-usd`, `--bare`, `--allowed-tools`, `--disallowed-tools`, `--append-system-prompt`, `--json-schema`, `--effort`, `--prompt-file` and `--trajectory` are refused (exit 2) without `-p`.
 
 ## Exit codes
 
@@ -120,6 +121,20 @@ A request does not end while a background job (`bash` with `background: true`, o
 ## Schema
 
 `--json-schema` takes a file path or inline JSON (anything starting with `{`). The model is asked to answer with only JSON matching the schema. If the answer does not validate, it is sent back once, in the same session, with the errors. A second miss exits 3. The checker covers `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `anyOf`, `oneOf`, `allOf`, `not` and local `$ref`; other keywords (such as `pattern` and `format`) are ignored.
+
+## Trajectory (ATIF)
+
+`--trajectory PATH` (or `NEXO_ATIF_PATH=PATH`) writes the run as an [ATIF](https://github.com/harbor-framework/harbor/blob/main/rfcs/0001-trajectory-format.md) v1.7 trajectory, the JSON format Harbor and the Harness Leaderboard read. Other output is unchanged.
+
+- Step 1 is the request. Each later message the run sends (an input-stream line, the schema retry) is a `user` step too.
+- Each model reply is one `agent` step: its text, its reasoning when the provider returns it, and its tool calls with their ids and arguments.
+- The results of those calls go in the same step's `observation`. A result over 256 KiB is cut, and `extra.truncated_bytes` says how much was left out. A call that never ran (turn limit, spend limit, Ctrl+C, an error) gets the result `not run: <reason>`.
+- `metrics` on agent steps: `prompt_tokens` counts all input tokens, cached ones included; `cached_tokens` is the cache read; `cost_usd` is what that step's model calls cost. Reasoning tokens are in `metrics.extra.reasoning_tokens`.
+- `final_metrics` sums the steps. Its `extra` has the result's `subtype`, `stop_reason` and `exit_code`.
+- A context compaction is a `system` step with `extra.context_management.type = "compaction"`.
+- The file is replaced whole (written beside it, then renamed) after each step and at every end, including exit 4, 6 and 130, so a run that is killed still leaves a valid file.
+
+Known gap: sub-agents (the `task` tool) are not embedded; their step has only the tool's own result. For leaderboard runs, take the tool away with `--disallowed-tools task`.
 
 ## Network switches
 

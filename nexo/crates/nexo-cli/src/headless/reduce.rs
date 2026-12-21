@@ -86,6 +86,8 @@ pub(super) struct Run {
     /// The jobs a request still waited for when the next message ended it: their follow-up is not the answer of a
     /// later request, so no later request waits for them. Ids of jobs still running.
     pub(super) carried: Vec<u32>,
+    /// `--trajectory`: the run recorded as an ATIF trajectory.
+    pub(super) atif: Option<super::atif::AtifRecorder>,
 }
 
 /// The tools the model is offered (as `turn::offered` hands them out) among `all`, for a window of `window`.
@@ -99,6 +101,19 @@ pub(super) fn offered_names(all: &[String], window: Option<u64>, plan: bool, rec
         })
         .cloned()
         .collect()
+}
+
+/// The result's `subtype` and `stop_reason` for a request that ended with `code`.
+pub(super) fn end_words(code: i32) -> (&'static str, &'static str) {
+    match code {
+        0 => ("success", "end_turn"),
+        EXIT_SCHEMA => ("error_schema", "end_turn"),
+        EXIT_MAX_TURNS => ("error_max_turns", "max_turns"),
+        EXIT_DENIED => ("error_permission_denied", "end_turn"),
+        EXIT_BUDGET => ("error_max_budget", "max_budget"),
+        EXIT_INTERRUPTED => ("interrupted", "interrupted"),
+        _ => ("error", "error"),
+    }
 }
 
 impl Run {
@@ -130,6 +145,7 @@ impl Run {
             keeps_jobs: false,
             last_kept: false,
             carried: Vec::new(),
+            atif: None,
         }
     }
 
@@ -392,15 +408,7 @@ impl Run {
 
     /// The result object, for a request that ended with `code`.
     pub(super) fn result(&self, code: i32, text: &str, structured: Option<Value>, error: Option<String>) -> Value {
-        let (subtype, stop) = match code {
-            0 => ("success", "end_turn"),
-            EXIT_SCHEMA => ("error_schema", "end_turn"),
-            EXIT_MAX_TURNS => ("error_max_turns", "max_turns"),
-            EXIT_DENIED => ("error_permission_denied", "end_turn"),
-            EXIT_BUDGET => ("error_max_budget", "max_budget"),
-            EXIT_INTERRUPTED => ("interrupted", "interrupted"),
-            _ => ("error", "error"),
-        };
+        let (subtype, stop) = end_words(code);
         let mut v = json!({
             "type": "result", "subtype": subtype, "is_error": code != 0, "exit_code": code,
             "result": text, "session_id": self.t.session_id, "model": self.t.model,

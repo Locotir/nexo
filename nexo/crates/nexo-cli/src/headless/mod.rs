@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 
 use crate::setup::{self, Picked};
 
+mod atif;
 mod input;
 mod output;
 mod reduce;
@@ -96,6 +97,9 @@ pub struct Flags {
     /// Attach an image to the first request; repeat for more (`nexo -i shot.png "why is this red?"`).
     #[arg(short = 'i', long, value_name = "FILE")]
     pub image: Vec<PathBuf>,
+    /// With --print: write the run as an ATIF trajectory (JSON) to this file, kept up to date as the run goes.
+    #[arg(long, value_name = "PATH")]
+    pub trajectory: Option<PathBuf>,
 }
 
 impl Flags {
@@ -112,6 +116,7 @@ impl Flags {
             || self.json_schema.is_some()
             || self.effort.is_some()
             || self.prompt_file.is_some()
+            || self.trajectory.is_some()
     }
 }
 
@@ -220,6 +225,9 @@ fn end_request(
         }
     }
     let result = run.result(code, &text, structured, problem);
+    if let Some(a) = run.atif.as_mut() {
+        a.finish(code, result.get("error").and_then(Value::as_str).map(String::from));
+    }
     run.last_kept = run.keeps_jobs;
     if fmt == Fmt::StreamJson {
         line(&result);
@@ -420,6 +428,12 @@ pub async fn run(
     let reach = config.providers.get(&picked.provider).map(|p| unreachable_note(&picked.provider, &p.base_url));
     let mut run = Run::new(fmt, tools, nexo_agent::context::from_config(&config.context).recall(), reach);
     run.quiet_text = schema.is_some();
+    // `NEXO_ATIF_PATH` serves a caller that can set the environment but not the command line
+    let trajectory = flags
+        .trajectory
+        .clone()
+        .or_else(|| std::env::var_os("NEXO_ATIF_PATH").filter(|p| !p.is_empty()).map(PathBuf::from));
+    run.atif = trajectory.map(|p| atif::AtifRecorder::at(&p));
     let mut stdin_rx = stream_in.then(stdin_lines);
     let mut busy = false;
     let mut sent_any = true;
@@ -445,6 +459,9 @@ pub async fn run(
                     }
                 }
                 run.r = Req::default();
+                if let Some(a) = run.atif.as_mut() {
+                    a.user(&msg);
+                }
                 // the jobs of an earlier request are named by this one's waiting line and, if it ends the run, killed
                 run.keeps_jobs = false;
                 job_wait = false;
@@ -468,6 +485,9 @@ pub async fn run(
                 stop = Box::pin(nexo_core::signals::stop());
                 interrupts += 1;
                 if interrupts > 1 {
+                    if let Some(a) = run.atif.as_mut() {
+                        a.finish(EXIT_INTERRUPTED, None);
+                    }
                     nexo_agent::audit::close_all();
                     std::process::exit(EXIT_INTERRUPTED);
                 }
@@ -488,6 +508,9 @@ pub async fn run(
             }
             ev = handle.events.recv() => {
                 let Some(ev) = ev else { agent_gone = true; break 'main };
+                if let Some(a) = run.atif.as_mut() {
+                    a.on_event(&ev);
+                }
                 if !busy && run.has_carried() && matches!(ev, AgentEvent::Preparing { .. }) {
                     // a job an earlier request left running ended while no request is open: its turn is a request
                     run.r = Req::default();
@@ -569,6 +592,9 @@ pub async fn run(
     };
     let Some(stopped) = stopped else {
         // another request to stop while the agent winds down: the same as the second Ctrl+C, no more waiting
+        if let Some(a) = run.atif.as_mut() {
+            a.finish(EXIT_INTERRUPTED, None);
+        }
         nexo_agent::audit::close_all();
         std::process::exit(EXIT_INTERRUPTED);
     };
@@ -579,6 +605,12 @@ pub async fn run(
         _ if agent_gone && last.is_none() => Some("the agent stopped before it answered".to_string()),
         _ => None,
     };
+    // the trajectory's last word: how the whole run ended (a request's end wrote its own already)
+    if let Some(a) = run.atif.as_mut() {
+        let code = if failed.is_some() { EXIT_FAILED } else { late_exit(exit) };
+        let said = last.as_ref().and_then(|v| v.get("error")).and_then(Value::as_str).map(String::from);
+        a.finish(code, failed.clone().or(said));
+    }
     let mut out = std::io::stdout().lock();
     if let Some(e) = failed {
         match fmt {
