@@ -38,7 +38,7 @@ mod vendors_pin;
 pub mod wire;
 mod wire_report;
 
-pub use client::{registry, Client, Registry};
+pub use client::{registry, unusable, Client, Registry};
 pub use nexo_http::build_client;
 pub use presets::presets;
 

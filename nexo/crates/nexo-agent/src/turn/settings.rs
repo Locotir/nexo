@@ -62,7 +62,7 @@ async fn switch_model(state: &Shared, provider: Option<String>, model: String) -
 /// A session opened again goes back to the provider and model it last used, by the same path as `/model`,
 /// when that provider is usable now and lists the model (what the model picker offers). Otherwise the
 /// model in use stays and one line says so. With `pinned` (the launch named a provider or model) the
-/// launch wins and the session records what it runs on now.
+/// launch wins and the session records what it runs on now, unless that is a provider with no model yet.
 pub(super) async fn restore_model(state: &Shared, pinned: bool) {
     let (provider, model) = {
         let mut st = state.lock().await;
@@ -72,12 +72,12 @@ pub(super) async fn restore_model(state: &Shared, pinned: bool) {
             return;
         }
         if pinned {
-            let _ = st.session.record_model(&now.0, &now.1);
+            if !now.1.is_empty() {
+                let _ = st.session.record_model(&now.0, &now.1);
+            }
             return;
         }
-        let usable = nexo_providers::modellist::choices(&st.config).iter().any(|(cp, cm)| *cp == p && *cm == m)
-            && st.config.check_model(&p, &m).is_ok();
-        if !usable {
+        if !setup::offered(&st.config, &p, &m) {
             let line =
                 format!("this session last used {p}/{m}, which is not available now; staying on {}/{}", now.0, now.1);
             notice(&st.events, Level::Info, line);

@@ -260,8 +260,9 @@ impl App {
         app.read_branch();
         app.push_welcome();
         // a provider that cannot be used yet (no key, no login, no server found): the home asks for a setup
-        // (no provider chosen at all is the same: the name stays empty until one is set up)
+        // (no provider chosen at all is the same: the name stays empty until one is set up; so is one with no model)
         app.locked = app.opts.provider.is_empty()
+            || app.opts.model.is_empty()
             || app
                 .opts
                 .providers

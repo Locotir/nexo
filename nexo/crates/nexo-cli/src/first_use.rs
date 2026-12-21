@@ -62,6 +62,43 @@ pub fn unknown_provider(cwd: &Path, cfg: &Config) -> Option<String> {
     ))
 }
 
+/// The file where a key of `[providers.name]` reads its value, or an empty list, for the first of `keys` one says; the
+/// project's before the user's. When neither says any (the key is missing, or ignored in a project that is not
+/// trusted) it is the one with the table, the user's first.
+fn provider_source(cwd: &Path, name: &str, keys: &[(&str, &str)]) -> PathBuf {
+    let user = nexo_core::paths::user_config_file();
+    let files: Vec<PathBuf> = nexo_core::paths::project_config_file(cwd).into_iter().chain([user.clone()]).collect();
+    let table = |p: &Path| {
+        let doc = std::fs::read_to_string(p).ok()?.parse::<toml_edit::DocumentMut>().ok()?;
+        doc.get("providers")?.get(name).cloned()
+    };
+    let says = |p: &Path, key: &str, value: &str| {
+        let set = table(p).and_then(|t| t.get(key).cloned());
+        set.is_some_and(|v| v.as_str() == Some(value) || v.as_array().is_some_and(|a| a.is_empty()))
+    };
+    let file = keys.iter().find_map(|&(key, value)| files.iter().find(|p| says(p.as_path(), key, value)));
+    file.or_else(|| files.iter().rev().find(|p| table(p.as_path()).is_some())).cloned().unwrap_or(user)
+}
+
+/// What keeps the provider `name` from being asked anything, with its file and table: a protocol or an
+/// address that cannot work, or no model. Each would only fail at the first request, with a message that names no key.
+pub fn unusable_provider(cwd: &Path, cfg: &Config, name: &str, model: &str) -> Option<String> {
+    let p = cfg.providers.get(name)?;
+    let why = nexo_providers::unusable(p).or_else(|| {
+        model.is_empty().then(|| "has no model; set `model = \"...\"` in the configuration or pass --model".into())
+    })?;
+    // `unusable` starts with the key; a provider with no model is looked for by an emptied list, then by its address
+    let keys = [("protocol", p.protocol.as_str()), ("base_url", p.base_url.as_str()), ("models", "")];
+    let file = if why.starts_with("protocol") {
+        provider_source(cwd, name, &keys[..1])
+    } else if why.starts_with("base_url") {
+        provider_source(cwd, name, &keys[1..2])
+    } else {
+        provider_source(cwd, name, &[keys[2], keys[1]])
+    };
+    Some(format!("{}: [providers.{name}] {why}", file.display()))
+}
+
 /// The warning for a setting whose value is a word from a fixed list that the runtime reads leniently
 /// (anything else becomes the default without a message). The comparison ignores case and padding,
 /// as the readers do, unless `exact` is set.
@@ -232,6 +269,32 @@ mod tests {
         let known = vec!["anthropic".to_string(), "ollama".to_string()];
         assert_eq!(did_you_mean("anthropc", &known), "did you mean \"anthropic\"?");
         assert!(did_you_mean("nosuch", &known).starts_with("known providers: anthropic, ollama"));
+    }
+
+    #[test]
+    fn a_provider_with_no_protocol_or_address_is_named_and_the_presets_are_fine() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = Config { providers: nexo_providers::presets(), ..Default::default() };
+        for name in cfg.providers.keys() {
+            assert_eq!(unusable_provider(dir.path(), &cfg, name, "m"), None);
+        }
+        for (protocol, url, said) in [
+            ("openai", "http://localhost:1/v1", "protocol = \"openai\" is not one nexo speaks; accepted: anthropic"),
+            ("", "http://localhost:1/v1", "protocol = \"\""),
+            ("openai-chat", "", "base_url = \"\" is not an address"),
+            ("openai-chat", "localhost:1/v1", "base_url = \"localhost:1/v1\" is not an address"),
+        ] {
+            cfg.providers.insert("local".into(), nexo_core::ProviderConfig::new(protocol, url, None));
+            let why = unusable_provider(dir.path(), &cfg, "local", "m").unwrap();
+            assert!(why.contains("[providers.local] ") && why.contains(said), "{why}");
+        }
+        // an address the HTTP client takes is one, however it is written
+        for url in ["HTTP://localhost:1/v1", "Https://example.com"] {
+            cfg.providers.insert("local".into(), nexo_core::ProviderConfig::new("openai-chat", url, None));
+            assert_eq!(unusable_provider(dir.path(), &cfg, "local", "m"), None, "{url}");
+        }
+        let why = unusable_provider(dir.path(), &cfg, "local", "").unwrap();
+        assert!(why.contains("[providers.local] has no model"), "{why}");
     }
 
     #[test]

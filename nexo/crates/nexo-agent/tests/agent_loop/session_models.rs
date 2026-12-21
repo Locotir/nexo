@@ -117,31 +117,34 @@ async fn a_provider_that_is_no_longer_configured_falls_back_the_same_way() {
 
 #[tokio::test]
 async fn a_model_named_for_the_launch_wins_over_the_session() {
-    let d = test_tmpdir().unwrap();
-    let id = session_on_m2(d.path()).await;
-    data_dir();
-    let (handle, ends) = channels();
-    let setup = AgentSetup {
-        config: config(PermissionMode::Ask),
-        cwd: d.path().to_path_buf(),
-        provider: "mock".into(),
-        model: "m1".into(),
-        tools: tools(),
-        client: Scripted::new(vec![]),
-        resume: Some(id.clone()),
-        gate: None,
-        mail: None,
-        mcp: None,
-        model_pinned: true,
-    };
-    let task = tokio::spawn(nexo_agent::run(ends, setup));
-    let mut r = Running { handle, task };
-    ready_id(&mut r).await;
-    let evs = startup_events(&mut r).await;
-    assert!(!evs.iter().any(|e| matches!(e, AgentEvent::ModelChanged { .. })), "{evs:?}");
-    assert!(!evs.iter().any(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("not available"))));
-    r.stop().await;
-    assert_eq!(last_used(&id), ("mock".into(), "m1".into()), "the session now records what it ran on");
+    // a provider named with no model known for it runs on nothing yet: the session keeps its own to go back to
+    for (model, recorded) in [("m1", "m1"), ("", "m2")] {
+        let d = test_tmpdir().unwrap();
+        let id = session_on_m2(d.path()).await;
+        data_dir();
+        let (handle, ends) = channels();
+        let setup = AgentSetup {
+            config: config(PermissionMode::Ask),
+            cwd: d.path().to_path_buf(),
+            provider: "mock".into(),
+            model: model.into(),
+            tools: tools(),
+            client: Scripted::new(vec![]),
+            resume: Some(id.clone()),
+            gate: None,
+            mail: None,
+            mcp: None,
+            model_pinned: true,
+        };
+        let task = tokio::spawn(nexo_agent::run(ends, setup));
+        let mut r = Running { handle, task };
+        ready_id(&mut r).await;
+        let evs = startup_events(&mut r).await;
+        assert!(!evs.iter().any(|e| matches!(e, AgentEvent::ModelChanged { .. })), "{evs:?}");
+        assert!(!evs.iter().any(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("not available"))));
+        r.stop().await;
+        assert_eq!(last_used(&id), ("mock".into(), recorded.into()), "the session now records what it ran on");
+    }
 }
 
 #[tokio::test]

@@ -78,9 +78,7 @@ impl Runtime {
         // Select the saved model before Ready and the replay, using the same availability checks as /model.
         if replay && !model_pinned {
             let (p, m) = (&session.meta().provider, &session.meta().model);
-            if nexo_providers::modellist::choices(&config).iter().any(|(cp, cm)| cp == p && cm == m)
-                && config.check_model(p, m).is_ok()
-            {
+            if setup::offered(&config, p, m) {
                 provider = p.clone();
                 model = m.clone();
             }
