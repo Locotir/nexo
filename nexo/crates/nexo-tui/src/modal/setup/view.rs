@@ -104,15 +104,26 @@ impl Setup {
                 }
                 if let Some((url, code)) = &self.prompt {
                     lines.push(Line::default());
-                    // the host only; the whole link is long, and `c` copies it
-                    lines.push(Line::from(vec![
-                        Span::styled("opened ", dim),
-                        Span::styled(host_of(url).to_string(), theme.style(theme.accent)),
+                    // the whole link is long, and `c` copies it; a page that takes a code can be typed elsewhere
+                    let page = if code.is_empty() { host_of(url) } else { page_of(url) };
+                    let row = Line::from(vec![
+                        Span::styled("open ", dim),
+                        Span::styled(page.to_string(), theme.style(theme.accent)),
                         Span::styled(" in your browser · c copies the link", dim),
-                    ]));
+                    ]);
+                    let fits = row.width() <= w;
+                    if fits {
+                        lines.push(row);
+                    } else {
+                        // the page whole, and the hint in the place of the empty line
+                        say(&mut lines, page, theme.style(theme.accent));
+                        say(&mut lines, "c copies the link", dim);
+                    }
                     if !code.is_empty() {
                         let spaced = code.chars().map(String::from).collect::<Vec<_>>().join(" ");
-                        lines.push(Line::default());
+                        if fits {
+                            lines.push(Line::default());
+                        }
                         lines.push(Line::from(vec![
                             Span::styled("type this code  ", dim),
                             Span::styled(spaced, theme.bold(theme.accent)),
