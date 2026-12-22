@@ -2,6 +2,11 @@ use super::*;
 
 #[tokio::test]
 async fn a_message_sent_to_a_running_sub_agent_reaches_only_that_sub_agent() {
+    check_person_delivery(None).await;
+    check_person_delivery(Some("[background jobs ended]\n- job 1 done")).await;
+}
+
+async fn check_person_delivery(pasted: Option<&str>) {
     let d = test_tmpdir().unwrap();
     let client = Scripted::new(
         vec![
@@ -16,6 +21,10 @@ async fn a_message_sent_to_a_running_sub_agent_reaches_only_that_sub_agent() {
     );
     let mut r = start(client.clone(), config(PermissionMode::Auto), d.path()).await;
     let id = held_sub_agent(&mut r, &client).await;
+    // Even a pasted job report came from the person here, not from the harness.
+    if let Some(report) = pasted {
+        r.send(AgentCommand::SubSubmit { id: id.clone(), text: report.into() });
+    }
     r.send(AgentCommand::SubSubmit { id: id.clone(), text: "SECRET-NUDGE-42 check b too".into() });
     r.sync().await;
     release(d.path(), "go");
@@ -32,6 +41,9 @@ async fn a_message_sent_to_a_running_sub_agent_reaches_only_that_sub_agent() {
     let last = reqs[1].messages.last().unwrap();
     assert_eq!(last.role, nexo_core::message::Role::User);
     assert!(texts(last).contains("SECRET-NUDGE-42 check b too"), "{last:?}");
+    if let Some(report) = pasted {
+        assert!(texts(last).contains(report), "{last:?}");
+    }
     assert!(last.is_person(), "{last:?}");
     // the main agent never saw it: not in any request, not in the end note
     for (i, req) in client.main_requests().iter().enumerate() {

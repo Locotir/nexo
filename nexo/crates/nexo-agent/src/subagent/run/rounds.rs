@@ -214,15 +214,26 @@ impl Run {
             // what a person wrote to this sub-agent joins it here, between its rounds
             let mut inbox_words = Vec::new();
             if let Some(s) = &self.sub {
-                for item in s.take_inbox() {
-                    let (text, person) = match &item {
-                        SubItem::Parent { text } => (from_parent(text), false),
-                        SubItem::Person { text } => (text.clone(), true),
+                let inbox = s.take_inbox();
+                // Keep one delivery together even when the parent wrote first: Chat joins its texts.
+                let from_person = inbox.iter().any(|i| matches!(i, SubItem::Person { .. }));
+                for item in inbox {
+                    let text = match &item {
+                        SubItem::Parent { text } => from_parent(text),
+                        SubItem::Person { text } if text.trim_start().starts_with("[background jobs ended]") => {
+                            format!("{}\n{text}", nexo_core::agent::PERSON_MARK)
+                        }
+                        SubItem::Person { text } => text.clone(),
                         _ => continue,
                     };
                     s.item(item);
                     inbox_words.push(Message::user(text.clone()));
-                    join_inbox(&mut messages, text, person);
+                    // A tool result or a job report would hide the person's words from the turn boundary.
+                    if from_person && messages.last().is_some_and(|m| !m.is_person()) {
+                        messages.push(Message::user(text));
+                    } else {
+                        join_person(&mut messages, text);
+                    }
                     history_ver = history_ver.wrapping_add(1);
                 }
             }
