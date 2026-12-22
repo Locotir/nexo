@@ -128,9 +128,66 @@ fn jobs() -> (Vec<JobInfo>, Vec<JobTail>) {
 }
 
 #[test]
-fn ended_and_running_jobs_captured_at_80_and_120_columns() {
+fn a_long_stop_reason_does_not_squeeze_other_titles() {
+    let (mut list, tails) = jobs();
+    let title = "cargo test --workspace --locked --all-targets";
+    list[1].label = title.into();
+    let mut a = app();
+    a.handle_agent(AgentEvent::Jobs { jobs: list.clone() });
+    a.open_jobs();
+    a.handle_agent(AgentEvent::JobTails { tails });
+    let running = |a: &mut App| draw(a, 120, 30).into_iter().find(|r| r.contains('◐')).unwrap();
+    let before = running(&mut a);
+    list[2].status = JobStatus::Done {
+        ok: false,
+        how: "stopped: a review judged it no longer worth waiting for".into(),
+    };
+    a.handle_agent(AgentEvent::Jobs { jobs: list });
+    let after = running(&mut a);
+    assert!(after.contains(title), "{after}");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn identical_commands_show_their_own_descriptions_even_when_the_receipt_arrives_late() {
+    let (mut list, _) = jobs();
+    list.remove(0);
+    let command = "cd /project && ./tools/watch.sh";
+    for j in &mut list {
+        j.status = JobStatus::Running;
+        j.label = command.into();
+    }
+    let launch = |a: &mut App, id: u32, description: &str| {
+        let call = format!("launch-{id}");
+        a.handle_agent(AgentEvent::ToolCall {
+            name: "bash".into(),
+            id: call.clone(),
+            summary: command.into(),
+            args: serde_json::json!({"command": command, "description": description, "background": true}),
+        });
+        let output = nexo_core::tool::ToolOutput::ok(format!("Started background job {id}: `{command}`."));
+        a.handle_agent(AgentEvent::ToolDone { id: call, output, elapsed_ms: 2 });
+    };
+    let mut a = app();
+    launch(&mut a, 8, "Watch the release build");
+    a.handle_agent(AgentEvent::Jobs { jobs: list.clone() });
+    a.open_jobs();
+    draw(&mut a, 80, 24);
+    launch(&mut a, 9, "Watch the test run");
+    for w in [80, 120, 200] {
+        let rows = draw(&mut a, w, 24);
+        let row = |id| rows.iter().find(|r| r.contains(&format!("◐ {id} "))).unwrap();
+        assert!(row(8).contains("Watch the release build"), "{}", row(8));
+        assert!(row(9).contains("Watch the test run"), "{}", row(9));
+        assert!(rows.iter().any(|r| r.contains(command)), "{}", rows.join("\n"));
+        a.handle_agent(AgentEvent::Jobs { jobs: list.clone() });
+    }
+}
+
+#[test]
+fn ended_and_running_jobs_captured_at_80_120_and_200_columns() {
     let mut out = String::new();
-    for (w, ascii) in [(40u16, true), (80, false), (120, false)] {
+    for (w, ascii) in [(40u16, true), (60, false), (80, false), (120, false), (200, false)] {
         let draw = |a: &mut App, w, h| if ascii { draw_ascii(a, w, h) } else { draw(a, w, h) };
         let mode = if ascii { " ascii" } else { "" };
         // the line a request nexo started when jobs ended: folded, then opened
