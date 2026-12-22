@@ -214,8 +214,10 @@ impl Exchange {
                     if let (Some(x), Ok(bytes)) = (ex.as_mut(), &chunk) {
                         x.raw.extend_from_slice(bytes);
                     }
-                    if let (Err(e), Some(x)) = (&chunk, ex.take()) {
-                        x.finish(Some(e.clone()));
+                    if let Err(e) = &chunk {
+                        if let Some(x) = ex.take() {
+                            x.finish(Some(e.clone()));
+                        }
                     }
                     Some((chunk, (body, ex)))
                 }
@@ -240,8 +242,7 @@ impl Exchange {
         write_private(&self.dir.join(format!("{n:04}-response.sse")), &self.raw);
         let text = String::from_utf8_lossy(&self.raw);
         let (reply, usage, stop) = read_stream(&text);
-        let error =
-            error.or_else(|| (dropped && stop.is_none()).then(|| "stream ended early (interrupted)".to_string()));
+        let error = error.or_else(|| cut_short(&text, stop.is_some(), dropped).map(str::to_string));
         if !reply.is_empty() {
             write_private(&self.dir.join(format!("{n:04}-reply.txt")), reply.as_bytes());
         }
@@ -487,12 +488,28 @@ fn read_stream(raw: &str) -> (String, Value, Option<String>) {
             "/response/status",
             "/error/message",
         ] {
-            if let Some(s) = e.pointer(p).and_then(Value::as_str) {
+            // Responses names its status from the first event on: these two are no end
+            if let Some(s) = e.pointer(p).and_then(Value::as_str).filter(|s| !matches!(*s, "in_progress" | "queued")) {
                 stop = Some(s.to_string());
             }
         }
     }
     (reply, Value::Object(usage), stop)
+}
+
+/// Why an answer that came without an error is not whole: nexo let go of it, or the connection closed, before it said
+/// it stopped. Gemini may close without saying so, as its parser accepts; a body that is no stream has no such end.
+fn cut_short(raw: &str, stopped: bool, dropped: bool) -> Option<&'static str> {
+    let mut data = raw.lines().filter_map(|l| l.strip_prefix("data:")).map(str::trim).peekable();
+    let stream = data.peek().is_some();
+    if stopped || data.any(|d| d == "[DONE]") {
+        None
+    } else if dropped {
+        Some("stream ended early (interrupted)")
+    } else {
+        (stream && !raw.contains("\"candidates\""))
+            .then_some("the connection closed before the reply was complete (truncated)")
+    }
 }
 
 // ---------------------------------------------------------------- keys never written
@@ -719,6 +736,23 @@ mod tests {
         assert_eq!((text.as_str(), usage["prompt_tokens"].as_u64(), stop.as_deref()), ("ok", Some(5), Some("stop")));
         let (_, _, stop) = read_stream("{\"error\":{\"message\":\"prompt is too long\"}}");
         assert_eq!(stop.as_deref(), Some("prompt is too long"));
+    }
+
+    #[test]
+    fn an_answer_cut_before_its_end_is_an_error_and_a_whole_one_is_not() {
+        let cut = |raw: &str, dropped| cut_short(raw, read_stream(raw).2.is_some(), dropped);
+        let delta = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n";
+        let created = "data: {\"type\":\"response.created\",\"response\":{\"status\":\"in_progress\"}}\n\n";
+        for raw in [delta, created] {
+            assert!(cut(raw, false).is_some_and(|e| e.contains("truncated")), "{raw}");
+            assert!(cut(raw, true).is_some_and(|e| e.contains("interrupted")), "{raw}");
+        }
+        for end in ["data: [DONE]\n\n", "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"] {
+            let whole = format!("{delta}{end}");
+            assert_eq!((cut(&whole, false), cut(&whole, true)), (None, None), "{end}");
+        }
+        assert_eq!(cut("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}\n\n", false), None);
+        assert_eq!(cut("{\"object\":\"chat.completion\"}", false), None);
     }
 
     #[test]
