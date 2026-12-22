@@ -11,13 +11,16 @@ use super::blocks::{fmt_k, fmt_ms};
 use super::wrap::width;
 use crate::theme::Theme;
 
+/// Programs whose first argument is the script that does the work.
+pub(crate) const INTERPRETERS: [&str; 7] = ["python", "python3", "node", "ruby", "bash", "sh", "zsh"];
+
 /// A short shell label when a call has no description. Name a script rather than its interpreter.
 pub(crate) fn shell_name(line: &str) -> String {
     let cmd = line.rsplit("&&").next().unwrap_or(line);
     let mut words = cmd.split_whitespace();
     let prog = words.next().unwrap_or("").rsplit('/').next().unwrap_or("");
     let Some(arg) = words.next().filter(|w| !w.starts_with('-')) else { return prog.to_string() };
-    if matches!(prog, "python" | "python3" | "node" | "ruby" | "bash" | "sh" | "zsh") {
+    if INTERPRETERS.contains(&prog) {
         let file = arg.trim_matches(['\'', '"']).rsplit('/').next().unwrap_or("");
         if !file.is_empty() {
             return file.to_string();

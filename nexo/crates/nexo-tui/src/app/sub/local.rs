@@ -13,6 +13,7 @@ impl App {
         match ev {
             AgentEvent::SubState { info } => self.sub_state(info),
             AgentEvent::Sub { id, item } => {
+                self.job_names.note_sub(&id, &item);
                 let Some(r) = self.sub_runs.iter_mut().find(|r| r.info.id == id) else { return };
                 let line = if let SubItem::Call { name, summary, .. } = &item {
                     let name = crate::render::wrap::one_line(name);
@@ -103,6 +104,9 @@ impl App {
 
     pub(super) fn sub_state(&mut self, info: SubInfo) {
         let id = info.id.clone();
+        if !info.state.running() {
+            self.job_names.run_ended(&id);
+        }
 
         // the state of a run the app knows, unchanged: the agent sends that after a lag
         let mut resync = false;

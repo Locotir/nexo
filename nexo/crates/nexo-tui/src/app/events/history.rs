@@ -350,6 +350,10 @@ impl App {
     /// Index file changes and shell launches from either live or replayed results.
     pub(in crate::app) fn note_change(&mut self, i: usize) {
         let Some(Block::Tool { name, args, output: Some(out), .. }) = self.blocks.get(i) else { return };
+        // a replayed call started its job in another run, where the numbers were others
+        if name == "bash" && !self.looks.get(i).is_some_and(|l| l.replayed) {
+            self.job_names.note(args, &out.content);
+        }
         match &out.display {
             ToolDisplay::Diff { path, old, new, .. } => {
                 let (a, d) = diff::stats(old, new);
@@ -358,12 +362,7 @@ impl App {
             }
             _ if name == "bash" && !out.is_error && args.get("background").and_then(|v| v.as_bool()) == Some(true) => {
                 // Only the launcher's receipt, never text a foreground command printed.
-                if let Some(id) = out
-                    .content
-                    .strip_prefix("Started background job ")
-                    .and_then(|s| s.split_once(": `"))
-                    .and_then(|(id, _)| id.parse::<u32>().ok())
-                {
+                if let Some(id) = crate::jobs_view::started_job(&out.content) {
                     let launches = self.tasks.launches.entry(id).or_default();
                     if launches.last() != Some(&i) {
                         launches.push(i);

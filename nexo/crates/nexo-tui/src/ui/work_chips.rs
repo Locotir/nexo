@@ -44,12 +44,7 @@ pub(crate) fn job_name(j: &JobInfo) -> String {
 
 impl App {
     pub(crate) fn job_title(&self, j: &JobInfo) -> String {
-        if j.kind == JobKind::Shell {
-            if let Some(title) = self.job_description(j.id, &j.label, self.blocks.len()) {
-                return title;
-            }
-        }
-        job_name(j)
+        self.job_names.of(j).map_or_else(|| job_name(j), str::to_string)
     }
 }
 

@@ -191,6 +191,8 @@ pub struct App {
     pub hint_hits: Vec<(Rect, HintHit)>,
     /// The background jobs, as the agent last listed them.
     pub jobs: Vec<nexo_core::jobs::JobInfo>,
+    /// What the calls that started them say they do.
+    pub(crate) job_names: crate::jobs_view::JobNames,
     /// The latest monitor snapshot and its bounded output tails.
     pub monitor_ids: Vec<u32>,
     pub monitor_states: Vec<(u32, nexo_core::agent::MonitorStatus)>,

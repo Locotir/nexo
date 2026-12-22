@@ -69,6 +69,7 @@ impl App {
             queue_rows: Vec::new(),
             hint_hits: Vec::new(),
             jobs: Vec::new(),
+            job_names: Default::default(),
             monitor_ids: Vec::new(),
             monitor_states: Vec::new(),
             monitors: Vec::new(),

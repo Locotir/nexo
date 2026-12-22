@@ -1,6 +1,6 @@
 //! Text captures of how ended and running background jobs look: the line nexo starts a request with when jobs
-//! end (folded, then opened) and the `/jobs` window. Written only when `NEXO_JOBS_SHOTS` names a file; the test
-//! itself checks that nothing is drawn past the screen's edge.
+//! end (folded, then opened) and the `/jobs` window. Written only when `NEXO_JOBS_SHOTS` names a file (the long
+//! session in colour, as terminal bytes, beside it); the tests check that nothing is drawn past the screen's edge.
 
 use std::path::PathBuf;
 
@@ -10,7 +10,8 @@ use nexo_core::message::Message;
 use nexo_tui::render::blocks::Block;
 use nexo_tui::ui::rows_of;
 use nexo_tui::{draw_frame, App, TuiOptions};
-use ratatui::backend::TestBackend;
+use ratatui::backend::{Backend, CrosstermBackend, TestBackend};
+use ratatui::buffer::Buffer;
 use ratatui::Terminal;
 use tokio::sync::mpsc;
 
@@ -133,15 +134,14 @@ fn a_long_stop_reason_does_not_squeeze_other_titles() {
     let title = "cargo test --workspace --locked --all-targets";
     list[1].label = title.into();
     let mut a = app();
+    a.fx.clock = Some(std::time::Instant::now());
     a.handle_agent(AgentEvent::Jobs { jobs: list.clone() });
     a.open_jobs();
     a.handle_agent(AgentEvent::JobTails { tails });
     let running = |a: &mut App| draw(a, 120, 30).into_iter().find(|r| r.contains('◐')).unwrap();
     let before = running(&mut a);
-    list[2].status = JobStatus::Done {
-        ok: false,
-        how: "stopped: a review judged it no longer worth waiting for".into(),
-    };
+    list[2].status =
+        JobStatus::Done { ok: false, how: "stopped: a review judged it no longer worth waiting for".into() };
     a.handle_agent(AgentEvent::Jobs { jobs: list });
     let after = running(&mut a);
     assert!(after.contains(title), "{after}");
@@ -157,23 +157,12 @@ fn identical_commands_show_their_own_descriptions_even_when_the_receipt_arrives_
         j.status = JobStatus::Running;
         j.label = command.into();
     }
-    let launch = |a: &mut App, id: u32, description: &str| {
-        let call = format!("launch-{id}");
-        a.handle_agent(AgentEvent::ToolCall {
-            name: "bash".into(),
-            id: call.clone(),
-            summary: command.into(),
-            args: serde_json::json!({"command": command, "description": description, "background": true}),
-        });
-        let output = nexo_core::tool::ToolOutput::ok(format!("Started background job {id}: `{command}`."));
-        a.handle_agent(AgentEvent::ToolDone { id: call, output, elapsed_ms: 2 });
-    };
     let mut a = app();
-    launch(&mut a, 8, "Watch the release build");
+    launch(&mut a, 8, command, "Watch the release build");
     a.handle_agent(AgentEvent::Jobs { jobs: list.clone() });
     a.open_jobs();
     draw(&mut a, 80, 24);
-    launch(&mut a, 9, "Watch the test run");
+    launch(&mut a, 9, command, "Watch the test run");
     for w in [80, 120, 200] {
         let rows = draw(&mut a, w, 24);
         let row = |id| rows.iter().find(|r| r.contains(&format!("◐ {id} "))).unwrap();
@@ -228,5 +217,181 @@ fn ended_and_running_jobs_captured_at_80_120_and_200_columns() {
     }
     if let Ok(path) = std::env::var("NEXO_JOBS_SHOTS") {
         std::fs::write(path, out).unwrap();
+    }
+}
+
+/// Starts a shell job the way the agent does.
+fn launch(a: &mut App, id: u32, command: &str, description: &str) {
+    let call = format!("launch-{id}");
+    a.handle_agent(AgentEvent::ToolCall {
+        name: "bash".into(),
+        id: call.clone(),
+        summary: command.into(),
+        args: serde_json::json!({"command": command, "description": description, "background": true}),
+    });
+    let output = nexo_core::tool::ToolOutput::ok(format!("Started background job {id}: `{command}`."));
+    a.handle_agent(AgentEvent::ToolDone { id: call, output, elapsed_ms: 2 });
+}
+
+/// A long session: 25 jobs, most of them a script in one folder, some with a description.
+fn busy() -> App {
+    const S: u64 = 1000;
+    const M: u64 = 60 * S;
+    let ok = || JobStatus::Done { ok: true, how: "exit 0".into() };
+    let judged = "stopped: a review judged it no longer worth waiting for";
+    let rows: [(u32, &str, &str, JobStatus, u64, u64); 25] = [
+        (
+            45,
+            "~/project/tools/night/wait-ci-and-start.sh",
+            "Tell me when CI ends and start macOS",
+            JobStatus::Running,
+            9 * S,
+            0,
+        ),
+        (
+            44,
+            "~/project/tools/night/wait-delivery.sh",
+            "Tell me when a new delivery is ready",
+            JobStatus::Running,
+            2 * M + S,
+            0,
+        ),
+        (
+            43,
+            "~/project/tools/night/wait-delivery.sh",
+            "Tell me when the review of the parser is ready",
+            JobStatus::Running,
+            154 * S,
+            0,
+        ),
+        (40, "~/project/tools/night/watch-board.sh --every 60", "", JobStatus::Running, 513 * S, 0),
+        (
+            39,
+            "~/project/tools/night/wait-agent.sh docs",
+            "Tell me when the docs agent ends",
+            JobStatus::Running,
+            722 * S,
+            0,
+        ),
+        (42, "~/project/tools/night/wait-delivery.sh", "Tell me when a new delivery is ready", ok(), 20 * S, 5 * M),
+        (41, "~/project/tools/night/wait-delivery.sh", "Tell me when a new delivery is ready", ok(), 3 * M, 7 * M),
+        (38, "~/project/tools/night/wait-delivery.sh", "Tell me when a new delivery is ready", ok(), 25 * S, 12 * M),
+        (37, "~/project/tools/night/wait-delivery.sh", "", ok(), 45 * S, 14 * M),
+        (36, "exec /tmp/watch-ci.sh main", "Tell me when the checks of main are green", ok(), 603 * S, 15 * M),
+        (35, "~/project/tools/night/wait-delivery.sh", "Tell me when a new delivery is ready", ok(), 20 * S, 16 * M),
+        (34, "~/project/tools/night/wait-delivery.sh", "Tell me when a new delivery is ready", ok(), 803 * S, 17 * M),
+        (33, "~/project/tools/night/wait-delivery.sh", "构建完成后通知我，并把结果写进报告里", ok(), 170 * S, 18 * M),
+        (32, "cd ~/project/night && ./tools/merge.sh a b", "", ok(), 40 * S, 19 * M),
+        (31, "~/project/tools/night/wait-delivery.sh", "Tell me when a new delivery is ready", ok(), 186 * S, 20 * M),
+        (
+            30,
+            "for i in $(seq 1 200); do test -f done && break; sleep 20; done",
+            "",
+            JobStatus::Killed,
+            1327 * S,
+            21 * M,
+        ),
+        (
+            29,
+            "cd ~/project/night && ./tools/wait-agent.sh ui",
+            "Tell me when the interface agent ends",
+            JobStatus::Done { ok: false, how: judged.into() },
+            892 * S,
+            22 * M,
+        ),
+        (28, "cd ~/project/night && ./tools/bundle.sh", "Save a bundle of every branch", ok(), 150 * S, 23 * M),
+        (27, "cd ~/project/night && ./tools/check.sh", "Check the texts of the release", ok(), 70 * S, 24 * M),
+        (
+            26,
+            "cd ~/project/night && ./tools/push.sh group-a",
+            "Push group A when CI is green",
+            JobStatus::Done { ok: false, how: "exit 1".into() },
+            251 * S,
+            25 * M,
+        ),
+        (25, "cd ~/project/night && python3 tools/report.py --all", "", ok(), 100 * S, 28 * M),
+        (24, "cd ~/project/night && ./tools/check.sh", "Check the notes of the release", ok(), 115 * S, 31 * M),
+        (
+            23,
+            "Map the parser and list what its tests leave out",
+            "",
+            JobStatus::Done { ok: true, how: "reported".into() },
+            408 * S,
+            35 * M,
+        ),
+        (
+            22,
+            "for id in 101 102 103; do ./tools/wait-run.sh $id; done",
+            "Wait for the three runs",
+            ok(),
+            691 * S,
+            38 * M,
+        ),
+        (21, "cd ~/project/night && ./tools/sync.sh", "Copy the results to the server", ok(), 330 * S, 125 * M),
+    ];
+    let mut a = app();
+    let (mut list, mut tails) = (Vec::new(), Vec::new());
+    for (id, command, description, status, elapsed_ms, ago) in rows {
+        let kind = if id == 23 { JobKind::Agent } else { JobKind::Shell };
+        if !description.is_empty() {
+            launch(&mut a, id, command, description);
+        }
+        let text = match id {
+            45 => String::new(),
+            26 => "waiting for the checks of group-a\ncheck windows-1: failed\nnot pushed: 1 of 6 checks failed".into(),
+            _ => format!("started\nround 1 of job {id}\nround 2 of job {id}"),
+        };
+        let lines = text.lines().count();
+        tails.push(JobTail { id, ended_ago_ms: (!status.running()).then_some(ago), text });
+        list.push(JobInfo { id, kind, label: command.into(), status, elapsed_ms, lines, held: false });
+    }
+    a.handle_agent(AgentEvent::Jobs { jobs: list });
+    a.open_jobs();
+    a.handle_agent(AgentEvent::JobTails { tails });
+    a
+}
+
+#[test]
+fn a_long_session_reads_at_every_width() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let press = |a: &mut App, code| nexo_tui::event::key(a, KeyEvent::new(code, KeyModifiers::NONE));
+    let mut a = busy();
+    for (w, h) in [(80, 40), (120, 45), (200, 60)] {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        let start = std::time::Instant::now();
+        for _ in 0..200 {
+            draw_frame(&mut t, &mut a).unwrap();
+        }
+        eprintln!("jobs window with 25 jobs at {w}x{h}: {} us a frame", start.elapsed().as_micros() / 200);
+    }
+    for (w, h) in [(40u16, 30u16), (60, 40), (80, 40), (120, 45), (200, 60)] {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        press(&mut a, KeyCode::Home);
+        for (shot, code) in [("running", KeyCode::Home), ("failed", KeyCode::Down), ("last", KeyCode::End)] {
+            // the failed job is the twentieth row
+            for _ in 0..if shot == "failed" { 19 } else { 1 } {
+                press(&mut a, code);
+            }
+            draw_frame(&mut t, &mut a).unwrap();
+            let buf = t.backend().buffer();
+            let rows = rows_of(buf);
+            let text = rows.join("\n");
+            // both edges of the window are whole: no row, with wide characters or not, is pushed past them
+            let edge = |x: u16| (0..h).filter(|&y| buf[(x, y)].symbol() == "│").count();
+            let corner = |c: &str| (0..w).find(|&x| (0..h).any(|y| buf[(x, y)].symbol() == c)).expect(c);
+            let (left, right) = (edge(corner("╭")), edge(corner("╮")));
+            assert!(left > 10 && left == right, "{left} {right} at {w}:\n{text}");
+            let said = match shot {
+                "running" => ["◐ 45  Tell me when CI", "── 45 · shell · running", "-start.sh", "no output yet"],
+                "failed" => ["✗ 26  Push group A", "── 26 · shell · exit 1", "$ cd ~/project", "not pushed: 1 of 6"],
+                _ => ["✓ 21  Copy the results", "── 21 · shell · exit 0", "sync.sh", "round 2 of job 21"],
+            };
+            assert!(said.iter().all(|s| text.contains(s)), "{said:?} at {w}:\n{text}");
+            if let Some(path) = std::env::var_os("NEXO_JOBS_SHOTS") {
+                let mut bytes = b"\x1b[2J".to_vec();
+                CrosstermBackend::new(&mut bytes).draw(Buffer::empty(buf.area).diff(buf).into_iter()).unwrap();
+                std::fs::write(PathBuf::from(path).with_extension(format!("{shot}_{w}x{h}.ansi")), bytes).unwrap();
+            }
+        }
     }
 }
