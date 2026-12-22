@@ -214,8 +214,10 @@ impl Exchange {
                     if let (Some(x), Ok(bytes)) = (ex.as_mut(), &chunk) {
                         x.raw.extend_from_slice(bytes);
                     }
-                    if let (Err(e), Some(x)) = (&chunk, ex.take()) {
-                        x.finish(Some(e.clone()));
+                    if let Err(e) = &chunk {
+                        if let Some(x) = ex.take() {
+                            x.finish(Some(e.clone()));
+                        }
                     }
                     Some((chunk, (body, ex)))
                 }

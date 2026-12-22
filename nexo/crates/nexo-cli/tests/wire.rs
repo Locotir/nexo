@@ -4,6 +4,10 @@
 use std::io::{Read, Write};
 use std::process::Command;
 
+const DELTA: &str = "data: {\"choices\":[{\"delta\":{\"content\":\"wired reply\"}}]}\n\n";
+const END: &str = "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":77,\"completion_tokens\":3}}\n\n\
+                   data: [DONE]\n\n";
+
 /// A model server that answers `answers` POSTs with one OpenAI chat stream each (anything else: 404), and keeps
 /// the bodies it got.
 fn server(answers: usize) -> (u16, std::thread::JoinHandle<Vec<String>>) {
@@ -42,14 +46,14 @@ fn server(answers: usize) -> (u16, std::thread::JoinHandle<Vec<String>>) {
                 continue;
             }
             got.push(body);
-            let sse = "data: {\"choices\":[{\"delta\":{\"content\":\"wired reply\"}}]}\n\n\
-                       data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":77,\"completion_tokens\":3}}\n\n\
-                       data: [DONE]\n\n";
             let _ = write!(
                 s,
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{sse}",
-                sse.len()
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{DELTA}",
+                DELTA.len() + END.len()
             );
+            // Usage arrives in a later chunk, after the client has read the reply text.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            s.write_all(END.as_bytes()).unwrap();
         }
         got
     });
@@ -103,6 +107,7 @@ fn a_wired_request_is_kept_whole_with_its_answer_and_no_key() {
     // the answer as it came, the reply text taken from it
     let sse = std::fs::read_to_string(run.join("0001-response.sse")).unwrap();
     assert!(sse.contains("finish_reason") && sse.contains("[DONE]"), "{sse}");
+    assert_eq!(sse, format!("{DELTA}{END}"));
     assert_eq!(std::fs::read_to_string(run.join("0001-reply.txt")).unwrap(), "wired reply");
     // the timeline: the context view, the request and its answer with the provider's count
     let events: Vec<serde_json::Value> = std::fs::read_to_string(run.join("events.jsonl"))
@@ -114,6 +119,7 @@ fn a_wired_request_is_kept_whole_with_its_answer_and_no_key() {
     let answer = events.iter().find(|e| e["type"] == "response").expect("a response line");
     assert_eq!(answer["status"], 200);
     assert_eq!(answer["usage"]["prompt_tokens"], 77);
+    assert_eq!(answer["usage"]["completion_tokens"], 3);
     assert_eq!(answer["stop"], "stop");
     assert!(answer["error"].is_null(), "{answer}");
     let report = std::fs::read_to_string(run.join("report.html")).unwrap();
