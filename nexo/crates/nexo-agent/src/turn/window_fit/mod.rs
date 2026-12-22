@@ -350,9 +350,9 @@ pub(super) async fn fit(
             used_with(&system, ms) + u64::from(reply) <= window
                 && cap.is_none_or(|c| fixed.saturating_add(nexo_core::message::estimate_tokens(ms)) <= c)
         };
-        // The adapter normally asks Claude 5.5 to drop thinking bound to a different prefix.
+        // The adapter normally asks Claude to drop thinking bound to a different prefix.
         let bound = matches!(provider.protocol.as_str(), "anthropic" | "copilot")
-            && nexo_providers::anthropic::modern(&req.model)
+            && nexo_providers::anthropic::binds_thinking(&req.model)
             && provider.extra.get("block_binding").and_then(|v| v.as_bool()) == Some(false);
         let page = |reply| continued_view(st, notes, bound, |ms| fits(ms, reply));
         let paged = page(floor).or_else(|| if minimum < floor { page(minimum) } else { None });

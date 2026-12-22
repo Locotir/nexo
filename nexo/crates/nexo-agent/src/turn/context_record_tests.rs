@@ -428,7 +428,7 @@ async fn paging_respects_a_refused_request_and_bound_thinking() {
 
     // Without mismatch handling, leave the refusal in force rather than replaying a bound signature.
     cfg.extra.insert("block_binding".into(), toml::Value::Boolean(false));
-    for protocol in ["anthropic", "copilot"] {
+    for (protocol, model) in [("anthropic", model), ("copilot", model), ("anthropic", "claude-fable-5-2")] {
         cfg.protocol = protocol.into();
         st.target.set("mock", cfg.clone(), model);
         let mut req = ModelRequest::new(model, "system", history.clone());

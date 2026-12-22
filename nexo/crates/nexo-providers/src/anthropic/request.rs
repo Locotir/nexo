@@ -3,7 +3,7 @@
 use nexo_core::{Effort, EventStream, ModelRequest, Part, ProviderConfig, ReasoningConfig, Role};
 use serde_json::{json, Value};
 
-use super::family::{adaptive_thinking, modern, off_thinking, takes_temperature, takes_xhigh};
+use super::family::{adaptive_thinking, binds_thinking, modern, off_thinking, takes_temperature, takes_xhigh};
 use super::messages::convert;
 use super::parser::MessagesParser;
 use super::{Anthropic, VERSION};
@@ -207,7 +207,7 @@ impl Anthropic {
             }
         }
         body["messages"] = Value::Array(messages);
-        if modern {
+        if binds_thinking(&req.model) {
             Self::modern_fields(cfg, req, &mut body);
         } else {
             if let Some(t) = req.temperature.filter(|_| takes_temperature(&req.model)) {
@@ -252,7 +252,7 @@ impl Anthropic {
         }
         if !broken_round {
             if let Some(level) = &req.named_effort {
-                body["thinking"] = json!({"type":"adaptive"});
+                body["thinking"]["type"] = json!("adaptive"); // beside the `block_binding` set above
                 body["output_config"] = json!({"effort":level});
             }
         }
@@ -283,9 +283,9 @@ impl Anthropic {
         body
     }
 
-    /// The fields of the Claude 5.5 line: `thinking` is adaptive (a manual budget, `enabled` and sampling
-    /// parameters are all a 400), the depth is `output_config.effort`, and the reply gets room for the
-    /// reasoning, which counts inside `max_tokens`.
+    /// The fields of the Claude 5.5 line, and of Fable and Mythos from 5.1: `thinking` is adaptive (a manual
+    /// budget, `enabled` and sampling parameters are all a 400), the depth is `output_config.effort`, and the
+    /// reply gets room for the reasoning, which counts inside `max_tokens`.
     fn modern_fields(cfg: &ProviderConfig, req: &ModelRequest, body: &mut Value) {
         // a round whose thinking block another model made keeps its settings here: the 5.5 API drops a block it
         // cannot read by itself, and the None branch below would strip every block of the history (a history edit:

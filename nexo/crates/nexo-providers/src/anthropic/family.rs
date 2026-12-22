@@ -25,6 +25,15 @@ pub fn modern(model: &str) -> bool {
     family_version(model).is_some_and(|(_, major, minor)| (major, minor) >= (5, 5))
 }
 
+/// Models that check a thinking block sent back against what came before it, and answer a changed prefix with a 400
+/// unless the request asks to drop the block: Fable and Mythos from 5.1, the rest from 5.5.
+pub fn binds_thinking(model: &str) -> bool {
+    match family_version(model) {
+        Some(("fable" | "mythos", major, minor)) => (major, minor) >= (5, 1),
+        _ => modern(model),
+    }
+}
+
 /// Models that take `thinking: adaptive` plus `output_config.effort`, and answer a manual `budget_tokens` with a
 /// 400: Fable, Mythos, Opus and Sonnet from 4.6, Haiku from 5. Any other id (Haiku 4.5, Sonnet 4.5, Opus 4.5 and
 /// older, `claude-3*`, another vendor's model) still takes `budget_tokens`.
