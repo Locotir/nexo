@@ -244,6 +244,19 @@ fn parses_typed_events() {
 }
 
 #[test]
+fn cache_writes_are_part_of_input_and_paid_once_at_the_write_price() {
+    let mut details = json!({"input_tokens": 12000, "input_tokens_details": {"cached_tokens": 4000}});
+    let plain = usage(&details);
+    assert_eq!((plain.input, plain.cache_read, plain.cache_write), (8000, 4000, 0));
+    details["input_tokens_details"]["cache_write_tokens"] = json!(7000);
+    let u = usage(&details);
+    assert_eq!((u.input, u.cache_read, u.cache_write), (1000, 4000, 7000));
+    assert_eq!(u.total_input(), 12000);
+    let price = nexo_core::Pricing { input: 2.0, cache_read: 0.1, cache_write: 2.5, ..Default::default() };
+    assert!((price.cost(&u) - 0.0199).abs() < 1e-12);
+}
+
+#[test]
 fn encrypted_reasoning_of_another_model_is_not_echoed() {
     let history = |made_by: &str| {
         vec![

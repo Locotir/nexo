@@ -245,11 +245,13 @@ pub fn usage(u: &Value) -> Usage {
     let count = |v: &Value| crate::openai_chat::count(v).unwrap_or(0);
     let input = count(&u["input_tokens"]);
     let cached = count(&u["input_tokens_details"]["cached_tokens"]);
+    // Reads and writes are disjoint parts of input. A miss alone does not imply a write.
+    let written = count(&u["input_tokens_details"]["cache_write_tokens"]);
     Usage {
-        input: input.saturating_sub(cached),
+        input: input.saturating_sub(cached).saturating_sub(written),
         output: count(&u["output_tokens"]),
         cache_read: cached,
-        cache_write: 0,
+        cache_write: written,
         cache_write_1h: 0,
         transformations: 0,
         reasoning: count(&u["output_tokens_details"]["reasoning_tokens"]),
