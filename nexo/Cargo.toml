@@ -149,6 +149,9 @@ rustls-native-certs = "0.8.5"
 syn = { version = "2", features = ["full", "visit"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 
+# the allocator of the static Linux files (musl)
+mimalloc = { version = "0.1", default-features = false }
+
 # cli
 clap = { version = "4", features = ["derive", "env"] }
 

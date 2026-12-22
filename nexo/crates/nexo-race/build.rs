@@ -1,4 +1,4 @@
-//! Records `NEXO_CURATOR_FORMAT`: a hash of the curator's own source, data and the workspace's lock file. A
+//! Records `NEXO_CURATOR_FORMAT`: a hash of the curator's own source, data and the libraries in the workspace's lock file. A
 //! curator state saved next to a session (`snapshot.rs`) carries it, and a build whose engine reads or decides
 //! otherwise has another one, so it rebuilds the state from the history instead of reading fields it would take
 //! for something else.
@@ -26,6 +26,12 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The lock file without the workspace's own packages, which have no `source`: a release that only raises their version
+/// reads and decides the same, and must not throw the saved states away.
+fn libraries(lock: &str) -> String {
+    lock.split("[[package]]").filter(|p| p.contains("\nsource = ")).collect()
+}
+
 fn main() {
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let mut all = Vec::new();
@@ -51,7 +57,10 @@ fn main() {
     for (name, p) in &named {
         h = fnv(h, name.as_bytes());
         // line ends as git checks them out on Windows must not make another format
-        let text = std::fs::read(p).unwrap_or_default();
+        let mut text = std::fs::read(p).unwrap_or_default();
+        if p.ends_with("Cargo.lock") {
+            text = libraries(&String::from_utf8_lossy(&text)).into_bytes();
+        }
         let text: Vec<u8> = text.into_iter().filter(|&b| b != b'\r').collect();
         h = fnv(h, &text);
     }

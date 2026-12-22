@@ -52,6 +52,9 @@ async-tungstenite = { workspace = true, features = ["tokio-rustls-native-certs"]
 tempfile = { workspace = true }
 base64 = { workspace = true }
 
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = { workspace = true }
+
 [dev-dependencies]
 serde_json = { workspace = true }
 nexo-bin = { workspace = true, features = ["fixtures"] }

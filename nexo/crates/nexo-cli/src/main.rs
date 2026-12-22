@@ -25,6 +25,11 @@ fn output(result: std::io::Result<()>) {
     }
 }
 
+// musl's own allocator is slow when several threads allocate, and the Linux files are static (musl)
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod account;
 mod acp;
 mod antigravity;
