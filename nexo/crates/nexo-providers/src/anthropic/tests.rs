@@ -472,7 +472,7 @@ fn adaptive_models_get_effort_never_a_budget_and_no_rejected_temperature() {
 #[test]
 fn an_adaptive_model_with_no_reasoning_set_gets_no_thinking_fields_and_a_small_cap_is_kept() {
     let cfg = ProviderConfig::new(ID, "https://api.anthropic.com", None);
-    for model in ["claude-opus-4-8", "claude-fable-5-2", "claude-sonnet-4-6"] {
+    for model in ["claude-opus-4-8", "claude-fable-5", "claude-sonnet-4-6"] {
         let b = Anthropic::body(&cfg, &adaptive_req(model, None));
         assert!(b.get("thinking").is_none() && b.get("output_config").is_none(), "{model}");
         let mut req = adaptive_req(model, Some(ReasoningConfig::Effort(Effort::High)));
@@ -518,14 +518,14 @@ fn older_claude_models_and_other_vendors_keep_the_budget() {
 #[test]
 fn a_broken_round_sends_no_thinking_before_5_5_and_keeps_it_on_5_5() {
     let cfg = ProviderConfig::new(ID, "https://api.anthropic.com", None);
-    for model in ["claude-sonnet-5-5", "claude-opus-5-5"] {
+    for model in ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"] {
         let mut req = adaptive_req(model, Some(ReasoningConfig::Effort(Effort::High)));
         req.messages = reasoning_history("another-model");
         let b = Anthropic::body(&cfg, &req);
         assert_eq!(b["thinking"]["type"], "adaptive", "{model}: {b}");
         assert_eq!(b["output_config"]["effort"], "high", "{model}");
     }
-    for model in ["claude-opus-4-8", "claude-fable-5-2"] {
+    for model in ["claude-opus-4-8", "claude-fable-5"] {
         let mut req = adaptive_req(model, Some(ReasoningConfig::Effort(Effort::High)));
         req.messages = reasoning_history("another-model");
         let b = Anthropic::body(&cfg, &req);
@@ -587,6 +587,37 @@ fn thinking_blocks_of_a_5_5_conversation_go_back_with_their_signature() {
     ];
     let b = Anthropic::body(&cfg, &req);
     assert_eq!(b["messages"][1]["content"][0], json!({"type": "thinking", "thinking": "", "signature": "sig"}));
+}
+
+/// Fable and Mythos from 5.1 check the history before a thinking block as the 5.5 line does, at any effort or none,
+/// and a level named by the catalogue keeps the setting too.
+#[test]
+fn every_model_that_binds_its_thinking_is_asked_to_drop_a_block_whose_history_changed() {
+    let cfg = ProviderConfig::new(ID, "https://api.anthropic.com", None);
+    let drop = json!({"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}});
+    for m in ["claude-fable-5-2", "claude-fable-5-1", "claude-mythos-5-2", "claude-mythos-5-1", "claude-opus-5-6"] {
+        let mut req = modern_req(m);
+        let b = Anthropic::body(&cfg, &req);
+        assert_eq!(b["thinking"], drop, "{m}");
+        assert!(b.get("temperature").is_none() && b.get("output_config").is_none(), "{m}: {b}");
+        assert_eq!(Anthropic::headers_for(&cfg, None, &b)["anthropic-beta"], BINDING_BETA, "{m}");
+        req.named_effort = Some("deepest".into());
+        let b = Anthropic::body(&cfg, &req);
+        assert_eq!((&b["thinking"], &b["output_config"]["effort"]), (&drop, &json!("deepest")), "{m}");
+        req.named_effort = None;
+        req.reasoning = Some(ReasoningConfig::Effort(Effort::High));
+        let b = Anthropic::body(&cfg, &req);
+        assert_eq!((&b["thinking"], &b["output_config"]["effort"]), (&drop, &json!("high")), "{m}");
+        if !modern(m) {
+            req.max_tokens = 1000;
+            assert_eq!(Anthropic::body(&cfg, &req)["max_tokens"], 1000, "{m}: a small cap is kept");
+        }
+    }
+    for m in ["claude-fable-5", "claude-mythos-5", "claude-opus-5", "claude-sonnet-4-6"] {
+        let mut req = modern_req(m);
+        req.reasoning = Some(ReasoningConfig::Effort(Effort::High));
+        assert_eq!(Anthropic::body(&cfg, &req)["thinking"], json!({"type": "adaptive"}), "{m}");
+    }
 }
 
 #[test]
