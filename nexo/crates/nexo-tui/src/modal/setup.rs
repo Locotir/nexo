@@ -214,6 +214,12 @@ fn host_of(url: &str) -> &str {
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
+/// The address without its scheme and query: what a person types on another computer.
+fn page_of(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['?', '#']).next().unwrap_or(rest)
+}
+
 /// A fold of the first list: a header and the rows under it, each with the text the filter reads.
 #[derive(Debug, Clone)]
 struct Group {

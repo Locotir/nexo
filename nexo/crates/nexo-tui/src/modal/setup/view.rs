@@ -104,10 +104,11 @@ impl Setup {
                 }
                 if let Some((url, code)) = &self.prompt {
                     lines.push(Line::default());
-                    // the host only; the whole link is long, and `c` copies it
+                    // the whole link is long, and `c` copies it; a page that takes a code can be typed elsewhere
+                    let page = if code.is_empty() { host_of(url) } else { page_of(url) };
                     lines.push(Line::from(vec![
-                        Span::styled("opened ", dim),
-                        Span::styled(host_of(url).to_string(), theme.style(theme.accent)),
+                        Span::styled("open ", dim),
+                        Span::styled(page.to_string(), theme.style(theme.accent)),
                         Span::styled(" in your browser · c copies the link", dim),
                     ]));
                     if !code.is_empty() {

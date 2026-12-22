@@ -129,12 +129,14 @@ fn the_sign_in_card_shows_the_host_and_the_spaced_code_not_the_raw_link() {
     s.busy = Some("waiting for the browser".into());
     s.login_prompt(url.into(), "ABCD-1234".into());
     let t = text(&s);
-    assert!(t.contains("auth.example.com") && t.contains("in your browser"), "{t}");
+    assert!(t.contains("open auth.example.com/oauth/device in your browser"), "{t}");
     assert!(!t.contains("user_code") && !t.contains("0123456789abcdef"), "{t}");
     assert!(t.contains("A B C D - 1 2 3 4"), "{t}");
     assert!(t.contains("c copies the link"), "{t}");
     let out = s.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
     assert_eq!(out, SetupOut::Copy(url.into()));
+    s.login_prompt(url.into(), String::new());
+    assert!(text(&s).contains("open auth.example.com in your browser"), "without a code the host is enough");
 }
 
 #[test]

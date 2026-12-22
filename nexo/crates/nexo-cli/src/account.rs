@@ -161,16 +161,36 @@ async fn claude_login() -> anyhow::Result<Credential> {
         anyhow::bail!("Claude OAuth cancelled; use an API key instead");
     }
     let authorization = login::claude::begin(true).map_err(|e| anyhow::anyhow!("{}", e.message))?;
+<<<<<<< 77accfda
     // Never print the authorization URL; redirected output may be retained in logs.
     if !login::open_url(authorization.url()) {
         anyhow::bail!("Could not open a browser for Claude OAuth; configure a browser and try again");
     }
     eprintln!("Opened the authorization page in your browser.");
+=======
+    let opened = login::open_url(authorization.url());
+    eprintln!("{}", where_to_sign_in(authorization.url(), opened, std::io::stderr().is_terminal())?);
+>>>>>>> local
     eprint!("Paste the complete authorization code including #state (hidden): ");
     std::io::stderr().flush()?;
     let code = read_hidden()
         .ok_or_else(|| anyhow::anyhow!("cannot securely read the authorization code from this terminal"))??;
     authorization.exchange(&code).await.map_err(|e| anyhow::anyhow!("{}", e.message))
+}
+
+/// A browser that started is no proof that the person sees the page (over SSH `xdg-open` starts too), so a
+/// terminal always gets the link. Redirected output may be retained in logs and never does.
+fn where_to_sign_in(url: &str, opened: bool, terminal: bool) -> anyhow::Result<String> {
+    match (opened, terminal) {
+        (true, true) => {
+            Ok(format!("Opening your browser. If no page appears, open this link on any computer:\n\n{url}\n"))
+        }
+        (false, true) => Ok(format!("Open this link in a browser, on this computer or another:\n\n{url}\n")),
+        (true, false) => Ok("Opened the authorization page in your browser.".into()),
+        (false, false) => {
+            anyhow::bail!("Could not open a browser for Claude OAuth; run it in a terminal to see the link")
+        }
+    }
 }
 
 fn flows() -> String {
@@ -601,6 +621,15 @@ mod tests {
         assert!(adopt(&mut cfg, "google"), "an alias of a preset");
         assert_eq!(cfg.providers["google"].protocol, "gemini");
         assert!(!adopt(&mut cfg, "no-such-vendor"));
+    }
+
+    #[test]
+    fn the_claude_link_is_shown_on_a_terminal_even_when_a_browser_started() {
+        let url = "https://example.com/authorize?state=s";
+        assert!(where_to_sign_in(url, true, true).unwrap().contains(url), "nobody may see that browser");
+        assert!(where_to_sign_in(url, false, true).unwrap().contains(url));
+        assert!(!where_to_sign_in(url, true, false).unwrap().contains(url), "a log must not keep it");
+        assert!(!where_to_sign_in(url, false, false).unwrap_err().to_string().contains(url));
     }
 
     #[test]
