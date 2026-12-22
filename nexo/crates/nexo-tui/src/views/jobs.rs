@@ -420,22 +420,17 @@ impl JobsView {
         }
         let pane = if rows == 0 { PREVIEW_MAX + above } else { rows.saturating_sub(lines.len()).max(PREVIEW + 2) };
         if let Some(j) = order.get(self.selected) {
-            let more = match (first, n - first - room) {
-                (0, 0) => String::new(),
-                (0, below) => format!("↓ {below} more"),
-                (above, 0) => format!("↑ {above} above"),
-                (above, below) => format!("↑ {above} ↓ {below}"),
-            };
-            lines.extend(self.pane(j, &more, w, pane.min(output + above), theme));
+            let out = (first, n - first - room);
+            lines.extend(self.pane(j, out, w, pane.min(output + above), theme));
         }
         let at = starts.get(self.selected).copied().filter(|&l| l != usize::MAX).unwrap_or(0);
         (lines, starts, at)
     }
 
     /// The chosen job in `rows` rows: a rule with its kind and state and, at its end, how many jobs the list
-    /// leaves out (`more`), its command, why it ended when that takes more than a word, and the last lines of
-    /// its output.
-    fn pane(&self, j: &JobInfo, more: &str, w: usize, rows: usize, theme: &Theme) -> Vec<Line<'static>> {
+    /// leaves `out` above and below, its command, why it ended when that takes more than a word, and the last
+    /// lines of its output.
+    fn pane(&self, j: &JobInfo, out: (usize, usize), w: usize, rows: usize, theme: &Theme) -> Vec<Line<'static>> {
         let state = match &j.status {
             _ if self.monitors => self.monitor_status(j.id),
             JobStatus::Running => "running",
@@ -446,16 +441,26 @@ impl JobsView {
         let (kind, prompt) = if j.kind == JobKind::Shell { ("shell", "$ ") } else { ("agent", "") };
         let mut what = format!("── {} · {kind} · {state} ", j.id);
         let room = w.saturating_sub(width(&what));
-        let more = match more {
-            "" => String::new(),
-            _ if width(more) + 4 <= room => format!(" {more} ──"),
-            _ => format!(" {more}"),
+        let (mark, word) = match out {
+            (0, 0) => (String::new(), ""),
+            (0, below) => (format!(" ↓ {below}"), " more"),
+            (above, 0) => (format!(" ↑ {above}"), " above"),
+            (above, below) => (format!(" ↑ {above} ↓ {below}"), ""),
+        };
+        // on a narrow window the word goes before the state is cut
+        let more = match width(&mark) + word.len() {
+            _ if mark.is_empty() => mark,
+            n if n + 3 <= room => format!("{mark}{word} ──"),
+            n if n <= room => format!("{mark}{word}"),
+            _ => mark,
         };
         let lines = format!("· {} ", nexo_core::count(j.lines, "line"));
         if j.lines > 0 && width(&lines) + width(&more) <= room {
             what.push_str(&lines);
         }
-        let what = truncate(&what, w.saturating_sub(width(&more)));
+        if width(&what) + width(&more) > w {
+            what = truncate(what.trim_end(), w.saturating_sub(width(&more)));
+        }
         let fill = "─".repeat(w.saturating_sub(width(&what) + width(&more)));
         let mut out = vec![Line::from(vec![
             Span::styled(format!("{what}{fill}"), theme.dim2()),
@@ -997,7 +1002,7 @@ mod tests {
 
     #[test]
     fn a_long_list_takes_the_rows_the_output_leaves_and_says_how_many_are_out() {
-        let jobs = (1..=25).map(|id| job(id, done(id != 7, "exit 1"), "make")).collect::<Vec<_>>();
+        let jobs = (1..=25).map(|id| job(id, done(false, "exit 101"), "make")).collect::<Vec<_>>();
         let mut view = JobsView::new(jobs);
         let theme = Theme::dark();
         let sizes = [20, 36, 76, 106].into_iter().flat_map(|w| [1, 4, 12, 20, 30, 34, 50].map(|rows| (w, rows)));
@@ -1019,7 +1024,7 @@ mod tests {
                     let out = rule.split(['↑', '↓']).skip(1);
                     let out = out.map(|s| s.split_whitespace().next().unwrap().parse::<usize>().unwrap());
                     assert!(w < 36 || shown + out.sum::<usize>() == 25, "{w}x{rows}: {rule}");
-                    assert!(w < 36 || rule.contains(" · exit 1 "), "{w}x{rows}: {rule}");
+                    assert!(w < 36 || rule.contains(" · exit 101 "), "{w}x{rows}: {rule}");
                 }
             }
         }
