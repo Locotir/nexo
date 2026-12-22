@@ -129,12 +129,28 @@ fn the_sign_in_card_shows_the_host_and_the_spaced_code_not_the_raw_link() {
     s.busy = Some("waiting for the browser".into());
     s.login_prompt(url.into(), "ABCD-1234".into());
     let t = text(&s);
-    assert!(t.contains("auth.example.com") && t.contains("in your browser"), "{t}");
+    assert!(t.contains("open auth.example.com/oauth/device in your browser"), "{t}");
     assert!(!t.contains("user_code") && !t.contains("0123456789abcdef"), "{t}");
     assert!(t.contains("A B C D - 1 2 3 4"), "{t}");
     assert!(t.contains("c copies the link"), "{t}");
     let out = s.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE));
     assert_eq!(out, SetupOut::Copy(url.into()));
+    s.login_prompt(url.into(), String::new());
+    assert!(text(&s).contains("open auth.example.com in your browser"), "without a code the host is enough");
+}
+
+#[test]
+fn a_narrow_sign_in_card_keeps_the_page_and_the_copy_hint_whole() {
+    for w in [32, 58, 80] {
+        let mut s = login_setup();
+        s.busy = Some("waiting for the browser".into());
+        s.login_prompt("https://auth.example.com/codex/device?user_code=ABCD1234".into(), "ABCD-1234".into());
+        let (lines, _) = s.lines(w, &Theme::nexo(), 0, false);
+        for part in ["auth.example.com/codex/device", "c copies the link", "A B C D - 1 2 3 4"] {
+            let row = lines.iter().find(|l| l.to_string().contains(part));
+            assert!(row.is_some_and(|l| l.width() <= w), "{part:?} is cut at {w} columns: {lines:?}");
+        }
+    }
 }
 
 #[test]
