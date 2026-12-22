@@ -65,7 +65,8 @@ and no token is shown; when nexo renews it, the new tokens are written back to
 that file so the two never spend the same refresh token. Without that file it
 opens the browser (`--flow codex-browser`, answered on `localhost:1455`, or the
 next free port of 1455 and 1457). On a machine without a browser use
-`--flow codex-device`: it prints an address and a code instead.
+`--flow codex-device`: it prints an address and a code instead. Over SSH, with no
+screen, `nexo auth login anthropic-oauth` prints its link to open on another computer.
 
 ### Antigravity
 

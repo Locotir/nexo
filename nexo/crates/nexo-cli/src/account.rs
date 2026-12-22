@@ -161,11 +161,14 @@ async fn claude_login() -> anyhow::Result<Credential> {
         anyhow::bail!("Claude OAuth cancelled; use an API key instead");
     }
     let authorization = login::claude::begin(true).map_err(|e| anyhow::anyhow!("{}", e.message))?;
-    // Never print the authorization URL; redirected output may be retained in logs.
-    if !login::open_url(authorization.url()) {
-        anyhow::bail!("Could not open a browser for Claude OAuth; configure a browser and try again");
+    // The authorization URL goes only to a terminal; redirected output may be retained in logs.
+    if login::open_url(authorization.url()) {
+        eprintln!("Opened the authorization page in your browser.");
+    } else if std::io::stderr().is_terminal() {
+        eprintln!("\nOpen this link in the browser of your own computer:\n\n{}\n", authorization.url());
+    } else {
+        anyhow::bail!("Could not open a browser for Claude OAuth; run it in a terminal to see the link");
     }
-    eprintln!("Opened the authorization page in your browser.");
     eprint!("Paste the complete authorization code including #state (hidden): ");
     std::io::stderr().flush()?;
     let code = read_hidden()

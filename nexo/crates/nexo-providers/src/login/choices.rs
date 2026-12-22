@@ -41,8 +41,18 @@ pub fn choices_in(flow: &str, codex_file: &std::path::Path) -> Vec<Choice> {
     out
 }
 
-/// Opens `url` in the default browser; false when nothing could be started (the person opens it).
+/// `xdg-open` also starts without a screen, as over SSH, and then nobody sees the page. `$BROWSER` may be a
+/// helper that opens it on another machine.
+fn has_screen(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    ["DISPLAY", "WAYLAND_DISPLAY", "BROWSER"].iter().any(|k| var(k).is_some_and(|v| !v.is_empty()))
+}
+
+/// Opens `url` in the default browser; false when nothing could be started or there is no screen to show
+/// it on (the person opens it).
 pub fn open_url(url: &str) -> bool {
+    if cfg!(not(any(target_os = "macos", windows))) && !has_screen(|k| std::env::var_os(k)) {
+        return false;
+    }
     let mut cmd = if cfg!(target_os = "macos") {
         let mut c = std::process::Command::new("open");
         c.arg(url);
@@ -65,5 +75,22 @@ pub fn open_url(url: &str) -> bool {
             true
         }
         Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_screen;
+
+    #[test]
+    fn a_page_is_opened_only_where_somebody_can_see_it() {
+        let with = |set: &'static [(&'static str, &'static str)]| {
+            has_screen(move |k| set.iter().find(|(n, _)| *n == k).map(|(_, v)| (*v).into()))
+        };
+        assert!(!with(&[]), "over SSH there is no screen");
+        assert!(!with(&[("DISPLAY", "")]), "an empty variable is no screen");
+        assert!(with(&[("DISPLAY", ":0")]));
+        assert!(with(&[("WAYLAND_DISPLAY", "wayland-0")]));
+        assert!(with(&[("BROWSER", "/usr/local/bin/open-on-my-pc")]), "the person's own way to open a page");
     }
 }
