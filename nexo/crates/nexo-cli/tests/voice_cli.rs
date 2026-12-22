@@ -11,6 +11,16 @@ const CONFIG: &str =
     "provider = \"mock\"\nmodel = \"mock\"\n[providers.mock]\nprotocol = \"mock\"\nmodels = [\"mock\"]\n\
      [ui]\nanimations = false\n[voice]\ncommand = \"echo words\"\n";
 
+/// nexo under test: a failed check does not leave it running, with its recorder.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 fn wait(what: &str, mut done: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(20);
     while !done() {
@@ -42,7 +52,10 @@ fn left_after(end: impl FnOnce(&mut std::fs::File, &Child)) -> usize {
     assert_eq!(opened, 0, "openpty: {}", std::io::Error::last_os_error());
     // SAFETY: both were just opened and belong to nothing else
     let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    let mut child = Command::new(env!("CARGO_BIN_EXE_nexo"))
+    // nexo must not hold the other end of its own terminal: it would never see it close
+    // SAFETY: sets a flag on a descriptor this test owns
+    unsafe { libc::fcntl(std::os::fd::AsRawFd::as_raw_fd(&master), libc::F_SETFD, libc::FD_CLOEXEC) };
+    let child = Command::new(env!("CARGO_BIN_EXE_nexo"))
         .current_dir(d.path())
         .env_clear()
         .env("PATH", format!("{}:/usr/bin:/bin", tools.display()))
@@ -57,6 +70,7 @@ fn left_after(end: impl FnOnce(&mut std::fs::File, &Child)) -> usize {
         .stderr(slave)
         .spawn()
         .expect("nexo runs");
+    let mut child = Running(child);
     let mut keys = std::fs::File::from(master.try_clone().unwrap());
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -80,8 +94,8 @@ fn left_after(end: impl FnOnce(&mut std::fs::File, &Child)) -> usize {
     // only the cells that change are written: the clock beside it may come apart from it
     shows("recording");
     assert_eq!(files(&kept), 1, "the recording is under way");
-    end(&mut keys, &child);
-    wait("the end of nexo", || child.try_wait().unwrap().is_some());
+    end(&mut keys, &child.0);
+    wait("the end of nexo", || child.0.try_wait().unwrap().is_some());
     let recorder: i32 = std::fs::read_to_string(pid).unwrap().trim().parse().unwrap();
     // SAFETY: signal 0 only asks whether the process exists
     wait("the end of the recorder", || unsafe { libc::kill(recorder, 0) } != 0);
