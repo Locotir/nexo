@@ -214,8 +214,10 @@ impl Exchange {
                     if let (Some(x), Ok(bytes)) = (ex.as_mut(), &chunk) {
                         x.raw.extend_from_slice(bytes);
                     }
-                    if let (Err(e), Some(x)) = (&chunk, ex.take()) {
-                        x.finish(Some(e.clone()));
+                    if let Err(e) = &chunk {
+                        if let Some(x) = ex.take() {
+                            x.finish(Some(e.clone()));
+                        }
                     }
                     Some((chunk, (body, ex)))
                 }
@@ -239,9 +241,8 @@ impl Exchange {
         let n = self.n;
         write_private(&self.dir.join(format!("{n:04}-response.sse")), &self.raw);
         let text = String::from_utf8_lossy(&self.raw);
-        let (reply, usage, stop) = read_stream(&text);
-        let error =
-            error.or_else(|| (dropped && stop.is_none()).then(|| "stream ended early (interrupted)".to_string()));
+        let (reply, usage, stop, fault) = read_stream(&text);
+        let error = error.or(fault).or_else(|| cut_short(&text, stop.is_some(), dropped).map(str::to_string));
         if !reply.is_empty() {
             write_private(&self.dir.join(format!("{n:04}-reply.txt")), reply.as_bytes());
         }
@@ -442,11 +443,12 @@ fn preview(m: &Value) -> String {
     }
 }
 
-/// From a streamed answer: the text the model wrote, its usage as the provider counted it, and why it stopped.
-fn read_stream(raw: &str) -> (String, Value, Option<String>) {
+/// From a streamed answer: the text the model wrote, its usage as the provider counted it, why it stopped, and the
+/// failure the provider reported inside it.
+fn read_stream(raw: &str) -> (String, Value, Option<String>, Option<String>) {
     let mut reply = String::new();
     let mut usage = serde_json::Map::new();
-    let mut stop = None;
+    let (mut stop, mut fault) = (None, None);
     let events: Vec<Value> = raw
         .lines()
         .filter_map(|l| l.strip_prefix("data:"))
@@ -487,12 +489,44 @@ fn read_stream(raw: &str) -> (String, Value, Option<String>) {
             "/response/status",
             "/error/message",
         ] {
-            if let Some(s) = e.pointer(p).and_then(Value::as_str) {
+            // Responses names its status from the first event on: these two are no end
+            if let Some(s) = e.pointer(p).and_then(Value::as_str).filter(|s| !matches!(*s, "in_progress" | "queued")) {
                 stop = Some(s.to_string());
             }
         }
+        let kind = e.get("type").and_then(Value::as_str).unwrap_or("");
+        // a failure inside a 200, the same ones the parsers of the protocols take for one
+        if matches!(kind, "error" | "response.failed") || e.get("error").is_some_and(|x| !x.is_null()) {
+            let said = ["/error/message", "/response/error/message", "/message", "/error"];
+            let said = said.iter().find_map(|p| e.pointer(p).and_then(Value::as_str));
+            fault = Some(said.unwrap_or("the provider reported an error").to_string());
+        } else if let Some(r @ ("network_error" | "error")) =
+            e.pointer("/choices/0/finish_reason").and_then(Value::as_str)
+        {
+            fault = Some(r.to_string());
+        }
+        // some servers end a whole answer without saying why
+        if stop.is_none() && matches!(kind, "message_stop" | "response.completed" | "response.incomplete") {
+            stop = Some(kind.to_string());
+        }
     }
-    (reply, Value::Object(usage), stop)
+    (reply, Value::Object(usage), stop, fault)
+}
+
+/// Why an answer that came without an error is not whole: nexo let go of it, or the connection closed, before it said
+/// it stopped. Gemini may close without saying so, as its parser accepts; a plain JSON body has no such end.
+fn cut_short(raw: &str, stopped: bool, dropped: bool) -> Option<&'static str> {
+    let mut data = raw.lines().filter_map(|l| l.strip_prefix("data:")).map(str::trim);
+    // an empty answer, or one with nothing but comments, is a stream that said nothing
+    let stream = serde_json::from_str::<Value>(raw).is_err();
+    if stopped || data.any(|d| d == "[DONE]") {
+        None
+    } else if dropped {
+        Some("stream ended early (interrupted)")
+    } else {
+        (stream && !raw.contains("\"candidates\""))
+            .then_some("the connection closed before the reply was complete (truncated)")
+    }
 }
 
 // ---------------------------------------------------------------- keys never written
@@ -709,16 +743,55 @@ mod tests {
             data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel\"}}\n\n\
             data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"lo\"}}\n\n\
             data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":7}}\n\n";
-        let (text, usage, stop) = read_stream(anthropic);
+        let (text, usage, stop, _) = read_stream(anthropic);
         assert_eq!(text, "Hello");
         assert_eq!(usage["input_tokens"], 120);
         assert_eq!(usage["output_tokens"], 7);
         assert_eq!(stop.as_deref(), Some("end_turn"));
         let chat = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":5}}\n\ndata: [DONE]\n\n";
-        let (text, usage, stop) = read_stream(chat);
+        let (text, usage, stop, _) = read_stream(chat);
         assert_eq!((text.as_str(), usage["prompt_tokens"].as_u64(), stop.as_deref()), ("ok", Some(5), Some("stop")));
-        let (_, _, stop) = read_stream("{\"error\":{\"message\":\"prompt is too long\"}}");
+        let (_, _, stop, _) = read_stream("{\"error\":{\"message\":\"prompt is too long\"}}");
         assert_eq!(stop.as_deref(), Some("prompt is too long"));
+    }
+
+    #[test]
+    fn an_answer_cut_before_its_end_is_an_error_and_a_whole_one_is_not() {
+        let cut = |raw: &str, dropped| cut_short(raw, read_stream(raw).2.is_some(), dropped);
+        let delta = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n";
+        let created = "data: {\"type\":\"response.created\",\"response\":{\"status\":\"in_progress\"}}\n\n";
+        for raw in [delta, created] {
+            assert!(cut(raw, false).is_some_and(|e| e.contains("truncated")), "{raw}");
+            assert!(cut(raw, true).is_some_and(|e| e.contains("interrupted")), "{raw}");
+        }
+        for end in ["data: [DONE]\n\n", "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"] {
+            let whole = format!("{delta}{end}");
+            assert_eq!((cut(&whole, false), cut(&whole, true)), (None, None), "{end}");
+        }
+        assert_eq!(cut("data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"ok\"}]}}]}\n\n", false), None);
+        assert_eq!(cut("{\"object\":\"chat.completion\"}", false), None);
+    }
+
+    #[test]
+    fn a_failure_inside_the_answer_is_an_error_and_every_whole_end_is_an_end() {
+        for (raw, why) in [
+            (r#"data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#, "Overloaded"),
+            (r#"data: {"error":{"message":"no capacity"}}"#, "no capacity"),
+            (r#"data: {"type":"response.failed","response":{"status":"failed","error":{"message":"broke"}}}"#, "broke"),
+            (r#"data: {"type":"error","code":"x","message":"bad turn"}"#, "bad turn"),
+            (r#"data: {"choices":[{"delta":{},"finish_reason":"network_error"}]}"#, "network_error"),
+        ] {
+            assert_eq!(read_stream(raw).3.as_deref(), Some(why), "{raw}");
+        }
+        for raw in
+            [r#"data: {"type":"message_stop"}"#, r#"data: {"type":"response.completed","response":{"error":null}}"#]
+        {
+            let (_, _, stop, fault) = read_stream(raw);
+            assert_eq!((cut_short(raw, stop.is_some(), false), fault), (None, None), "{raw}");
+        }
+        for raw in ["", ": keep-alive\n\n"] {
+            assert!(cut_short(raw, false, false).is_some(), "{raw:?}");
+        }
     }
 
     #[test]

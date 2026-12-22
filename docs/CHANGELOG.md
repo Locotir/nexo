@@ -57,6 +57,7 @@ dates; newest first.
 - A provider with a wrong protocol, a bad address or no model is named with its file and setting: `nexo -p` stops before the first request it would send there, and the start screen and `nexo doctor` show what to correct.
 - A reply the provider stops over its content is no longer asked for again when the model had been thinking. With `--json-schema` it is still tried once more, as any answer that does not fit.
 - `nexo auth login anthropic-oauth` always prints its link in the terminal, so you can sign in over SSH; the sign-in window keeps the page and the code whole when it is narrow.
+- `--wire` keeps the full streamed reply and usage, and marks a reply that is cut or fails half way as an error.
 - Responses keeps current-turn reasoning after job notices.
 - Responses prices reported cache writes separately.
 - Sub-agents keep your messages separate from tool results.
