@@ -199,9 +199,10 @@ fn admit_request(
 #[cfg(test)]
 mod admission_tests;
 
-pub(super) fn join_person(messages: &mut Vec<Message>, text: String) {
+// Do not hide the person's words inside a tool result or a job notice. A parent note can still join it.
+fn join_inbox(messages: &mut Vec<Message>, text: String, person: bool) {
     match messages.last_mut() {
-        Some(m) if m.role == Role::User => m.content.push(Part::text(text)),
+        Some(m) if m.role == Role::User && (!person || m.is_person()) => m.content.push(Part::text(text)),
         _ => messages.push(Message::user(text)),
     }
 }

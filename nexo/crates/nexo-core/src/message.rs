@@ -228,7 +228,14 @@ impl Message {
         if self.content.iter().any(|p| matches!(p, Part::Image { .. })) {
             return true;
         }
-        self.content.iter().any(|p| matches!(p, Part::Text { text } if !is_jobs_notice_only(text)))
+        // The first text identifies the sender. A graph or task list appended to a job notice does not.
+        self.content
+            .iter()
+            .find_map(|p| match p {
+                Part::Text { text } => Some(!is_jobs_notice_only(text)),
+                _ => None,
+            })
+            .unwrap_or(false)
     }
 }
 

@@ -215,14 +215,14 @@ impl Run {
             let mut inbox_words = Vec::new();
             if let Some(s) = &self.sub {
                 for item in s.take_inbox() {
-                    let text = match &item {
-                        SubItem::Parent { text } => from_parent(text),
-                        SubItem::Person { text } => text.clone(),
+                    let (text, person) = match &item {
+                        SubItem::Parent { text } => (from_parent(text), false),
+                        SubItem::Person { text } => (text.clone(), true),
                         _ => continue,
                     };
                     s.item(item);
                     inbox_words.push(Message::user(text.clone()));
-                    join_person(&mut messages, text);
+                    join_inbox(&mut messages, text, person);
                     history_ver = history_ver.wrapping_add(1);
                 }
             }

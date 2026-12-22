@@ -32,6 +32,7 @@ async fn a_message_sent_to_a_running_sub_agent_reaches_only_that_sub_agent() {
     let last = reqs[1].messages.last().unwrap();
     assert_eq!(last.role, nexo_core::message::Role::User);
     assert!(texts(last).contains("SECRET-NUDGE-42 check b too"), "{last:?}");
+    assert!(last.is_person(), "{last:?}");
     // the main agent never saw it: not in any request, not in the end note
     for (i, req) in client.main_requests().iter().enumerate() {
         let all = serde_json::to_string(req).unwrap();
@@ -104,6 +105,7 @@ async fn the_main_agent_s_message_to_its_running_sub_agent_joins_it_before_its_n
     assert!(!serde_json::to_string(&reqs[0]).unwrap().contains("PARENT-NOTE-5"));
     let last = reqs[1].messages.last().unwrap();
     assert_eq!(last.role, nexo_core::message::Role::User);
+    assert!(!last.is_person(), "{last:?}");
     assert!(
         texts(last).contains(
             "[nexo: a message from the agent that started you, not from the person]\nPARENT-NOTE-5 also check b.rs"
