@@ -24,7 +24,7 @@ impl App {
             return None;
         }
         let Block::Tool { args, .. } = self.blocks.get(*at)? else { return None };
-        let source = ["command", "cmd", "script"].iter().find_map(|k| args.get(*k)?.as_str())?.trim();
+        let source = crate::jobs_view::command_of(args)?;
         // Match the exact on-wire title (one line, at most 80 characters), not any prefix.
         if command != source {
             let short: String = source.lines().next()?.chars().take(80).collect();

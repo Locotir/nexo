@@ -1321,15 +1321,16 @@ fn the_jobs_window_lists_running_then_ended_jobs_with_their_output_and_opens_one
         all.find("cargo test").expect("ended"),
     );
     assert!(run < newest && newest < oldest, "running first, then the ended:\n{all}");
-    // the facts in columns: each kind of fact padded to the widest of its column
+    // the mark says how a job stands; a word only where it says more, and the times end at one column
     let row = |what: &str| all.lines().find(|r| r.contains(what)).unwrap_or_default().to_string();
     let squeeze = |r: String| r.split_whitespace().collect::<Vec<_>>().join(" ");
-    assert!(squeeze(row("npm run dev")).contains("running · 2 min 5 s · 3 lines"), "{all}");
-    assert!(squeeze(row("make")).contains("exit 0 · 3 s · 3 lines · 5 s ago"), "{all}");
-    assert!(squeeze(row("cargo test")).contains("exit 101 · 42 s · 3 lines · 1 min 30 s ago"), "{all}");
-    let at = |r: String, what: &str| r.find(what).map(|b| nexo_tui::render::wrap::width(&r[..b]));
-    assert_eq!(at(row("npm run dev"), "running"), at(row("make"), "exit 0"), "one column:\n{all}");
-    assert_eq!(at(row("make"), "3 lines"), at(row("cargo test"), "3 lines"), "one column:\n{all}");
+    assert!(squeeze(row("npm run dev")).contains("◐ 2 npm run dev 2 min 5 s │"), "{all}");
+    assert!(squeeze(row("make")).contains("✓ 3 make 3 s · 5 s ago │"), "{all}");
+    assert!(squeeze(row("cargo test")).contains("✗ 1 cargo test exit 101 42 s · 1 min ago │"), "{all}");
+    let end = |r: String, what: &str| r.find(what).map(|b| nexo_tui::render::wrap::width(&r[..b + what.len()]));
+    assert_eq!(end(row("npm run dev"), "2 min 5 s"), end(row("make"), "5 s ago"), "one column:\n{all}");
+    assert_eq!(end(row("make"), "5 s ago"), end(row("cargo test"), "1 min ago"), "one column:\n{all}");
+    assert!(all.contains("── 2 · shell · running · 3 lines ─") && all.contains("$ npm run dev"), "{all}");
     // under the list, the output of the chosen job (the running one) only
     assert!(all.contains("ready on :3000") && !all.contains("built"), "{all}");
     // the oldest one chosen: its output, up to its last line

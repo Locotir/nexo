@@ -35,6 +35,7 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let key = app.modal.as_ref().map_or(0, crate::dialog_size::modal_key);
     let gfx = matches!(app.modal, Some(Modal::Goal(_))).then(|| app.fx.goal.clone()).unwrap_or_default();
     let quiet = app.quiet();
+    let jobs_since = app.fx.jobs_at.map_or(0, |t| now.saturating_duration_since(t).as_millis() as u64);
     let Some(modal) = &mut app.modal else { return };
     if area.width < 12 || area.height < 5 {
         return draw_too_narrow(f, &theme, area, area.width < 12);
@@ -214,7 +215,8 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                 let lines;
                 // the room under the border and the keys
                 let rows = usize::from(max_h.saturating_sub(4));
-                (title, lines, pinned, job_rows, job_at) = v.modal_body(inner_w, rows, &theme);
+                v.since_ms = jobs_since;
+                (title, lines, pinned, job_rows, job_at) = v.modal_body(inner_w, rows, &theme, &app.job_names);
                 (title, lines, None)
             }
             Modal::Mcp(v) => {

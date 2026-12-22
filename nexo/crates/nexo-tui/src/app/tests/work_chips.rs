@@ -312,3 +312,79 @@ fn a_held_shell_has_no_exit_code_and_its_command_is_not_an_agent() {
     let opened = a.lines(0, 40).iter().map(crate::render::markdown::text_of).collect::<String>();
     assert!(opened.contains("shell  sub-agent build") && !opened.contains("failed"), "{opened}");
 }
+
+/// What `/jobs` shows on a screen of 100 columns, without the transcript behind it.
+fn window(a: &mut App) -> String {
+    a.open_jobs();
+    let rows = screen(a, 100);
+    a.modal = None;
+    rows.into_iter().filter(|r| r.starts_with("  │") && r.ends_with("│  ")).collect::<Vec<_>>().join("\n")
+}
+
+fn bash(a: &mut App, call: &str, args: serde_json::Value, result: &str) {
+    a.handle_agent(AgentEvent::ToolCall { name: "bash".into(), id: call.into(), summary: String::new(), args });
+    let output = nexo_core::tool::ToolOutput::ok(result);
+    a.handle_agent(AgentEvent::ToolDone { id: call.into(), output, elapsed_ms: 2 });
+}
+
+#[test]
+fn a_job_keeps_its_name_after_a_rewind_and_a_saved_launch_gives_none() {
+    use nexo_core::message::{Message, Part, Role};
+    let (mut a, _rx) = bare();
+    let args = |what: &str| serde_json::json!({"background": true, "command": "make test", "description": what});
+    let receipt = "Started background job 7: `make test`.";
+    // a resumed session: its job 7 ended with the nexo that started it
+    let saved = [
+        Message::new(Role::Assistant, vec![Part::tool_call("old", "bash", args("Saved launch"))]),
+        Message::tool_results(vec![Part::tool_result("old", receipt, false)]),
+    ];
+    let replay = |a: &mut App| {
+        a.handle_agent(AgentEvent::HistoryReplay { total: saved.len(), history_tokens: None });
+        for (index, message) in saved.iter().cloned().enumerate() {
+            a.handle_agent(AgentEvent::History { index, message });
+        }
+    };
+    replay(&mut a);
+    let j = job(7, JobKind::Shell, "make test");
+    a.on_jobs(vec![j.clone()]);
+    assert_eq!(a.job_title(&j), "make test");
+    let text = window(&mut a);
+    assert!(text.contains("◐ 7  make test") && !text.contains("Saved launch"), "{text}");
+    // started before the window opens
+    bash(&mut a, "new", args("Run the tests"), receipt);
+    assert!(window(&mut a).contains("◐ 7  Run the tests"));
+    // a rewind draws the transcript again; the job goes on under its name
+    a.handle_agent(AgentEvent::HistoryCleared);
+    replay(&mut a);
+    a.on_jobs(vec![j.clone()]);
+    let text = window(&mut a);
+    assert!(text.contains("◐ 7  Run the tests") && !text.contains("Saved launch"), "{text}");
+}
+
+#[test]
+fn a_command_left_running_and_the_jobs_of_a_sub_agent_have_names_too() {
+    use nexo_core::subs::SubItem;
+    let (mut a, _rx) = bare();
+    let held =
+        "ok\n\n[a process the command started (process group 9) still holds its output; it now runs as background \
+                job 4: jobs {\"action\": \"output\", \"id\": 4} reads its output]";
+    let serve = serde_json::json!({"command": "./serve.sh &", "description": "Serve the preview"});
+    bash(&mut a, "c1", serve, held);
+    let args = serde_json::json!({"background": true, "command": "make lint", "description": "Check the style"});
+    let item = |item| AgentEvent::Sub { id: "call_1#3".into(), item };
+    a.handle_agent(item(SubItem::Call {
+        id: "s1".into(),
+        name: "bash".into(),
+        summary: "bash".into(),
+        args: args.to_string(),
+    }));
+    let output = "Started background job 5: `make lint`.".to_string();
+    a.handle_agent(item(SubItem::Result { id: "s1".into(), ok: true, bytes: output.len(), output }));
+    a.on_jobs(vec![job(4, JobKind::Shell, "./serve.sh &"), job(5, JobKind::Shell, "make lint")]);
+    let text = window(&mut a);
+    assert!(text.contains("◐ 4  Serve the preview") && text.contains("◐ 5  Check the style"), "{text}");
+    // words a later command prints never take the name of a job
+    let log = serde_json::json!({"command": "cat log", "description": "Read the log"});
+    bash(&mut a, "c2", log, held);
+    assert!(window(&mut a).contains("◐ 4  Serve the preview"));
+}
