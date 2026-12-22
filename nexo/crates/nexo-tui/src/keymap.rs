@@ -27,12 +27,13 @@ pub enum Action {
     Mode,
     Diff,
     Curated,
+    Voice,
     /// Send the sub-agents the turn waits for to the background.
     Detach,
 }
 
 impl Action {
-    pub const ALL: [Action; 19] = [
+    pub const ALL: [Action; 20] = [
         Action::Cancel,
         Action::Quit,
         Action::Search,
@@ -51,6 +52,7 @@ impl Action {
         Action::Mode,
         Action::Diff,
         Action::Curated,
+        Action::Voice,
         Action::Detach,
     ];
 
@@ -74,6 +76,7 @@ impl Action {
             Action::Mode => "mode",
             Action::Diff => "diff",
             Action::Curated => "curated",
+            Action::Voice => "voice",
             Action::Detach => "background",
         }
     }
@@ -98,6 +101,7 @@ impl Action {
             Action::Mode => "backtab",
             Action::Diff => "f4",
             Action::Curated => "f3",
+            Action::Voice => "f5",
             Action::Detach => "ctrl+x",
         }
     }

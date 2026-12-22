@@ -56,6 +56,7 @@ pub mod todo_strip;
 pub mod trace;
 pub mod ui;
 pub mod views;
+pub mod voice;
 
 mod globals;
 mod run;
@@ -86,7 +87,7 @@ pub use fx::starfield as fx_starfield;
 pub use fx::stars as fx_stars;
 pub use fx::stream as fx_stream;
 pub(crate) use globals::{mailbox, supervise_options};
-pub use globals::{set_mailbox, set_supervise_options};
+pub use globals::{set_mailbox, set_supervise_options, set_voice};
 pub use run::{run, run_with_configured_providers};
 pub use terminal_io::notification;
 pub use trust::{ask_trust, TrustAsk};

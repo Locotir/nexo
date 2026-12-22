@@ -41,6 +41,8 @@ pub struct Config {
     pub web: WebConfig,
     /// How the `browser` tool starts its browser (`[browser]`).
     pub browser: BrowserConfig,
+    /// What `/voice` writes the speech with (`[voice]`).
+    pub voice: VoiceConfig,
     /// The workflow mode (`[work]`, see docs/work.md).
     pub work: WorkConfig,
     /// Behaviour of the built-in tools (`[tools]`).
@@ -333,6 +335,12 @@ impl Config {
         if self.browser.path.take().is_some() {
             out.push("browser.path".into());
         }
+        if self.voice.command.take().is_some() {
+            out.push("voice.command".into());
+        }
+        if self.voice.model.take().is_some() {
+            out.push("voice.model".into());
+        }
         out
     }
 
@@ -518,6 +526,9 @@ mod tests;
 mod browser_tests;
 
 #[cfg(test)]
+mod voice_tests;
+
+#[cfg(test)]
 mod ui_tests;
 
 #[cfg(test)]
@@ -535,6 +546,8 @@ mod tool_settings;
 pub use tool_settings::*;
 mod browser_settings;
 pub use browser_settings::*;
+mod voice_settings;
+pub use voice_settings::*;
 mod unknown_keys;
 pub use unknown_keys::*;
 mod trust;

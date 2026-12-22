@@ -7,10 +7,12 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use nexo_core::agent::{AgentEvent as E, CallMark, GoalState, TurnEnd};
+use nexo_core::config::VoiceConfig;
 use nexo_core::jobs::{ended_note, JobInfo, JobKind, JobStatus};
 use nexo_core::message::Message;
 use nexo_core::permission::PermissionRequest;
 use nexo_core::tool::{TodoItem, TodoStatus, ToolDisplay, ToolKind, ToolOutput};
+use nexo_tui::voice::{Setup, Stage, Voice};
 use nexo_tui::{draw_frame, event, ui::rows_of, App, TuiOptions};
 use ratatui::backend::{Backend, CrosstermBackend, TestBackend};
 use ratatui::buffer::Buffer;
@@ -253,17 +255,42 @@ fn presentation() {
 }
 
 /// Opt-in to keep the edit loop short. Timers exclude setup, export and assertions.
+/// A microphone that gives sound without end, and a dictation that uses it.
+fn recorder() -> (tempfile::TempDir, Setup) {
+    let d = tempfile::tempdir().unwrap();
+    let program = d.path().join(if cfg!(target_os = "macos") { "sox" } else { "pw-record" });
+    let script = "#!/bin/sh\nPATH=/usr/bin:/bin\nwhile printf 0123456789abcdef0123456789abcdef; do sleep 0.001; done\n";
+    std::fs::write(&program, script).unwrap();
+    #[cfg(unix)]
+    std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut setup = Setup::new(VoiceConfig { model: None, command: Some("true".into()) });
+    (setup.path, setup.dir) = (d.path().into(), d.path().into());
+    (d, setup)
+}
+
 #[test]
 fn latency() {
     if std::env::var_os("NEXO_PRESENT_DIR").is_none() {
         return;
     }
-    for (w, h) in SIZES {
+    let runs = SIZES.into_iter().flat_map(|s| [(s, false), (s, true)]);
+    for ((w, h), recording) in runs.filter(|(_, r)| !r || cfg!(unix)) {
+        let tools = recorder();
         let mut draw = Vec::new();
         let mut key = Vec::new();
         for name in TURNS {
             let (mut a, _) = scene(name);
             let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+            if recording {
+                a.voice_setup = tools.1.clone();
+                a.toggle_voice();
+                while a.voice.as_ref().is_some_and(|v| v.stage != Stage::Recording) {
+                    if let Some(said) = a.voice.as_mut().and_then(Voice::try_next) {
+                        a.voice_said(said);
+                    }
+                }
+                assert!(a.voice_records());
+            }
             draw_frame(&mut t, &mut a).unwrap();
             for i in 0..40 {
                 a.invalidate_all();
@@ -278,7 +305,8 @@ fn latency() {
                 assert_eq!(a.input.is_empty(), i % 2 == 1);
             }
         }
-        for (label, mut samples) in [("draw", draw), ("key", key)] {
+        let names = if recording { ["draw recording", "key recording"] } else { ["draw", "key"] };
+        for (label, mut samples) in names.into_iter().zip([draw, key]) {
             samples.sort_unstable();
             let n = samples.len();
             let us = |pct: usize| samples[(n * pct / 100) - 1].as_micros();

@@ -17,7 +17,7 @@
  /loop                             repeat a prompt in this session (min 60s)
  /explore      <phrase>            search this session with RACE (preview)
  /work         [objective|resume…  plan and run a big job, or see its runs
-                                 1/25                                 12 more ↓
+                                 1/26                                 13 more ↓
 ─ ask ──────────────────────────────────────────────────────────────────────────
 › /
  Tab complete                                                             10:00

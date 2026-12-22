@@ -245,6 +245,10 @@ search = "auto"                     # auto | duckduckgo | tavily | brave | exa |
 # path = "/usr/bin/google-chrome"   # the browser program, instead of searching for one
 # window = "1280x800"               # window size
 
+[voice]                              # /voice: speech to text on this computer
+# model = "~/models/ggml-small-q5_1.bin"  # speech model of whisper.cpp, read by whisper-cli
+# command = "my-stt \"$NEXO_VOICE_FILE\""  # instead of whisper-cli: reads that WAV file, prints the text
+
 # [mcp.filesystem]
 # command = "npx"
 # args = ["-y", "@modelcontextprotocol/server-filesystem", "/home/me/project"]
