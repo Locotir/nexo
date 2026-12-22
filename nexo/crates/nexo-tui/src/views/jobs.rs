@@ -24,6 +24,8 @@ use crate::theme::Theme;
 /// Lines of output each job shows in the list, at the least and at the most (a tall screen gives more).
 const PREVIEW: usize = 2;
 const PREVIEW_MAX: usize = 12;
+/// The rows a long list leaves to the chosen job: the rule, its command, why it ended and six lines of output.
+const PANE: usize = 9;
 /// How often the open window asks for the output again.
 const REFRESH: Duration = Duration::from_millis(1000);
 /// The cells a title keeps before the times beside it give way.
@@ -352,14 +354,14 @@ impl JobsView {
         self.lines_in(w, 0, theme, &JobNames::default())
     }
 
-    /// The most rows the list of jobs takes out of `rows` (all of them when `rows` is 0, no bound): the
-    /// output of the chosen job keeps the rest.
-    fn list_room(&self, rows: usize) -> usize {
+    /// The most rows the list of jobs takes out of `rows` (all of them when `rows` is 0, no bound): what the
+    /// chosen job leaves, which needs `below` and keeps [`PANE`] of them at the most, and half on a low screen.
+    fn list_room(&self, rows: usize, below: usize) -> usize {
         let n = self.len();
         if rows == 0 {
             n
         } else {
-            n.min((rows / 2).max(1))
+            n.min(rows.saturating_sub(below.min(PANE)).max(rows / 2).max(1))
         }
     }
 
@@ -395,7 +397,13 @@ impl JobsView {
         }
         let order = self.order();
         let n = order.len();
-        let room = self.list_room(rows);
+        // the pane keeps one height whichever job is chosen (the window does not jump); room to grow while a
+        // job still runs
+        let grows = order.iter().any(|j| j.status.running());
+        let output = if grows { self.longest.max(PREVIEW_MAX) } else { self.longest.max(1) };
+        // over the output: the rule, the command and, when one ended for a longer reason, that reason
+        let above = 2 + usize::from(self.jobs.iter().any(|j| reason(j).is_some()));
+        let room = self.list_room(rows, output + above);
         // the chosen row stays in the part of the list shown
         let first = self.selected.saturating_sub(room / 2).min(n - room);
         let cols = self.columns(w, theme);
@@ -410,23 +418,24 @@ impl JobsView {
             };
             lines.push(self.head(j, &title, &cols, w, theme, i == self.selected));
         }
-        // the pane keeps one height whichever job is chosen (the window does not jump); room to grow while a
-        // job still runs
-        let grows = order.iter().any(|j| j.status.running());
-        let output = if grows { self.longest.max(PREVIEW_MAX) } else { self.longest.max(1) };
-        // over the output: the rule, the command and, when one ended for a longer reason, that reason
-        let above = 2 + usize::from(self.jobs.iter().any(|j| reason(j).is_some()));
         let pane = if rows == 0 { PREVIEW_MAX + above } else { rows.saturating_sub(lines.len()).max(PREVIEW + 2) };
         if let Some(j) = order.get(self.selected) {
-            lines.extend(self.pane(j, w, pane.min(output + above), theme));
+            let more = match (first, n - first - room) {
+                (0, 0) => String::new(),
+                (0, below) => format!("↓ {below} more"),
+                (above, 0) => format!("↑ {above} above"),
+                (above, below) => format!("↑ {above} ↓ {below}"),
+            };
+            lines.extend(self.pane(j, &more, w, pane.min(output + above), theme));
         }
         let at = starts.get(self.selected).copied().filter(|&l| l != usize::MAX).unwrap_or(0);
         (lines, starts, at)
     }
 
-    /// The chosen job in `rows` rows: a rule with its kind and state, its command, why it ended when that takes
-    /// more than a word, and the last lines of its output.
-    fn pane(&self, j: &JobInfo, w: usize, rows: usize, theme: &Theme) -> Vec<Line<'static>> {
+    /// The chosen job in `rows` rows: a rule with its kind and state and, at its end, how many jobs the list
+    /// leaves out (`more`), its command, why it ended when that takes more than a word, and the last lines of
+    /// its output.
+    fn pane(&self, j: &JobInfo, more: &str, w: usize, rows: usize, theme: &Theme) -> Vec<Line<'static>> {
         let state = match &j.status {
             _ if self.monitors => self.monitor_status(j.id),
             JobStatus::Running => "running",
@@ -436,11 +445,22 @@ impl JobsView {
         };
         let (kind, prompt) = if j.kind == JobKind::Shell { ("shell", "$ ") } else { ("agent", "") };
         let mut what = format!("── {} · {kind} · {state} ", j.id);
-        if j.lines > 0 {
-            what.push_str(&format!("· {} ", nexo_core::count(j.lines, "line")));
+        let room = w.saturating_sub(width(&what));
+        let more = match more {
+            "" => String::new(),
+            _ if width(more) + 4 <= room => format!(" {more} ──"),
+            _ => format!(" {more}"),
+        };
+        let lines = format!("· {} ", nexo_core::count(j.lines, "line"));
+        if j.lines > 0 && width(&lines) + width(&more) <= room {
+            what.push_str(&lines);
         }
-        let rule = format!("{what}{}", "─".repeat(w.saturating_sub(width(&what))));
-        let mut out = vec![Line::from(Span::styled(truncate(&rule, w), theme.dim2()))];
+        let what = truncate(&what, w.saturating_sub(width(&more)));
+        let fill = "─".repeat(w.saturating_sub(width(&what) + width(&more)));
+        let mut out = vec![Line::from(vec![
+            Span::styled(format!("{what}{fill}"), theme.dim2()),
+            Span::styled(truncate(&more, w), theme.dim()),
+        ])];
         out.push(Line::from(vec![
             Span::styled(prompt, theme.dim()),
             Span::raw(cut_middle(&one_line(&j.label), w.saturating_sub(prompt.len()))),
@@ -973,6 +993,36 @@ mod tests {
         let text = view.lines(106, &theme).0.iter().map(|l| format!("{l}\n")).collect::<String>();
         assert!(text.contains("── 4 · shell · stopped · 3 lines ─"), "{text}");
         assert!(text.contains("\n$ make watch") && text.contains("\na review judged it no longer"), "{text}");
+    }
+
+    #[test]
+    fn a_long_list_takes_the_rows_the_output_leaves_and_says_how_many_are_out() {
+        let jobs = (1..=25).map(|id| job(id, done(id != 7, "exit 1"), "make")).collect::<Vec<_>>();
+        let mut view = JobsView::new(jobs);
+        let theme = Theme::dark();
+        let sizes = [20, 36, 76, 106].into_iter().flat_map(|w| [1, 4, 12, 20, 30, 34, 50].map(|rows| (w, rows)));
+        for (w, rows) in sizes {
+            for printed in [1, 8] {
+                let text = "x\n".repeat(printed);
+                view.set_tails((1..=25).map(|id| JobTail { id, ended_ago_ms: None, text: text.clone() }).collect());
+                let below = printed + 2;
+                for at in [0, 12, 24] {
+                    view.selected = at;
+                    let (lines, starts, _) = view.lines_in(w, rows, &theme, &JobNames::default());
+                    assert!(lines.iter().all(|l| width(&l.to_string()) <= w), "{w}x{rows}");
+                    let shown = starts.iter().filter(|&&s| s != usize::MAX).count();
+                    assert!(starts[at] != usize::MAX && (rows < 34 || shown == 25), "{w}x{rows}: {shown}");
+                    assert!(rows < 20 || lines.len() == rows.min(25 + below), "{w}x{rows}: no row is wasted");
+                    assert!(rows < 20 || lines.len() - shown >= below.min(PANE), "{w}x{rows}: the output has its own");
+                    // the numbers after the arrows and the rows shown are all the jobs
+                    let rule = lines[shown].to_string();
+                    let out = rule.split(['↑', '↓']).skip(1);
+                    let out = out.map(|s| s.split_whitespace().next().unwrap().parse::<usize>().unwrap());
+                    assert!(w < 36 || shown + out.sum::<usize>() == 25, "{w}x{rows}: {rule}");
+                    assert!(w < 36 || rule.contains(" · exit 1 "), "{w}x{rows}: {rule}");
+                }
+            }
+        }
     }
 
     #[test]

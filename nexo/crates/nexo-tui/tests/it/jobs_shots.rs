@@ -381,6 +381,13 @@ fn a_long_session_reads_at_every_width() {
             let corner = |c: &str| (0..w).find(|&x| (0..h).any(|y| buf[(x, y)].symbol() == c)).expect(c);
             let (left, right) = (edge(corner("╭")), edge(corner("╮")));
             assert!(left > 10 && left == right, "{left} {right} at {w}:\n{text}");
+            // every job is on screen, or the rule says how many are not
+            let marks = ["◐ ", "✓ ", "■ ", "✗ "];
+            let listed = rows.iter().filter(|r| r.contains('│') && marks.iter().any(|m| r.contains(m))).count();
+            let rule = rows.iter().find(|r| r.contains("── ") && r.contains(" · shell · ")).expect("the rule");
+            let whole = !rule.contains(['↑', '↓']);
+            assert_eq!(whole, listed == 25, "{listed} listed at {w}:\n{text}");
+            assert!(w < 120 || whole, "{listed} listed at {w}:\n{text}");
             let said = match shot {
                 "running" => ["◐ 45  Tell me when CI", "── 45 · shell · running", "-start.sh", "no output yet"],
                 "failed" => ["✗ 26  Push group A", "── 26 · shell · exit 1", "$ cd ~/project", "not pushed: 1 of 6"],
