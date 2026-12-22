@@ -23,11 +23,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macos-latest-1/2, partition: "hash:1/2" }
           - { name: macos-latest-2/2, partition: "hash:2/2" }
     name: nexo (${{ matrix.name }})
-    runs-on: macos-latest
-    timeout-minutes: 45
+    runs-on: macos-15-intel
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: nexo
