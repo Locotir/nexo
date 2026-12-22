@@ -362,6 +362,32 @@ fn reasoning_before_the_latest_person_message_is_not_sent_and_the_current_turns_
 }
 
 #[test]
+fn reasoning_survives_a_job_notice_with_a_pinned_graph_and_a_task_list() {
+    let cfg = ProviderConfig::new(ID, "https://api.openai.com/v1", None);
+    let mut req = ModelRequest::new("gpt-5", "", two_person_requests()[..3].to_vec());
+    let first = OpenAiResponses::body(&cfg, &req);
+    req.messages.push(Message::new(
+        Role::User,
+        vec![
+            Part::text("[background jobs ended]\n- job 1 done"),
+            Part::text("<coordination-graph>check a</coordination-graph>"),
+            Part::text("<todo-list>check b</todo-list>"),
+        ],
+    ));
+    req.trailing_ephemeral = 1;
+    let during = OpenAiResponses::body(&cfg, &req);
+    assert_eq!(during["input"].as_array().unwrap()[..4], first["input"].as_array().unwrap()[..]);
+    // The graph stays on the notice when the next call replaces the task list.
+    req.messages[3].content.pop();
+    req.trailing_ephemeral = 0;
+    req.messages.extend_from_slice(&two_person_requests()[5..7]);
+    let after = OpenAiResponses::body(&cfg, &req);
+    assert_eq!(after["input"].as_array().unwrap()[..4], first["input"].as_array().unwrap()[..]);
+    assert_eq!(after["input"][4]["content"].as_array().unwrap().len(), 2);
+    assert_eq!(after["input"][5]["id"], "rs_new");
+}
+
+#[test]
 fn a_reasoning_item_is_never_sent_without_the_item_it_led_to() {
     let cfg = ProviderConfig::new(ID, "https://api.openai.com/v1", None);
     // the call its reasoning led to was cut from the view: the reasoning goes with it

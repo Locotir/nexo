@@ -65,6 +65,10 @@ fn opaque_reasoning_counts_only_after_the_latest_person_message() {
     let mut with_job = turn(4000);
     with_job.push(job_only);
     assert_eq!(latest_person(&with_job), Some(0));
+    with_job[3].content.push(Part::text("<coordination-graph>check a</coordination-graph>"));
+    assert_eq!(latest_person(&with_job), Some(0));
+    with_job.push(job_with_person);
+    assert_eq!(latest_person(&with_job), Some(4));
 }
 
 #[test]
