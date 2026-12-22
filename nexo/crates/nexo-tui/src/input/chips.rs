@@ -49,7 +49,7 @@ impl Input {
     pub fn insert_text(&mut self, text: &str) {
         self.after_paste = true;
         self.unmark_bang();
-        self.editor.insert_str(&crate::render::wrap::clean(text));
+        self.editor.insert_str(crate::render::wrap::clean(text));
     }
 
     fn unmark_bang(&mut self) {
