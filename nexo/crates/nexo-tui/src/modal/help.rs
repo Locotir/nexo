@@ -23,6 +23,7 @@ pub const HELP: &[(&str, &[(&str, &str)])] = &[
             ("Alt+B / F", "move one word back / forward"),
             ("Ctrl+V", "paste text, or attach a copied image"),
             ("Ctrl+G", "write in $VISUAL or $EDITOR"),
+            ("F5", "dictate; Enter stops, Esc discards"),
             ("Click / drag", "place the cursor / select text (copied on release)"),
         ],
     ),
@@ -122,7 +123,7 @@ pub fn help_rows(macos: bool) -> Vec<(&'static str, Vec<(&'static str, &'static 
                 "needs Option as Meta (Terminal.app: Settings > Profiles > Keyboard; iTerm2: Profiles > Keys > Left \
                  Option = Esc+) · Ctrl+J always works",
             ),
-            ("F1 F3 F4", "hold Fn for the function keys, or turn on standard function keys in System Settings"),
+            ("F1 F3 F4 F5", "hold Fn for the function keys, or turn on standard function keys in System Settings"),
         ],
     ));
     rows

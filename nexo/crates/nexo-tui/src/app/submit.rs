@@ -9,7 +9,7 @@ const UNECHOED_AFTER: Duration = Duration::from_secs(3);
 /// queues. The wait is measured from the queueing Enter, not from an ignored one, so pressing again and again stops
 /// the turn once it has passed. It is longer than the system's key-repeat delay (660 ms on X11), so a held Enter's
 /// first repeat is ignored; the repeats after it (see `HELD_GAP`) renew the wait.
-const ENTER_AGAIN_WAIT: Duration = Duration::from_millis(700);
+pub(super) const ENTER_AGAIN_WAIT: Duration = Duration::from_millis(700);
 
 /// Two Enters closer than this are a held key's repeats (25 to 40 a second), not presses a person makes: a terminal
 /// that does not report repeats sends them as presses, and they renew the wait instead of stopping the turn.

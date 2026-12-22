@@ -21,12 +21,13 @@
   ◇ compacted 2 messages          │ Alt+B / F              move one word back / forward             q / Esc                close                                     ┃
                                   │ Ctrl+V                 paste text, or attach a copied image                                                                      ┃
        0ms   1 step   ↑ 6.2k  ↓  3│ Ctrl+G                 write in $VISUAL or $EDITOR              Mode                                                             ┃
-                                  │ Click / drag           place the cursor / select text (copied   Shift+Tab              switch mode: ask → accept-edits → plan    ┃
-                                  │                        on release)                              /plan [text]           plan first: the model reads, you          ┃
-                                  │                                                                                        approve, then it writes                   ┃
-                                  │ Open                                                            Status bar             click the model: switch · the gauge:      ┃
-                                  │ /                      open commands                                                   /context · the cost: /usage · the         ┃
-                                  │ @                      pick a file                                                     goal: its window                          │
+                                  │ F5                     dictate; Enter stops, Esc discards       Shift+Tab              switch mode: ask → accept-edits → plan    ┃
+                                  │ Click / drag           place the cursor / select text (copied   /plan [text]           plan first: the model reads, you          ┃
+                                  │                        on release)                                                     approve, then it writes                   ┃
+                                  │                                                                 Status bar             click the model: switch · the gauge:      ┃
+                                  │ Open                                                                                   /context · the cost: /usage · the         ┃
+                                  │ /                      open commands                                                   goal: its window                          │
+                                  │ @                      pick a file                                                                                               │
                                   │ !                      run a shell command                                                                                       │
                                   │ Ctrl+Space / Alt+P     open commands over a draft (the draft                                                                     │
                                   │                        comes back)                                                                                               │
@@ -50,7 +51,6 @@
                                   │ Ctrl+Y                 copy the last reply                                                                                       │
                                   │ Drag                   select a code block, output or diff                                                                       │
                                   │                        alone; start in prose to cross blocks                                                                     │
-                                  │                        (copied on release)                                                                                       │
                                   │ filter ▏                                                                                                                         │
                                   ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 

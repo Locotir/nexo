@@ -56,6 +56,7 @@ pub const COMMANDS: &[Spec] = &[
     spec("explore", "common", &[], "<phrase>", "search this session with RACE (preview)"),
     spec("work", "common", &[], "[objective|resume|pause|stop [slug]]", "plan and run a big job, or see its runs"),
     spec("worktree", "common", &["wt"], "", "worktrees: changes, merge, remove, prune"),
+    spec("voice", "common", &["dictate"], "", "dictate into the draft; again to stop"),
     spec("context", "context and tools", &["ctx"], "[live]", "window: context estimates"),
     spec("cost", "context and tools", &["usage"], "[budget|sent]", "window: tokens, cost; budget, last request"),
     spec("status", "context and tools", &["info"], "[doctor]", "version, model, key; doctor checks setup"),

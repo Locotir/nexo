@@ -7,13 +7,7 @@ impl Input {
     /// which [`Input::full_text`] puts back.
     pub fn insert_paste(&mut self, text: &str) {
         self.after_paste = true;
-        // a paste that replaces the typed `!` or lands before it leaves a `!` the person did not type
-        if self.bang {
-            let at = self.editor.selection_range().map_or_else(|| self.editor.cursor(), |(start, _)| start);
-            if self.lead().is_none_or(|(_, end)| at < end) {
-                self.bang = false;
-            }
-        }
+        self.unmark_bang();
         let raw = text.replace("\r\n", "\n").replace('\r', "\n");
         // escapes and other control characters out, tabs as spaces: the box draws the text as is
         let text = crate::render::wrap::clean(&raw).into_owned();
@@ -49,6 +43,23 @@ impl Input {
         };
         self.editor.insert_str(&label);
         self.pastes.push((label, text));
+    }
+
+    /// Puts `text` at the cursor: whatever its length it stays readable, never a chip.
+    pub fn insert_text(&mut self, text: &str) {
+        self.after_paste = true;
+        self.unmark_bang();
+        self.editor.insert_str(crate::render::wrap::clean(text));
+    }
+
+    fn unmark_bang(&mut self) {
+        // a paste that replaces the typed `!` or lands before it leaves a `!` the person did not type
+        if self.bang {
+            let at = self.editor.selection_range().map_or_else(|| self.editor.cursor(), |(start, _)| start);
+            if self.lead().is_none_or(|(_, end)| at < end) {
+                self.bang = false;
+            }
+        }
     }
 
     /// The texts of the draft that are chips: folded pastes and pasted attachments.

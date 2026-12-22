@@ -33,7 +33,7 @@
  /goal         [text|pause|resume|off]       keep working towards a goal across turns
  /loop         <interval> <prompt>|list…     repeat a prompt in this session (min 60s)
  /explore      <phrase>                      search this session with RACE (preview)
-                                                     1/25                                                     13 more ↓
+                                                     1/26                                                     14 more ↓
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 › /
  Tab complete

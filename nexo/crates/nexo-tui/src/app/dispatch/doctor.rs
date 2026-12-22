@@ -74,11 +74,11 @@ pub(in crate::app) fn doctor_probe(exe: &std::path::Path, cwd: &std::path::Path,
     (status.success(), text)
 }
 
-/// Ends the probe and everything it started. A key command is a grandchild of this process and keeps
+/// Ends a child that leads its own process group, and everything it started. The probe's key command is a grandchild of this process and keeps
 /// the output pipe open, so killing only the probe would leave it running and the reader waiting on it.
 /// Unix: the probe leads its own process group and the whole group is signalled. Windows has no groups,
 /// so the tree under it goes (`taskkill /T`), called while the probe is still alive.
-fn kill_tree(child: &mut std::process::Child) {
+pub(crate) fn kill_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     // SAFETY: a plain signal to the process group the probe created for itself.
     unsafe {

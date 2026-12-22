@@ -27,7 +27,21 @@ fn session_label(app: &App) -> Option<String> {
     (!name.is_empty()).then_some(label)
 }
 
+/// The dictation at the bar's right end; the area left for the rest. An open microphone is never out of sight,
+/// so it is the one piece that no width drops.
+fn draw_voice(f: &mut Frame, app: &App, area: Rect) -> Rect {
+    let Some(v) = app.voice.as_ref().filter(|_| area.height > 0) else { return area };
+    let colour = if app.voice_records() { app.theme.error } else { app.theme.warn };
+    let text = format!(" {} ", v.label(app.now()));
+    let w = (width(&text) as u16).min(area.width);
+    let left = Rect { width: area.width - w, ..area };
+    let style = app.theme.bar().fg(colour).add_modifier(Modifier::BOLD);
+    f.render_widget(Paragraph::new(Span::styled(text, style)), Rect { x: left.right(), width: w, ..area });
+    left
+}
+
 pub(in crate::ui) fn draw_title(f: &mut Frame, app: &mut App, area: Rect) {
+    let area = draw_voice(f, app, area);
     let label = if area.width < 32 && app.session_title.trim().is_empty() { None } else { session_label(app) };
     draw_title_rest(f, app, area, label);
 }

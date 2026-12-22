@@ -127,7 +127,7 @@ impl StatusCommand {
     }
 }
 
-fn shell(cmd: &str) -> Command {
+pub(crate) fn shell(cmd: &str) -> Command {
     if cfg!(windows) {
         // the shell of the `bash` tool and the hooks (Git Bash, else PowerShell): a status script
         // written for a POSIX shell runs as it does elsewhere

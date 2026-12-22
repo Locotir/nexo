@@ -1,8 +1,9 @@
-//! Process-wide values the binary sets once and the interface reads: the mailbox and the
-//! supervision options.
+//! Process-wide values the binary sets once and the interface reads: the mailbox, the
+//! supervision options and the `[voice]` settings.
 
 static SUPERVISE: std::sync::OnceLock<nexo_supervise::Options> = std::sync::OnceLock::new();
 static MAILBOX: std::sync::OnceLock<std::sync::Arc<nexo_core::mailbox::Mailbox>> = std::sync::OnceLock::new();
+static VOICE: std::sync::OnceLock<nexo_core::config::VoiceConfig> = std::sync::OnceLock::new();
 
 /// The mailbox of this process: the interface polls it, hands its deliveries to the agent and shows what
 /// it brings. Unset (as in tests, or with mail off), nothing is polled.
@@ -24,4 +25,13 @@ pub fn set_supervise_options(o: nexo_supervise::Options) {
 
 pub(crate) fn supervise_options() -> nexo_supervise::Options {
     SUPERVISE.get().cloned().unwrap_or_default()
+}
+
+/// The `[voice]` settings `/voice` uses. Unset (as in tests), no model is known.
+pub fn set_voice(c: nexo_core::config::VoiceConfig) {
+    let _ = VOICE.set(c);
+}
+
+pub(crate) fn voice() -> nexo_core::config::VoiceConfig {
+    VOICE.get().cloned().unwrap_or_default()
 }

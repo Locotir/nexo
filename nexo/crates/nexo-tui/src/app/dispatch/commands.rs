@@ -205,6 +205,7 @@ impl App {
             Command::Explore(query) => self.explore(query.as_deref()),
             Command::Work(arg) => self.work_command(arg.as_deref()),
             Command::Worktree => self.open_worktrees(),
+            Command::Voice => self.toggle_voice(),
             Command::Hooks => self.send(AgentCommand::ShowHooks),
             Command::Mcp => self.open_mcp(),
             Command::Chrome => self.open_chrome(),
