@@ -257,6 +257,8 @@ impl JobsView {
             KeyCode::PageDown if self.detail => self.scroll = self.scroll.saturating_add(10),
             KeyCode::Up | KeyCode::Char('k') => self.selected = self.selected.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => self.selected = (self.selected + 1).min(last),
+            KeyCode::Home if self.detail => self.scroll = 0,
+            KeyCode::End if self.detail => self.scroll = usize::MAX,
             KeyCode::Home => self.selected = 0,
             KeyCode::End => self.selected = last,
             KeyCode::Char('x') if !self.monitors => {
@@ -329,8 +331,15 @@ impl JobsView {
         } else {
             list
         };
+        // on a shell job `c` takes the command and `y` the output: the list says so where it fits
+        let shell: &[(&str, &str)] = if self.monitors {
+            &[("↑↓", "move"), ("Enter", "open"), ("c", "command"), ("y", "output"), ("Esc", "close")]
+        } else {
+            &[("↑↓", "move"), ("Enter", "open"), ("c", "command"), ("y", "output"), ("x", "stop"), ("Esc", "close")]
+        };
+        let on_shell = !self.detail && self.current().is_some_and(|j| j.kind == JobKind::Shell);
         let fallback: &[(&str, &str)] = if self.monitors { &[("Enter", ""), ("Esc", "")] } else { short };
-        for set in [first, fallback] {
+        for set in [if on_shell { shell } else { first }, first, fallback] {
             let mut spans: Vec<Span<'static>> = Vec::new();
             for (k, what) in set {
                 if !spans.is_empty() {
@@ -924,6 +933,28 @@ mod tests {
 
     fn done(ok: bool, how: &str) -> JobStatus {
         JobStatus::Done { ok, how: how.into() }
+    }
+
+    #[test]
+    fn the_list_says_what_c_and_y_copy() {
+        let theme = Theme::dark();
+        let view = JobsView::new(vec![job(1, JobStatus::Running, "make")]);
+        assert!(view.keys(64, &theme).to_string().contains("c command · y output"));
+        assert!(view.keys(63, &theme).to_string().contains("c copy"));
+    }
+
+    #[test]
+    fn home_and_end_stay_in_the_open_job() {
+        let jobs = vec![job(1, JobStatus::Running, "make"), job(2, JobStatus::Running, "make check")];
+        for selected in [0, 1] {
+            let mut view = JobsView::new(jobs.clone());
+            view.selected = selected;
+            view.key(KeyEvent::from(KeyCode::Enter));
+            for (key, scroll) in [(KeyCode::Home, 0), (KeyCode::End, usize::MAX)] {
+                view.key(KeyEvent::from(key));
+                assert_eq!((view.selected, view.scroll), (selected, scroll));
+            }
+        }
     }
 
     #[test]
