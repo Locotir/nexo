@@ -141,9 +141,11 @@ pub fn is_person(m: &Value) -> bool {
             if a.iter().any(|b| is(b, &["image", "audio"])) {
                 return true;
             }
-            a.iter().any(|b| {
-                is(b, &["text"]) && b.get("text").and_then(Value::as_str).is_some_and(|t| !is_jobs_notice_only(t))
-            })
+            // As in Message::is_person, later blocks can be notes added by the harness.
+            a.iter()
+                .filter(|b| is(b, &["text"]))
+                .find_map(|b| b.get("text").and_then(Value::as_str))
+                .is_some_and(|t| !is_jobs_notice_only(t))
         }
         _ => false,
     }
@@ -363,6 +365,10 @@ mod tests {
         assert!(!is_person(
             &json!({"role": "user", "content": [{"type": "text", "text": "[background jobs ended]\n- job 1 done"}]})
         ));
+        assert!(!is_person(&json!({"role": "user", "content": [
+            {"type": "text", "text": "[background jobs ended]\n- job 1 done"},
+            {"type": "text", "text": "<coordination-graph>check a</coordination-graph>"}
+        ]})));
         assert!(is_person(&json!({"role": "user", "content": format!(
             "[background jobs ended]\n- job 1 done\n\n{}\ncontinue",
             crate::msg::PERSON_MARK
