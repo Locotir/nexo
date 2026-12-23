@@ -75,9 +75,13 @@ pub fn exit_code_in(text: &str) -> Option<i32> {
 
 /// `name` on the PATH, with the extensions Windows runs (`.exe`, `.cmd`, `.bat`).
 pub fn find_program(name: &str) -> Option<PathBuf> {
+    find_program_in(&std::env::var_os("PATH")?, name)
+}
+
+/// The same in the folders of `path`, written as PATH is.
+pub fn find_program_in(path: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
     let exts: &[&str] = if cfg!(windows) { &["", ".exe", ".cmd", ".bat"] } else { &[""] };
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).find_map(|d| exts.iter().map(|e| d.join(format!("{name}{e}"))).find(|p| p.is_file()))
+    std::env::split_paths(path).find_map(|d| exts.iter().map(|e| d.join(format!("{name}{e}"))).find(|p| p.is_file()))
 }
 
 /// The program to start for `name`: on Windows a bare name is looked up on the PATH with the

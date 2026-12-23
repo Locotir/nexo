@@ -6,3 +6,4 @@ mod settings;
 
 #[cfg(all(test, unix))]
 pub(super) use doctor::doctor_probe;
+pub(crate) use doctor::kill_tree;

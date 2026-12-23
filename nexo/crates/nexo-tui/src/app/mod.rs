@@ -49,12 +49,14 @@ mod task_rows;
 #[cfg(test)]
 mod tests;
 mod types;
+mod voice;
 mod welcome;
 mod work_state;
 mod work_view;
 mod worktree;
 
 use cmd_support::{custom_origin, sign_out};
+pub(crate) use dispatch::kill_tree;
 use lines::{folds_alone, indent_of, is_step, mark_head};
 pub use status_and_call_text::*;
 use task_rows::TaskRows;
@@ -412,6 +414,9 @@ pub struct App {
     pub draft_edit_request: bool,
     /// Ctrl+V: ask the run loop to read the clipboard off the UI thread.
     pub paste_request: bool,
+    /// The dictation under way (`/voice`), and what it works with.
+    pub voice: Option<crate::voice::Voice>,
+    pub voice_setup: crate::voice::Setup,
     /// Commands of one's own (`.nexo/commands/*.md`).
     pub custom_commands: Vec<crate::custom::CustomCommand>,
     /// Where the command files are read from; a test points it at a temporary project.

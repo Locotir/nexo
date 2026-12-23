@@ -211,6 +211,10 @@ pub async fn run_with_configured_providers(
                     by_input = true;
                 }
             }
+            said = async { app.voice.as_mut().expect("guarded").next().await }, if app.voice_heard() => {
+                app.voice_said(said);
+                by_input = true;
+            }
             ev = handle.events.recv() => match ev {
                 Some(e) => {
                     let preview = app.showing_preview();
@@ -253,6 +257,9 @@ pub async fn run_with_configured_providers(
                     let _ = tx.send(crate::clipboard::paste());
                 });
             }
+        }
+        if app.draft_edit_request || app.edit_request.is_some() {
+            app.end_recording();
         }
         if app.draft_edit_request {
             app.draft_edit_request = false;
@@ -344,6 +351,10 @@ pub async fn run_with_configured_providers(
         }
     }
     let _ = tab.clear(&mut std::io::stdout());
+    // the microphone is let go and the recording deleted before nexo ends
+    if let Some(v) = app.voice.take() {
+        v.close();
+    }
     // the inline mode writes what is left above the live zone, which is then cleared
     if terminal::inline() {
         app.busy = false;

@@ -142,6 +142,7 @@ pub(super) async fn interactive(
     let mut agent = tokio::spawn(nexo_agent::run(ends, agent_setup));
     let commands = handle.commands.clone();
     nexo_tui::set_supervise_options(nexo_supervise::Options::detect());
+    nexo_tui::set_voice(config.voice.clone());
     if let Some(m) = mailbox.clone() {
         nexo_tui::set_mailbox(m);
     }

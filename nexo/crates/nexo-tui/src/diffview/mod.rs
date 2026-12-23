@@ -328,6 +328,7 @@ impl DiffView {
 impl App {
     /// `/diff`: opens the viewer and starts reading the changes.
     pub fn open_diffview(&mut self) {
+        self.end_recording();
         let edits: Vec<(String, String, String, usize)> = self
             .blocks
             .iter()

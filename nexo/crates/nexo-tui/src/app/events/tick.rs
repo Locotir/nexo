@@ -75,6 +75,7 @@ impl App {
         self.poll_insights();
         self.poll_doctor();
         self.poll_worktree();
+        self.voice_tick();
         if !self.branch_read.is_some_and(|t| t.elapsed().as_secs() < 5) {
             self.read_branch();
         }
@@ -317,9 +318,9 @@ impl App {
             Load::Motion
         } else if self.beat_needed() {
             Load::Beat
-        } else if self.busy || self.loop_prep.is_some() || self.job_chips_live() {
-            // Only the waiting line is alive (a turn, or a loop's submit hooks before one): its cells change on
-            // the displayed second.
+        } else if self.busy || self.loop_prep.is_some() || self.job_chips_live() || self.voice.is_some() {
+            // Only the waiting line is alive (a turn, or a loop's submit hooks before one) or the clock of a
+            // dictation: its cells change on the displayed second.
             Load::Second
         } else {
             Load::Idle

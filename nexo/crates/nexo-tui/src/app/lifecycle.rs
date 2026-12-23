@@ -196,6 +196,8 @@ impl App {
             edit_request: None,
             draft_edit_request: false,
             paste_request: false,
+            voice: None,
+            voice_setup: crate::voice::Setup::new(crate::globals::voice()),
             custom_commands: Vec::new(),
             command_loader: Box::new(crate::custom::load),
             skills: Vec::new(),

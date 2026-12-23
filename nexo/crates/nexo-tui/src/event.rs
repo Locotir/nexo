@@ -267,6 +267,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
         app.hint_state.used_tip(crate::hints::Tip::Files);
     }
     match app.keymap.action(&k) {
+        Some(Action::Cancel) if app.discard_voice() => return,
         Some(Action::Cancel) => return app.ctrl_c(),
         Some(Action::Quit) if app.input.is_empty() => return app.ctrl_d(),
         Some(Action::Search) => return app.open_search(),
@@ -283,6 +284,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
         Some(Action::Files) => return app.toggle_files(app.term_width),
         Some(Action::Diff) => return app.open_diffview(),
         Some(Action::Curated) => return app.cycle_curated(),
+        Some(Action::Voice) => return app.run_command(crate::commands::Command::Voice),
         // while the turn waits for sub-agents, they go to the background and the chat is free
         Some(Action::Detach) if app.busy => return app.send(nexo_core::agent::AgentCommand::Detach),
         Some(Action::Redraw) => {
@@ -300,6 +302,11 @@ pub fn key(app: &mut App, k: KeyEvent) {
         // the commands window opened by its key: Esc gives the draft back
         if app.kept_draft.is_some() {
             return app.give_draft_back();
+        }
+        // the quick presses after it stop there, as after an Esc that closed a window
+        if app.palette.is_none() && app.discard_voice() {
+            app.stepped_back_at = Some(now);
+            return;
         }
         // with the vim keys, Esc first leaves insert mode
         if app.palette.is_none() && app.input.vim_escape() {
@@ -342,6 +349,9 @@ pub fn key(app: &mut App, k: KeyEvent) {
             }
             _ => {}
         }
+    }
+    if k.code == KeyCode::Enter && k.modifiers.is_empty() && app.voice_enter() {
+        return;
     }
     // a block picked with a click or Shift+↑ takes the arrows even over a draft: ↑ ↓ walk
     // the blocks, → opens and ← folds the selected one; typing lets it go

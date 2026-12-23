@@ -129,6 +129,7 @@ Every word nexo puts on screen follows the rules in [docs/READABLE-TEXT.md](docs
 | `Ctrl+V` | paste: an image in the clipboard (a screenshot) is kept as a PNG and attached to the next request; text is pasted as text |
 | drop an image | a PNG, JPEG, GIF or WebP dragged onto the terminal arrives as its path and is attached as an image |
 | `Ctrl+G` | write the draft in `$EDITOR`; it comes back to the box |
+| `F5`, `/voice` | dictate: it records the microphone until `F5`, `/voice` or `Enter`, turns the speech into text on this computer and puts it at the cursor, never sent by itself; `Esc` discards it. It also ends after 10 minutes and when `/diff` or the editor opens. It needs a recorder (`pw-record`, `arecord`, `sox` or `ffmpeg`) and `whisper-cli` of [whisper.cpp](https://github.com/ggml-org/whisper.cpp) with `[voice] model = "/path/to/ggml-small-q5_1.bin"`, or a command of your own in `[voice] command` that reads the WAV at `$NEXO_VOICE_FILE` and prints the text. The recording is a private temporary file, deleted when the text is ready; one left by a killed nexo goes with the first `/voice` an hour later |
 | `↑`/`↓` (no block selected), `Ctrl+R` | the requests sent before (kept between runs in `~/.nexo/prompt-history.jsonl`); `Ctrl+R` searches them |
 | drag with the mouse | select text; copied when the button comes up (`Shift`+drag: the terminal's own selection; `/settings mouse` turns capture off) |
 | `Esc` `Esc` (empty draft, idle) | rewind to before an earlier message and edit it; the files the agent wrote since are put back |
@@ -455,7 +456,7 @@ a spend limit are ignored, and the session opens with a notice naming them: a pr
 `api_key_*`, `auth`, `login`, `headers`, `protocol`, `extra` and `pricing` (your own for that provider
 stay), a `provider` your file does not define, `[mcp.*]`, `[[hooks]]`, `permissions.allow`,
 `permissions.mode` set to `yolo` or `accept-edits`, `ui.status_command`, `agent.system_prompt_file`,
-`web.url` and `web.api_key_env`, a `[mail] inbound` that lets in more mail than yours (`accept` over
+`web.url` and `web.api_key_env`, `voice.command` and `voice.model`, a `[mail] inbound` that lets in more mail than yours (`accept` over
 `auto`, `auto` over `hold`; a project may only be stricter than you), and an `agent.max_cost` or `max_cost_day` above yours or not a positive
 number (0, a negative number or `nan` would mean no limit). Everything else in it applies, and its `deny`
 rules always do.

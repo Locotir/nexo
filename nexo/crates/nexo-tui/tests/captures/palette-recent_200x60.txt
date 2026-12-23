@@ -53,7 +53,7 @@
  /compact      [50k|-50k|summary]                 trim context to current topic, or summary
  /clear                                           start a new session here
  /goal         [text|pause|resume|off]            keep working towards a goal across turns
-                                                               1/26                                                               15 more ↓
+                                                               1/27                                                               16 more ↓
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 › /
  Tab complete

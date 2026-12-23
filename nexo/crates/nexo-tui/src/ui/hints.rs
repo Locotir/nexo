@@ -232,6 +232,8 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
         }
     } else if app.search.as_ref().is_some_and(|s| s.focused) {
         " type to search · Enter next · Shift+Enter previous · Esc close".to_string()
+    } else if app.voice_records() {
+        " Enter stop · Esc discard".to_string()
     } else if app.selected.is_some() && app.input.is_empty() {
         let key = app.keymap.label(crate::keymap::Action::Diff).to_uppercase();
         let dk = if app.selected_is_edit() { format!(" {key} diff · ") } else { " ".to_string() };
