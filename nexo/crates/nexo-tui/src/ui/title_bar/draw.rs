@@ -29,7 +29,7 @@ fn session_label(app: &App) -> Option<String> {
 
 /// The dictation at the bar's right end; the area left for the rest. An open microphone is never out of sight,
 /// so it is the one piece that no width drops.
-fn draw_voice(f: &mut Frame, app: &App, area: Rect) -> Rect {
+pub(in crate::ui) fn draw_voice(f: &mut Frame, app: &App, area: Rect) -> Rect {
     let Some(v) = app.voice.as_ref().filter(|_| area.height > 0) else { return area };
     let colour = if app.voice_records() { app.theme.error } else { app.theme.warn };
     let text = format!(" {} ", v.label(app.now()));

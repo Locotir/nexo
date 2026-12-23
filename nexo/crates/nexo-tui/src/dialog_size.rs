@@ -47,6 +47,11 @@ impl Slot {
         (k.w.min(room.width), k.h.min(room.height))
     }
 
+    /// The height `key` keeps on this screen since its first frame: what is laid out for the window has to fit in it.
+    pub fn height(&self, key: u64, screen: Rect) -> Option<u16> {
+        self.kept.filter(|k| k.key == key && k.screen == (screen.width, screen.height)).map(|k| k.h)
+    }
+
     /// Works the size out again at the next frame (the content changed under the same dialog).
     pub fn remeasure(&mut self) {
         self.kept = None;

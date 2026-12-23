@@ -91,7 +91,11 @@ fn sent(rx: &mut mpsc::UnboundedReceiver<AgentCommand>) -> bool {
 }
 
 fn bar(a: &mut App, w: u16) -> String {
-    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 20)).unwrap();
+    screen(a, w, 20)
+}
+
+fn screen(a: &mut App, w: u16, h: u16) -> String {
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
     crate::draw_frame(&mut t, a).unwrap();
     crate::ui::rows_of(t.backend().buffer()).join("\n")
 }
@@ -165,6 +169,29 @@ fn the_status_bar_says_what_it_does_at_any_width() {
     a.run_command(Command::Voice);
     let s = bar(&mut a, 40);
     assert!(s.contains("transcribing 0:00") && !s.contains("recording"), "{s}");
+}
+
+#[test]
+fn an_open_microphone_stays_in_sight_in_a_tiny_window_and_beside_a_dialog() {
+    let d = tempfile::tempdir().unwrap();
+    let (mut a, _rx) = with(d.path(), TALK, "exec sleep 30");
+    a.opts.home_stars = false;
+    a.opts.animations = false;
+    let t0 = Instant::now();
+    a.fx.clock = Some(t0);
+    record(&mut a);
+    a.fx.clock = Some(t0 + Duration::from_secs(65));
+    for (w, h) in [(23, 6), (24, 5), (20, 5), (20, 1)] {
+        let s = screen(&mut a, w, h);
+        assert!(s.contains("recording 1:05"), "{w}x{h}: {s}");
+    }
+    a.run_command(Command::Context);
+    assert!(a.modal.is_some());
+    let s = screen(&mut a, 40, 7);
+    assert!(s.contains("recording 1:05"), "{s}");
+    a.modal = None;
+    press(&mut a, KeyCode::Esc);
+    gone(d.path(), FIRST);
 }
 
 #[test]

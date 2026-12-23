@@ -49,6 +49,9 @@ dates; newest first.
 - Codex `ultra` effort is used when asked, and an effort the model does not take is reported instead of silently lowered.
 
 ### Fixed
+- `/jobs`: output and jobs that arrive while the window is open stay in sight; the newest lines could fall under its edge.
+- `/voice`: the clock of an open microphone also shows in a terminal too small for nexo and over a window on a short screen.
+- `--wire`: a broken tool call or a blocked prompt from Gemini is recorded as an error with its reason.
 - Sub-agents ask again when a reply is cut short or the provider is overloaded, instead of stopping at the first failure. Their replies are no longer dropped after 300 seconds on providers that take a reply limit.
 - A sub-agent whose reply is cut while it is still thinking keeps the work it had done and is asked once more for its report.
 - `--effort` now also decides whether thinking is cut at `agent.reasoning_budget`: with a level set, long thinking is no longer interrupted.

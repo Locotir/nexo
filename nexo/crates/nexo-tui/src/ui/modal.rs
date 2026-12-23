@@ -213,8 +213,9 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
             Modal::Jobs(v) => {
                 let title;
                 let lines;
-                // the room under the border and the keys
-                let rows = usize::from(max_h.saturating_sub(4));
+                // the room under the border and the keys, in the height the window opened with
+                let h = app.dialog_size.modal.height(key, f.area()).map_or(max_h, |h| h.min(max_h));
+                let rows = usize::from(h.saturating_sub(4));
                 v.since_ms = jobs_since;
                 (title, lines, pinned, job_rows, job_at) = v.modal_body(inner_w, rows, &theme, &app.job_names);
                 (title, lines, None)

@@ -116,6 +116,7 @@ fn draw_all(f: &mut Frame, app: &mut App) {
     if area.width < MIN_W || area.height < MIN_H {
         app.fx.diff.note(false, &[], now0, on0);
         draw_too_small(f, app, area);
+        draw_voice(f, app, Rect { y: area.bottom().saturating_sub(1), height: area.height.min(1), ..area });
         // what the last full frame laid out is not on screen: clicks must not reach it
         app.files_area = Rect::default();
         app.editor_area = Rect::default();
@@ -276,6 +277,8 @@ fn draw_all(f: &mut Frame, app: &mut App) {
         if matches!(app.modal, Some(Modal::Permission(_))) {
             draw_hints(f, app, hints);
         }
+        // on a short screen the window takes the status row too: an open microphone stays in sight
+        draw_voice(f, app, title);
     }
     // a dialog or the palette leaving is drawn as the reverse of its pop
     if app.palette.is_some() || app.modal.is_some() {

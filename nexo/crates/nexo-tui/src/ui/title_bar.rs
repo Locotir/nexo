@@ -7,8 +7,8 @@ mod notes;
 mod pulse;
 mod segments;
 
-pub(super) use draw::draw_title;
 use draw::segs_width;
+pub(super) use draw::{draw_title, draw_voice};
 pub use gauge::{gauge_cells, line_gauge, GAUGE_CELLS};
 use gauge::{gauge_segs, meniscus};
 use marks::{is_effort_seg, is_gauge_pct, is_goal_seg, is_todo_seg, mode_name, FAST_MARK, TODO_MARK};
