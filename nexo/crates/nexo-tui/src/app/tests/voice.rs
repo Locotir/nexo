@@ -194,6 +194,18 @@ fn esc_throws_away_the_recording_and_the_transcription() {
 }
 
 #[test]
+fn the_changes_over_the_status_bar_end_the_recording_and_its_words_reach_the_draft() {
+    let d = tempfile::tempdir().unwrap();
+    let (mut a, _rx) = with(d.path(), TALK, "echo done");
+    record(&mut a);
+    a.open_diffview();
+    assert_eq!(stage(&a), Some(Stage::Writing));
+    gone(d.path(), FIRST);
+    until(&mut a, "the text", |a| a.voice.is_none());
+    assert_eq!(a.input.text(), "done");
+}
+
+#[test]
 fn what_is_missing_is_said_in_one_message_before_the_microphone_opens() {
     let d = tempfile::tempdir().unwrap();
     let (mut a, _rx) = with(d.path(), TALK, "echo no");

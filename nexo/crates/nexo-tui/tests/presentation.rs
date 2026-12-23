@@ -254,7 +254,6 @@ fn presentation() {
     }
 }
 
-/// Opt-in to keep the edit loop short. Timers exclude setup, export and assertions.
 /// A microphone that gives sound without end, and a dictation that uses it.
 fn recorder() -> (tempfile::TempDir, Setup) {
     let d = tempfile::tempdir().unwrap();
@@ -268,6 +267,7 @@ fn recorder() -> (tempfile::TempDir, Setup) {
     (d, setup)
 }
 
+/// Opt-in to keep the edit loop short. Timers exclude setup, export and assertions.
 #[test]
 fn latency() {
     if std::env::var_os("NEXO_PRESENT_DIR").is_none() {

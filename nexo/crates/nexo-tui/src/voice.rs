@@ -395,6 +395,9 @@ fn work(setup: &Setup, file: &Path, flag: &AtomicU8, tell: &Tell) -> Result<Stri
     sweep(&setup.dir);
     let audio = Audio::create(file).map_err(|e| format!("/voice could not keep the recording: {e}"))?;
     record(&ready.recorders, setup, &audio.file, flag, tell)?;
+    if flag.load(Ordering::SeqCst) == DISCARD {
+        return Err("/voice was discarded".into());
+    }
     let _ = tell.send(Said::Writing);
     write(&ready.writer, &audio.path, flag)
 }
@@ -627,6 +630,32 @@ mod tests {
         assert_eq!((&got[..4], &got[8..16], &got[36..40]), (&b"RIFF"[..], &b"WAVEfmt "[..], &b"data"[..]));
         assert_eq!(u32::from_le_bytes(got[24..28].try_into().unwrap()), 16_000);
         assert_eq!(copy_wav(&mut Slow(&[]), &mut file, 8, || panic!("no sound came")).unwrap(), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_discarded_recording_is_not_transcribed() {
+        let d = tempfile::tempdir().unwrap();
+        let program = d.path().join(RECORDERS[0].program);
+        let talk = "#!/bin/sh\nPATH=/usr/bin:/bin\nwhile printf 0123456789abcdef; do sleep 0.01; done\n";
+        std::fs::write(&program, talk).unwrap();
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let mut setup = Setup::new(VoiceConfig { model: None, command: Some("true".into()) });
+        (setup.path, setup.dir) = (d.path().into(), d.path().into());
+        let mut v = Voice::start(&setup, Instant::now());
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(Instant::now() < end, "the worker never ended");
+            match v.try_next() {
+                Some(Said::Recording) => v.flag.store(DISCARD, Ordering::SeqCst),
+                Some(Said::Writing) => panic!("the transcriber was started"),
+                Some(Said::Done(done)) => {
+                    assert_eq!(done, Err("/voice was discarded".to_string()));
+                    break;
+                }
+                None => std::thread::sleep(Duration::from_millis(2)),
+            }
+        }
     }
 
     #[test]

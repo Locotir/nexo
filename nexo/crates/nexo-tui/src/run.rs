@@ -258,6 +258,9 @@ pub async fn run_with_configured_providers(
                 });
             }
         }
+        if app.draft_edit_request || app.edit_request.is_some() {
+            app.end_recording();
+        }
         if app.draft_edit_request {
             app.draft_edit_request = false;
             let path = nexo_core::paths::cache_dir().join("draft.md");

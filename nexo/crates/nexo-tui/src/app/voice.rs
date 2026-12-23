@@ -23,6 +23,13 @@ impl App {
         }
     }
 
+    /// For what covers the status bar (`/diff`, the editor): nothing would say that the microphone is open.
+    pub(crate) fn end_recording(&mut self) {
+        if self.voice_records() {
+            self.stop_voice();
+        }
+    }
+
     /// Whether the microphone is taken (or being opened): Enter ends it.
     pub fn voice_records(&self) -> bool {
         self.voice.as_ref().is_some_and(|v| v.stage != Stage::Writing)
