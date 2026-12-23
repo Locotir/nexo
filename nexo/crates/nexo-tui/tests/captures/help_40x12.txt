@@ -1,5 +1,5 @@
   ◈ model deepseek/deepseek-chat · 9.0k│
-  ╭ help · nexo 0.3.2 ───────────────╮
+  ╭ help · nexo 0.3.3 ───────────────╮
   │ Stop                             ┃
   │ Esc            stop the turn ·   │
   │                again: clear      │
