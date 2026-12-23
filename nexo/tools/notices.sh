@@ -63,12 +63,13 @@ HEAD
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       found=1
-      printf -- '--- %s ---\n' "$(basename "$f")"
+      printf -- '--- %s ---\n' "${f#"$dir"/}"
       cat "$f"
       # a file without a final newline still ends its line
       [ -z "$(tail -c1 "$f")" ] || printf '\n'
       printf '\n'
-    done < <(find "$dir" -maxdepth 1 \( -type f -o -type l \) \
+    # C code inside a package keeps its own licence deeper (mimalloc: c_src/mimalloc/v3/LICENSE)
+    done < <(find "$dir" -maxdepth 4 \( -type f -o -type l \) ! -name '*.rs' \
       \( -iname 'LICENSE*' -o -iname 'LICENCE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' \) | sort)
     if [ "$found" = 0 ]; then
       printf 'No licence file in the package; see the repository.\n\n'

@@ -26,10 +26,19 @@ fn files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// The lock file without the workspace's own packages, which have no `source`: a release that only raises their version
-/// reads and decides the same, and must not throw the saved states away.
+/// The lock file without the versions of the workspace's own packages, which have no `source`: a release that only raises
+/// them reads and decides the same, and must not throw the saved states away. The entry of nexo-race stays: it says which
+/// version of a library the engine uses when the workspace has two.
 fn libraries(lock: &str) -> String {
-    lock.split("[[package]]").filter(|p| p.contains("\nsource = ")).collect()
+    let mut kept = String::new();
+    for package in lock.split("[[package]]") {
+        if package.contains("\nsource = ") {
+            kept.push_str(package);
+        } else if package.contains("\nname = \"nexo-race\"") {
+            kept.extend(package.split_inclusive('\n').filter(|l| !l.starts_with("version = ")));
+        }
+    }
+    kept
 }
 
 fn main() {
