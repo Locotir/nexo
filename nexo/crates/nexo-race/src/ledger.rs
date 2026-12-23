@@ -16,6 +16,11 @@ pub static ERROR_MARKS: LazyLock<Re> = LazyLock::new(|| {
         r"^(Traceback \(most recent call last\)|\w*Error: |error: |FAIL: |FAILED |E   )|\b[1-9]\d* failed\b|(?i:^\s*\[?exit code[ \t]*:?[ \t]*[1-9]\d*\b|^(?![ \t]*(?-i:[✓✔√]|ok\s|PASS\b))[^\n]*?\b(?:failed|finished|exited) with exit code [1-9]\d*\b)",
         textops::M,
     )
+    // the look-ahead runs on the slow engine, and most outputs hold none of these words
+    .only_with(Re::new(
+        r"Traceback \(most recent call last\)|Error: |error: |FAIL: |FAILED |E   |\d failed|(?i:exit code[ \t]*:?[ \t]*[1-9])",
+        0,
+    ))
 });
 const LINE_CHARS: usize = 240;
 pub const POOL: usize = 6000;
@@ -415,6 +420,34 @@ pub fn fold_forms(lines: Vec<(String, Set)>) -> Vec<(String, Set)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `is_match` asks the cheap pattern first and `search` does not: both have to agree on every text.
+    #[test]
+    fn the_cheap_pattern_lets_every_error_mark_through() {
+        for (text, marked) in [
+            ("Traceback (most recent call last):\n  File \"a.py\"", true),
+            ("ok\nValueError: bad", true),
+            ("error: no such crate", true),
+            ("FAIL: test_a", true),
+            ("FAILED tests/a.py", true),
+            ("E   assert 1 == 2", true),
+            ("3 passed, 12 failed in 0.2s", true),
+            ("[exit code: 101]", true),
+            ("  Exit Code 2", true),
+            ("make finished with exit code 2", true),
+            ("the job EXITED WITH EXIT CODE 7", true),
+            ("ok the job exited with exit code 7", false),
+            ("[exit code: 0]", false),
+            ("0 failed", false),
+            ("an error: in the middle", false),
+            ("12 FAILED", false),
+            ("nothing to see", false),
+            ("", false),
+        ] {
+            assert_eq!(ERROR_MARKS.search(text).is_some(), marked, "{text:?}");
+            assert_eq!(ERROR_MARKS.is_match(text), marked, "{text:?}");
+        }
+    }
 
     #[test]
     fn rows_of_one_form_fold_to_their_first_four() {

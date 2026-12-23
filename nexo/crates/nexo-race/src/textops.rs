@@ -95,6 +95,8 @@ pub struct Re {
     fast: Eng,
     exact: Option<Eng>,
     names: Vec<Option<String>>,
+    /// A cheap pattern found in every text this one matches: `is_match` asks it first.
+    needs: Option<Box<Re>>,
 }
 
 impl Re {
@@ -113,7 +115,13 @@ impl Re {
             None
         };
         let names = fast.names();
-        Ok(Re { fast, exact, names })
+        Ok(Re { fast, exact, names, needs: None })
+    }
+
+    /// Skips the pattern in `is_match` on a text without `needs`, which every match has to contain.
+    pub fn only_with(mut self, needs: Re) -> Re {
+        self.needs = Some(Box::new(needs));
+        self
     }
 
     fn eng(&self, text: &str) -> &Eng {
@@ -130,7 +138,7 @@ impl Re {
 
     /// `re.search(...) is not None`
     pub fn is_match(&self, text: &str) -> bool {
-        self.eng(text).is_match(text)
+        self.needs.as_ref().is_none_or(|n| n.is_match(text)) && self.eng(text).is_match(text)
     }
 
     /// The first match's groups (`re.search`).

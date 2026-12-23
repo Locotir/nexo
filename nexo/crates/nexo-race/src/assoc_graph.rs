@@ -488,14 +488,17 @@ fn short_sha256(parts: &[&str]) -> String {
     out
 }
 
-/// Tokenize text into canonical non-stopword lemmas (preserving order, deduplicated).
-fn extract_lemmas(text: &str) -> Vec<String> {
+/// Tokenize text into canonical non-stopword lemmas (preserving order, deduplicated), the first `most` of them.
+fn extract_lemmas(text: &str, most: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = FxHashSet::default();
     for raw in text.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '/' | '.' | '='))) {
         let l = canonical_lemma(raw);
         if !is_stopword(&l) && seen.insert(l.clone()) {
             out.push(l);
+            if out.len() == most {
+                break;
+            }
         }
     }
     out
@@ -820,7 +823,7 @@ impl AssocGraph {
             }
         }
         // Index top distinctive lemmas from the raw text (bounded to avoid noise bloat).
-        for l in extract_lemmas(&combined).into_iter().take(24) {
+        for l in extract_lemmas(&combined, 24) {
             added_concepts.push((l, 0.70, false, false));
         }
 
@@ -929,7 +932,7 @@ impl AssocGraph {
         }
 
         // Extract query cues: individual lemmas, explicit numbers/ids, and inferred `attr=val` pairs.
-        let base_lemmas = extract_lemmas(query_text);
+        let base_lemmas = extract_lemmas(query_text, usize::MAX);
         let mut raw_cues: Vec<(String, f64)> = Vec::new();
         let mut seen_cue: FxHashSet<String> = FxHashSet::default();
         for l in &base_lemmas {
