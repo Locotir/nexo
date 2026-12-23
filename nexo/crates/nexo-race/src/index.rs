@@ -7,6 +7,8 @@
 
 mod sample;
 
+pub(crate) use sample::Lines;
+
 use crate::sorted::{FxHashMap, FxHashSet};
 
 use crate::facts::{key, keys};
@@ -79,9 +81,13 @@ impl Index {
 
     fn add_line(&mut self, p: Post, line: &str, ks: &mut Vec<u64>) {
         keys(line, ks);
+        self.post(p, ks);
+    }
+
+    fn post(&mut self, p: Post, ks: &[u64]) {
         if !ks.is_empty() {
             self.lines += 1;
-            for &k in ks.iter() {
+            for &k in ks {
                 self.posts.entry(k).or_default().push(p);
             }
         }

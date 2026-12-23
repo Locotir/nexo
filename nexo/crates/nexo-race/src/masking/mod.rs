@@ -20,6 +20,7 @@ pub(crate) mod stub;
 
 mod config;
 mod ingest;
+mod read;
 mod report;
 #[cfg(test)]
 mod tests;
@@ -38,10 +39,9 @@ use serde_json::{json, Value};
 
 use crate::engine::{Added, AddedKind, AddedState};
 use crate::json::{est, est_str, is_person};
-use crate::mechanical;
 use crate::memory::{Cell, Memory, State, Zone};
 use crate::msg::{get_str, person_words, text_block, text_of};
-use crate::snapshot::{message_hash, text_hash};
+use crate::snapshot::message_hash;
 use crate::sorted::{FxHashMap, FxHashSet};
 use crate::tools::{self, Kind};
 
@@ -602,18 +602,14 @@ impl MaskingEngine {
     pub(crate) fn sync_with_prefix(&mut self, msgs: &[Value], verified_prefix: usize) -> bool {
         let covered = self.covered_hashes.len();
         if !self.compact_pending && verified_prefix == covered && msgs.len() >= covered {
-            for mi in covered..msgs.len() {
-                self.ingest_message(msgs, mi);
-            }
+            self.ingest_from(msgs, covered);
             return false;
         }
         if !self.compact_pending && msgs.len() >= covered {
             let start_check = verified_prefix.min(covered);
             let same = (start_check..covered).all(|i| message_hash(&msgs[i]) == self.covered_hashes[i]);
             if same {
-                for mi in covered..msgs.len() {
-                    self.ingest_message(msgs, mi);
-                }
+                self.ingest_from(msgs, covered);
                 return false;
             }
         }
@@ -646,9 +642,7 @@ impl MaskingEngine {
         if let Some(pinned) = carried_pinned {
             self.state.pinned = pinned;
         }
-        for mi in 0..msgs.len() {
-            self.ingest_message(msgs, mi);
-        }
+        self.ingest_from(msgs, 0);
         true
     }
 }

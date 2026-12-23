@@ -1,7 +1,65 @@
+use std::collections::VecDeque;
+
+use super::read::{self, Calls, Read, Readers, ResultRead};
 use super::*;
 
 impl MaskingEngine {
-    pub(super) fn ingest_message(&mut self, msgs: &[Value], mi: usize) {
+    /// Takes in `msgs[from..]`, the messages the engine has not seen.
+    pub(super) fn ingest_from(&mut self, msgs: &[Value], from: usize) {
+        let squeeze = self.cfg.mode != Mode::Off && self.cfg.birth_squeeze;
+        std::thread::scope(|s| {
+            let readers = Readers::start(s, msgs.len() - from, squeeze);
+            let (mut shares, mut ahead) = (msgs[from..].chunks(read::SHARE), VecDeque::new());
+            let mut mi = from;
+            loop {
+                while ahead.len() < read::AHEAD {
+                    let Some(share) = shares.next() else { break };
+                    // in order, before anything is read: a call may take the id of an older one
+                    let calls = share.iter().map(|m| self.follow_calls(m)).collect();
+                    ahead.push_back(readers.read(share, calls));
+                }
+                // no answer: the thread that read it panicked, and so does the end of the scope
+                let Some(Ok(share)) = ahead.pop_front().map(|r| r.recv()) else { break };
+                for read in share {
+                    self.ingest_message(msgs, mi, read);
+                    mi += 1;
+                }
+            }
+        });
+    }
+
+    /// Keeps the calls an assistant message makes; for the person's side, the call each block answers.
+    fn follow_calls(&mut self, m: &Value) -> Calls {
+        let blocks = m.get("content").and_then(Value::as_array).into_iter().flatten();
+        match get_str(m, "role") {
+            "assistant" => {
+                for b in blocks.filter(|b| get_str(b, "type") == "tool_use" && !get_str(b, "id").is_empty()) {
+                    let (name, input) = (get_str(b, "name"), b.get("input"));
+                    let (kind, path, command) = tools::classify(name, input);
+                    let partial = tools::partial_read(name, input);
+                    let recall_target = (name == "recall").then(|| parse_recall_target(input)).flatten();
+                    let line_arg = |k: &str| input.and_then(|i| i.get(k)).and_then(Value::as_u64);
+                    let recall_range =
+                        if recall_target.is_some() { (line_arg("from"), line_arg("to")) } else { (None, None) };
+                    let tool = name.to_string();
+                    let info = CallInfo { tool, kind, path, command, partial, recall_target, recall_range };
+                    self.pending_calls.insert(get_str(b, "id").to_string(), info);
+                }
+                Vec::new()
+            }
+            "user" => blocks
+                .map(|b| {
+                    (get_str(b, "type") == "tool_result")
+                        .then(|| self.pending_calls.get(get_str(b, "tool_use_id")).cloned())
+                        .flatten()
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn ingest_message(&mut self, msgs: &[Value], mi: usize, read: Read) {
+        let Read { said, results, lines } = read;
         let m = &msgs[mi];
         let raw_tok = est(m).max(1);
         let role = get_str(m, "role");
@@ -34,7 +92,6 @@ impl MaskingEngine {
                 if !s.trim().is_empty() {
                     self.last_assistant_text_msg = Some(mi);
                 }
-                self.state.ledger.ingest_text_at(mi, turn, Authority::Assistant, s);
             } else if let Some(arr) = m.get("content").and_then(Value::as_array) {
                 for b in arr {
                     match get_str(b, "type") {
@@ -43,43 +100,15 @@ impl MaskingEngine {
                                 if !t.trim().is_empty() {
                                     self.last_assistant_text_msg = Some(mi);
                                 }
-                                self.state.ledger.ingest_text_at(mi, turn, Authority::Assistant, t);
                             }
                         }
-                        "tool_use" => {
-                            let id = get_str(b, "id");
-                            let name = get_str(b, "name");
-                            if name == "note" {
-                                self.last_assistant_text_msg = Some(mi);
-                            }
-                            let input = b.get("input");
-                            if !id.is_empty() {
-                                let (kind, path, command) = tools::classify(name, input);
-                                let partial = tools::partial_read(name, input);
-                                let recall_target = (name == "recall").then(|| parse_recall_target(input)).flatten();
-                                let line_arg = |k: &str| input.and_then(|i| i.get(k)).and_then(Value::as_u64);
-                                let recall_range = if recall_target.is_some() {
-                                    (line_arg("from"), line_arg("to"))
-                                } else {
-                                    (None, None)
-                                };
-                                self.pending_calls.insert(
-                                    id.to_string(),
-                                    CallInfo {
-                                        tool: name.to_string(),
-                                        kind,
-                                        path,
-                                        command,
-                                        partial,
-                                        recall_target,
-                                        recall_range,
-                                    },
-                                );
-                            }
-                        }
+                        "tool_use" if get_str(b, "name") == "note" => self.last_assistant_text_msg = Some(mi),
                         _ => {}
                     }
                 }
+            }
+            for facts in said {
+                self.state.ledger.take_facts(mi, turn, Authority::Assistant, facts);
             }
         } else if role == "user" {
             if person {
@@ -96,17 +125,9 @@ impl MaskingEngine {
                 self.state.frames.record_msg(mi, turn);
             }
             if let Some(arr) = m.get("content").and_then(Value::as_array) {
-                for (bi, b) in arr.iter().enumerate() {
-                    if get_str(b, "type") != "tool_result" {
-                        continue;
-                    }
-                    let id = get_str(b, "tool_use_id");
-                    let call = self.pending_calls.get(id).cloned();
-                    let is_error = b.get("is_error").and_then(Value::as_bool).unwrap_or(false);
-                    let has_media = crate::race::has_media(b);
-                    let single_text = tool_result_text(b).is_some();
-                    let body_cow = tool_result_body(b);
-                    let body = body_cow.as_ref();
+                for (bi, (b, read)) in arr.iter().zip(results).enumerate() {
+                    let Some(read) = read else { continue };
+                    let ResultRead { call, is_error, has_media, .. } = read;
                     let (tool, kind, path, command, partial) = match &call {
                         Some(c) => (c.tool.clone(), c.kind, c.path.clone(), c.command.clone(), c.partial),
                         None => ("tool".to_string(), Kind::Other, None, None, false),
@@ -139,7 +160,7 @@ impl MaskingEngine {
                                 round: self.rounds + 1,
                                 from: c.recall_range.0,
                                 to: c.recall_range.1,
-                                tokens: Some(est_str(body) + 8),
+                                tokens: Some(est_str(&tool_result_body(b)) + 8),
                                 since,
                                 ..Default::default()
                             };
@@ -183,9 +204,6 @@ impl MaskingEngine {
                     if let Some(p) = path.as_deref() {
                         self.state.frames.record_file(p, mi, turn);
                     }
-                    let shell_fail = stub::shell_fail(kind, is_error, body);
-                    let preview = stub::preview(body);
-                    let symbolic = stub::symbolic_facts(body);
 
                     // Update deterministic FileVersionTable on reads/writes/exec side-effects.
                     // A failed full write conservatively marks the file as edited (an error is not a rollback
@@ -211,8 +229,8 @@ impl MaskingEngine {
                             }
                             Kind::Exec => {
                                 if let Some(cmd) = command.as_deref() {
-                                    for wp in tools::shell_writes(cmd) {
-                                        self.state.files.record_write(&wp, mi, turn);
+                                    for wp in &read.writes {
+                                        self.state.files.record_write(wp, mi, turn);
                                     }
                                     let printed = tools::printed_files(cmd);
                                     if printed.len() == 1 {
@@ -226,34 +244,14 @@ impl MaskingEngine {
                         }
                     }
 
-                    // Lossless birth squeeze for non-error Exec logs (zero cache invalidation because
-                    // the squeezed form is sent on the very first call that includes this message).
-                    // Measure multi-block and media tool results via `est(b)` so large array results
-                    // are never miscounted as 8 tokens and skipped by observation masking.
-                    let mut effective_tokens = if has_media || !single_text { est(b) } else { est_str(body) + 8 };
-                    if self.cfg.mode != Mode::Off
-                        && self.cfg.birth_squeeze
-                        && kind == Kind::Exec
-                        && !is_error
-                        && !has_media
-                        && single_text
-                        && body.len() > 400
-                    {
-                        let sq_raw = mechanical::squeeze(body, false);
-                        let sq: String = if body.contains("\r\n") && !sq_raw.contains("\r\n") {
-                            sq_raw.replace('\n', "\r\n")
-                        } else {
-                            sq_raw.into_owned()
-                        };
-                        let sq_tok = est_str(&sq) + 8;
+                    let mut effective_tokens = read.tokens;
+                    if let Some((sq, sq_tok)) = read.squeezed {
                         let saved = effective_tokens - sq_tok;
-                        if saved >= 64 {
-                            self.squeezed.insert((mi, bi), sq);
-                            base_size = (base_size - saved).max(1);
-                            effective_tokens = sq_tok;
-                            *self.stats.entry("birth_saved").or_insert(0) += saved;
-                            self.birth_events.push((self.view_clock + 1, saved));
-                        }
+                        self.squeezed.insert((mi, bi), sq);
+                        base_size = (base_size - saved).max(1);
+                        effective_tokens = sq_tok;
+                        *self.stats.entry("birth_saved").or_insert(0) += saved;
+                        self.birth_events.push((self.view_clock + 1, saved));
                     }
 
                     // Active-turn FailureGuard + negative-memory dead ends + error-triggered historical retrieval.
@@ -265,7 +263,8 @@ impl MaskingEngine {
                         path.as_deref(),
                         command.as_deref(),
                         is_error,
-                        body,
+                        read.body_hash,
+                        read.failure,
                     );
                     if failed && fail_attempts >= 2 {
                         self.state.pinned.record_dead_end(&fail_sig, &fail_headline, fail_attempts, mi, turn);
@@ -287,9 +286,7 @@ impl MaskingEngine {
                         }
                     }
 
-                    if !is_error && !body.is_empty() {
-                        self.state.ledger.ingest_text_at(mi, turn, Authority::Tool, body);
-                    }
+                    self.state.ledger.take_facts(mi, turn, Authority::Tool, read.facts);
 
                     self.results_by_msg.entry(mi).or_default().push(self.results.len());
                     self.results.push(ToolResultMeta {
@@ -302,19 +299,19 @@ impl MaskingEngine {
                         is_error,
                         failed,
                         raw_tokens: effective_tokens,
-                        body_hash: if body.is_empty() { 0 } else { text_hash(body) },
+                        body_hash: read.body_hash,
                         has_media,
-                        shell: shell_fail,
+                        shell: read.shell_fail,
                         kind: Some(kind),
-                        preview,
-                        symbolic,
+                        preview: read.preview,
+                        symbolic: read.symbolic,
                     });
                 }
             }
         }
 
         // Index the RAW original message (never squeezed/masked) so quotes are strictly verbatim.
-        self.evidence.ingest_message(msgs, mi, turn);
+        self.evidence.ingest_message(msgs, mi, turn, &lines);
         self.base_msg_sizes.push(base_size);
         self.covered_hashes.push(message_hash(m));
     }

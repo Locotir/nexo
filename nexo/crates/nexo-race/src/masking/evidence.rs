@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::facts::keys;
-use crate::index::{Index, Post, REL_OUT};
+use crate::index::{Index, Lines, Post, REL_OUT};
 use crate::json::{est_str, is_person};
 use crate::msg::{get_str, request_words};
 use crate::sorted::FxHashSet;
@@ -47,24 +47,24 @@ pub(crate) struct UnitRef {
 }
 
 /// Extract raw source text for an indexed unit directly from the host's original message.
-pub(crate) fn unit_source<'a>(m: &'a Value, u: &UnitRef) -> Option<&'a str> {
+pub(crate) fn unit_source(m: &Value, kind: UnitKind, block: usize) -> Option<&str> {
     let content = m.get("content")?;
-    match u.kind {
+    match kind {
         UnitKind::User | UnitKind::Assistant => {
-            if u.kind == UnitKind::User && !is_person(m) {
+            if kind == UnitKind::User && !is_person(m) {
                 return None;
             }
             let text = content.as_str().or_else(|| {
-                let b = content.as_array()?.get(u.block)?;
+                let b = content.as_array()?.get(block)?;
                 (get_str(b, "type") == "text").then(|| b.get("text")?.as_str())?
             })?;
-            if u.kind == UnitKind::User && request_words(text).as_ref() != text {
+            if kind == UnitKind::User && request_words(text).as_ref() != text {
                 return None;
             }
             Some(text)
         }
         UnitKind::ToolResult => {
-            let b = content.as_array()?.get(u.block)?;
+            let b = content.as_array()?.get(block)?;
             if m["role"] != "user" || b["type"] != "tool_result" || b["is_error"] == true {
                 return None;
             }
@@ -74,6 +74,30 @@ pub(crate) fn unit_source<'a>(m: &'a Value, u: &UnitRef) -> Option<&'a str> {
                 _ => None,
             })
         }
+    }
+}
+
+/// The keys of what `ingest_message` indexes of a message, by the place of the block (a text alone is block 0).
+pub(crate) fn read_lines(m: &Value) -> Vec<Option<Lines>> {
+    let role = get_str(m, "role");
+    let lines = |kind, block| unit_source(m, kind, block).map(Lines::of);
+    match m.get("content") {
+        Some(Value::String(_)) => vec![unit_kind(role, "text").and_then(|kind| lines(kind, 0))],
+        Some(Value::Array(arr)) => {
+            let kinds = arr.iter().map(|b| unit_kind(role, get_str(b, "type")));
+            kinds.enumerate().map(|(bi, kind)| lines(kind?, bi)).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// What a block of a message is to the index; `None` for one that is not indexed.
+fn unit_kind(role: &str, block_type: &str) -> Option<UnitKind> {
+    match (role, block_type) {
+        ("user", "text") => Some(UnitKind::User),
+        ("assistant", "text") => Some(UnitKind::Assistant),
+        ("user", "tool_result") => Some(UnitKind::ToolResult),
+        _ => None,
     }
 }
 
@@ -129,23 +153,20 @@ pub(crate) struct TurnEvidence {
 }
 
 impl TurnEvidence {
-    /// Ingest a single new message into the raw relation index.
-    pub(crate) fn ingest_message(&mut self, history: &[Value], mi: usize, turn: usize) {
+    /// Ingest a single new message, whose lines `read_lines` read, into the raw relation index.
+    pub(crate) fn ingest_message(&mut self, history: &[Value], mi: usize, turn: usize, lines: &[Option<Lines>]) {
         let Some(m) = history.get(mi) else { return };
+        let lines = |block: usize| lines.get(block).and_then(Option::as_ref);
         let role = get_str(m, "role");
         let content = m.get("content");
         let mut new_ask: Option<(usize, String)> = None;
 
         if let Some(s) = content.and_then(Value::as_str) {
-            let kind = match role {
-                "user" => UnitKind::User,
-                "assistant" => UnitKind::Assistant,
-                _ => return,
-            };
+            let Some(kind) = unit_kind(role, "text") else { return };
             let ui = self.units.len();
             let u = UnitRef { msg: mi, block: 0, kind, tokens: est_str(s), turn, call: None };
-            if let Some(src) = unit_source(m, &u) {
-                self.index.add_relation(ui, src);
+            if let Some(lines) = lines(0) {
+                self.index.add_lines(ui, lines);
             }
             if kind == UnitKind::User && is_person(m) {
                 let q = request_words(s);
@@ -156,26 +177,24 @@ impl TurnEvidence {
             self.units.push(u);
         } else if let Some(arr) = content.and_then(Value::as_array) {
             for (bi, b) in arr.iter().enumerate() {
-                let btype = get_str(b, "type");
-                let (kind, text_opt, call) = match (role, btype) {
-                    ("user", "text") => (UnitKind::User, b.get("text").and_then(Value::as_str), None),
-                    ("assistant", "text") => (UnitKind::Assistant, b.get("text").and_then(Value::as_str), None),
-                    ("user", "tool_result") => {
+                let Some(kind) = unit_kind(role, get_str(b, "type")) else { continue };
+                let (text_opt, call) = match kind {
+                    UnitKind::User | UnitKind::Assistant => (b.get("text").and_then(Value::as_str), None),
+                    UnitKind::ToolResult => {
                         let txt = b.get("content").and_then(|c| {
                             c.as_str().or_else(|| match c.as_array()?.as_slice() {
                                 [one] if one["type"] == "text" => one["text"].as_str(),
                                 _ => None,
                             })
                         });
-                        (UnitKind::ToolResult, txt, resolve_call_meta(history, mi, bi))
+                        (txt, resolve_call_meta(history, mi, bi))
                     }
-                    _ => continue,
                 };
                 let tokens = text_opt.map_or(0, est_str);
                 let ui = self.units.len();
                 let u = UnitRef { msg: mi, block: bi, kind, tokens, turn, call };
-                if let Some(src) = unit_source(m, &u) {
-                    self.index.add_relation(ui, src);
+                if let Some(lines) = lines(bi) {
+                    self.index.add_lines(ui, lines);
                 }
                 if kind == UnitKind::User && is_person(m) {
                     if let Some(t) = text_opt {
@@ -265,7 +284,7 @@ impl TurnEvidence {
 
     fn original_line_with<'a>(index: &Index, history: &'a [Value], units: &[UnitRef], p: Post) -> Option<&'a str> {
         let u = units.get(p.0 as usize)?;
-        index.relation_line(p, unit_source(history.get(u.msg)?, u)?)
+        index.relation_line(p, unit_source(history.get(u.msg)?, u.kind, u.block)?)
     }
 
     /// Refresh and render verbatim historical evidence for the current view.

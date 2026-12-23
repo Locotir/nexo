@@ -202,6 +202,9 @@ pub(crate) struct LedgerEntry {
     pub(crate) valid_until_turn: Option<usize>,
 }
 
+/// An entity and the line that says something of it.
+pub(crate) type Fact = (String, String);
+
 /// Versioned ledger of constraints, overrides, decisions, and key-value state with conflict tracking.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(crate) struct EntityStateLedger {
@@ -310,15 +313,26 @@ impl EntityStateLedger {
     }
 
     pub(crate) fn ingest_text_at(&mut self, msg: usize, turn: usize, authority: Authority, text: &str) {
+        self.take_facts(msg, turn, authority, Self::facts(authority, text));
+    }
+
+    pub(crate) fn take_facts(&mut self, msg: usize, turn: usize, authority: Authority, facts: Vec<Fact>) {
+        for (entity, value) in facts {
+            self.record_at(entity, value, msg, turn, authority);
+        }
+    }
+
+    /// The facts/constraints/decisions a text states, read without the ledger.
+    pub(crate) fn facts(authority: Authority, text: &str) -> Vec<Fact> {
         // Cap work on giant pastes; standing facts and overrides live in concise lines.
         let max_lines = match authority {
             Authority::User => 40,
             Authority::Assistant => 40,
             Authority::Tool => 60,
         };
-        let mut added_here = 0usize;
+        let mut found = Vec::new();
         for raw in text.lines().take(max_lines) {
-            if added_here >= 6 {
+            if found.len() >= 6 {
                 break;
             }
             let line = raw.trim();
@@ -336,9 +350,9 @@ impl EntityStateLedger {
                 continue;
             }
             let Some(entity) = extract_entity_for_line(line) else { continue };
-            self.record_at(entity, clip_chars(line, MAX_VALUE_CHARS), msg, turn, authority);
-            added_here += 1;
+            found.push((entity, clip_chars(line, MAX_VALUE_CHARS)));
         }
+        found
     }
 
     pub(crate) fn record(&mut self, entity: String, value: String, msg: usize, authority: Authority) {
@@ -642,6 +656,7 @@ impl FailureGuard {
         self.last_body_hash = 0;
     }
 
+    /// `failure`: the line that names the failure, when the output looks like one. `body_hash`: 0 for an empty output.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn observe(
         &mut self,
@@ -652,11 +667,11 @@ impl FailureGuard {
         path: Option<&str>,
         command: Option<&str>,
         is_error: bool,
-        body: &str,
+        body_hash: u64,
+        failure: Option<String>,
     ) -> (bool, String, usize, String) {
         let sig = call_signature(tool, path, command);
-        let failed = looks_like_failure(kind, is_error, body);
-        let body_hash = if body.is_empty() { 0 } else { crate::snapshot::text_hash(body) };
+        let failed = failure.is_some();
         let specific_sig = path.is_some() || command.is_some();
 
         // Track consecutive identical failing or zero-delta calls (same target path/command and
@@ -680,7 +695,7 @@ impl FailureGuard {
             self.note_progress();
         }
 
-        if !failed {
+        let Some(headline) = failure else {
             // A clean pass on the same signature resolves prior failures and counts as progress.
             let mut resolved_any = false;
             for r in &mut self.records {
@@ -693,8 +708,7 @@ impl FailureGuard {
                 self.note_progress();
             }
             return (false, sig, 0, String::new());
-        }
-        let headline = extract_error_headline(body);
+        };
         let attempts = if let Some(existing) = self.records.iter_mut().find(|r| !r.resolved && r.signature == sig) {
             existing.attempts += 1;
             existing.last_msg = msg;

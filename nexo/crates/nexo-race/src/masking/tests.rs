@@ -390,6 +390,79 @@ mod edit_state_tests {
         json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": id, "content": body, "is_error": is_error}]})
     }
 
+    /// Every kind of block, in more messages than are read ahead, with call ids that later calls take again.
+    fn long_history(n: usize) -> Vec<Value> {
+        let log = |k: usize| format!("compiling part {k}\r\n").repeat(40);
+        let mut msgs = vec![json!({"role": "user", "content": "never edit gen/out.rs; port = 8080"})];
+        for k in 0..n {
+            if msgs.len() >= n {
+                break;
+            }
+            let id = format!("c{}", k % 7);
+            let file = format!("src/part{}.rs", k % 11);
+            let (name, input, body, is_error) = match k % 9 {
+                0 => (
+                    "read",
+                    json!({"path": file}),
+                    format!("fn part{k}() {{}}\nconst LIMIT_{k}: u32 = {k}000;\nend"),
+                    false,
+                ),
+                1 => ("edit", json!({"path": file}), "old text not found".to_string(), k % 2 == 0),
+                2 => ("bash", json!({"command": format!("cat > {file} <<'EOF'\nx{k}\nEOF")}), String::new(), false),
+                3 => (
+                    "bash",
+                    json!({"command": "cargo test"}),
+                    format!("{}error[E0277]: part {k}\n[exit code 101]", log(k)),
+                    false,
+                ),
+                4 => ("bash", json!({"command": "make all"}), log(k), false),
+                5 => ("recall", json!({"message": format!("m{:05}", k)}), format!("recalled {k}"), false),
+                6 => ("write", json!({"path": file, "content": "x"}), "written".to_string(), false),
+                // one clean run in three, so that a failure repeats before it is resolved
+                7 => {
+                    let command = if k % 27 == 7 { "cargo test" } else { "cargo doc" };
+                    ("bash", json!({"command": command}), "test result: ok\n[exit code 0]".to_string(), false)
+                }
+                _ => (
+                    "bash",
+                    json!({"command": format!("cat {file}")}),
+                    format!("timeout_{k} = {k}\nretries: {k}\nlast"),
+                    false,
+                ),
+            };
+            msgs.push(call(&id, name, input));
+            msgs.push(result(&id, &body, is_error));
+            if k % 12 == 11 {
+                msgs.push(json!({"role": "assistant", "content": [{"type": "text", "text": format!("decision: keep part{k}")}, {"type": "text", "text": format!("budget_{k} = {k}")}]}));
+                msgs.push(json!({"role": "user", "content": [{"type": "text", "text": format!("new task: measure sector {k} of the kiln")}]}));
+            }
+        }
+        msgs
+    }
+
+    #[test]
+    fn a_history_read_on_several_threads_leaves_the_state_of_one_read_message_by_message() {
+        let msgs = long_history(2 * read::AHEAD * read::SHARE + 100);
+        let saved = |e: &MaskingEngine| crate::snapshot::options().serialize(e).unwrap();
+        let mut whole = MaskingEngine::new(Config::default());
+        whole.sync_with_prefix(&msgs, 0);
+        let mut steps = MaskingEngine::new(Config::default());
+        for n in 1..=msgs.len() {
+            steps.sync_with_prefix(&msgs[..n], n - 1);
+        }
+        for (name, part) in [
+            ("squeezed", whole.squeezed.is_empty()),
+            ("results", whole.results.is_empty()),
+            ("rules", whole.state.pinned.rules.is_empty()),
+            ("dead ends", whole.state.pinned.dead_ends.is_empty()),
+            ("episodes", whole.assoc_graph.episodes().is_empty()),
+        ] {
+            assert!(!part, "the history has no {name} to compare");
+        }
+        assert!(whole.results.iter().zip(&steps.results).all(|(a, b)| a.tool == b.tool && a.path == b.path));
+        assert!(saved(&whole) == saved(&steps), "the saved states differ");
+    }
+
     #[test]
     fn a_failed_edit_leaves_the_earlier_read_current() {
         let mut engine = MaskingEngine::new(Config::parse("mode=mask;recall=0").unwrap());
