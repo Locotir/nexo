@@ -449,6 +449,7 @@ fn read_stream(raw: &str) -> (String, Value, Option<String>, Option<String>) {
     let mut reply = String::new();
     let mut usage = serde_json::Map::new();
     let (mut stop, mut fault) = (None, None);
+    let mut said = false; // Gemini: a call, a thought or text came
     let events: Vec<Value> = raw
         .lines()
         .filter_map(|l| l.strip_prefix("data:"))
@@ -468,6 +469,8 @@ fn read_stream(raw: &str) -> (String, Value, Option<String>, Option<String>) {
             reply.push_str(t);
         } else if let Some(ps) = e.pointer("/candidates/0/content/parts").and_then(Value::as_array) {
             for p in ps {
+                said |= p.get("functionCall").is_some_and(Value::is_object)
+                    || p.get("text").and_then(Value::as_str).is_some_and(|t| !t.is_empty());
                 if p.get("thought").and_then(Value::as_bool) != Some(true) {
                     reply.push_str(p.get("text").and_then(Value::as_str).unwrap_or(""));
                 }
@@ -504,12 +507,14 @@ fn read_stream(raw: &str) -> (String, Value, Option<String>, Option<String>) {
             e.pointer("/choices/0/finish_reason").and_then(Value::as_str)
         {
             fault = Some(r.to_string());
-        } else if let Some(r @ ("MALFORMED_FUNCTION_CALL" | "UNEXPECTED_TOOL_CALL")) =
-            e.pointer("/candidates/0/finishReason").and_then(Value::as_str)
-        {
-            fault = Some(r.to_string());
         } else if let Some(r) = e.pointer("/promptFeedback/blockReason").and_then(Value::as_str) {
             fault = Some(format!("prompt blocked: {r}"));
+        } else if let Some(r) = e.pointer("/candidates/0/finishReason").and_then(Value::as_str) {
+            let quiet = !said
+                && !matches!(r, "MAX_TOKENS" | "SAFETY" | "RECITATION" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII");
+            if quiet || matches!(r, "MALFORMED_FUNCTION_CALL" | "UNEXPECTED_TOOL_CALL") {
+                fault = Some(format!("the model ended without a usable reply ({r})"));
+            }
         }
         // some servers end a whole answer without saying why
         if stop.is_none() && matches!(kind, "message_stop" | "response.completed" | "response.incomplete") {
@@ -786,8 +791,14 @@ mod tests {
             (r#"data: {"type":"response.failed","response":{"status":"failed","error":{"message":"broke"}}}"#, "broke"),
             (r#"data: {"type":"error","code":"x","message":"bad turn"}"#, "bad turn"),
             (r#"data: {"choices":[{"delta":{},"finish_reason":"network_error"}]}"#, "network_error"),
-            (r#"data: {"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}"#, "MALFORMED_FUNCTION_CALL"),
-            (r#"data: {"candidates":[{"finishReason":"UNEXPECTED_TOOL_CALL"}]}"#, "UNEXPECTED_TOOL_CALL"),
+            (
+                r#"data: {"candidates":[{"finishReason":"MALFORMED_FUNCTION_CALL"}]}"#,
+                "the model ended without a usable reply (MALFORMED_FUNCTION_CALL)",
+            ),
+            (
+                r#"data: {"candidates":[{"finishReason":"UNEXPECTED_TOOL_CALL"}]}"#,
+                "the model ended without a usable reply (UNEXPECTED_TOOL_CALL)",
+            ),
             (r#"data: {"promptFeedback":{"blockReason":"SAFETY"}}"#, "prompt blocked: SAFETY"),
         ] {
             assert_eq!(read_stream(raw).3.as_deref(), Some(why), "{raw}");
@@ -814,5 +825,26 @@ mod tests {
         assert!(s.parts.iter().any(|p| p.index == 4 && p.bytes > 9000));
         // the parts stay in request order
         assert!(s.parts.windows(2).all(|w| w[0].index < w[1].index));
+    }
+
+    /// The ends the parser of Gemini takes for a failed attempt: a stop with nothing said, unless a limit or a filter
+    /// explains it.
+    #[test]
+    fn an_empty_gemini_reply_is_a_failure_unless_its_reason_explains_it() {
+        let event = |parts: &str, reason: &str| {
+            format!(r#"data: {{"candidates":[{{"content":{{"parts":[{parts}]}},"finishReason":"{reason}"}}]}}"#)
+        };
+        let end = |parts: &str, reason: &str| read_stream(&event(parts, reason)).3;
+        let empty = |reason: &str| Some(format!("the model ended without a usable reply ({reason})"));
+        assert_eq!(end("", "STOP"), empty("STOP"));
+        assert_eq!(end(r#"{"text":""}"#, "OTHER"), empty("OTHER"));
+        for part in [r#"{"text":"hi"}"#, r#"{"text":"hm","thought":true}"#, r#"{"functionCall":{"name":"read"}}"#] {
+            assert_eq!(end(part, "STOP"), None, "{part}");
+        }
+        for reason in ["MAX_TOKENS", "SAFETY"] {
+            assert_eq!(end("", reason), None, "{reason}");
+        }
+        let said_before = r#"data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}"#;
+        assert_eq!(read_stream(&format!("{said_before}\n{}", event("", "STOP"))).3, None);
     }
 }
