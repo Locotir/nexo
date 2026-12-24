@@ -434,3 +434,23 @@ fn a_login_with_no_key_and_no_terminal_says_how_to_pass_one() {
     let e = err(&o);
     assert!(e.contains("no key given: pass --key K, or --key - to read it from stdin"), "{e}");
 }
+
+#[test]
+fn a_session_that_cannot_be_resumed_is_said_before_the_interface_opens() {
+    let d = tempfile::tempdir().unwrap();
+    let o = nexo(d.path(), MOCK, &["--resume", "nope"]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).contains("no session nope") && err(&o).contains("nexo sessions"), "{}", err(&o));
+    // one that another program (this test) has open
+    assert!(nexo(d.path(), MOCK, &["-p", "hi"]).status.success());
+    let file = std::fs::read_dir(d.path().join("sessions"))
+        .or_else(|_| std::fs::read_dir(d.path().join("data/sessions")))
+        .unwrap()
+        .filter_map(|e| Some(e.ok()?.path()))
+        .find(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .unwrap();
+    std::fs::write(file.with_extension("jsonl.lock"), std::process::id().to_string()).unwrap();
+    let o = nexo(d.path(), MOCK, &["--continue"]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).contains("in use by another nexo"), "{}", err(&o));
+}

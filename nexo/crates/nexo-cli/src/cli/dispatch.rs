@@ -302,6 +302,10 @@ pub(super) async fn run_in(args: Args, cwd: PathBuf) -> anyhow::Result<i32> {
         let prompt = if prompt.is_empty() { args.first.clone().unwrap_or_default() } else { prompt };
         return crate::headless::run(config, cwd, picked, resume, prompt, args.json, args.headless).await;
     }
+    if let Some(e) = resume.as_deref().and_then(|id| nexo_agent::session::resumable(id).err()) {
+        eprintln!("nexo: {e}");
+        return Ok(1);
+    }
     // the interface opens with it as one more warning: it is where the setting can be put right
     config.notices.extend(unusable);
     if !args.headless.add_dir.is_empty() {

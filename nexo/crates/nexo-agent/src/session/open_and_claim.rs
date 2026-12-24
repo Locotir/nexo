@@ -520,7 +520,7 @@ impl Session {
 
 /// Words for a session file that could not be read: a missing one names the session, any other
 /// cause is shown as it came. A missing one also says where the ids are listed, the `nexo --resume` case.
-fn read_error(path: &Path, e: &std::io::Error) -> anyhow::Error {
+pub(super) fn read_error(path: &Path, e: &std::io::Error) -> anyhow::Error {
     if e.kind() == std::io::ErrorKind::NotFound {
         let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         anyhow::anyhow!("no session {id} at {}; `nexo sessions` lists them", path.display())
