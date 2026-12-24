@@ -146,6 +146,19 @@ impl PlanUsage {
         self.burn_eta(meter, now).is_some()
     }
 
+    /// The windows that hold `model` back: used up whole, and not reset yet. A weekly window of one model
+    /// (`seven_day_opus`) counts for that model only.
+    pub(super) fn spent<'a>(&'a self, model: &'a str, now: i64) -> impl Iterator<Item = &'a Meter> {
+        let mine = move |m: &Meter| m.slot.strip_prefix("seven_day_").is_none_or(|of| model.contains(of));
+        self.meters.iter().filter(move |m| m.used_pct >= 100.0 && mine(m) && m.resets_at.is_none_or(|r| r > now))
+    }
+
+    /// When the plan can be used again with `model`: the last reset of its spent windows, unix seconds. None when no
+    /// window is spent.
+    pub fn renews_at(&self, model: &str, now: i64) -> Option<i64> {
+        self.spent(model, now).filter_map(|m| m.resets_at).max()
+    }
+
     /// The full detail, one line per window and a line for the plan and the credits.
     pub fn detail(&self, now: i64) -> Vec<String> {
         let mut out = Vec::new();

@@ -194,7 +194,10 @@ with a short reason of its own) to avoid talking over the person.
 A waiting goal goes back to active with the person's next
 message, whether it starts a turn or joins one; a paused or done goal stays
 so until `/goal resume` (`ResumeGoal`, which starts a continuation when idle)
-or a new `/goal`. `/goal pause` (`PauseGoal`) holds it. An active goal whose
+or a new `/goal`. `/goal pause` (`PauseGoal`) holds it. A failed turn keeps the kind of its error
+(`turn/goal/wait.rs`): one that passes, or a plan limit with a known renewal, leaves the goal active and asleep
+(`goal_sleep`, `until_ms` on `GoalLog`, never saved); the loop's one-second tick compares the wall clock and asks the
+same request again, with no message added. Meanwhile nothing else starts by itself (`State::quiet`). An active goal whose
 reply declared nothing gets `[goal: continue]`, once per round, in a renewable `max`
 round display window (5; `NEXO_GOAL_ROUNDS`, 0 disables continuation); the rules for that mark live in the pinned
 goal, so the request stays one short line and the TUI shows it as a notice,

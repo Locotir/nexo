@@ -182,6 +182,7 @@ Other `[agent]` keys:
 | `max_checkpoints` | unset | the most checkpoints one request may take: unset means 5 while no spend limit is in force and no cap when one is; `0` never checkpoints (as `ask`) |
 | `max_tokens` | `16384` | the reply size asked of the model |
 | `reasoning_budget` | `8000` | tokens a reply may reason before it says or calls anything; past it the reply is cut, its reasoning dropped, and the model asked for a call or the answer at its lowest listed effort (off, minimal or low) until a reply calls or answers; the third cut in a row stops the turn, and a model that lists none of those levels gets its third reply free up to `max_tokens` instead (`0` off; skipped when an effort level is set) |
+| `goal_retry` | `true` | an active goal goes on by itself after a failure that passes, or when the limit of a subscription login renews; with a key billed per token only a failure that cost nothing (no connection, a refused request) is waited out, never a limit of more than 15 minutes; `nexo -p` and team lanes never wait here |
 | `parallel_tasks` | `true` | `false` runs sub-agents that can change files one after another |
 | `subagents` | `true` | `false` removes the `task` tool |
 | `subagent_brief`, `subagent_brief_engine` | `3000`, `auto` | the briefing a sub-agent gets (see below) |
@@ -407,9 +408,15 @@ without the line `GOAL DONE` the agent continues by itself while tools show obse
 progress. The five-round display window (`NEXO_GOAL_ROUNDS`) renews with progress;
 `NEXO_GOAL_ROUNDS=0` disables automatic continuation. Progress means a successful
 change or a new/different tool result, not a semantic guarantee of useful work.
+A failure that passes does not stop it: after a network cut, a busy or failing
+provider or a login that could not be renewed yet, it asks again after 30 seconds, then after longer waits (up to 15
+minutes, 12 tries); when the limit of a subscription login is reached, it goes on a minute after the plan renews, or
+sooner when the plan is reset ahead of its hour. With a key billed per token, the goal does not ask again for a request
+the provider may have billed already (the usual `retries` of a request still apply).
+The goal says the reason and the hour. `goal_retry = false` turns both off.
 It stops and tells you why when it needs you (the agent
 says what it needs from you and waits, shown as `waiting: …`; your answer resumes it), when you press Esc, when a
-turn fails or when a round does nothing new; `/goal resume` goes on, `/goal
+turn fails for any other reason or when a round does nothing new; `/goal resume` goes on, `/goal
 pause` holds it, `/goal off` clears it. A question you send while it works is
 answered before the work goes on. RACE takes care of what the model *remembers*; the
 list and the goal take care of what it is *aiming at*.

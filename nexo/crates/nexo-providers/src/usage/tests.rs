@@ -529,3 +529,103 @@ async fn live_claude_usage_from_the_stored_login() {
         other => println!("LIVE no reading: {:?}", other.map(|o| o.map(|u| u.meters.len())).map_err(|e| e.message)),
     }
 }
+
+fn spent(slot: &str, used_pct: f64, resets_at: i64) -> Meter {
+    Meter {
+        slot: slot.into(),
+        label: slot.into(),
+        used_pct,
+        counts: None,
+        window_minutes: None,
+        resets_at: Some(resets_at),
+        observed_at: None,
+    }
+}
+
+#[test]
+fn a_plan_renews_when_the_last_of_its_spent_windows_does() {
+    let plan = |meters| PlanUsage { kind: CLAUDE.into(), meters, ..Default::default() };
+    let p = plan(vec![spent("primary", 100.0, NOW + 60), spent("secondary", 40.0, NOW + 900)]);
+    assert_eq!(p.renews_at("claude-sonnet", NOW), Some(NOW + 60), "a window with room left holds nothing back");
+    let p = plan(vec![spent("primary", 100.0, NOW + 60), spent("secondary", 100.0, NOW + 900)]);
+    assert_eq!(p.renews_at("claude-sonnet", NOW), Some(NOW + 900));
+    let p = plan(vec![spent("primary", 100.0, NOW + 60), spent("seven_day_opus", 100.0, NOW + 900)]);
+    assert_eq!(p.renews_at("claude-sonnet", NOW), Some(NOW + 60), "the week of another model");
+    assert_eq!(p.renews_at("claude-opus", NOW), Some(NOW + 900));
+    assert_eq!(plan(vec![spent("primary", 100.0, NOW - 1)]).renews_at("m", NOW), None, "it renewed already");
+    let p = plan(vec![spent("primary", 100.0, NOW + 60), spent("secondary", 99.6, NOW + 900)]);
+    assert_eq!(p.renews_at("m", NOW), Some(NOW + 60), "a week with a little left is not slept through");
+}
+
+#[tokio::test]
+async fn only_a_stored_subscription_login_has_a_limit_worth_waiting_for() {
+    use httpmock::prelude::*;
+    use std::time::Duration;
+    let s = MockServer::start();
+    let resets = time::OffsetDateTime::now_utc() + Duration::from_secs(7200);
+    let resets = resets.format(&time::format_description::well_known::Rfc3339).unwrap();
+    let usage = s.mock(|w, t| {
+        w.method(GET).path("/api/oauth/usage");
+        t.status(200).json_body(json!({"five_hour": {"utilization": 100.0, "resets_at": resets}}));
+    });
+    let at = Endpoints { anthropic_api: s.base_url(), ..Endpoints::default() };
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("auth.json");
+    let md = BTreeMap::from([("flow".to_string(), "claude".to_string())]);
+    let cred = Credential::Oauth { access: "tok".into(), refresh: "r".into(), expires: u64::MAX / 4, metadata: md };
+    auth::set_in(&store, "anthropic-oauth", cred).unwrap();
+    auth::set_in(&store, "xai", Credential::Api { key: "k".into() }).unwrap();
+    let mut plan = ProviderConfig::new("anthropic", "https://api.anthropic.com", None);
+    plan.login = Some("claude".into());
+    plan.auth = Some("anthropic-oauth".into());
+    let refused = |secs: Option<u64>| {
+        let mut e = nexo_core::ProviderError::from_http(429, "limit reached");
+        e.retry_after = secs.map(Duration::from_secs);
+        e
+    };
+    let soon = Duration::from_secs(900);
+    // the server says the wait: nothing else is read
+    let left = limit_ends_in(&store, &at, "anthropic-oauth", &plan, "claude-x", &refused(Some(7200)), soon).await;
+    assert_eq!(left, Some(Duration::from_secs(7200)));
+    assert_eq!(usage.calls(), 0);
+    // a wait of minutes: the plan is used up only when a window of it is
+    let left = limit_ends_in(&store, &at, "anthropic-oauth", &plan, "claude-x", &refused(Some(300)), soon).await;
+    assert!(left.is_some_and(|d| (7190..=7200).contains(&d.as_secs())), "{left:?}");
+    let roomy = MockServer::start();
+    roomy.mock(|w, t| {
+        w.method(GET).path("/api/oauth/usage");
+        t.status(200).json_body(json!({"five_hour": {"utilization": 40.0, "resets_at": resets}}));
+    });
+    let room = Endpoints { anthropic_api: roomy.base_url(), ..Endpoints::default() };
+    let left = limit_ends_in(&store, &room, "anthropic-oauth", &plan, "claude-x", &refused(Some(300)), soon).await;
+    assert_eq!(left, None, "a busy server");
+    // read again during a wait: a reset ahead of the hour is seen
+    assert_eq!(plan_open_in(&store, &at, "anthropic-oauth", &plan, "claude-x").await, Some(false));
+    assert_eq!(plan_open_in(&store, &room, "anthropic-oauth", &plan, "claude-x").await, Some(true));
+    let nowhere = Endpoints { anthropic_api: "http://127.0.0.1:9".into(), ..Endpoints::default() };
+    assert_eq!(plan_open_in(&store, &nowhere, "anthropic-oauth", &plan, "claude-x").await, None);
+    // it does not say: the plan's own window does
+    let left = limit_ends_in(&store, &at, "anthropic-oauth", &plan, "claude-x", &refused(None), soon).await;
+    assert!(left.is_some_and(|d| (7190..=7200).contains(&d.as_secs())), "{left:?}");
+    // keys, from every side: no login, a key stored under a login's name, a key that wins over the login, `billing`
+    let key = ProviderConfig::new("anthropic", "https://api.anthropic.com", None);
+    let mut stored = ProviderConfig::new("openai-chat", "https://api.x.ai/v1", None);
+    stored.login = Some("xai".into());
+    stored.auth = Some("xai".into());
+    let file = dir.path().join("key");
+    std::fs::write(&file, "sk-test").unwrap();
+    let mut direct = ProviderConfig::new("openai-chat", "https://api.x.ai/v1", None);
+    direct.login = Some("xai".into());
+    direct.auth = Some("anthropic-oauth".into());
+    direct.api_key_file = Some(file);
+    let billed = ProviderConfig { billing: Some(nexo_core::config::Billing::Api), ..plan.clone() };
+    for (what, cfg) in [("no login", key), ("stored key", stored), ("direct key", direct), ("billing", billed)] {
+        let left = limit_ends_in(&store, &at, "p", &cfg, "m", &refused(Some(7200)), soon).await;
+        assert_eq!(left, None, "{what}");
+        assert!(per_token_in(&store, "p", &cfg).await, "{what}");
+        // a plan that is used with a key: the person said so
+        let said = ProviderConfig { billing: Some(nexo_core::config::Billing::Plan), ..cfg };
+        assert!(!per_token_in(&store, "p", &said).await, "{what}");
+    }
+    assert!(!per_token_in(&store, "anthropic-oauth", &plan).await, "the login's plan is paid already");
+}

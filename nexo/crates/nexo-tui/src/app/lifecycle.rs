@@ -217,6 +217,7 @@ impl App {
             goal: None,
             goal_round_said: None,
             goal_log: Default::default(),
+            goal_waited: false,
             transcript_bar: None,
             modal_bar: None,
             modal_list_first: 0,

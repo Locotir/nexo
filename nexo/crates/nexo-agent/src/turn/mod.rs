@@ -161,6 +161,7 @@ pub async fn run(ends: AgentEnds, setup: AgentSetup) -> anyhow::Result<()> {
             _ = loop_tick.tick() => {
                 work::tick(&mut rt, &mut watch).await;
                 if drain_commands(&mut rt, &mut commands).await { break; }
+                wake_goal(&mut rt).await;
                 if automatic_tick(&mut rt, &mut commands, &mut prefer_loop).await { break; }
             },
         }

@@ -18,7 +18,7 @@ pub(super) fn mode_name(app: &App) -> String {
     }
 }
 
-/// The goal's piece of the bar: `◎ goal`, `◎ goal: your turn`, `◎ goal paused`, `✓ goal`.
+/// The goal's piece of the bar: `◎ goal`, `◎ goal: your turn`, `◎ goal: on at 03:01`, `◎ goal paused`, `✓ goal`.
 pub(super) fn is_goal_seg(s: &Seg) -> bool {
     s.text.starts_with("◎ goal") || s.text.starts_with("◉ goal") || s.text.starts_with("✓ goal")
 }

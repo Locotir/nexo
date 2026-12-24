@@ -64,7 +64,10 @@ pub(super) fn draw_panel(f: &mut Frame, app: &App, area: Rect) {
             }
         }
         let (round, max) = (goal.round, goal.max);
+        let sleep = crate::views::goal::sleep_text(&app.goal_log);
+        let asleep = sleep.is_some();
         let state = match &goal.state {
+            GoalState::Active if asleep => sleep.map(|t| (t, theme.style(theme.warn))),
             GoalState::Active if round > 0 => {
                 // the figure rolls to the new round; the row keeps its width
                 let ms = app.fx_on().then(|| gfx.notch_ms(now)).flatten();

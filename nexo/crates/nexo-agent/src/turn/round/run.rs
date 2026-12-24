@@ -260,7 +260,7 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
                     continue;
                 }
                 _ => {
-                    notice_problem(&events, problem_of(&state, &e, false).await);
+                    turn_failed(&state, &events, &*client, &e, false, &cancel).await;
                     return TurnEnd::Error;
                 }
             },
@@ -464,6 +464,10 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
         let mut group_cost = None;
         {
             let mut st = state.lock().await;
+            if c.error.is_none() {
+                // the model answered: the failures before it are over
+                st.goal_tries = GoalTries::default();
+            }
             if !kept.content.is_empty() {
                 st.history.push(kept.clone());
                 st.hidden.clear();
@@ -506,7 +510,7 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
         let calls: Vec<(String, String, Value)> =
             msg.tool_calls().map(|(i, n, a)| (i.to_string(), n.to_string(), a.clone())).collect();
         if let Some(e) = c.error {
-            notice_problem(&events, problem_of(&state, &e, !msg.content.is_empty()).await);
+            turn_failed(&state, &events, &*client, &e, !msg.content.is_empty(), &cancel).await;
             if !calls.is_empty() {
                 push_results(&state, cancelled_results(&calls, "the model call failed before the tools ran")).await;
             }

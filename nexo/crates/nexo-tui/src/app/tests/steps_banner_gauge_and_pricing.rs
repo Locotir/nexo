@@ -276,3 +276,29 @@ fn a_resumed_main_request_wins_over_the_full_retained_history_and_side_calls() {
     });
     assert_eq!(a.ctx_tokens(), Some(106647));
 }
+
+#[test]
+fn a_goal_that_waits_after_a_failure_says_why_and_until_when_where_the_goal_is_shown() {
+    let (mut a, _rx) = app();
+    let goal = AgentEvent::Goal { text: Some("pass the tests".into()), round: 1, max: 5, state: GoalState::Active };
+    a.handle_agent(goal.clone());
+    let now = nexo_core::mailbox::now_ms();
+    let log = nexo_core::agent::GoalLog {
+        wait: Some("plan limit reached".into()),
+        until_ms: now + 7_200_000,
+        ..Default::default()
+    };
+    let at = nexo_core::clock::local_when(log.until_ms, now);
+    a.handle_agent(AgentEvent::GoalLog(log.clone()));
+    a.handle_agent(goal.clone());
+    let bar = |a: &App| crate::ui::title_segments(a, 200).into_iter().flatten().map(|s| s.text).collect::<Vec<_>>();
+    assert!(bar(&a).contains(&format!("◎ goal: on at {at}")), "{:?}", bar(&a));
+    let said = format!("waiting: plan limit reached · goes on at {at}");
+    assert_eq!(crate::views::goal::sleep_text(&log), Some(said.clone()));
+    let view = crate::goal_view::GoalView::new(a.goal.clone().unwrap(), log);
+    let lines = view.lines(80, &a.theme, now);
+    assert_eq!(lines[0].spans.iter().map(|s| s.content.as_ref()).collect::<String>(), said);
+    a.handle_agent(AgentEvent::GoalLog(Default::default()));
+    a.handle_agent(goal);
+    assert!(bar(&a).iter().any(|t| t.ends_with(" goal")), "{:?}", bar(&a));
+}

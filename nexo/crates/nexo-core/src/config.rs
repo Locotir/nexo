@@ -214,7 +214,7 @@ impl Config {
     /// status command, the system prompt file, the web backend's address and key, and a `max_cost` or
     /// `max_cost_day` that is not a positive finite number at most the user's, and a `max_checkpoints` above the
     /// user's (5 if unset), a `[mail] inbound` that lets in more than the user's and `[mail] enabled = true`
-    /// over the user's false; a user's `on_limit = "ask"` stays. Returns their names.
+    /// over the user's false; a user's `on_limit = "ask"` and `goal_retry = false` stay. Returns their names.
     pub fn strip_untrusted(&mut self, user: &Config) -> Vec<String> {
         let mut out = Vec::new();
         if let Some(n) = self.provider.take() {
@@ -246,6 +246,7 @@ impl Config {
         if user.agent.on_limit == OnLimit::Ask {
             self.agent.on_limit = OnLimit::Ask;
         }
+        self.agent.goal_retry &= user.agent.goal_retry;
         for (name, p) in self.providers.iter_mut() {
             let own = user.providers.get(name).cloned().unwrap_or_default();
             let mut take = |set: bool, field: &str| {

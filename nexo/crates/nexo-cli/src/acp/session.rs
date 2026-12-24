@@ -132,6 +132,8 @@ pub async fn start(
     if opts.provider.is_none() && setup::nothing_chosen(&config) {
         return Err(RpcError::auth_required(setup::nothing_chosen_message()));
     }
+    // a client is told of a failed turn as the answer to its prompt: one asked again later would have no reader
+    config.agent.goal_retry = false;
     let picked = setup::pick(&config, opts.provider.as_deref(), opts.model.as_deref())
         .map_err(|e| RpcError::auth_required(format!("{e:#}")))?;
     let mut agent_setup = setup::agent_setup(&config, &cwd, &picked, resume, None, None)

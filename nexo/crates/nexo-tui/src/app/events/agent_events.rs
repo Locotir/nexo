@@ -113,6 +113,8 @@ impl App {
                 self.dirty = true;
             }
             AgentEvent::Notice { problem: Some(problem), .. } => {
+                // a failure of another kind has a card of its own
+                self.goal_waited = false;
                 // the card says why a compaction ended with nothing done: its line stops turning
                 if crate::render::blocks::notice::compaction_failed(&problem.title) {
                     self.stop_compacting();
@@ -141,7 +143,10 @@ impl App {
             AgentEvent::ModelChecked { name, model, seq, check } => self.on_model_checked(name, model, seq, check),
             AgentEvent::Effort { current, levels, .. } => self.on_effort(current, levels),
             AgentEvent::Fast { on } => self.on_fast(on),
-            AgentEvent::GoalLog(log) => self.goal_log = log,
+            AgentEvent::GoalLog(log) => {
+                self.goal_waited |= log.until_ms > 0;
+                self.goal_log = log
+            }
             AgentEvent::Goal { text, round, max, state } => self.on_goal(text, round, max, state),
             AgentEvent::SystemPrompt { text } => self.on_system_prompt(text),
             AgentEvent::TurnEnd { reason } => self.on_turn_end(reason),

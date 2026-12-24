@@ -147,7 +147,7 @@ async fn admit(rt: &mut Runtime) {
         return;
     }
     let st = rt.state.lock().await;
-    if !ready(rt.turn.is_some(), st.held, !st.inbox.is_empty()) {
+    if !ready(rt.turn.is_some(), st.quiet(), !st.inbox.is_empty()) {
         return;
     }
     let p = rt.loops.pending.as_ref().unwrap();
@@ -217,6 +217,11 @@ impl Loops {
         let mut loops = Loops { tasks, next_id, ..Loops::default() };
         loops.saved = loops.key();
         loops
+    }
+
+    /// Whether the turn under way is a loop's.
+    pub(super) fn own_turn(&self) -> bool {
+        self.running.is_some()
     }
 
     fn finish(&mut self, reason: TurnEnd) -> Option<u64> {
@@ -388,7 +393,7 @@ pub(super) async fn tick(rt: &mut Runtime) {
         return;
     }
     let st = rt.state.lock().await;
-    if !ready(rt.turn.is_some(), st.held, !st.inbox.is_empty()) {
+    if !ready(rt.turn.is_some(), st.quiet(), !st.inbox.is_empty()) {
         return;
     }
     let (config, cwd, session, events) =
@@ -438,6 +443,32 @@ pub(super) fn turn_end(rt: &mut Runtime, reason: TurnEnd) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The goal set while a loop's turn ran waits out the failure of that turn, and then goes on with its own request.
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_goal_that_goes_on_after_a_loops_turn_failed_does_not_repeat_the_loops_request() {
+        let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        for of_loop in [true, false] {
+            let d = tempfile::tempdir().unwrap();
+            let mut rt = context_record_tests::runtime_in(d.path()).await;
+            rt.loops.running = of_loop.then_some(1);
+            {
+                let mut st = rt.state.lock().await;
+                st.goal = Some("ship".into());
+                st.history.push(Message::user("send the daily report"));
+                st.turn_start = 0;
+                st.failure = Some(Failure { kind: ErrorKind::Server, asked: None, renews: None, billed: false });
+            }
+            lifecycle::on_turn_end(&mut rt, Ok(super::super::start::TurnResult::Ended(TurnEnd::Error))).await;
+            rt.state.lock().await.goal_sleep.as_mut().expect("the goal waits").until_ms = 0;
+            wake_goal(&mut rt).await;
+            rt.turn.take().expect("the goal goes on").await.unwrap();
+            let st = rt.state.lock().await;
+            let said: Vec<String> = st.history.iter().filter(|m| m.role == Role::User).map(Message::text).collect();
+            assert_eq!(said.len(), 1 + usize::from(of_loop), "{said:?}");
+        }
+    }
+
     #[test]
     fn only_the_failed_loop_is_paused_and_attribution_is_cleared() {
         let make =

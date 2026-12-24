@@ -41,6 +41,12 @@ struct Scripted {
     waits: Mutex<Vec<u32>>,
     /// The model names the server lists; none means it has no list.
     listed: Mutex<Vec<String>>,
+    /// How long the plan limit of each 429 still lasts, in turn; none left: a key, with no plan.
+    renews: Mutex<VecDeque<Duration>>,
+    /// What each read of the plan during a wait says, in turn; none left: it cannot be read.
+    opens: Mutex<VecDeque<Option<bool>>>,
+    /// A login and the store it is in: what the real client says of it, in place of `renews`.
+    login: Mutex<Option<(std::path::PathBuf, ProviderConfig)>>,
 }
 
 impl Scripted {
@@ -51,6 +57,9 @@ impl Scripted {
             bases: Mutex::new(Vec::new()),
             waits: Mutex::new(Vec::new()),
             listed: Mutex::new(Vec::new()),
+            renews: Mutex::new(VecDeque::new()),
+            opens: Mutex::new(VecDeque::new()),
+            login: Mutex::new(None),
         })
     }
 
@@ -96,6 +105,28 @@ impl ModelClient for Scripted {
     fn backoff(&self, n: u32, _e: &ProviderError) -> Duration {
         self.waits.lock().unwrap().push(n);
         Duration::ZERO
+    }
+
+    async fn limit_ends(
+        &self,
+        name: &str,
+        _: &ProviderConfig,
+        model: &str,
+        e: &ProviderError,
+        soon: Duration,
+    ) -> Option<Duration> {
+        let login = self.login.lock().unwrap().clone();
+        if let Some((store, cfg)) = login {
+            // nothing listens there: the plan's meters cannot be read
+            let at =
+                nexo_providers::login::Endpoints { anthropic_api: "http://127.0.0.1:1".into(), ..Default::default() };
+            return nexo_providers::usage::limit_ends_in(&store, &at, name, &cfg, model, e, soon).await;
+        }
+        self.renews.lock().unwrap().pop_front()
+    }
+
+    async fn plan_open(&self, _: &str, _: &ProviderConfig, _: &str) -> Option<bool> {
+        self.opens.lock().unwrap().pop_front().flatten()
     }
 
     async fn list_models(&self, _cfg: &ProviderConfig) -> Result<Vec<ModelInfo>, ProviderError> {
@@ -200,6 +231,7 @@ mod compaction;
 mod control_tools;
 mod cut_replies;
 mod goal_progress;
+mod goal_wait;
 mod goals_and_todo;
 #[cfg(unix)]
 mod hooks;

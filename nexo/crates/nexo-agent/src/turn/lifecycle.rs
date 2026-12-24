@@ -52,8 +52,8 @@ pub(super) async fn on_job_change(rt: &mut Runtime, change: Result<nexo_core::jo
     }
     let ended = matches!(&change, Ok(c) if !c.0.status.running());
     // a job ended while the agent waited for the person: it goes on with the result
-    // after a stop of the person it stays untold and rides their next request
-    if ended && rt.turn.is_none() && !rt.jobs.untold().is_empty() && !rt.state.lock().await.held {
+    // after a stop of the person, or while the goal waits after a failure, it stays untold and rides the next request
+    if ended && rt.turn.is_none() && !rt.jobs.untold().is_empty() && !rt.state.lock().await.quiet() {
         let note = room::ended_note_now(&rt.state, &rt.jobs).await;
         rt.turn = Some(start_turn(&rt.state, note, Vec::new(), rt.cancel.child_token()).await);
     }
@@ -87,6 +87,8 @@ pub(super) async fn on_turn_end(rt: &mut Runtime, res: Result<super::start::Turn
         Err(e) => Err(e),
     };
     let reason = end_reason(&rt.events, res);
+    // asked before both forget it
+    let not_ours = rt.loops.own_turn() || rt.monitors.own_turn();
     monitor::turn_end(rt, reason);
     // A time-limited turn can have partial effects just like an error. Unlike a
     // person's Esc, the time limit does not hold the session, so its recurring
@@ -94,12 +96,18 @@ pub(super) async fn on_turn_end(rt: &mut Runtime, res: Result<super::start::Turn
     let loop_reason = if rt.stopper == Some(nexo_core::agent::Stopper::TimeLimit) { TurnEnd::Error } else { reason };
     scheduled::turn_end(rt, loop_reason);
     emit(&rt.events, AgentEvent::TurnEnd { reason });
-    fire_end_hooks(&rt.state, &rt.events, reason).await;
     rt.cancel = CancellationToken::new();
     let run_queue = std::mem::take(&mut rt.run_queue);
     stop::record(rt, reason, run_queue).await;
     // the goal takes the turn's end first (met, waiting, paused), then a queued message runs
     goal_settle(&rt.state, reason, run_queue).await;
+    if let Some(s) = rt.state.lock().await.goal_sleep.as_mut() {
+        s.not_ours = not_ours;
+    }
+    // a hook may send the person a message: not one for each try of a goal that waits out the same failure
+    if !rt.state.lock().await.goal_sleep.as_ref().is_some_and(|s| s.again) {
+        fire_end_hooks(&rt.state, &rt.events, reason).await;
+    }
     start_next(rt, reason, run_queue).await;
     if rt.turn.is_none() {
         if let Some(m) = rt.state.lock().await.mail.clone() {
@@ -197,8 +205,9 @@ async fn start_next(rt: &mut Runtime, reason: TurnEnd, run_queue: bool) {
     if queued && typed {
         rt.state.lock().await.goal_typed = true;
     }
-    if queued || held {
-        // a queued request runs (what else is due waits for its end), or the person stopped: nothing below starts
+    if queued || rt.state.lock().await.quiet() {
+        // a queued request runs (what else is due waits for its end), the person stopped or the goal waits after a
+        // failure: nothing below starts
     } else if !rt.state.lock().await.mail_wait.is_empty() {
         let mails = std::mem::take(&mut rt.state.lock().await.mail_wait);
         rt.turn = Some(deliver_mails(&rt.state, mails, rt.cancel.child_token()).await);

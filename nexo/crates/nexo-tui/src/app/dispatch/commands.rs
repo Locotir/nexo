@@ -122,7 +122,9 @@ impl App {
                 None if self.quiet() => self.notice(Level::Info, "goal off"),
                 Some(g) => {
                     let t = &g.text;
+                    let sleep = crate::views::goal::sleep_text(&self.goal_log);
                     let text = match &g.state {
+                        GoalState::Active if sleep.is_some() => format!("goal: {t} · {}", sleep.unwrap_or_default()),
                         GoalState::Active if g.round > 0 => {
                             format!(
                                 "goal: {t} (round {}/{}) · /goal pause holds it, /goal off clears it",

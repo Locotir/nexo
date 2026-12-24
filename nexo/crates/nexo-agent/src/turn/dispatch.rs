@@ -154,6 +154,7 @@ pub(super) async fn on_command(rt: &mut Runtime, cmd: AgentCommand) -> ControlFl
             if rt.turn.is_some() {
                 notice(&rt.events, Level::Warn, "finish or interrupt the turn before rewinding");
             } else {
+                stop_wait(&mut *rt.state.lock().await);
                 rewind(&rt.state, index).await;
             }
         }
@@ -365,8 +366,8 @@ async fn on_deliver(rt: &mut Runtime, mails: Vec<Mail>) {
     if mails.is_empty() {
         return;
     }
-    let held = rt.state.lock().await.held;
-    if rt.turn.is_some() || held {
+    let quiet = rt.state.lock().await.quiet();
+    if rt.turn.is_some() || quiet {
         // never in the middle of a turn, and never after a stop of the person: it goes with their next request
         rt.state.lock().await.mail_wait.extend(mails);
     } else {
@@ -425,7 +426,9 @@ async fn on_interrupt(rt: &mut Runtime, run_queue: bool, by: Stopper) {
     if !run_queue && by != Stopper::TimeLimit {
         rt.state.lock().await.held = true;
     }
-    if rt.turn.is_some() {
+    if rt.turn.is_none() {
+        stop_wait(&mut *rt.state.lock().await);
+    } else {
         rt.run_queue = run_queue;
         if rt.stopped.is_none() {
             rt.stopped = Some(SystemTime::now());

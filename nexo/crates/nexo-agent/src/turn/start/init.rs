@@ -259,6 +259,35 @@ pub(in crate::turn) async fn begin_turn(
     })
 }
 
+/// Asks again for the reply a failed turn did not get. The turn goes on where it was: its request and the tool results
+/// it had are in the history already, so nothing is added but the note of the jobs that ended since.
+pub(in crate::turn) async fn ask_again(state: &Shared, cancel: CancellationToken) -> JoinHandle<TurnResult> {
+    {
+        let mut st = state.lock().await;
+        preparing(&st.events, PREP_GOAL_NEXT);
+        if let Some(m) = &st.mail {
+            m.set_idle(false);
+        }
+        st.noticed.clear();
+        st.turns += 1;
+        st.ck_stop = None;
+        st.failure = None;
+        end_wait(&mut st);
+        st.reply_boost = 1;
+        // the request is in the history: a stop of the person is recorded against it
+        st.request_in = true;
+    }
+    let state = state.clone();
+    tokio::spawn(async move {
+        let from = SystemTime::now();
+        take_inbox(&state, &cancel).await;
+        let end = run_turn(state.clone(), cancel).await;
+        sync_session(&state).await;
+        orient::worked(&mut state.lock().await.worked, from, SystemTime::now());
+        TurnResult::Ended(end)
+    })
+}
+
 /// Persists buffered session log data to disk off the state mutex.
 pub(in crate::turn) async fn sync_session(state: &Shared) {
     let handle = state.lock().await.session.sync_handle();
@@ -490,6 +519,8 @@ async fn prepare_turn(state: &Shared, input: TurnInput, cancel: &CancellationTok
         st.noticed.clear();
         st.turns += 1;
         st.ck_stop = None;
+        st.failure = None;
+        end_wait(&mut st);
         st.reply_boost = 1;
         let ended = st.jobs.take_ended();
         let text = if ended.is_empty() || text.starts_with("[background jobs ended]") {

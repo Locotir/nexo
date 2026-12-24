@@ -106,7 +106,7 @@ async fn a_failed_view_marks_the_usage_line_of_that_call_only() {
     std::env::remove_var("NEXO_DATA_DIR");
 }
 
-async fn runtime_in(d: &Path) -> Runtime {
+pub(super) async fn runtime_in(d: &Path) -> Runtime {
     runtime_with(d, None).await
 }
 

@@ -101,6 +101,12 @@ pub(super) struct State {
     /// A goal set while a turn ran, whose `[goal set]` request has not gone yet: the files the person attached to it,
     /// which go with that request (see `goal_request_now`).
     pub(super) goal_pending: Option<Vec<Attachment>>,
+    /// The provider's error that ended the last turn, until the goal has decided by it (see `goal_failed`).
+    pub(super) failure: Option<Failure>,
+    /// The goal waits to ask again after a failure that passes: until then nothing starts by itself (see `quiet`).
+    pub(super) goal_sleep: Option<GoalSleep>,
+    /// The failures in a row the goal has waited out.
+    pub(super) goal_tries: GoalTries,
     /// What files looked like before the agent wrote them: `(history length at the time, file,
     /// its bytes then or None when it did not exist)`, so a rewind can put them back.
     pub(super) checkpoints: Vec<(usize, PathBuf, Option<Vec<u8>>)>,
@@ -271,6 +277,11 @@ impl Drop for InboxItem {
     }
 }
 impl State {
+    /// Nothing starts by itself (a job's end, mail, a loop, a review): the person stopped the session, or the goal
+    /// waits after a failure that another request would only meet again. What comes meanwhile goes with the next one.
+    pub(super) fn quiet(&self) -> bool {
+        self.held || self.goal_sleep.is_some()
+    }
     pub(super) fn target_matches(&self, target: &nexo_core::agent::ObservationTarget) -> bool {
         let snapshot = self.events.observation().snapshot();
         snapshot.instance_id == target.instance_id

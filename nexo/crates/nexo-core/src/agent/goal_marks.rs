@@ -213,9 +213,13 @@ pub struct GoalLog {
     /// The first line of the agent's latest reply.
     pub last: Option<String>,
     /// What the person must answer or do, when the goal waits for them (the text of the `goal` tool's `wait`, or a
-    /// short reason nexo gives); None when it does not wait, or waits with no reason (a file saved before).
+    /// short reason nexo gives); None when it does not wait, or waits with no reason (a file saved before). With
+    /// `until_ms` set, the failure an active goal waits out.
     #[serde(default)]
     pub wait: Option<String>,
+    /// When an active goal that waits after a failure goes on by itself (unix ms); 0 when it does not wait so.
+    #[serde(default)]
+    pub until_ms: i64,
 }
 
 /// How many stops a goal remembers.

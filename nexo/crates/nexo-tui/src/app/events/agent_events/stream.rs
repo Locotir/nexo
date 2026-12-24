@@ -307,8 +307,10 @@ impl App {
         if matches!(reason, TurnEnd::Done) {
             self.turn_glow();
         }
+        // a goal that waits out a failure met it again: no news until it pauses
+        let again = std::mem::take(&mut self.goal_waited) && matches!(reason, TurnEnd::Error);
         // an error or the turn limit: the red burst (an interrupt is the person's own stop)
-        if matches!(reason, TurnEnd::Error | TurnEnd::MaxTurns) {
+        if matches!(reason, TurnEnd::Error | TurnEnd::MaxTurns) && !again {
             self.burst(crate::fx_burst::Kind::Failed);
             if matches!(reason, TurnEnd::Error) {
                 self.failed_at = Some(std::time::Instant::now());
@@ -324,9 +326,12 @@ impl App {
         }
         let elapsed_ms = self.turn_started.map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
         // a long turn tells the person when it ends, if they are elsewhere
-        self.away_turn_ended();
+        if !again {
+            self.away_turn_ended();
+        }
         let how = match reason {
             TurnEnd::Done => Some("done in"),
+            TurnEnd::Error if again => None,
             TurnEnd::Error => Some("failed after"),
             TurnEnd::MaxTurns => Some("hit the limit after"),
             TurnEnd::Interrupted => None,

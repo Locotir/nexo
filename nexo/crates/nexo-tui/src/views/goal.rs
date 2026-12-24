@@ -21,6 +21,17 @@ pub fn waiting_text(why: Option<&str>, max: usize) -> String {
     }
 }
 
+/// What an active goal that waits after a failure says: the failure and the hour it goes on. None when it works.
+pub fn sleep_text(log: &GoalLog) -> Option<String> {
+    let at = goes_on_at(log)?;
+    Some(format!("waiting: {} · goes on at {at}", log.wait.as_deref().unwrap_or("the turn failed")))
+}
+
+/// The hour a goal that waits after a failure goes on at.
+pub fn goes_on_at(log: &GoalLog) -> Option<String> {
+    (log.until_ms > 0).then(|| nexo_core::clock::local_when(log.until_ms, now_ms()))
+}
+
 #[derive(Debug, Clone)]
 pub struct GoalView {
     goal: Goal,
@@ -173,7 +184,10 @@ impl GoalView {
 
         // where it stands
         let (state, tone) = match &self.goal.state {
-            GoalState::Active => ("working".to_string(), theme.accent2),
+            GoalState::Active => match sleep_text(log) {
+                Some(waits) => (waits, theme.warn),
+                None => ("working".to_string(), theme.accent2),
+            },
             GoalState::Waiting => (waiting_text(log.wait.as_deref(), 2000), theme.warn),
             GoalState::Paused(why) => (format!("paused: {why}"), theme.dim),
             GoalState::Done => ("met ✓".to_string(), theme.success),
@@ -314,6 +328,7 @@ mod tests {
             ],
             last: Some("Fixed the parser".into()),
             wait: None,
+            until_ms: 0,
         }
     }
 

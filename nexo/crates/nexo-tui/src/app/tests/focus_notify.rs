@@ -149,3 +149,31 @@ fn nothing_happened_or_the_key_off_adds_no_line() {
     c.focus_changed(true);
     assert_eq!(c.blocks.len(), before);
 }
+
+#[test]
+fn a_goal_that_gives_up_after_its_waits_tells_the_person_once() {
+    let goal = |state| AgentEvent::Goal { text: Some("ship".into()), round: 1, max: 5, state };
+    let gave_up = "network error, still there after 12 tries";
+    // (seconds the failed turn took, whether the goal had waited out the same failure before, what is told)
+    let long = (192, false, vec!["Turn failed after 3m 12s".to_string()]);
+    for (secs, waited, told) in [(5, true, vec![format!("Goal paused: {gave_up}")]), long] {
+        let (mut a, log) = recorded();
+        a.focus_changed(false);
+        a.handle_agent(goal(GoalState::Active));
+        if waited {
+            a.handle_agent(AgentEvent::GoalLog(nexo_core::agent::GoalLog { until_ms: 1, ..Default::default() }));
+        }
+        a.handle_agent(AgentEvent::TurnStart { turn: 1 });
+        a.turn_started = Some(Instant::now() - std::time::Duration::from_secs(secs));
+        a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Error });
+        a.handle_agent(goal(GoalState::Paused(gave_up.into())));
+        assert_eq!(*log.lock().unwrap(), told);
+        assert_eq!(a.focus.turns, u64::from(!waited), "a try of a goal that waits is no turn of its own");
+    }
+    // a stop of the person's own is no news
+    let (mut a, log) = recorded();
+    a.focus_changed(false);
+    a.handle_agent(goal(GoalState::Active));
+    a.handle_agent(goal(GoalState::Paused("paused by you".into())));
+    assert!(log.lock().unwrap().is_empty());
+}

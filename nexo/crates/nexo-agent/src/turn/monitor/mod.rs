@@ -55,6 +55,13 @@ impl Monitor {
 #[derive(Default)]
 pub(super) struct Monitors(Vec<Monitor>, Option<(u32, usize, usize)>);
 
+impl Monitors {
+    /// Whether the turn under way is a monitor's.
+    pub(super) fn own_turn(&self) -> bool {
+        self.1.is_some()
+    }
+}
+
 // Acknowledge only after a successful turn. New lines appended meanwhile remain queued.
 pub(super) fn turn_end(rt: &mut Runtime, reason: TurnEnd) {
     let mut changed = false;
@@ -373,7 +380,7 @@ pub(super) async fn tick(rt: &mut Runtime) {
         snapshot(rt);
     }
     let st = rt.state.lock().await;
-    if rt.turn.is_some() || scheduled::preparing(&rt.loops) || st.held || !st.inbox.is_empty() {
+    if rt.turn.is_some() || scheduled::preparing(&rt.loops) || st.quiet() || !st.inbox.is_empty() {
         return;
     }
     drop(st);

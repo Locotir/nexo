@@ -722,6 +722,25 @@ impl nexo_core::model_client::ModelClient for Client {
         Client::worth_retrying(self, e)
     }
 
+    async fn limit_ends(
+        &self,
+        name: &str,
+        cfg: &nexo_core::config::ProviderConfig,
+        model: &str,
+        e: &nexo_core::error::ProviderError,
+        soon: std::time::Duration,
+    ) -> Option<std::time::Duration> {
+        crate::usage::limit_ends_in(&nexo_core::auth::file(), &self.logins, name, cfg, model, e, soon).await
+    }
+
+    async fn per_token(&self, name: &str, cfg: &nexo_core::config::ProviderConfig) -> bool {
+        crate::usage::per_token_in(&nexo_core::auth::file(), name, cfg).await
+    }
+
+    async fn plan_open(&self, name: &str, cfg: &nexo_core::config::ProviderConfig, model: &str) -> Option<bool> {
+        crate::usage::plan_open_in(&nexo_core::auth::file(), &self.logins, name, cfg, model).await
+    }
+
     async fn list_models(
         &self,
         cfg: &nexo_core::config::ProviderConfig,

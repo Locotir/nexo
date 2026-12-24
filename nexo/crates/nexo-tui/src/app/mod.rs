@@ -453,6 +453,8 @@ pub struct App {
     pub goal: Option<Goal>,
     /// What the goal has done so far (both wordings, stops, steps, spend), for its window.
     pub goal_log: nexo_core::agent::GoalLog,
+    /// The goal waited after a failure since the last turn ended: the same failure again is not shown as a new one.
+    goal_waited: bool,
     /// The round a goal continuation just began, for the line that marks it in the transcript.
     goal_round_said: Option<(u32, u32)>,
     /// The scrollbars of the last frame: the transcript's, and the one of the dialog on top.

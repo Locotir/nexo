@@ -123,6 +123,8 @@ pub(super) fn install_session(st: &mut State, session: Session) {
     st.goal_counts = GoalCounts::new(st.cost);
     st.goal_unread = false;
     st.goal_pending = None;
+    st.goal_sleep = None;
+    st.goal_tries = GoalTries::default();
     let mounted = st.session.mounted_projects().to_vec();
     let changed = mounted != st.mounted_projects;
     st.mounted_projects = mounted;
@@ -368,6 +370,8 @@ pub(super) async fn clear(state: &Shared) {
     st.goal_wait = None;
     st.goal_unread = false;
     st.goal_pending = None;
+    st.goal_sleep = None;
+    st.goal_tries = GoalTries::default();
     let had_projects = !st.mounted_projects.is_empty();
     st.mounted_projects.clear();
     st.mounted_mirror.lock().unwrap_or_else(|e| e.into_inner()).clear();

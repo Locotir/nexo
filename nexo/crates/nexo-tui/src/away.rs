@@ -23,6 +23,8 @@ pub struct Focus {
     pub jobs: u64,
     pub failed: u64,
     pub goal_met: bool,
+    /// The end of the last turn was sent as a notification.
+    pub end_told: bool,
 }
 
 impl Focus {
@@ -113,10 +115,12 @@ impl App {
 
     /// A turn ended after `ms`: a long one tells the person.
     pub(crate) fn notify_turn_end(&mut self, ms: u64, how: Option<&str>) {
+        self.focus.end_told = false;
         let Some(how) = how else { return };
         if self.opts.notify_after > 0 && ms >= self.opts.notify_after.max(1) * 1000 {
             let text = format!("Turn {how} {}", crate::notify::took(ms / 1000));
             self.notify_away(&text);
+            self.focus.end_told = true;
         }
     }
 }

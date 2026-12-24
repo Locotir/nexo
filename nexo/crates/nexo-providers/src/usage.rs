@@ -37,7 +37,7 @@ mod xai;
 pub use claude::claude_from_usage;
 pub use codex::{codex_from_event, codex_from_headers, codex_from_usage};
 pub use copilot::{copilot_from_header, copilot_from_user};
-pub use fetch::{fetch, fetch_in};
+pub use fetch::{fetch, fetch_in, limit_ends_in, per_token_in, plan_open_in};
 pub use limits::limits_from_headers;
 pub use model::{long_span, short_span, window_label, Item, Meter, PlanUsage, CLAUDE, CODEX, COPILOT, LIMITS, XAI};
 pub use store::{

@@ -66,6 +66,10 @@ fn title_core(app: &App, avail: usize, policy: Option<&str>) -> Vec<Vec<Seg>> {
     // no round count here: /goal and the side panel carry it, the bar keeps the mark and the state
     let goal = app.goal.as_ref().map(|g| {
         match &g.state {
+            GoalState::Active if app.goal_log.until_ms > 0 => {
+                let at = crate::views::goal::goes_on_at(&app.goal_log).unwrap_or_default();
+                Seg { text: format!("◎ goal: on at {at}"), style: base.fg(theme.dim) }
+            }
             GoalState::Active => {
                 // a round that just advanced notches the mark: a filled ◉ in the accent, then one colour pass
                 let ms = app.fx_on().then(|| app.fx.goal.notch_ms(app.now())).flatten();

@@ -82,6 +82,32 @@ pub trait ModelClient: Send + Sync {
         e.is_retryable()
     }
 
+    /// How long until the plan limit that refused a request of the provider `name` with `e` ends. Only for a request
+    /// that went with a subscription login, whose plan is paid already: None for a key, when the time is not known, and
+    /// when the server asks for a wait of `soon` at most and the plan has room left (it is busy, not used up).
+    async fn limit_ends(
+        &self,
+        _name: &str,
+        _cfg: &ProviderConfig,
+        _model: &str,
+        _e: &ProviderError,
+        _soon: Duration,
+    ) -> Option<Duration> {
+        None
+    }
+
+    /// Whether a request of the provider `name` is billed by itself once the server took it. The plan of a login is paid
+    /// already, but a provider that has one can be used with a key too.
+    async fn per_token(&self, _name: &str, cfg: &ProviderConfig) -> bool {
+        cfg.billing() == crate::config::Billing::Api
+    }
+
+    /// Whether the plan of the subscription login that `cfg` uses has room for `model` now: false while a window of it is
+    /// spent, None when that cannot be read.
+    async fn plan_open(&self, _name: &str, _cfg: &ProviderConfig, _model: &str) -> Option<bool> {
+        None
+    }
+
     /// The vendor's model list, where there is one.
     async fn list_models(&self, _cfg: &ProviderConfig) -> Result<Vec<ModelInfo>, ProviderError> {
         Err(ProviderError::new(ErrorKind::Other, "no model list"))

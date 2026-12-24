@@ -48,7 +48,7 @@ pub(super) fn spawn_job_review(state: &Shared, jobs: Jobs) {
                     crate::review::request_of(&st.history),
                     st.events.clone(),
                     // a stop of the person holds the reviews too: a job that runs on is judged when they write
-                    over_budget(&st) || st.held,
+                    over_budget(&st) || st.quiet(),
                 )
             };
             drop(state);

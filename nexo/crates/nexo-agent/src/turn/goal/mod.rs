@@ -4,6 +4,8 @@ use super::*;
 
 mod context;
 pub(super) use context::*;
+mod wait;
+pub(super) use wait::*;
 
 /// Facts about active goal work, sent with each request without changing the goal.
 pub(super) fn goal_note(st: &State) -> Option<String> {
@@ -67,6 +69,9 @@ pub(super) fn goal_to_summary(st: &mut State, to: GoalState, say: String, summar
     if to != GoalState::Waiting {
         st.goal_wait = None;
     }
+    // a wait to ask again belongs to the goal as it was
+    st.goal_sleep = None;
+    st.goal_tries = GoalTries::default();
     st.goal_state = to.clone();
     st.goal_round = 0;
     // a goal that runs again (resumed, or with the person's answer) starts with all its reading tools
@@ -110,6 +115,7 @@ pub(super) fn person_spoke(st: &mut State) {
     st.goal_idle = GoalIdle::default();
     // only a person's message gives a request its checkpoints back: a goal's rounds, a mail or a job's end do not
     st.ck_used = 0;
+    st.goal_tries = GoalTries::default();
     if st.goal.is_some() && st.goal_state == GoalState::Waiting {
         goal_to(st, GoalState::Active, String::new());
     }
@@ -117,7 +123,8 @@ pub(super) fn person_spoke(st: &mut State) {
 
 /// What a turn's end does to an active goal, before anything else runs: met, waiting for the
 /// person, or paused because the turn did not end on its own (Esc, an error or spend limit, the
-/// tool-round limit). A goal that is not active stays as it is.
+/// tool-round limit). A failure that passes by itself is waited out instead (see [`goal_failed`]). A goal that is not
+/// active stays as it is.
 ///
 /// A goal set or resumed while the turn ran is not judged by that turn's reply, which was written before the model
 /// knew of it. Enter on a queued message (`run_queue`) stops the turn to run that message at once: the goal goes on
@@ -135,9 +142,14 @@ pub(super) async fn goal_settle(state: &Shared, reason: TurnEnd, run_queue: bool
     let paused = |why: &str| GoalState::Paused(why.to_string());
     let (to, say) = match reason {
         TurnEnd::Interrupted => (paused("interrupted"), "goal paused: interrupted · /goal resume goes on".to_string()),
-        TurnEnd::Error => {
-            (paused("the turn failed"), "goal paused: the turn failed · /goal resume tries again".to_string())
-        }
+        TurnEnd::Error => match goal_failed(&mut st) {
+            Some((why, say)) => (GoalState::Paused(why), say),
+            None => {
+                // the turn goes on after the wait: what was true of it still is
+                (st.goal_unread, st.goal_typed) = (unread, typed);
+                return;
+            }
+        },
         TurnEnd::MaxTurns => match st.ck_stop.take().or_else(|| st.goal_idle.facts()) {
             // a guard that stopped work bringing nothing new: the person gets the facts of it
             Some(why) => (paused(&why), format!("goal paused: {why} · /goal resume goes on")),
@@ -409,7 +421,7 @@ pub(super) enum Resumed {
     Start,
     /// Nothing runs but messages are kept (Esc left them): they start now, and the goal goes on after them.
     Queued,
-    /// A turn is running: the goal goes on when it ends.
+    /// A turn is running, or the goal waits after a failure: it goes on when that ends.
     Later,
     /// No goal is set.
     No,
@@ -423,6 +435,13 @@ pub(super) async fn resume_goal(state: &Shared, running: bool) -> Resumed {
     if st.goal.is_none() {
         notice(&st.events, Level::Info, "no goal set: /goal <text> sets one");
         return Resumed::No;
+    }
+    // it waits to ask again: the next tick does, on the provider in use now, which the person knows
+    if let Some(s) = st.goal_sleep.as_mut().filter(|_| !running) {
+        (s.until_ms, s.plan_of) = (0, None);
+        st.goal_tries = GoalTries::default();
+        notice(&st.events, Level::Info, "goal resumed");
+        return Resumed::Later;
     }
     let was_active = st.goal_state.is_active();
     let resumed = if running {

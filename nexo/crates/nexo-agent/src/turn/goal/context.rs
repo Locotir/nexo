@@ -182,6 +182,8 @@ pub(in crate::turn) async fn set_goal(state: &Shared, text: Option<String>) -> O
     // a new goal owes nothing to an earlier one; one set during a turn asks for its own request (see `on_set_goal`)
     st.goal_unread = false;
     st.goal_pending = None;
+    st.goal_sleep = None;
+    st.goal_tries = GoalTries::default();
     let progress = st.goal_log.progress();
     if let Err(e) = st.session.record_goal_all(text.clone(), GoalState::Active, text.clone(), progress) {
         notice(&st.events, Level::Warn, format!("cannot save the goal: {e}"));
@@ -302,8 +304,13 @@ pub(in crate::turn) fn goal_log(st: &State) -> GoalLog {
         .filter(|m| m.role == Role::Assistant)
         .find_map(|m| m.text().lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string))
         .map(|l| l.chars().take(200).collect());
-    let wait = (st.goal_state == GoalState::Waiting).then(|| st.goal_wait.clone()).flatten();
-    GoalLog { cost_usd: (st.cost - st.goal_cost0).max(0.0), last, wait, ..st.goal_log.clone() }
+    let sleep = st.goal_sleep.as_ref();
+    let wait = match sleep {
+        Some(s) => Some(s.why.to_string()),
+        None => (st.goal_state == GoalState::Waiting).then(|| st.goal_wait.clone()).flatten(),
+    };
+    let until_ms = sleep.map_or(0, |s| s.until_ms);
+    GoalLog { cost_usd: (st.cost - st.goal_cost0).max(0.0), last, wait, until_ms, ..st.goal_log.clone() }
 }
 
 /// A tool call made while a goal is set counts as one of its steps.

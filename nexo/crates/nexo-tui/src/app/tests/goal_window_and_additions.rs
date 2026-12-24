@@ -16,6 +16,7 @@ fn goal_with_log(a: &mut App, state: GoalState) {
         stops: vec![GoalStop { at_ms: now - 60_000, why: "interrupted".into() }],
         last: Some("Fixed the parser".into()),
         wait: None,
+        until_ms: 0,
     }));
     a.handle_agent(AgentEvent::Goal {
         text: Some(

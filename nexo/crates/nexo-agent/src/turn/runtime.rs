@@ -32,6 +32,8 @@ pub(super) struct Runtime {
     /// The write of the context policy's state a resume's replay or a turn's end started (`saved_state`).
     pub(super) saving: Option<std::thread::JoinHandle<std::io::Result<()>>>,
     pub(super) turn: Option<JoinHandle<super::start::TurnResult>>,
+    /// A read of the plan the goal waits for, with the hour of that wait: whether it has room again.
+    pub(super) plan_look: Option<(i64, JoinHandle<Option<bool>>)>,
     /// A sign-in waiting for the browser, so Esc in the setup can drop it.
     pub(super) signing_in: Option<tokio::task::AbortHandle>,
     pub(super) checking: Option<tokio::task::AbortHandle>,
@@ -236,6 +238,9 @@ impl Runtime {
             goal_unread: false,
             goal_typed: false,
             goal_pending: None,
+            failure: None,
+            goal_sleep: None,
+            goal_tries: GoalTries::default(),
             goal,
             goal_round: 0,
             goal_state,
@@ -368,6 +373,7 @@ impl Runtime {
             subs_open: true,
             saving,
             turn: None,
+            plan_look: None,
             signing_in: None,
             checking: None,
             cancel: CancellationToken::new(),

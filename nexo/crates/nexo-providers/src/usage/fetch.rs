@@ -1,4 +1,7 @@
+use std::time::Duration;
+
 use nexo_core::auth::{self, Credential};
+use nexo_core::config::Billing;
 use nexo_core::{ErrorKind, ProviderConfig, ProviderError};
 use reqwest::header::HeaderMap;
 use serde_json::Value;
@@ -7,7 +10,7 @@ use super::claude::claude_from_usage;
 use super::codex::codex_from_usage;
 use super::copilot::copilot_from_user;
 use super::model::{PlanUsage, CLAUDE, CODEX, XAI};
-use super::store::{account_seen, kind_of, record, Account};
+use super::store::{account_seen, kind_of, record, snapshot, Account};
 use super::xai::xai_from_billing;
 use crate::login::{self, Endpoints};
 
@@ -15,6 +18,68 @@ use crate::login::{self, Endpoints};
 /// provider on a key, no login stored, or a subscription whose usage cannot be read.
 pub async fn fetch(name: &str, cfg: &ProviderConfig) -> Result<Option<PlanUsage>, ProviderError> {
     fetch_in(&auth::file(), &Endpoints::default(), name, cfg).await
+}
+
+/// The longest wait `Retry-After` is read as: one at this length may stand for more.
+const DAY: Duration = Duration::from_secs(86_400);
+
+/// How long until the plan limit that refused a request with `e` ends, for a provider whose requests go with a stored
+/// subscription login; None for a key (from any source, or `billing` other than `plan`). The wait the server asked
+/// for, when it is over `soon`; else what the plan's own meters say, when one is spent.
+pub async fn limit_ends_in(
+    store: &std::path::Path,
+    at: &Endpoints,
+    name: &str,
+    cfg: &ProviderConfig,
+    model: &str,
+    e: &ProviderError,
+    soon: Duration,
+) -> Option<Duration> {
+    let kind = kind_of(cfg).filter(|_| cfg.billing() == Billing::Plan)?;
+    if !by_login(store, name, cfg).await {
+        return None;
+    }
+    if let Some(d) = e.retry_after.filter(|d| *d > soon && *d < DAY) {
+        return Some(d);
+    }
+    let read = fetch_in(store, at, name, cfg).await.ok().flatten();
+    let read = read.or_else(|| snapshot().family_for(name, kind).cloned());
+    let now = auth::now() as i64;
+    let left = read.and_then(|u| u.renews_at(model, now)).and_then(|at| u64::try_from(at - now).ok());
+    left.map(Duration::from_secs).or(e.retry_after.filter(|d| *d > soon))
+}
+
+/// Whether the requests of `cfg` go with its stored subscription login. A key named directly goes before it (`xai` with
+/// `XAI_API_KEY`), and a key can be stored in its place.
+async fn by_login(store: &std::path::Path, name: &str, cfg: &ProviderConfig) -> bool {
+    // the Claude login never sends a direct key (see `prepare_in`)
+    if kind_of(cfg) != Some(CLAUDE) && login::direct_key(cfg).await.is_some() {
+        return false;
+    }
+    let entry = cfg.auth.as_deref().unwrap_or(name);
+    auth::read_checked(store).is_ok_and(|s| matches!(s.get(entry), Some(Credential::Oauth { .. })))
+}
+
+/// Whether a request of `cfg` is billed by itself. What the person set in `billing` stands: some plans are used with a
+/// key.
+pub async fn per_token_in(store: &std::path::Path, name: &str, cfg: &ProviderConfig) -> bool {
+    match cfg.billing() {
+        Billing::Api => true,
+        Billing::Plan if cfg.billing.is_none() => !by_login(store, name, cfg).await,
+        _ => false,
+    }
+}
+
+/// Whether the plan behind the login of `cfg` has room for `model` now, read afresh; None when it cannot be read.
+pub async fn plan_open_in(
+    store: &std::path::Path,
+    at: &Endpoints,
+    name: &str,
+    cfg: &ProviderConfig,
+    model: &str,
+) -> Option<bool> {
+    let read = fetch_in(store, at, name, cfg).await.ok().flatten()?;
+    (!read.meters.is_empty()).then(|| read.spent(model, auth::now() as i64).next().is_none())
 }
 
 pub async fn fetch_in(

@@ -62,6 +62,10 @@ pub struct AgentConfig {
     /// to work from as written (`CLEAR`: they stay as they are) or need restructuring (`REWRITE`: a brief with the sub-tasks
     /// in order and when it is done rides beside their words). A failed request changes nothing.
     pub goal_check: bool,
+    /// On by default. An active goal goes on by itself after a failure that passes: a network cut, a busy or failing
+    /// provider (growing waits, 12 tries), or a limit of a subscription login, when it renews. `false`: every failure
+    /// pauses it. A key billed per token never waits for a limit, and `nexo -p` never waits here.
+    pub goal_retry: bool,
     /// On by default (`false` turns it off, and then nothing changes). The result of the `goal` call that marks the
     /// goal met, and of the `todo` call that completes the whole list, ends with a short analytics note measured by
     /// nexo: the task, the work done (calls, edits, files, failures, repeats, sub-agents, model turns), the slowest
@@ -183,6 +187,7 @@ impl Default for AgentConfig {
             attach_budget: 6000,
             check_at_start: true,
             goal_check: true,
+            goal_retry: true,
             time_report: true,
             goal_todo_note: true,
             script_nudge: true,

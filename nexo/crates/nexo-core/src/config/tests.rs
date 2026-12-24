@@ -167,6 +167,8 @@ fn checkpoint_settings_default_parse_and_stay_strict() {
     assert_eq!(c.agent.max_checkpoints, None);
     let c = load_pair("[agent]\non_limit = 'ask'\n", "[agent]\non_limit = 'checkpoint'\n", false);
     assert_eq!(c.agent.on_limit, OnLimit::Ask);
+    let c = load_pair("[agent]\ngoal_retry = false\n", "[agent]\ngoal_retry = true\n", false);
+    assert!(!c.agent.goal_retry && AgentConfig::default().goal_retry);
 }
 
 #[test]

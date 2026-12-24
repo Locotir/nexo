@@ -42,6 +42,9 @@ than `command` and events nexo has no point for are skipped.
 | `permission_request` | a tool call is about to ask the person | tool name | yes |
 | `turn_end` | a request is over (kept from before) | not used | no |
 
+While a goal waits out a failure, `turn_end` and `turn_stopped` run for the first failure of a kind and when the goal
+pauses, not for each try.
+
 `pre_tool`, `post_tool` and `turn_end` keep working under these names; `PreToolUse`, `PostToolUse`,
 `UserPromptSubmit`, `SessionStart`, `SessionEnd`, `Stop`, `SubagentStart`, `SubagentStop`, `PreCompact`,
 `Notification` and `PermissionRequest` are the same events.

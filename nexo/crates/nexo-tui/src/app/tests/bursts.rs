@@ -76,6 +76,34 @@ fn a_failure_bursts_red_once() {
 }
 
 #[test]
+fn a_failure_that_the_goal_waits_out_bursts_once_and_again_when_it_pauses() {
+    let mut a = working(Instant::now());
+    let fail = |a: &mut App| {
+        a.fx.burst = None;
+        a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Error });
+        kind(a)
+    };
+    let waits = || {
+        AgentEvent::GoalLog(nexo_core::agent::GoalLog { until_ms: nexo_core::mailbox::now_ms(), ..Default::default() })
+    };
+    assert_eq!(fail(&mut a), Some(Kind::Failed));
+    for _ in 0..3 {
+        // the wait and its end, then the same failure
+        a.handle_agent(waits());
+        a.handle_agent(AgentEvent::GoalLog(Default::default()));
+        assert_eq!(fail(&mut a), None);
+    }
+    a.handle_agent(goal(GoalState::Paused("network error, still there after 12 tries".into())));
+    assert_eq!(kind(&a), Some(Kind::Failed));
+    // another kind of failure comes with its card
+    let mut a = working(Instant::now());
+    a.handle_agent(waits());
+    let problem = Some(Box::new(nexo_core::Problem::new("The provider failed", "It answers with an error.")));
+    a.handle_agent(AgentEvent::Notice { level: Level::Error, text: String::new(), problem });
+    assert_eq!(fail(&mut a), Some(Kind::Failed));
+}
+
+#[test]
 fn goal_burst_power_tracks_elapsed_time_and_is_bounded() {
     use crate::fx_burst::goal_power;
     let start = 1_000;

@@ -55,6 +55,7 @@ impl App {
     }
 
     pub(super) fn on_goal(&mut self, text: Option<String>, round: u32, max: u32, state: GoalState) {
+        self.goal_waited &= state.is_active();
         // another goal than the one on show (the agent restating a goal is no other goal): it says its words, and
         // the state, the round and the outcome of the goal before it are none of its own
         let new_goal = matches!(
@@ -97,6 +98,13 @@ impl App {
         if matches!(outcome, Some(crate::fx_burst::Kind::Met)) {
             self.away_goal_met();
             self.notify_away("Goal met");
+        }
+        // hours may have passed since the failure the goal waited out: unless its turn told them, the person learns now
+        // that the work stopped
+        if let (Some(crate::fx_burst::Kind::Failed), GoalState::Paused(why), false) =
+            (&outcome, &state, self.focus.end_told)
+        {
+            self.notify_away(&format!("Goal paused: {why}"));
         }
         if let Some(kind) = outcome {
             let power = crate::fx_burst::goal_power(rounds, self.goal_log.started_ms, nexo_core::mailbox::now_ms());
