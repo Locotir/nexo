@@ -524,3 +524,13 @@ fn the_keys_row_does_not_repeat_the_panels_own_close_key() {
         assert_eq!(rows.iter().filter(|r| r.contains("Esc close")).count(), 1, "{w}x{h}:\n{}", rows.join("\n"));
     }
 }
+
+#[test]
+fn the_chip_that_counts_sessions_and_sub_agents_opens_their_list() {
+    let (_d, panel) = live_panel();
+    let mut a = app();
+    a.panel = Some(panel);
+    a.open_hint(nexo_tui::app::HintHit::Fleet);
+    let text = window(&mut a);
+    assert!(text.contains("LANES") && !text.contains("Knowledge"), "{text}");
+}

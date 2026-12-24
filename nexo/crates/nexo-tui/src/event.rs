@@ -467,8 +467,8 @@ fn typed_over_card(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool 
         return false;
     }
     let draft = !app.input.is_empty();
-    let writing = app.typed_at.is_some_and(|t| now.saturating_duration_since(t) < TYPING_PAUSE)
-        || (draft && app.wrote_over_card);
+    let writing =
+        app.typed_at.is_some_and(|t| now.saturating_duration_since(t) < TYPING_PAUSE) || (draft && app.wrote_over_card);
     match k.code {
         KeyCode::Char(c) if writing || (foreign && c.is_alphabetic()) => {
             app.typed_at = Some(now);

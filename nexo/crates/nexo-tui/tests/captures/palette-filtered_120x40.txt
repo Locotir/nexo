@@ -33,7 +33,7 @@
  /plan                 [text|off]                    plan mode: reads only, plan to approve
  /worktree                                           worktrees: changes, merge, remove, prune
  /status               [doctor]                      version, model, key; doctor checks setup
- /project              [new|list|off|archive…        mount detached projects (DAG + vault)
+ /project              [new|list|off|archive…        mount projects: task board and notes
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 › /mo
  Tab complete

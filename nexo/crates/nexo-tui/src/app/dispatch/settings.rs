@@ -267,10 +267,7 @@ impl App {
         let Some(raw) = arg.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) else {
             let summaries = store.list_summaries(false);
             if summaries.is_empty() {
-                self.notice(
-                    Level::Info,
-                    "no detached projects yet · create one with `/project new <slug> [title]` (e.g. `/project new nexo-race Nexo & RACE`) or open `/panel`",
-                );
+                self.notice(Level::Info, "no projects yet · `/project new <name> [title]` creates one");
                 return;
             }
             let items = crate::modal::project_items(&summaries);

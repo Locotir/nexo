@@ -492,3 +492,13 @@ fn live_check_ui_thread_cost() {
         apply[apply.len() - 1]
     );
 }
+
+#[test]
+fn the_empty_panel_says_what_a_project_is_and_the_one_key_that_makes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut view = AgentsView::new(None, true).with_mission_store(ProjectStore::open(dir.path()), vec![]);
+    wait_for_read(&mut view);
+    let s = render_text(&mut view, 100, 24);
+    assert!(s.contains("No projects yet.") && s.contains("task board") && s.contains("`n`"), "{s}");
+    assert!(!s.contains("nexo-race") && !s.contains("detached"), "{s}");
+}

@@ -720,7 +720,8 @@ impl App {
             HintHit::Mem => self.open_shared(),
             HintHit::Queued => self.open_queue(),
             HintHit::Session => self.run_command(Command::Sessions),
-            HintHit::Fleet => self.run_command(Command::Panel),
+            // the chip counts sessions, sub-agents and lanes: their list, not the projects
+            HintHit::Fleet => self.open_team(),
         }
     }
 

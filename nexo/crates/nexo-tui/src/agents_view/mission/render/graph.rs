@@ -36,16 +36,10 @@ impl AgentsView {
         }
         let Some(project) = m.active_project().cloned() else {
             let empty = vec![
-                Line::from(Span::styled("No detached projects yet.", theme.bold(theme.fg))),
+                Line::from(Span::styled("No projects yet.", theme.bold(theme.fg))),
                 Line::default(),
-                Line::from(Span::styled(
-                    "Projects live outside sessions (nexo-race, stores, mail, personal).",
-                    theme.dim(),
-                )),
-                Line::from(Span::styled(
-                    "Press `n` here or run `/project new <slug> [title]` to create one.",
-                    theme.style(theme.accent),
-                )),
+                Line::from(Span::styled("A project keeps a task board and its notes across sessions.", theme.dim())),
+                Line::from(Span::styled("Press `n` to create one.", theme.style(theme.accent))),
             ];
             f.render_widget(Paragraph::new(empty).wrap(Wrap { trim: false }), left);
             return;

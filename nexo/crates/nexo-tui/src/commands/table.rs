@@ -67,7 +67,7 @@ pub const COMMANDS: &[Spec] = &[
         "[hooks|mcp|skills|plugins|chrome]",
         "tools, hooks, MCP, skills, plugins, Chrome",
     ),
-    spec("panel", "context and tools", &[], "[team|jobs|todo]", "sub-agents, team lanes, jobs, to-do"),
+    spec("panel", "context and tools", &[], "[team|jobs|todo]", "projects, team lanes, jobs, to-do"),
     spec("git", "context and tools", &[], "[diff|review|commit|pr]", "diff, review, commit, pull request"),
     spec(
         "memory",
@@ -81,7 +81,7 @@ pub const COMMANDS: &[Spec] = &[
         "context and tools",
         &["projects", "proj"],
         "[new|list|off|archive|delete]",
-        "mount detached projects (DAG + vault)",
+        "mount projects: task board and notes",
     ),
     spec("settings", "nexo", &[], "[mouse|timestamps|vim|add-dir|theme]", "switches, folders, colours"),
     spec("copy", "nexo", &[], "[code]", "copy the last reply, or its code block"),
