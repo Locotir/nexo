@@ -115,16 +115,9 @@ impl Tool for Bash {
         let tmp = tmp_dir(&ctx.session_id);
         let log_dir = tmp.join(".bash-logs");
         let log_path = log_dir.join(format!("bash-{}.log", uuid::Uuid::new_v4()));
-        // Only save logs where we can explicitly guarantee private file permissions.
         // The session keeps at most `LOG_BUDGET_BYTES` of logs; each log being written is counted at its full
         // size, so concurrent commands keep their room. Existing logs stay available.
-        #[cfg(unix)]
         let log_result = open_log(&log_dir, &log_path);
-        #[cfg(not(unix))]
-        let log_result: std::io::Result<(std::fs::File, ())> = Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "private log permissions unavailable on this platform",
-        ));
         // the slot lives to the end of the call: the log is counted at its real size once the command is over
         let (log, log_error, _slot) = match log_result {
             Ok((file, slot)) => (

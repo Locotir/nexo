@@ -23,22 +23,18 @@ pub(super) struct LogFile {
 pub(super) type RawLog = std::sync::Arc<std::sync::Mutex<Result<LogFile, String>>>;
 
 /// Bytes a session may hold in its command logs: eight full logs.
-#[cfg(unix)]
 pub(super) const LOG_BUDGET_BYTES: u64 = 8 * MAX_LOG_BYTES as u64;
 
 /// Logs being written right now, in every session of this process. An open log is empty on disk
 /// and may still grow to `MAX_LOG_BYTES`, so each one is counted at that size; the mutex also
 /// serialises the creation of logs, so two commands cannot both take the last slot.
-#[cfg(unix)]
 static LOGS_OPEN: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// The reservation of one open log, released when the command ends (its file is then counted at
 /// its real size, or is gone).
-#[cfg(unix)]
 #[derive(Debug)]
 pub(super) struct LogSlot(std::path::PathBuf);
 
-#[cfg(unix)]
 impl Drop for LogSlot {
     fn drop(&mut self) {
         LOGS_OPEN.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != self.0);
@@ -46,10 +42,11 @@ impl Drop for LogSlot {
 }
 
 /// Creates the private log `path` in `dir` unless the folder's bytes plus the room reserved for the
-/// logs being written leave less than one full log under `LOG_BUDGET_BYTES`.
-#[cfg(unix)]
+/// logs being written leave less than one full log under `LOG_BUDGET_BYTES`. On Unix only the user can open it
+/// (0600). On Windows it has the permissions of its folder, which is in the temp folder: by default that one is in the
+/// user's profile, open to the user, SYSTEM and administrators. Where `TEMP` names a folder others can read, they can
+/// read the log.
 pub(super) fn open_log(dir: &std::path::Path, path: &std::path::Path) -> std::io::Result<(std::fs::File, LogSlot)> {
-    use std::os::unix::fs::OpenOptionsExt;
     let mut open = LOGS_OPEN.lock().unwrap_or_else(|e| e.into_inner());
     std::fs::create_dir_all(dir)?;
     let mut used = open.iter().filter(|p| p.parent() == Some(dir)).count() as u64 * MAX_LOG_BYTES as u64;
@@ -67,7 +64,11 @@ pub(super) fn open_log(dir: &std::path::Path, path: &std::path::Path) -> std::io
             mib(LOG_BUDGET_BYTES)
         )));
     }
-    let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path)?;
     open.push(path.to_path_buf());
     Ok((file, LogSlot(path.to_path_buf())))
 }

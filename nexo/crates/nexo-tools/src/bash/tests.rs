@@ -972,9 +972,11 @@ async fn only_a_command_that_did_not_run_to_the_end_is_a_failure() {
     assert!(out.is_error && out.content.contains("timed out"), "{}", out.content);
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn long_build_output_keeps_diagnostics_and_full_raw_log() {
+    if !posix() {
+        return;
+    }
     let d = tempfile::tempdir().unwrap();
     let mut ctx = ToolContext::new(d.path().to_path_buf());
     ctx.session_id = "long-build-output-test".into();
@@ -1117,7 +1119,6 @@ async fn full_log_folder_refuses_a_log_and_says_the_bytes_it_holds() {
     wipe_tmp(&ctx.session_id);
 }
 
-#[cfg(unix)]
 #[test]
 fn logs_being_written_hold_their_full_size_until_the_command_ends() {
     let d = tempfile::tempdir().unwrap();
