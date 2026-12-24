@@ -7,7 +7,7 @@ use nexo_core::tool::ToolKind;
 use serde_json::Value;
 
 use super::bash::{deny_forms, runs_code, simple_commands};
-use super::paths::{no_link_inside, path_forms, real_forms, resolved_pattern};
+use super::paths::{lexical, no_link_inside, path_forms, real_forms, resolved_pattern};
 
 /// `name` and the pattern of `name(pattern)`.
 pub(super) fn split_rule(rule: &str) -> (&str, Option<&str>) {
@@ -143,12 +143,29 @@ pub fn rule_matches_as(rule: &str, tool: &str, kind: ToolKind, args: &Value, cwd
 }
 
 /// The local paths a network tool call names: a `file://` URL or a bare path in `url`/`uri` (a browser
-/// opens an existing local file as a page), and the file `value` of an `upload`, also inside the `steps` of
+/// opens an existing local file as a page), and each path in the `value` of an `upload`, also inside the `steps` of
 /// a `batch`. Web addresses name none.
-pub(super) fn local_targets(args: &Value) -> Vec<String> {
+pub(crate) fn local_targets(args: &Value) -> Vec<String> {
     let mut out = Vec::new();
     collect_local(args, &mut out, 0);
     out
+}
+
+/// The paths an `upload` names, one a line.
+fn uploads(value: &str) -> impl Iterator<Item = String> + '_ {
+    value.lines().map(|p| p.trim().to_string()).filter(|p| !p.is_empty())
+}
+
+/// The folders an `upload` of the call names: whatever is in them goes along, keys too.
+pub(super) fn uploaded_folders(args: &Value, cwd: &Path) -> Vec<String> {
+    let steps = args.get("steps").and_then(Value::as_array).into_iter().flatten();
+    std::iter::once(args)
+        .chain(steps)
+        .filter(|a| a.get("action").and_then(Value::as_str).is_some_and(|x| x.trim() == "upload"))
+        .filter_map(|a| a.get("value")?.as_str())
+        .flat_map(uploads)
+        .filter(|p| lexical(p, cwd).is_dir())
+        .collect()
 }
 
 fn collect_local(args: &Value, out: &mut Vec<String>, depth: usize) {
@@ -176,7 +193,7 @@ fn collect_local(args: &Value, out: &mut Vec<String>, depth: usize) {
         }
     }
     if s("action") == Some("upload") {
-        out.extend(s("value").map(str::to_string));
+        out.extend(s("value").into_iter().flat_map(uploads));
     }
     if depth == 0 {
         for step in args.get("steps").and_then(Value::as_array).into_iter().flatten() {

@@ -60,17 +60,9 @@ pub(super) fn resolved_pattern(pattern: &str) -> Option<String> {
     (real != pattern).then_some(real)
 }
 
-/// The path as the file tools resolve it: trimmed, `~` expanded, joined to `cwd`, `..` folded.
+/// The path as the file tools resolve it, by their own resolver, with no `..` left.
 pub(super) fn lexical(p: &str, cwd: &Path) -> PathBuf {
-    let p = p.trim();
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
-    let abs = match (p, home) {
-        ("~", Some(h)) => h,
-        (_, Some(h)) if p.starts_with("~/") => h.join(&p[2..]),
-        _ if Path::new(p).is_absolute() => PathBuf::from(p),
-        _ => cwd.join(p),
-    };
-    normalise(&abs)
+    normalise(&nexo_core::paths::tool_path(cwd, p))
 }
 
 /// A file that holds keys or credentials (`nexo_core::paths::holds_keys`: `.ssh`, `.aws`, `.env`

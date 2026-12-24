@@ -41,6 +41,8 @@ struct Fake {
     tabs: Mutex<TabMap>,
     out: mpsc::UnboundedSender<Value>,
     allow: AtomicBool,
+    /// `DOM.setFileInputFiles` is answered and the page gets nothing, as the person's own browser did with a folder.
+    drops_files: AtomicBool,
     /// `cdp` requests that reached Chrome.
     reached: AtomicUsize,
     hints: AtomicUsize,
@@ -134,6 +136,9 @@ impl Fake {
                 let method = p["method"].as_str().ok_or("no method")?;
                 if method == "Page.navigate" && p["params"]["url"] != "about:blank" {
                     self.tabs.lock().unwrap().blanks.remove(&p["tab"].as_i64().ok_or("no tab")?);
+                }
+                if method == "DOM.setFileInputFiles" && self.drops_files.load(Ordering::SeqCst) {
+                    return Ok(json!({}));
                 }
                 self.cdp.call(method, p["params"].clone(), Some(&session)).await
             }
@@ -264,6 +269,7 @@ async fn rig(allow: bool) -> Option<Rig> {
         tabs: Mutex::default(),
         out,
         allow: AtomicBool::new(allow),
+        drops_files: AtomicBool::new(false),
         reached: AtomicUsize::new(0),
         hints: AtomicUsize::new(0),
         consents: AtomicUsize::new(0),
@@ -489,10 +495,21 @@ async fn drives_the_page_and_keeps_to_its_own_tabs() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("cv.txt");
     std::fs::write(&file, "hello").unwrap();
-    b.upload("#file", &file).await.unwrap();
+    let one = [file];
+    assert_eq!(b.upload("#file", &one).await.unwrap(), 1);
     assert_eq!(b.eval("document.getElementById('file').files[0].name").await.unwrap(), "\"cv.txt\"");
-    assert!(b.upload("#name", &file).await.unwrap_err().to_string().contains("not a file input"));
-    assert!(b.upload("#ghost", &file).await.is_err());
+    assert!(b.upload("#name", &one).await.unwrap_err().to_string().contains("not a file input"));
+    assert!(b.upload("#ghost", &one).await.is_err());
+    // A folder where the browser lists it; where it does not, neither a folder nor a file is said to be uploaded.
+    let folder = [dir.path().to_path_buf()];
+    assert_eq!(b.upload("#folder", &folder).await.unwrap(), 1);
+    // the same file again is an upload; the files both inputs still have are not one
+    assert_eq!(b.upload("#file", &one).await.unwrap(), 1);
+    rig.fake.drops_files.store(true, Ordering::SeqCst);
+    let (no_folder, no_file) = tokio::join!(b.upload("#folder", &folder), b.upload("#file", &one));
+    assert!(no_folder.unwrap_err().to_string().contains("uploading this folder is not available in your own browser"));
+    assert!(no_file.unwrap_err().to_string().contains("the page got no file"));
+    rig.fake.drops_files.store(false, Ordering::SeqCst);
 
     // History and waiting.
     b.navigate(&format!("{base}/second")).await.unwrap();

@@ -22,6 +22,7 @@ pub const PAGE: &str = r##"<!doctype html><html><head><title>Relay page</title><
 <select id="color" name="color"><option value="r">Red</option><option value="g">Green</option></select>
 <label><input type="checkbox" id="agree"> I agree</label>
 <input type="file" id="file">
+<input type="file" id="folder" webkitdirectory>
 <button type="submit">Send</button>
 </form>
 <button id="hit" onclick="document.getElementById('out').textContent='hit'">Hit me</button>

@@ -610,6 +610,18 @@ fn the_floor_sees_a_destroyer_behind_wrappers_shells_and_loops_in_yolo() {
     }
 }
 
+/// `write` puts `$HOME/x` in the home folder, so it is no file of the project, whatever way the home is written.
+#[test]
+fn a_file_of_the_home_folder_is_outside_the_project_however_it_is_written() {
+    let project = tempfile::tempdir().unwrap();
+    let p = Policy { mode: PermissionMode::AcceptEdits, allow: vec![], deny: vec![] };
+    let d = |path: &str| p.decide("write", ToolKind::Write, &json!({"path": path, "content": "x"}), project.path());
+    assert_eq!(d("notes.txt"), Decision::Allow);
+    for path in ["~/notes.txt", "$HOME/notes.txt", "${HOME}/notes.txt"] {
+        assert_eq!(d(path), Decision::Ask, "{path}");
+    }
+}
+
 #[test]
 fn a_blanket_browser_rule_still_asks_before_a_key_file_is_opened_or_uploaded() {
     let c = cwd();
@@ -625,6 +637,12 @@ fn a_blanket_browser_rule_still_asks_before_a_key_file_is_opened_or_uploaded() {
     assert_eq!(d(&blanket, nav("VIEW-SOURCE: view-source:/home/u/.aws/credentials")), Decision::Ask);
     assert_eq!(d(&blanket, upload("/home/u/.aws/credentials")), Decision::Ask);
     assert_eq!(d(&blanket, upload("~/.ssh/id_rsa")), Decision::Ask);
+    // one of several, and a folder, whose files nobody looked at
+    assert_eq!(d(&blanket, upload("/tmp/cv.pdf\n/home/u/.ssh/id_rsa")), Decision::Ask);
+    let folder = tempfile::tempdir().unwrap();
+    assert_eq!(d(&blanket, upload(&folder.path().to_string_lossy())), Decision::Ask);
+    assert_eq!(d(&blanket, upload("$HOME")), Decision::Ask);
+    assert_eq!(d(&blanket, upload("${HOME}/")), Decision::Ask);
     let batch = json!({"action": "batch", "steps": [{"action": "tabs"}, nav("file:///home/u/.ssh/id_rsa")]});
     assert_eq!(d(&blanket, batch), Decision::Ask);
     // an address of another host names no local path on Unix: it is judged by its own path, escapes undone

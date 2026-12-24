@@ -170,26 +170,50 @@ impl RelayBrowser {
         Ok(Closed { closed, skipped })
     }
 
-    /// Sets the file of an `<input type=file>` (ref, CSS selector or label) as if picked in the dialog; the
-    /// dialog never opens.
-    pub async fn upload(&self, target: &str, path: impl AsRef<Path>) -> Result<()> {
-        let file = std::fs::canonicalize(path)?;
+    /// Sets the files of an `<input type=file>` (ref, CSS selector or label), or the folder of one that takes a folder,
+    /// as if picked in the dialog; the dialog never opens. Returns how many files the page got; none is an error, and
+    /// a folder can end so: the person's browser may not list it for the page.
+    pub async fn upload(&self, target: &str, paths: &[PathBuf]) -> Result<u64> {
+        let paths = paths.iter().map(|p| platform::existing(p)).collect::<std::io::Result<Vec<_>>>()?;
+        let unusable = |reason: &str| Error::Unusable { target: target.to_string(), reason: reason.to_string() };
         let tab = self.tab()?;
         let js = format!("({FIND_JS})({ACT_JS}, {})", serde_json::to_string(target)?);
         let el = self.inner.evaluate(tab, &js, false, false).await?;
-        let object =
-            el.get("objectId").and_then(Value::as_str).ok_or_else(|| Error::NotFound(target.to_string()))?.to_string();
-        let check = json!({
-            "objectId": object, "returnByValue": true,
-            "functionDeclaration": "function() { return this.matches('input[type=file]'); }",
-        });
-        let is_file = self.inner.cdp(tab, "Runtime.callFunctionOn", check).await?;
-        if is_file["result"]["value"] != json!(true) {
-            return Err(Error::Unusable { target: target.to_string(), reason: "not a file input".to_string() });
+        let object = el.get("objectId").and_then(Value::as_str).ok_or_else(|| Error::NotFound(target.to_string()))?;
+        let input = upload::Input::read(self.call_on(tab, object, upload::BEFORE_JS).await?.pointer("/result/value"));
+        if let Some(why) = input.ok_or_else(|| unusable("not a file input"))?.refuses(&paths) {
+            return Err(unusable(why));
         }
-        let params = json!({"files": [file.to_string_lossy()], "objectId": object});
-        self.inner.cdp(tab, "DOM.setFileInputFiles", params).await?;
-        Ok(())
+        let files: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
+        self.inner.cdp(tab, "DOM.setFileInputFiles", json!({"files": files, "objectId": object})).await?;
+        let since = std::time::Instant::now();
+        let got = loop {
+            let answer = self.call_on(tab, object, upload::AFTER_JS).await;
+            let count = answer.and_then(|v| {
+                v.pointer("/result/value").and_then(Value::as_u64).ok_or_else(|| Error::Page(v.to_string()))
+            });
+            match upload::taken(since, count) {
+                Some(got) => break got?,
+                None => tokio::time::sleep(upload::AGAIN).await,
+            }
+        };
+        if got.is_some() {
+            let _ = self.call_on(tab, object, upload::DONE_JS).await;
+        }
+        match got {
+            Some(0) if paths.iter().any(|p| p.is_dir()) => Err(Error::Unsupported {
+                what: "uploading this folder".into(),
+                why: format!("{}. Use an input that takes files, or the headless browser", upload::NO_FILE),
+            }),
+            Some(0) => Err(unusable(upload::NO_FILE)),
+            n => Ok(n.unwrap_or(paths.len() as u64)),
+        }
+    }
+
+    /// Calls the function `js` on an element of the page.
+    async fn call_on(&self, tab: i64, object: &str, js: &str) -> Result<Value> {
+        let params = json!({"objectId": object, "returnByValue": true, "functionDeclaration": js});
+        self.inner.cdp(tab, "Runtime.callFunctionOn", params).await
     }
 
     /// Resizes the browser window (outer size, in pixels) the active tab is in.

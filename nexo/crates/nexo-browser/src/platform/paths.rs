@@ -21,13 +21,19 @@ pub fn plain(p: &Path) -> PathBuf {
     p.to_path_buf()
 }
 
-/// The absolute, plain path of an existing file; the error names the path.
-pub fn existing_file(path: &Path) -> io::Result<PathBuf> {
+/// The absolute, plain path of an existing file or folder; the error names the path.
+pub fn existing(path: &Path) -> io::Result<PathBuf> {
     let full = std::fs::canonicalize(path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    Ok(plain(&full))
+}
+
+/// The absolute, plain path of an existing file; the error names the path.
+fn existing_file(path: &Path) -> io::Result<PathBuf> {
+    let full = existing(path)?;
     if !full.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{} is not a file", path.display())));
     }
-    Ok(plain(&full))
+    Ok(full)
 }
 
 fn is_drive_path(s: &str) -> bool {

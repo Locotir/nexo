@@ -26,8 +26,8 @@ use crate::export::{self, ExportOptions};
 use crate::pointer::{self, Modifiers};
 use crate::record::Frame;
 use crate::{
-    AnyTab, Closed, Error, FillReport, Filter, PageText, PageTree, ReadPageOptions, RecordOptions, RecordSummary,
-    Result, Snapshot, TabInfo, Wait, ACT_JS, WAIT_CAP_MS,
+    platform, upload, AnyTab, Closed, Error, FillReport, Filter, PageText, PageTree, ReadPageOptions, RecordOptions,
+    RecordSummary, Result, Snapshot, TabInfo, Wait, ACT_JS, WAIT_CAP_MS,
 };
 use base64::Engine;
 use nexo_relay::client::{Client, Error as WireError, Event};
@@ -35,7 +35,7 @@ use nexo_relay::BrowserInfo;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedReceiver;

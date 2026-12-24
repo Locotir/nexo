@@ -63,11 +63,22 @@ pub(super) fn detail_of(name: &str, kind: ToolKind, args: &Value, cwd: &Path) ->
         ToolKind::Read if nexo_core::tool::has_paths(args) => {
             ToolDisplay::List { items: nexo_core::tool::call_paths(args) }
         }
-        // the whole address, query included: what it would carry out is the person's call
-        ToolKind::Network => match s("url").or_else(|| s("uri")) {
-            Some(u) => ToolDisplay::List { items: vec![u] },
-            None => ToolDisplay::Plain,
-        },
+        // the whole address, query included: what it would carry out is the person's call. And, whether or not the call
+        // has an address, the files and folders of an `upload` and the local pages of a `batch`
+        ToolKind::Network => {
+            let mut items: Vec<String> = [s("url"), s("uri")].into_iter().flatten().collect();
+            let mut rest = args.clone();
+            if let Some(m) = rest.as_object_mut() {
+                m.remove("url");
+                m.remove("uri");
+            }
+            items.extend(crate::permission::local_targets(&rest));
+            if items.is_empty() {
+                ToolDisplay::Plain
+            } else {
+                ToolDisplay::List { items }
+            }
+        }
         _ => ToolDisplay::Plain,
     }
 }
@@ -558,6 +569,13 @@ mod detail_tests {
 
     #[test]
     fn a_tool_that_is_not_mcp_keeps_its_detail() {
+        let network = |args: Value| items_of(detail_of("browser", ToolKind::Network, &args, Path::new("/")));
+        let upload = json!({"action": "upload", "target": "#f", "value": "cv.pdf\n~/album"});
+        assert_eq!(network(upload), ["cv.pdf", "~/album"]);
+        // an address in the same call does not hide what goes out
+        let both = json!({"action": "upload", "target": "#f", "value": "~/album", "url": "https://a.example/"});
+        assert_eq!(network(both), ["https://a.example/", "~/album"]);
+        assert_eq!(network(json!({"action": "open", "url": "file:///tmp/a.html"})), ["file:///tmp/a.html"]);
         let d = detail_of("mcp_fake", ToolKind::Other, &json!({"a": 1}), Path::new("/"));
         assert_eq!(d, ToolDisplay::Plain);
     }

@@ -45,7 +45,8 @@ pub struct Policy {
 pub use nexo_core::tool::catalog::ALWAYS_ALLOWED;
 
 use paths::editable;
-use rules::{local_targets, names_a_path};
+pub(crate) use rules::local_targets;
+use rules::{names_a_path, uploaded_folders};
 use suggest::is_flag;
 
 pub use paths::is_sensitive;
@@ -177,9 +178,11 @@ impl Policy {
             return if named { Decision::Allow } else { Decision::Ask };
         }
         // a browser opens local files as pages and uploads them to sites: a key file named that way is
-        // asked about too, even under a bare `browser` rule, unless a rule names its path
+        // asked about too, even under a bare `browser` rule, unless a rule names its path; a folder as well, as
+        // nobody looked at what is in it
         if kind == ToolKind::Network && self.mode != PermissionMode::Auto {
-            let keys: Vec<String> = local_targets(args).into_iter().filter(|p| is_sensitive(p, cwd)).collect();
+            let mut keys: Vec<String> = local_targets(args).into_iter().filter(|p| is_sensitive(p, cwd)).collect();
+            keys.extend(uploaded_folders(args, cwd));
             if !keys.is_empty() {
                 let covered = |p: &String| {
                     let one = serde_json::json!({ "path": p });

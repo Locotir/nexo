@@ -197,6 +197,9 @@ async fn persistent_profile_keeps_state() {
 
 const POWER: &str = r##"<!doctype html><html><body>
 <input id="file" type="file">
+<input id="many" type="file" multiple>
+<input id="folder" type="file" webkitdirectory>
+<input id="emptied" type="file" onchange="window.got = this.files[0].name; this.value = ''">
 <input id="txt" value="select all of this">
 <div id="flags">none</div>
 <canvas id="cv" width="200" height="100" style="position:absolute;left:0;top:200px"></canvas>
@@ -327,12 +330,37 @@ async fn upload_keys_and_raw_input() {
 
     let file = dir.path().join("note.txt");
     std::fs::write(&file, "hello").unwrap();
-    browser.upload("#file", &file).await.unwrap();
+    let one = [file.clone()];
+    assert_eq!(browser.upload("#file", &one).await.unwrap(), 1);
+    assert_eq!(browser.upload("#file", &one).await.unwrap(), 1, "the same file again");
+    let left = "Object.keys(document.getElementById('file')).filter(k => k.startsWith('nexo')).length";
+    assert_eq!(browser.eval(left).await.unwrap(), "0", "nothing of nexo stays in the page");
     assert_eq!(browser.eval("document.getElementById('file').files.length").await.unwrap(), "1");
     assert_eq!(browser.eval("document.getElementById('file').files[0].name").await.unwrap(), "\"note.txt\"");
-    assert!(matches!(browser.upload("#txt", &file).await, Err(Error::Unusable { .. })));
-    assert!(matches!(browser.upload("#nope", &file).await, Err(Error::NotFound(_))));
-    assert!(matches!(browser.upload("#file", dir.path().join("missing")).await, Err(Error::Io(_))));
+    assert!(matches!(browser.upload("#txt", &one).await, Err(Error::Unusable { .. })));
+    assert!(matches!(browser.upload("#nope", &one).await, Err(Error::NotFound(_))));
+    assert!(matches!(browser.upload("#file", &[dir.path().join("missing")]).await, Err(Error::Io(_))));
+    // several files, a folder with the paths inside it, and a page that takes the file and empties its input
+    let second = dir.path().join("second.txt");
+    std::fs::write(&second, "more").unwrap();
+    let two = [file.clone(), second];
+    assert_eq!(browser.upload("#many", &two).await.unwrap(), 2);
+    assert!(browser.upload("#file", &two).await.unwrap_err().to_string().contains("it takes one file"));
+    let album = dir.path().join("album");
+    std::fs::create_dir_all(album.join("in")).unwrap();
+    std::fs::write(album.join("a.txt"), "a").unwrap();
+    std::fs::write(album.join("in/b.txt"), "b").unwrap();
+    assert_eq!(browser.upload("#folder", std::slice::from_ref(&album)).await.unwrap(), 2);
+    let inside = "[...document.getElementById('folder').files].map((f) => f.webkitRelativePath).sort().join()";
+    assert_eq!(browser.eval(inside).await.unwrap(), "\"album/a.txt,album/in/b.txt\"");
+    assert!(browser.upload("#file", &[album]).await.unwrap_err().to_string().contains("not a folder"));
+    // a folder with nothing in it gives the page nothing, and that is no upload
+    let empty = dir.path().join("empty");
+    std::fs::create_dir(&empty).unwrap();
+    // the input still has the files of the folder before
+    assert!(browser.upload("#folder", &[empty]).await.unwrap_err().to_string().contains("the page got no file"));
+    assert_eq!(browser.upload("#emptied", &one).await.unwrap(), 1);
+    assert_eq!(browser.eval("window.got").await.unwrap(), "\"note.txt\"");
 
     // Ctrl+A selects the whole text of the focused field.
     browser.fill("#txt", "select all of this").await.unwrap();

@@ -22,6 +22,7 @@ mod snapshot;
 mod tabs;
 #[cfg(test)]
 mod tests;
+mod upload;
 mod verbs;
 
 pub use any::AnyBrowser;
@@ -395,7 +396,5 @@ const MARK_BY_TEXT_JS: &str = r#"(text) => {
   hit.setAttribute('data-nexo-click', '1');
   return true;
 }"#;
-
-const MARKED_IS_FILE_JS: &str = "(() => { const el = document.querySelector('[data-nexo-click]'); return !!el && el.matches('input[type=file]'); })()";
 
 const UNMARK_JS: &str = "(() => { document.querySelectorAll('[data-nexo-click]').forEach((e) => e.removeAttribute('data-nexo-click')); return true; })()";

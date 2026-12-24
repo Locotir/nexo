@@ -3,7 +3,7 @@
 use chromiumoxide::cdp::browser_protocol::dom::SetFileInputFilesParams;
 use chromiumoxide::cdp::browser_protocol::emulation::SetDeviceMetricsOverrideParams;
 use chromiumoxide::cdp::browser_protocol::input::InsertTextParams;
-use std::path::Path;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crate::*;
@@ -119,24 +119,44 @@ impl Browser {
         }
     }
 
-    /// Sets the file of an `<input type=file>` (ref, CSS selector or label), as if picked in the dialog.
-    pub async fn upload(&self, target: &str, path: impl AsRef<Path>) -> Result<()> {
-        let file = platform::existing_file(path.as_ref())?;
+    /// Sets the files of an `<input type=file>` (ref, CSS selector or label), or the folder of one that takes a folder,
+    /// as if picked in the dialog. Returns how many files the page got; none is an error.
+    pub async fn upload(&self, target: &str, paths: &[PathBuf]) -> Result<u64> {
+        let paths = paths.iter().map(|p| platform::existing(p)).collect::<std::io::Result<Vec<_>>>()?;
+        let unusable = |reason: &str| Error::Unusable { target: target.to_string(), reason: reason.to_string() };
         self.act_one("mark", target, "").await?;
         let found = self.page().find_element(MARKED_SELECTOR).await;
-        let is_file = self.eval_as::<bool>(MARKED_IS_FILE_JS).await.unwrap_or(false);
         let _ = self.eval_as::<bool>(UNMARK_JS).await;
         let el = found.map_err(|_| Error::NotFound(target.to_string()))?;
-        if !is_file {
-            return Err(Error::Unusable { target: target.to_string(), reason: "not a file input".to_string() });
+        let input = upload::Input::read(el.call_js_fn(upload::BEFORE_JS, false).await?.result.value.as_ref());
+        if let Some(why) = input.ok_or_else(|| unusable("not a file input"))?.refuses(&paths) {
+            return Err(unusable(why));
         }
         let params = SetFileInputFilesParams::builder()
-            .file(file.to_string_lossy())
+            .files(paths.iter().map(|p| p.to_string_lossy()))
             .backend_node_id(el.backend_node_id)
             .build()
             .map_err(Error::Config)?;
         self.page().execute(params).await?;
-        Ok(())
+        let since = Instant::now();
+        let got = loop {
+            let answer = el.call_js_fn(upload::AFTER_JS, false).await.map_err(Error::from);
+            let count = answer.and_then(|r| {
+                let v = r.result.value;
+                v.as_ref().and_then(|v| v.as_u64()).ok_or_else(|| Error::Page(format!("{v:?}")))
+            });
+            match upload::taken(since, count) {
+                Some(got) => break got?,
+                None => tokio::time::sleep(upload::AGAIN).await,
+            }
+        };
+        if got.is_some() {
+            let _ = el.call_js_fn(upload::DONE_JS, false).await;
+        }
+        match got {
+            Some(0) => Err(unusable(upload::NO_FILE)),
+            n => Ok(n.unwrap_or(paths.len() as u64)),
+        }
     }
 
     /// Resizes the viewport of the active tab, in CSS pixels.

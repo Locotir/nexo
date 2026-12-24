@@ -132,8 +132,11 @@ impl BrowserTool {
             }
             Action::AllTabs => read("all_tabs", b.all_tabs().await.map(|t| show_all_tabs(&t))),
             Action::CloseTabs(ids) => read("close_tabs", b.close_tabs(&ids).await.map(|c| show_closed(&c))),
-            Action::Upload(t, path) => {
-                changed(b.upload(t, resolve(cwd, path)).await.map(|_| format!("uploaded {path} to {t}")))
+            Action::Upload(t, value) => {
+                let named: Vec<&str> = value.lines().map(str::trim).filter(|p| !p.is_empty()).collect();
+                let paths: Vec<_> = named.iter().map(|p| resolve(cwd, p)).collect();
+                let files = |n| if n == 1 { String::new() } else { format!(" ({n} files)") };
+                changed(b.upload(t, &paths).await.map(|n| format!("uploaded {}{} to {t}", named.join(", "), files(n))))
             }
             Action::Resize(w, h) => changed(b.resize(w, h).await.map(|_| format!("resized to {w}x{h}"))),
             Action::ClickXy(x, y, m) => {

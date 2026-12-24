@@ -38,7 +38,7 @@ impl Tool for BrowserTool {
                     "profile": {"type": "string", "description": "open: persistent keeps logins (default ephemeral)."},
                     "visible": {"type": "boolean", "description": "open: show the window."},
                     "target": {"type": "string", "description": "click, fill, select, set_checkbox, hover, upload: ref (e3), CSS selector or visible text/label. find: words, e.g. \"search box\"."},
-                    "value": {"type": "string", "description": "fill: text (\"\" clears). eval: JavaScript. type_text: text. upload: file path. export_gif: .gif path."},
+                    "value": {"type": "string", "description": "fill: text (\"\" clears). eval: JavaScript. type_text: text. upload: path per line. export_gif: .gif path."},
                     "gif": {"type": "object", "description": "export_gif: clicks drags labels progress watermark (bool, default on), quality 1-30."},
                     "fields": {"type": "array", "description": "fill_batch: the fields.",
                         "items": {"type": "object", "properties": {

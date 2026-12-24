@@ -60,6 +60,7 @@ dates; newest first.
 - `jobs` takes `timeout`, the name models use for its `wait`, and a call with an argument the tool does not have is answered with the names it takes.
 - Windows: the complete output of a long command is saved, as on Linux and macOS.
 - Pictures an MCP server returns reach models that can see, under the limits of `read`.
+- Browser: `upload` says when the page got no file, and takes several files or a folder. A folder asks for permission, except where every call is allowed.
 - `/jobs`: output and jobs that arrive while the window is open stay in sight; the newest lines could fall under its edge.
 - `--wire`: a broken tool call, a blocked prompt or an empty reply from Gemini is recorded as an error with its reason.
 - Sub-agents ask again when a reply is cut short or the provider is overloaded, instead of stopping at the first failure. Their replies are no longer dropped after 300 seconds on providers that take a reply limit.

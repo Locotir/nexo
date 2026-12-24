@@ -8,7 +8,7 @@ use crate::{
     RecordInfo, RecordOptions, RecordSummary, RelayBrowser, Result, Snapshot, TabInfo, Wait,
 };
 use nexo_relay::Dirs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl AnyBrowser {
     /// Starts API capture (see [`Browser::capture_start`]; the person's own browser gives no headers or bodies).
@@ -99,7 +99,7 @@ forward! {
     tab_new(url: &str) -> usize;
     tab_switch(index: usize) -> ();
     tab_close(index: usize) -> ();
-    upload(target: &str, path: impl AsRef<Path>) -> ();
+    upload(target: &str, paths: &[PathBuf]) -> u64;
     resize(width: u32, height: u32) -> ();
     click_xy(x: f64, y: f64, mods: Modifiers) -> ();
     double_click(x: f64, y: f64, mods: Modifiers) -> ();

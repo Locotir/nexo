@@ -35,7 +35,7 @@ async fn an_upload_that_cannot_be_read_names_the_path() {
         return;
     }
     let browser = Browser::launch(LaunchOptions::default()).await.unwrap();
-    let err = browser.upload("input", r"C:\no\such\cv.pdf").await.unwrap_err();
+    let err = browser.upload("input", &[r"C:\no\such\cv.pdf".into()]).await.unwrap_err();
     assert!(matches!(err, Error::Io(_)), "{err}");
     assert!(err.to_string().contains("cv.pdf"), "{err}");
     browser.close().await.unwrap();
