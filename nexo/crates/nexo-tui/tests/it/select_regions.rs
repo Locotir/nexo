@@ -444,3 +444,18 @@ fn drag_from_the_rail_space_copies_no_leading_space() {
     let got = drag(&mut a, (col, line), (59, line));
     assert_eq!(got, "The handler answers health checks.");
 }
+
+#[test]
+fn a_copied_message_has_no_clock_in_it() {
+    let mut a = app();
+    a.timestamps = true;
+    let at = Some("09:41".to_string());
+    a.push(Block::User { text: "say hello".into(), at: at.clone(), looped: None });
+    a.push(Block::Assistant { text: "Hello there".into(), streaming: false, at, started: None, took_ms: Some(1200) });
+    shown(&mut a, 60, 30);
+    let (first, last) = (find(&mut a, "say hello"), find(&mut a, "Hello there"));
+    assert!(a.line_text(first).unwrap().contains("09:41") && a.line_text(last).unwrap().contains("09:41 · 1.2s"));
+    let got = drag(&mut a, (0, first), (59, last));
+    assert!(got.contains("say hello") && got.contains("Hello there"), "{got}");
+    assert!(!got.contains("09:41") && !got.contains("1.2s"), "{got}");
+}

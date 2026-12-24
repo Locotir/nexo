@@ -111,8 +111,11 @@ impl App {
         let j = line - self.offsets[i];
         let Some((_, _, Some(lines), meta)) = self.cache[i].as_ref() else { return LineInfo::default() };
         let Some(l) = lines.get(j) else { return LineInfo::default() };
+        // the clock at the right of a message's first row is the screen's: a copy leaves it and its gap out
+        let first = usize::from(self.topic_heads.contains_key(&i));
+        let own = if meta.stamped && j == first { l.spans.len().saturating_sub(2) } else { l.spans.len() };
         let mut info = LineInfo {
-            text: crate::render::markdown::text_of(l),
+            text: l.spans[..own].iter().map(|s| s.content.as_ref()).collect(),
             cont: meta.cont_of(j),
             margin: meta.margin as usize,
             swaps: meta.swaps_of(j).map(|s| (s.col as usize, s.cols as usize, s.text.clone())).collect(),

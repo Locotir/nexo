@@ -27,7 +27,7 @@ impl Block {
                 }
                 meta.conts = conts;
                 if let (true, Some(at), Some(first)) = (o.timestamps, at, lines.first_mut()) {
-                    stamp_right(first, w, at, theme);
+                    meta.stamped = stamp_right(first, w, at, theme);
                 }
                 // the whole message on a band of its colour, edge to edge
                 let band = if looped.is_some() { theme.band_of(rail) } else { theme.user_band() };
