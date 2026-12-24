@@ -582,3 +582,14 @@ fn a_problem_round_trips_and_old_json_still_reads() {
     assert_eq!(bare, Problem::new("t", ""));
     assert!(!serde_json::to_string(&Problem::new("t", "")).unwrap().contains("detail"));
 }
+
+#[test]
+fn a_refused_request_shows_the_reason_the_provider_gave() {
+    let c = ctx("openai", "o3", "https://api.openai.com/v1");
+    let p = of(400, r#"{"error":{"message":"Unsupported parameter: 'foo'","type":"invalid_request_error"}}"#, &c);
+    sane(&p);
+    assert_eq!(p.why, "Unsupported parameter: 'foo'");
+    let long = format!(r#"{{"message":"{}"}}"#, "a long reason ".repeat(20));
+    sane(&of(400, &long, &c));
+    assert_eq!(of(400, "<html>nope</html>", &c).why, "It answered 400.", "no reason to read");
+}

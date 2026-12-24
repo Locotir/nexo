@@ -106,9 +106,10 @@ impl Problem {
             }
             ErrorKind::BadRequest => Problem::new(
                 format!("{who} refused the request"),
-                match status {
-                    Some(s) => format!("It answered {s}."),
-                    None => String::new(),
+                match (reason_of(e), status) {
+                    (Some(r), _) => r,
+                    (None, Some(s)) => format!("It answered {s}."),
+                    (None, None) => String::new(),
                 },
             )
             .step("Check the model and its settings with `/model`.")
@@ -358,6 +359,17 @@ pub(super) fn network(m: &str, ctx: &ProblemCtx, who: &str, host: &str, url: &st
 }
 
 /// The raw words: status and address first, then what the provider said. Secrets are taken out.
+/// The provider's own sentence in the body of a refusal, on one row of the card.
+fn reason_of(e: &ProviderError) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(&e.message).ok()?;
+    let said = [v.pointer("/error/message"), v.get("message"), v.get("detail"), v.get("error")]
+        .into_iter()
+        .flatten()
+        .find_map(|m| m.as_str())?;
+    let line = safe(said).split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(shorten(&line, 69)).filter(|l| !l.is_empty())
+}
+
 pub(super) fn detail_of(e: &ProviderError, host: &str, title: &str) -> Option<String> {
     if e.kind == ErrorKind::Auth && e.status.is_none() && e.message.to_ascii_lowercase().contains("no key found") {
         return None;
