@@ -67,6 +67,15 @@ pub fn rank(query: &str) -> Vec<Ranked> {
         }
         tiers[2].push(o);
     }
+    // a whole name typed is that command, whatever longer names start with it
+    if let Some(s) = COMMANDS.iter().find(|s| s.name == q && !is_listed(s)) {
+        if let Some(index) = parent_of(s.name).and_then(|p| COMMANDS.iter().position(|c| c.name == p)) {
+            for t in &mut tiers {
+                t.retain(|r| r.index != index);
+            }
+            tiers[0].insert(0, Ranked { index, via_alias: Some(s.name), hits: hits(&q, s.name) });
+        }
+    }
     tiers.into_iter().flatten().collect()
 }
 

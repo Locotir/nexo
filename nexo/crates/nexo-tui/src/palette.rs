@@ -189,12 +189,23 @@ impl Palette {
     }
 
     /// What Tab puts in the draft: the selected item, or for a command found through an
-    /// old name, that name, which carries its arguments (`context-live` is `context live`).
+    /// old name, that name, which carries its arguments (`context-live` is `context live`). A command typed
+    /// whole is itself, not the folder it is listed under (`jobs`, not `panel`).
     pub fn choice(&self) -> Option<&str> {
         match self.aliases.get(self.selected).copied().flatten() {
-            Some(a) if self.kind == PaletteKind::Commands && commands::is_hidden(a) => Some(a),
+            Some(a)
+                if self.kind == PaletteKind::Commands
+                    && (commands::is_hidden(a) || (a == self.query.trim() && !self.current_answers_to(a))) =>
+            {
+                Some(a)
+            }
             _ => self.current(),
         }
+    }
+
+    /// Whether `name` is an alias of the selected command itself, not of one listed under it.
+    fn current_answers_to(&self, name: &str) -> bool {
+        self.current().is_some_and(|c| commands::lookup(name).is_some_and(|s| s.name == c))
     }
 
     /// With nothing matching: the command the query most likely meant.

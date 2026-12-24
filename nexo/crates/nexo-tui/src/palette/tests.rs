@@ -408,3 +408,14 @@ fn a_resume_row_leads_with_the_title_and_keeps_the_day_and_folder_in_its_hint() 
     let untitled = session_label(&bare, false);
     assert!(untitled.starts_with("untitled 20261110-9f3a"), "{untitled}");
 }
+
+#[test]
+fn a_command_typed_whole_runs_itself_and_not_the_folder_it_is_listed_under() {
+    for s in COMMANDS.iter().filter(|s| !commands::is_listed(s)) {
+        let p = Palette::commands(s.name, 1);
+        assert_eq!(p.choice(), Some(s.name), "/{}", s.name);
+    }
+    assert_eq!(Palette::commands("bg", 1).choice(), Some("bg"), "another name of /jobs");
+    assert_eq!(Palette::commands("sessions", 1).choice(), Some("resume"), "an alias completes to its own command");
+    assert_eq!(Palette::commands("job", 1).choice(), Some("panel"), "a part of a name finds the folder");
+}
