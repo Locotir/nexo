@@ -32,6 +32,7 @@ impl Input {
         let n = self
             .pastes
             .iter()
+            .chain(&self.dropped)
             .filter_map(|(l, _)| l.strip_prefix("[Pasted text #")?.split(' ').next()?.parse::<usize>().ok())
             .max()
             .unwrap_or(0)
@@ -161,9 +162,22 @@ impl Input {
         self.editor.move_cursor(CursorMove::Jump(row as u16, s as u16));
         self.editor.delete_str(e - s);
         if !self.text().contains(&label) {
-            self.pastes.retain(|(l, _)| *l != label);
+            let (gone, kept) = std::mem::take(&mut self.pastes).into_iter().partition(|(l, _)| *l == label);
+            self.pastes = kept;
+            self.dropped.extend::<Vec<_>>(gone);
         }
         true
+    }
+
+    /// After an undo or a redo: a label that is in the draft again has its text again.
+    pub(super) fn restore_pastes(&mut self) {
+        if self.dropped.is_empty() {
+            return;
+        }
+        let text = self.text();
+        let (back, gone) = std::mem::take(&mut self.dropped).into_iter().partition(|(l, _)| text.contains(l.as_str()));
+        self.dropped = gone;
+        self.pastes.extend::<Vec<_>>(back);
     }
 
     /// The draft with every folded paste put back: what is sent.

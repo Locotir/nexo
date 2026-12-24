@@ -45,6 +45,8 @@ pub struct Input {
     history_file: Option<std::path::PathBuf>,
     /// Long pastes, shown in the draft as `[Pasted text #n +L lines]` and sent whole.
     pastes: Vec<(String, String)>,
+    /// Folded pastes whose label was deleted: an undo brings the label back, and its text with it.
+    dropped: Vec<(String, String)>,
     /// Pasted attachments (`@path` of a pasted image) that the draft lights once, as it does a folded paste.
     lit_words: Vec<String>,
     /// The last change to the draft was a paste: no ghost completion until the next key.
@@ -61,6 +63,7 @@ pub struct Input {
 pub struct Draft {
     editor: TextArea<'static>,
     pastes: Vec<(String, String)>,
+    dropped: Vec<(String, String)>,
     bang: bool,
     bang_seen: String,
 }
@@ -99,6 +102,7 @@ impl Input {
             placeholder: placeholder.to_string(),
             history_file: None,
             pastes: Vec::new(),
+            dropped: Vec::new(),
             lit_words: Vec::new(),
             after_paste: false,
             wrap_width: 0,
@@ -198,6 +202,7 @@ impl Input {
         self.set_text("");
         self.hist = None;
         self.pastes.clear();
+        self.dropped.clear();
         self.lit_words.clear();
     }
 
@@ -205,23 +210,26 @@ impl Input {
     pub fn take_draft(&mut self) -> Draft {
         let editor = std::mem::take(&mut self.editor);
         let pastes = std::mem::take(&mut self.pastes);
+        let dropped = std::mem::take(&mut self.dropped);
         self.hist = None;
         self.style();
         let bang = std::mem::take(&mut self.bang);
         let bang_seen = std::mem::take(&mut self.bang_seen);
-        Draft { editor, pastes, bang, bang_seen }
+        Draft { editor, pastes, dropped, bang, bang_seen }
     }
 
     /// A copy of the draft as it is (text, cursor, undo, folded pastes), for [`Input::put_draft`] later.
     pub fn snapshot(&self) -> Draft {
         let (editor, pastes) = (self.editor.clone(), self.pastes.clone());
-        Draft { editor, pastes, bang: self.bang, bang_seen: self.bang_seen.clone() }
+        let dropped = self.dropped.clone();
+        Draft { editor, pastes, dropped, bang: self.bang, bang_seen: self.bang_seen.clone() }
     }
 
     /// Puts a draft from [`Input::take_draft`] back, as it was.
     pub fn put_draft(&mut self, d: Draft) {
         self.editor = d.editor;
         self.pastes = d.pastes;
+        self.dropped = d.dropped;
         self.bang = d.bang;
         self.bang_seen = d.bang_seen;
         self.hist = None;
@@ -352,10 +360,12 @@ impl Input {
             // undo and redo of the draft's edits
             KeyCode::Char('z') if ctrl => {
                 self.editor.undo();
+                self.restore_pastes();
                 return Edit::Changed;
             }
             KeyCode::Char('z') if alt => {
                 self.editor.redo();
+                self.restore_pastes();
                 return Edit::Changed;
             }
             // Option+Z on a Mac types Ω (U+03A9) where Option is not Meta: it redoes when there is something to

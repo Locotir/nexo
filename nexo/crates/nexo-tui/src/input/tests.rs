@@ -549,3 +549,17 @@ fn shift_enter_is_a_newline_and_plain_enter_still_sends() {
     assert!(i.full_text().contains('\n'));
     assert_eq!(i.key(k(KeyCode::Enter, KeyModifiers::NONE)), Edit::Submit);
 }
+
+#[test]
+fn undo_brings_a_deleted_chip_back_with_its_text() {
+    for (code, m) in [(KeyCode::Backspace, KeyModifiers::NONE), (KeyCode::Char('w'), KeyModifiers::CONTROL)] {
+        let mut i = chip_draft();
+        let whole = i.full_text();
+        at(&mut i, 2 + CHIP.len());
+        i.key(k(code, m));
+        assert_eq!(i.full_text(), "abcd");
+        i.key(k(KeyCode::Char('z'), KeyModifiers::CONTROL));
+        assert_eq!(i.text(), format!("ab{CHIP}cd"));
+        assert_eq!(i.full_text(), whole, "the text goes with the label, not the label alone");
+    }
+}
