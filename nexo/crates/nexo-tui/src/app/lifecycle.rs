@@ -242,6 +242,8 @@ impl App {
             back: Vec::new(),
             stepped_back_at: None,
             permission_at: None,
+            typed_at: None,
+            wrote_over_card: false,
             palette_was: false,
             dialog_size: Default::default(),
             kept_draft: None,

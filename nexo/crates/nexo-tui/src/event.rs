@@ -10,6 +10,9 @@ use crate::modal::contains;
 /// How long a permission card that just appeared ignores the keys that answer it.
 pub const PERMISSION_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
 
+/// How long after the last letter of a message a permission or a question still belongs to that message.
+pub const TYPING_PAUSE: std::time::Duration = std::time::Duration::from_millis(1000);
+
 /// Whether a click with these modifiers opens the link under the pointer: Ctrl everywhere, and Option on a Mac,
 /// where Ctrl+click is a right click that Terminal.app and iTerm2 never pass on.
 fn opens_link(mods: KeyModifiers, macos: bool) -> bool {
@@ -182,11 +185,14 @@ pub fn key(app: &mut App, k: KeyEvent) {
     let k = if app.keymap.action(&k).is_none() { altgr_char(k) } else { k };
     let now = app.now();
     // a permission or question dialog takes the keys first; the diff viewer waits under it
+    if typed_over_card(app, k, now) {
+        return;
+    }
     if let Some(m) = &mut app.modal {
         // a permission card that just appeared does not take the keys that answer it: a key meant for
         // what was on screen a moment ago must not allow or deny
         if matches!(m, crate::modal::Modal::Permission(_))
-            && matches!(k.code, KeyCode::Enter | KeyCode::Esc | KeyCode::Char('y' | 'Y' | 'n' | 'N'))
+            && matches!(k.code, KeyCode::Enter | KeyCode::Esc | KeyCode::Char('y' | 'Y' | 'n' | 'N' | 'a' | 'A'))
             && app.permission_at.is_some_and(|t| now.saturating_duration_since(t) < PERMISSION_WAIT)
         {
             app.flash("a permission just appeared · read it, then answer");
@@ -411,6 +417,9 @@ pub fn key(app: &mut App, k: KeyEvent) {
             return app.refresh_palette();
         }
     }
+    if matches!(k.code, KeyCode::Char(_)) && !ctrl && !k.modifiers.contains(KeyModifiers::ALT) {
+        app.typed_at = Some(now);
+    }
     match app.input.key(k) {
         // a held Enter (kind Repeat) on an empty draft with a request queued never stops the turn: it only renews the
         // wait that the next deliberate Enter is measured from
@@ -430,6 +439,47 @@ pub fn key(app: &mut App, k: KeyEvent) {
         Edit::Ignored => {}
         Edit::Notice(msg) => app.flash(&msg),
     }
+}
+
+/// A message being written goes on in the draft when a permission or a question opens over it, and a letter the
+/// card has no use for starts one: no key of a sentence allows, denies or picks anything. Whether the key was taken.
+fn typed_over_card(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool {
+    use crate::modal::Modal;
+    let foreign = match (&app.modal, k.code) {
+        // vim's normal mode has no text: its letters are commands
+        _ if app.input.vim == Some(crate::input::VimMode::Normal) => return false,
+        (Some(Modal::Question(a)), _) if a.writing() => return false,
+        (Some(Modal::Permission(_)), KeyCode::Char(c)) => !matches!(c, 'y' | 'Y' | 'n' | 'N' | 'a' | 'A' | 'j' | 'k'),
+        (Some(Modal::Question(_)), KeyCode::Char(c)) => !matches!(c, 'j' | 'k'),
+        (Some(Modal::Permission(_) | Modal::Question(_)), _) => false,
+        _ => return false,
+    };
+    if k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+        return false;
+    }
+    let draft = !app.input.is_empty();
+    let writing = app.typed_at.is_some_and(|t| now.saturating_duration_since(t) < TYPING_PAUSE)
+        || (draft && app.wrote_over_card);
+    match k.code {
+        KeyCode::Char(c) if writing || (foreign && c.is_alphabetic()) => {
+            app.typed_at = Some(now);
+            app.wrote_over_card = true;
+            app.input.key(k);
+        }
+        KeyCode::Backspace if writing => {
+            app.typed_at = Some(now);
+            app.input.key(k);
+        }
+        // the message is sent, the card waits for its own answer
+        KeyCode::Enter if draft && (writing || matches!(app.modal, Some(Modal::Permission(_)))) => {
+            app.wrote_over_card = false;
+            app.typed_at = Some(now);
+            app.submit();
+        }
+        KeyCode::Enter if writing => {}
+        _ => return false,
+    }
+    true
 }
 
 fn search_key(app: &mut App, k: KeyEvent) {

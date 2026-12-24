@@ -403,3 +403,52 @@ fn enter_on_a_run_says_whether_it_opens_the_live_run_or_its_log() {
     assert!(keys_at(&mut v).contains(&"⏎ live"));
     assert!(keys_at(&mut v).contains(&"⏎ log"));
 }
+
+#[test]
+fn a_message_being_typed_when_a_permission_opens_goes_on_in_the_draft_and_answers_nothing() {
+    let (mut a, mut rx) = with_run();
+    let t0 = Instant::now();
+    let mut ms = 0;
+    a.busy = true;
+    let mut write = |a: &mut App, text: &str| {
+        for c in text.chars() {
+            ms += 150;
+            a.fx.clock = Some(t0 + Duration::from_millis(ms));
+            press(a, KeyCode::Char(c));
+        }
+        ms
+    };
+    write(&mut a, "please s");
+    permission(&mut a);
+    let answered = |rx: &mut mpsc::UnboundedReceiver<AgentCommand>| {
+        drain(rx).iter().any(|c| matches!(c, AgentCommand::Permission { .. }))
+    };
+    let at = write(&mut a, "ay when any test fails 1 2");
+    assert!(matches!(a.modal, Some(Modal::Permission(_))) && !answered(&mut rx), "no letter answers");
+    assert_eq!(a.input.text(), "please say when any test fails 1 2", "no letter is lost");
+    // Enter sends the message, however long after; the card still waits, and then answers as always
+    a.fx.clock = Some(t0 + Duration::from_millis(at + 5000));
+    press(&mut a, KeyCode::Enter);
+    assert!(a.input.is_empty() && matches!(a.modal, Some(Modal::Permission(_))) && !answered(&mut rx));
+    a.fx.clock = Some(t0 + Duration::from_millis(at + 10_000));
+    press(&mut a, KeyCode::Char('y'));
+    assert!(a.modal.is_none() && answered(&mut rx), "read, then answered");
+}
+
+#[test]
+fn a_message_written_over_an_open_card_is_not_an_answer() {
+    let (mut a, mut rx) = with_run();
+    let t0 = Instant::now();
+    a.fx.clock = Some(t0);
+    a.busy = true;
+    a.handle_agent(AgentEvent::Question { question: question("q1", false, Some("1. do it")) });
+    a.fx.clock = Some(t0 + Duration::from_secs(3));
+    for (i, c) in "wait, keep 2 names".chars().enumerate() {
+        // slower than any typing pause: once begun, the message stays a message
+        a.fx.clock = Some(t0 + Duration::from_secs(3 + 2 * i as u64));
+        press(&mut a, KeyCode::Char(c));
+    }
+    press(&mut a, KeyCode::Enter);
+    assert!(matches!(a.modal, Some(Modal::Question(_))), "the plan still waits");
+    assert_eq!(answer_of(&mut rx), None);
+}

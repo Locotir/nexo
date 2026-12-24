@@ -247,6 +247,11 @@ impl Ask {
         self.q.options.len() + 1
     }
 
+    /// Whether letters go into one's own answer.
+    pub fn writing(&self) -> bool {
+        self.typing || self.on_other()
+    }
+
     fn on_other(&self) -> bool {
         self.selected == self.q.options.len()
     }

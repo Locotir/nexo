@@ -9,6 +9,7 @@ impl App {
         if self.modal.is_none() {
             self.modal = Some(Modal::permission(request));
             self.permission_at = Some(self.now());
+            self.wrote_over_card = false;
             self.notify_away("Waiting for your answer");
         } else {
             self.pending_permissions.push_back(request);
@@ -18,6 +19,7 @@ impl App {
     pub(super) fn on_question(&mut self, question: nexo_core::permission::Question) {
         if self.modal.is_none() {
             self.modal = Some(Modal::question(question));
+            self.wrote_over_card = false;
             self.notify_away("Waiting for your answer");
         } else {
             self.pending_questions.push_back(question);

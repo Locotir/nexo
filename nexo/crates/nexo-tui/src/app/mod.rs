@@ -503,6 +503,9 @@ pub struct App {
     pub stepped_back_at: Option<Instant>,
     /// When the permission card on show appeared: its answer keys wait a moment.
     pub permission_at: Option<Instant>,
+    /// When a letter last went into the draft, and whether one did while a card was open.
+    pub(crate) typed_at: Option<Instant>,
+    pub(crate) wrote_over_card: bool,
     /// Whether the last frame had a palette, a dialog: what is new this frame pops.
     pub palette_was: bool,
     pub modal_was: bool,
