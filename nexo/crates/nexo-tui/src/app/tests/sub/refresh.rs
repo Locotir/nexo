@@ -245,4 +245,13 @@ fn last_call_is_retained_when_view_is_closed() {
     a.handle_agent(AgentEvent::SubState { info: resolved });
     item(&mut a, RUN, SubItem::Call { id: "1".into(), name: "read".into(), summary: "file".into(), args: "{}".into() });
     assert!(a.blocks.iter().any(|b| matches!(b, Block::Agent(r) if r.last_call.as_deref() == Some("read file"))));
+    let call = |name: &str, summary: &str| SubItem::Call {
+        id: "2".into(),
+        name: name.into(),
+        summary: summary.into(),
+        args: "{}".into(),
+    };
+    item(&mut a, RUN, call("bash", "bash: tail -f log"));
+    let last = |a: &App| a.blocks.iter().find_map(|b| if let Block::Agent(r) = b { r.last_call.clone() } else { None });
+    assert_eq!(last(&a).as_deref(), Some("bash: tail -f log"), "the tool's name once");
 }

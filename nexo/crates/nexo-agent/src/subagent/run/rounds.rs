@@ -75,10 +75,7 @@ impl Run {
         };
         // one set of prices for the reserve and for the bill, so what is held back is what is spent
         let prices = limits.pricing.or_else(|| cfg.pricing_for(&model));
-        say(format!(
-            "on {name}/{model} · effort {} (request setting)",
-            effort.as_deref().unwrap_or("provider default/unknown")
-        ));
+        say(target_line(name, &model, effort.as_deref()));
         let rounds = self.profile.rounds;
         let system = format!("{BASE}\nYou have {rounds} rounds of tool calls.\n\n{}", self.profile.prompt);
         // what it sends is the session's context policy over its own messages, as in the main turn: everything
@@ -641,4 +638,19 @@ impl Run {
         }
         unreachable!("the last round always returns")
     }
+}
+
+/// The first line of a run: the model that answers, and the effort when one was asked for.
+fn target_line(provider: &str, model: &str, effort: Option<&str>) -> String {
+    match effort {
+        Some(e) => format!("on {provider}/{model} · effort {e}"),
+        None => format!("on {provider}/{model}"),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_first_line_names_an_effort_only_when_one_was_asked_for() {
+    assert_eq!(target_line("mock", "m", Some("high")), "on mock/m · effort high");
+    assert_eq!(target_line("mock", "m", None), "on mock/m");
 }

@@ -18,7 +18,10 @@ impl App {
                 let line = if let SubItem::Call { name, summary, .. } = &item {
                     let name = crate::render::wrap::one_line(name);
                     let summary = crate::render::wrap::one_line(summary);
-                    r.last_call = Some(crate::render::wrap::truncate(&format!("{name} {summary}"), 120));
+                    // most summaries begin with the tool's own name: it is said once
+                    let named = summary.strip_prefix(name.as_str()).is_some_and(|r| r.starts_with([':', ' ']));
+                    let said = if named { summary } else { format!("{name} {summary}") };
+                    r.last_call = Some(crate::render::wrap::truncate(&said, 120));
                     agent_run(&r.info, r.last_call.clone())
                 } else {
                     None
