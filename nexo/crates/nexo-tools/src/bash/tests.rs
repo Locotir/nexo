@@ -748,6 +748,61 @@ async fn a_detached_command_names_its_log_and_pid_and_outlives_the_registry() {
     let _ = std::fs::remove_file(&log);
 }
 
+#[cfg(unix)]
+fn group_alive(pgid: u32) -> bool {
+    // SAFETY: signal 0 only checks that the process group exists
+    unsafe { libc::kill(-(pgid as i32), 0) == 0 }
+}
+
+/// Whether the group is gone within five seconds; it is ended in any case.
+#[cfg(unix)]
+async fn group_ends(pgid: u32) -> bool {
+    let t = std::time::Instant::now();
+    while group_alive(pgid) && t.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let gone = !group_alive(pgid);
+    kill_group(Some(pgid));
+    gone
+}
+
+/// The runner of a background command does not keep the registry: when the session's last one goes, the command ends.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_background_command_ends_with_the_registry() {
+    let d = tempfile::tempdir().unwrap();
+    let c = ToolContext::new(d.path().to_path_buf());
+    Bash.run(json!({"command": "echo up; exec sleep 30", "background": true}), &c).await;
+    let t = std::time::Instant::now();
+    while c.jobs.groups().is_empty() && t.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (_, pgid, _) = c.jobs.groups()[0];
+    assert!(group_alive(pgid));
+    drop(c);
+    assert!(group_ends(pgid).await, "it runs on with nobody to stop it");
+}
+
+/// The process a background command left behind (`server & echo ok`) is a job too: it keeps a reader and can be stopped.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_a_background_command_leaves_running_is_a_job_of_its_own() {
+    let d = tempfile::tempdir().unwrap();
+    let c = ToolContext::new(d.path().to_path_buf());
+    Bash.run(json!({"command": "echo group $$; sleep 30 & echo up", "background": true}), &c).await;
+    let t = std::time::Instant::now();
+    while c.jobs.list().len() < 2 && t.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let held: Vec<u32> = c.jobs.list().iter().filter(|j| j.held && j.status.running()).map(|j| j.id).collect();
+    assert_eq!(held.len(), 1, "{:?}", c.jobs.list());
+    let said = c.jobs.read(1, Duration::from_secs(5), &CancellationToken::new()).await.unwrap().new;
+    let pgid = said.lines().find_map(|l| l.strip_prefix("group ")?.trim().parse().ok()).unwrap();
+    assert!(group_alive(pgid) && said.contains("background job 2"), "{said}");
+    assert!(c.jobs.kill(held[0]));
+    assert!(group_ends(pgid).await);
+}
+
 /// A command that reads its input must meet an end of file at once, never wait for a person who is not there. Comparing
 /// stdin with /dev/null is what tells the closed stdin apart: `cat` and `read` alone also return when the test harness
 /// itself runs with an empty stdin.

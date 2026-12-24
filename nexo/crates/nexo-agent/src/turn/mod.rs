@@ -78,6 +78,7 @@ mod round;
 mod runtime;
 mod saved_state;
 mod scheduled;
+mod services;
 #[cfg(feature = "test-knobs")]
 pub use scheduled::set_test_min_interval;
 mod settings;
@@ -160,6 +161,7 @@ pub async fn run(ends: AgentEnds, setup: AgentSetup) -> anyhow::Result<()> {
             outcome = scheduled::wait_hook(&mut rt.loops), if scheduled::pending(&rt.loops) => scheduled::hook_done(&mut rt, outcome).await,
             _ = loop_tick.tick() => {
                 work::tick(&mut rt, &mut watch).await;
+                services::look(&mut rt).await;
                 if drain_commands(&mut rt, &mut commands).await { break; }
                 wake_goal(&mut rt).await;
                 if automatic_tick(&mut rt, &mut commands, &mut prefer_loop).await { break; }

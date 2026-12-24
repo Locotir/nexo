@@ -381,6 +381,7 @@ fn scripted_in(dir: &std::path::Path, script: &str, args: &[&str], stdin: Option
         .env("NEXO_CONFIG_DIR", dir)
         .env("NEXO_DATA_DIR", dir.join("data"))
         .env("NEXO_CACHE_DIR", dir.join("cache"))
+        .env("NEXO_SERVER_QUIET_SECS", "2")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -1021,6 +1022,32 @@ fn one_sigterm_during_the_wait_ends_the_run_and_names_the_job() {
     assert_eq!(killed[0]["kind"], "shell");
     assert_eq!(killed[0]["label"], "sleep 30");
     assert!(r["error"].as_str().is_some_and(|e| e.starts_with("killed: nexo -p ended")), "{r}");
+}
+
+/// A server started in the background never ends: the run ends without it, and says that it stopped it. How to keep one
+/// is said only where that is not refused.
+#[cfg(unix)]
+#[test]
+fn a_run_does_not_wait_for_a_server_and_says_that_it_stopped_it() {
+    if std::process::Command::new("python3").arg("--version").output().is_err() {
+        eprintln!("skipped: no python3");
+        return;
+    }
+    for (mode, keeps) in [(["--permission-mode", "yolo"], true), (["--allowed-tools", "bash(python3 *)"], false)] {
+        let d = tempfile::tempdir().unwrap();
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let script = background_script(&format!("python3 -m http.server {port} --bind 127.0.0.1"), "never");
+        let t = std::time::Instant::now();
+        let out = scripted(d.path(), &script, &["-p", "serve it", mode[0], mode[1], "--output-format", "json"]);
+        assert!(t.elapsed().as_secs() < 90, "it was waited for");
+        assert_eq!(out.status.code(), Some(0), "{} {}", String::from_utf8_lossy(&out.stdout), err(&out));
+        let r = &lines(&out)[0];
+        assert_eq!(r["result"], "started", "{r}");
+        assert_eq!(r["killed_jobs"][0]["id"], 1, "{r}");
+        let said = r["error"].as_str().unwrap();
+        assert_eq!(said.contains("`detach: true` keeps a server running"), keeps, "{mode:?}: {r}");
+        assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err(), "it ended with the run");
+    }
 }
 
 #[cfg(unix)]

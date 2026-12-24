@@ -45,8 +45,11 @@ struct Entry {
     id: u32,
     kind: JobKind,
     label: String,
-    /// Left running by a foreground command (`Jobs::start_held`): no review judges it by its silence.
-    held: bool,
+    /// Left running by a foreground command (`Jobs::start_held`) or found to be a server (`Jobs::hold`): no review
+    /// judges it by its silence, and nothing waits for its end.
+    held: AtomicBool,
+    /// The process group of a shell job, once it runs (0: none).
+    group: AtomicU32,
     started: Instant,
     ended: Mutex<Option<Instant>>,
     out: Mutex<Out>,
@@ -86,7 +89,7 @@ impl Entry {
             status: self.status.lock().unwrap_or_else(|e| e.into_inner()).visible.clone(),
             elapsed_ms: end.duration_since(self.started).as_millis() as u64,
             lines: out.dropped + out.lines.len(),
-            held: self.held,
+            held: self.held.load(Ordering::Relaxed),
         }
     }
 }
@@ -109,6 +112,18 @@ impl Drop for Inner {
 /// The jobs of a session. Cloning shares them.
 #[derive(Clone)]
 pub struct Jobs(Arc<Inner>);
+
+/// The jobs of a session, for a job's own runner: it does not keep them. The last [`Jobs`] to go ends every job, and a
+/// runner that held one would never be told.
+#[derive(Clone)]
+pub struct WeakJobs(std::sync::Weak<Inner>);
+
+impl WeakJobs {
+    /// None once the session is over.
+    pub fn upgrade(&self) -> Option<Jobs> {
+        self.0.upgrade().map(Jobs)
+    }
+}
 
 impl Default for Jobs {
     fn default() -> Jobs {
@@ -137,6 +152,11 @@ impl JobHandle {
     /// Cancelled when the job is killed or the session ends.
     pub fn cancel(&self) -> CancellationToken {
         self.entry.cancel.clone()
+    }
+
+    /// The process group the job's command runs in; 0 once its shell is over.
+    pub fn set_group(&self, pgid: u32) {
+        self.entry.group.store(pgid, Ordering::Relaxed);
     }
 
     pub fn line(&self, line: &str) {
@@ -263,7 +283,7 @@ impl Jobs {
 
     /// Whether job `id` was made by `start_held`.
     pub fn held(&self, id: u32) -> bool {
-        self.entry(id).is_some_and(|e| e.held)
+        self.entry(id).is_some_and(|e| e.held.load(Ordering::Relaxed))
     }
 
     fn start_as(&self, kind: JobKind, label: String, held: bool) -> JobHandle {
@@ -272,7 +292,8 @@ impl Jobs {
             id,
             kind,
             label,
-            held,
+            held: AtomicBool::new(held),
+            group: AtomicU32::new(0),
             started: Instant::now(),
             ended: Mutex::new(None),
             out: Mutex::new(Out { lines: VecDeque::new(), chars: 0, dropped: 0, read: 0 }),
@@ -287,6 +308,28 @@ impl Jobs {
         self.0.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(id, entry.clone());
         let _ = self.0.changes.send(JobChange(entry.info()));
         JobHandle { entry, changes: self.0.changes.clone(), lines: self.0.lines.clone() }
+    }
+
+    /// The running shell jobs that are waited for, each with its process group and its lines so far.
+    pub fn groups(&self) -> Vec<(u32, u32, usize)> {
+        let jobs = self.0.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let group = |e: &Arc<Entry>| {
+            let pgid = Some(e.group.load(Ordering::Relaxed)).filter(|g| *g != 0)?;
+            Some(e.info()).filter(|j| j.status.running() && !j.held).map(|j| (j.id, pgid, j.lines))
+        };
+        jobs.values().filter_map(group).collect()
+    }
+
+    /// The running job `id` is a server: it may never end, so nothing waits for it any more. It still ends with the
+    /// session.
+    pub fn hold(&self, id: u32) {
+        if let Some(e) = self.entry(id) {
+            e.held.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn downgrade(&self) -> WeakJobs {
+        WeakJobs(Arc::downgrade(&self.0))
     }
 
     pub fn list(&self) -> Vec<JobInfo> {
@@ -319,7 +362,9 @@ impl Jobs {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .values()
-            .filter(|e| !e.held && e.status.lock().unwrap_or_else(|e| e.into_inner()).visible.running())
+            .filter(|e| {
+                !e.held.load(Ordering::Relaxed) && e.status.lock().unwrap_or_else(|e| e.into_inner()).visible.running()
+            })
             .count()
     }
 
@@ -457,7 +502,7 @@ impl Jobs {
     pub fn review_generation(&self, id: u32) -> Option<u64> {
         let e = self.entry(id)?;
         let _completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
-        if e.held || e.monitor_active.load(Ordering::Relaxed) {
+        if e.held.load(Ordering::Relaxed) || e.monitor_active.load(Ordering::Relaxed) {
             return None;
         }
         Some(e.monitor_generation.load(Ordering::Relaxed))
@@ -467,7 +512,7 @@ impl Jobs {
     pub fn stop_for_review(&self, id: u32, generation: u64, why: &str) -> bool {
         let Some(e) = self.entry(id) else { return false };
         let completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
-        if e.held
+        if e.held.load(Ordering::Relaxed)
             || e.monitor_active.load(Ordering::Relaxed)
             || e.monitor_generation.load(Ordering::Relaxed) != generation
         {

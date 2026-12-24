@@ -11,7 +11,7 @@ pub(super) async fn run_command(
     tmp: Option<&std::path::Path>,
     on_line: impl FnMut(&str),
 ) -> End {
-    let (end, held) = run_command_logged(command, cwd, timeout, cancel, tmp, on_line, None).await;
+    let (end, held) = run_command_logged(command, cwd, timeout, cancel, tmp, on_line, None, |_| {}).await;
     if let Some(held) = held {
         // this caller wants the call to end with the shell, and nothing left reading
         for r in held.readers {
@@ -32,6 +32,7 @@ pub(super) struct Held {
     pub(super) readers: Vec<tokio::task::JoinHandle<()>>,
 }
 
+/// As [`run_command`], and gives what the command left running. `started` is told its process group.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_command_logged(
     command: &str,
@@ -41,6 +42,7 @@ pub(super) async fn run_command_logged(
     tmp: Option<&std::path::Path>,
     mut on_line: impl FnMut(&str),
     log: Option<RawLog>,
+    started: impl FnOnce(u32),
 ) -> (End, Option<Held>) {
     let mut cmd = build_command(command);
     cmd.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
@@ -67,6 +69,9 @@ pub(super) async fn run_command_logged(
     let pid = child.id();
     // declared after `child`: dropped before it, while the group's leader is still there
     let mut guard = GroupGuard { pid };
+    if let Some(pid) = pid {
+        started(pid);
+    }
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let mut readers = Vec::new();
     if let Some(out) = child.stdout.take() {

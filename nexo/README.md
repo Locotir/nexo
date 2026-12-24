@@ -572,6 +572,7 @@ These are read at start. Where a variable matches a flag, the flag wins.
 | `NEXO_CONTEXT`, `NEXO_CURATOR_SPEC` | the same as `--context` and `--curator-spec` |
 | `NEXO_BROWSER` | the browser executable the `browser` tool uses, ahead of the search for an installed one |
 | `NEXO_SHARED_MEMORY` | the file of the shared memory notes; default `~/.nexo/shared-memory.md` |
+| `NEXO_SERVER_QUIET_SECS` | how long a well-known server in the background is silent before `nexo -p` stops waiting for it; default 600, `0` always waits |
 | `NEXO_NO_UPDATE_CHECK` | any value turns the update check off, like `[ui] update_check = false` |
 | `NEXO_TRACE` | a file to which one line per terminal event, command and agent event is appended, to find why a key went nowhere; never what was typed or a key |
 | `NEXO_TMP` | set by nexo for every `bash` command: a folder the command may use for its own files |

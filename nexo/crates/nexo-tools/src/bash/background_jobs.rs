@@ -5,10 +5,23 @@ pub(super) fn background(command: &str, ctx: &ToolContext) -> ToolOutput {
     let job = ctx.jobs.start(JobKind::Shell, command);
     let id = job.id();
     let (line, cwd) = (command.to_string(), ctx.cwd.clone());
-    let tmp = tmp_dir(&ctx.session_id);
+    let (tmp, jobs) = (tmp_dir(&ctx.session_id), ctx.jobs.downgrade());
     tokio::spawn(async move {
         let cancel = job.cancel();
-        let end = run_command(&line, &cwd, None, &cancel, Some(&tmp), |l| job.line(l)).await;
+        let started = |pgid| job.set_group(pgid);
+        let (end, held) =
+            run_command_logged(&line, &cwd, None, &cancel, Some(&tmp), |l| job.line(l), None, started).await;
+        job.set_group(0);
+        // the shell is over, but not what it started (`server & echo ok`): a job too, so it can be seen and stopped
+        match held.map(|h| (h, jobs.upgrade())) {
+            Some((held, Some(jobs))) => {
+                let (id, _) = hold_as_job(&line, &jobs, held);
+                job.line(&format!("[a process it started still holds its output; it now runs as background job {id}]"));
+            }
+            // the session ended meanwhile: nothing would stop it any more
+            Some((held, None)) => kill_group(Some(held.pgid)),
+            None => {}
+        }
         match end {
             End::Exited(c) => job.finish(c == 0, format!("exit {c}")),
             End::Signalled(n) => job.finish(false, signal_words(n)),
@@ -44,9 +57,9 @@ pub(super) fn background(command: &str, ctx: &ToolContext) -> ToolOutput {
 /// A command whose shell exited while a process it started still holds its output pipes: a job of the
 /// session from now on, fed from those pipes, so `jobs` reads what that process prints and stops it.
 /// Returns the job's number and the group id of the command.
-pub(super) fn hold_as_job(command: &str, ctx: &ToolContext, held: Held) -> (u32, u32) {
+pub(super) fn hold_as_job(command: &str, jobs: &nexo_core::jobs::Jobs, held: Held) -> (u32, u32) {
     // held: no review stops it for being silent, which a server is
-    let job = ctx.jobs.start_held(JobKind::Shell, command);
+    let job = jobs.start_held(JobKind::Shell, command);
     let id = job.id();
     let Held { pgid, mut rx, readers } = held;
     tokio::spawn(async move {
@@ -75,12 +88,23 @@ pub(super) fn hold_as_job(command: &str, ctx: &ToolContext, held: Held) -> (u32,
     (id, pgid)
 }
 
+/// The folder of the logs of what outlives nexo, for the user alone: the temp folder may be everybody's, and one name
+/// for all would be closed to the second user.
+fn detached_dir() -> std::path::PathBuf {
+    #[cfg(unix)]
+    // SAFETY: geteuid has no preconditions.
+    let name = format!("nexo-detached-{}", unsafe { libc::geteuid() });
+    #[cfg(not(unix))]
+    let name = "nexo-detached";
+    std::env::temp_dir().join(name)
+}
+
 /// Starts `command` on its own, in a session of its own, with its output in a log file, and leaves it
 /// running when this process exits. It is not a job of the session (the registry kills those at the
 /// end), so nothing here waits for it or stops it.
 pub(super) fn detached(command: &str, ctx: &ToolContext) -> ToolOutput {
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let dir = std::env::temp_dir().join("nexo-detached");
+    let dir = detached_dir();
     let made = {
         let mut b = std::fs::DirBuilder::new();
         b.recursive(true);

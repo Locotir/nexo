@@ -145,10 +145,11 @@ impl Tool for Bash {
                 output.push(l);
             },
             log.clone(),
+            |_| {},
         )
         .await;
         // the shell is gone but something it started holds its output: that is a job from now on
-        let held = held.map(|h| hold_as_job(command, ctx, h));
+        let held = held.map(|h| hold_as_job(command, &ctx.jobs, h));
         let truncated = output.truncated();
         let highlights = output.highlights();
         let not_found = output.not_found();
@@ -301,6 +302,8 @@ pub use output_lines::*;
 mod process_group;
 pub use process_group::*;
 mod run_command;
+#[cfg(unix)]
+pub mod services;
 /// Ends the process tree of a command (hooks and servers outside this crate use it too).
 pub use run_command::kill_group;
 pub(crate) use run_command::*;

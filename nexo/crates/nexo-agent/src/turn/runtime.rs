@@ -23,6 +23,7 @@ pub(super) struct Runtime {
     /// What a workflow the person starts by name runs its sub-agents with.
     pub(super) flow_sub: Option<Arc<crate::subagent::SubAgent>>,
     pub(super) jobs: Jobs,
+    pub(super) services: services::Services,
     pub(super) detach: nexo_core::jobs::Detach,
     pub(super) job_changes: tokio::sync::broadcast::Receiver<nexo_core::jobs::JobChange>,
     pub(super) sub_changes: tokio::sync::broadcast::Receiver<nexo_core::subs::SubChange>,
@@ -367,6 +368,7 @@ impl Runtime {
             headless,
             flow_sub,
             jobs,
+            services: Default::default(),
             detach,
             job_changes,
             sub_changes,

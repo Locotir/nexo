@@ -88,6 +88,8 @@ pub(super) struct Run {
     /// The jobs a request still waited for when the next message ended it: their follow-up is not the answer of a
     /// later request, so no later request waits for them. Ids of jobs still running.
     pub(super) carried: Vec<u32>,
+    /// Nothing is asked (`--permission-mode yolo`). In every other mode `detach` is, which this run can only refuse.
+    pub(super) yolo: bool,
     /// `--trajectory`: the run recorded as an ATIF trajectory.
     pub(super) atif: Option<super::atif::AtifRecorder>,
 }
@@ -147,6 +149,7 @@ impl Run {
             keeps_jobs: false,
             last_kept: false,
             carried: Vec::new(),
+            yolo: false,
             atif: None,
         }
     }
@@ -184,6 +187,7 @@ impl Run {
             AgentEvent::Ready { session_id, provider, model, cwd, permission_mode } => {
                 self.t.session_id = session_id.clone();
                 self.t.model = model.clone();
+                self.yolo = *permission_mode == nexo_core::PermissionMode::Auto;
                 if stream {
                     self.init = Some(json!({
                         "type": "init", "session_id": session_id, "provider": provider, "model": model,
@@ -390,7 +394,13 @@ impl Run {
             .running_jobs()
             .map(|j| format!("job {} ({}) {}", j.id, kind_word(j.kind), job_label(&j.label)))
             .collect();
-        (!each.is_empty()).then(|| format!("killed: nexo -p ended · {}", each.join(" · ")))
+        // a held one is a server, as a rule: the run did not wait for it
+        let keep = if self.yolo && self.running_jobs().any(|j| j.held) {
+            " · `detach: true` keeps a server running"
+        } else {
+            ""
+        };
+        (!each.is_empty()).then(|| format!("killed: nexo -p ended · {}{keep}", each.join(" · ")))
     }
 
     /// The last result of a run that ends with jobs still running, which it was built to say nothing of because
@@ -575,6 +585,10 @@ mod tests {
         assert!(!run.has_carried());
         let v = run.result(0, &run.r.text.clone(), None, None);
         assert_eq!(v["killed_jobs"][0]["id"], 5, "{v}");
+        assert!(!v["error"].as_str().unwrap().contains("detach"), "a run that must ask refuses it: {v}");
+        run.yolo = true;
+        let said = run.killed_line().unwrap();
+        assert!(said.ends_with("· `detach: true` keeps a server running"), "{said}");
     }
 
     #[test]

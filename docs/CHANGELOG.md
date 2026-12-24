@@ -56,6 +56,7 @@ dates; newest first.
 - A renewed login that cannot be saved, as on a full disk, is kept and used while nexo runs, with a warning, instead of "the login has ended" at the next request. A login of an MCP server that is renewed while Esc is pressed is saved too.
 - A login that has ended is told apart from a sign-in server that failed: it stops at once and names the exact `nexo auth login` command. When the vendor says at the sign-in when the login ends, nexo warns during its last three days and `nexo auth list` shows it.
 - A ChatGPT login shared with the Codex CLI survives both renewing it at the same moment.
+- `nexo -p` no longer waits without end for a well-known server (`python3 -m http.server`, `vite`, `uvicorn`...) the agent started in the background: once it has been silent for 10 minutes, the run ends, stops it and says so (Linux and macOS). Every other job is waited for as before.
 - `/jobs`: output and jobs that arrive while the window is open stay in sight; the newest lines could fall under its edge.
 - `--wire`: a broken tool call, a blocked prompt or an empty reply from Gemini is recorded as an error with its reason.
 - Sub-agents ask again when a reply is cut short or the provider is overloaded, instead of stopping at the first failure. Their replies are no longer dropped after 300 seconds on providers that take a reply limit.
