@@ -270,21 +270,31 @@ pub fn list_cmd() -> i32 {
     }
     let now = auth::now();
     for (name, c) in all {
-        let when = match &c {
-            Credential::Oauth { expires, refresh, .. } if *expires != 0 => {
-                let left = expires.saturating_sub(now);
-                let renew = if refresh.is_empty() { "" } else { ", renewed when used" };
-                if left == 0 {
-                    format!("expired{renew}")
-                } else {
-                    format!("expires in {}{renew}", human(left))
-                }
-            }
-            _ => String::new(),
-        };
-        println!("  {name:<16} {:<18} {when}", c.kind());
+        println!("  {name:<16} {:<18} {}", c.kind(), lasts(&c, now));
     }
     0
+}
+
+/// How long a login lasts: its token, which nexo renews, and the login itself where the vendor said when it ends.
+fn lasts(c: &Credential, now: u64) -> String {
+    let mut out = match c {
+        Credential::Oauth { expires, refresh, .. } if *expires != 0 => {
+            let left = expires.saturating_sub(now);
+            let renew = if refresh.is_empty() { "" } else { ", renewed when used" };
+            if left == 0 {
+                format!("expired{renew}")
+            } else {
+                format!("expires in {}{renew}", human(left))
+            }
+        }
+        _ => String::new(),
+    };
+    match c.login_ends().map(|e| e.saturating_sub(now)) {
+        Some(0) => out.push_str("; the login has ended: sign in again"),
+        Some(left) => out.push_str(&format!("; sign in again within {}", human(left))),
+        None => {}
+    }
+    out
 }
 
 /// `nexo usage`: the plan of every subscription login in the store, as the vendor reports it now.
@@ -603,6 +613,20 @@ mod tests {
             key(KeyCode::Enter),
         ];
         assert_eq!(run(shortcut_and_altgr).unwrap(), "a@");
+    }
+
+    #[test]
+    fn the_list_says_when_a_login_itself_ends() {
+        let login = |ends: Option<&str>| Credential::Oauth {
+            access: "a".into(),
+            refresh: "r".into(),
+            expires: 1000 + 3 * 3600,
+            metadata: ends.map(|e| (auth::LOGIN_ENDS.to_string(), e.to_string())).into_iter().collect(),
+        };
+        assert_eq!(lasts(&login(None), 1000), "expires in 3h, renewed when used");
+        let ends = (1000 + 5 * 86_400).to_string();
+        assert_eq!(lasts(&login(Some(&ends)), 1000), "expires in 3h, renewed when used; sign in again within 5d");
+        assert!(lasts(&login(Some("900")), 1000).contains("has ended"));
     }
 
     #[test]

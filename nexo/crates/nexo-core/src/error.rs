@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 pub enum ErrorKind {
     /// Missing or rejected key.
     Auth,
+    /// A stored login could not be renewed for now: its sign-in server failed or was out of reach. The request
+    /// was not sent. A login that has ended is `Auth`.
+    Login,
     /// 429.
     RateLimit,
     /// 503, 529, "overloaded".
@@ -34,6 +37,7 @@ impl ErrorKind {
     pub fn phrase(self) -> &'static str {
         match self {
             ErrorKind::Auth => "key missing or rejected",
+            ErrorKind::Login => "login not renewed yet",
             ErrorKind::RateLimit => "rate limited",
             ErrorKind::Overloaded => "provider overloaded",
             ErrorKind::ContextLength => "request too long for the model",
@@ -66,11 +70,14 @@ pub struct ProviderError {
     pub message: String,
     /// What the server asked to wait, when it said.
     pub retry_after: Option<Duration>,
+    /// No connection was made (no network, no such host, refused), so the server got nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_connection: bool,
 }
 
 impl ProviderError {
     pub fn new(kind: ErrorKind, message: impl Into<String>) -> ProviderError {
-        ProviderError { kind, status: None, message: message.into(), retry_after: None }
+        ProviderError { kind, status: None, message: message.into(), retry_after: None, no_connection: false }
     }
 
     pub fn with_status(mut self, status: u16) -> ProviderError {
@@ -96,11 +103,25 @@ impl ProviderError {
         };
         let kind = if lower.contains("overloaded") && kind == ErrorKind::Server { ErrorKind::Overloaded } else { kind };
         let message = if body.trim().is_empty() { format!("HTTP {status}") } else { shorten(body, 600) };
-        ProviderError { kind, status: Some(status), message, retry_after: None }
+        ProviderError { kind, status: Some(status), message, retry_after: None, no_connection: false }
+    }
+
+    /// Whether the request never reached the provider: sending it again repeats and bills nothing.
+    pub fn unsent(&self) -> bool {
+        self.no_connection || self.kind == ErrorKind::Login
+    }
+
+    /// Whether a network that is still coming back, as on a PC that woke from sleep, may be the cause. A server on this
+    /// machine needs no network: it is switched off, and the person should hear so soon.
+    pub fn may_be_network(&self, cfg: &crate::config::ProviderConfig) -> bool {
+        self.kind == ErrorKind::Login || (self.no_connection && !cfg.on_this_machine())
     }
 
     pub fn is_retryable(&self) -> bool {
-        matches!(self.kind, ErrorKind::RateLimit | ErrorKind::Overloaded | ErrorKind::Server | ErrorKind::Network)
+        matches!(
+            self.kind,
+            ErrorKind::RateLimit | ErrorKind::Overloaded | ErrorKind::Server | ErrorKind::Network | ErrorKind::Login
+        )
     }
 
     /// What the person reads: a plain sentence for the kind, with the server's own message when it
@@ -111,6 +132,7 @@ impl ProviderError {
         let base = match self.kind {
             ErrorKind::Auth if self.status.is_some() => format!("Key rejected{code}"),
             ErrorKind::Auth => "Key missing or rejected".to_string(),
+            ErrorKind::Login => "The login could not be renewed yet".to_string(),
             ErrorKind::RateLimit => "Rate limited".to_string(),
             ErrorKind::Overloaded => "The provider is overloaded".to_string(),
             ErrorKind::ContextLength => "The request is longer than the model's window".to_string(),

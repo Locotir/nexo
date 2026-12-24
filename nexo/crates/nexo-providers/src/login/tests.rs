@@ -15,6 +15,7 @@ fn at(s: &MockServer) -> Endpoints {
         github_api: s.base_url(),
         openai_issuer: s.base_url(),
         xai_issuer: s.base_url(),
+        claude_token: s.url("/claude/token"),
         xai_billing: s.base_url(),
         anthropic_api: s.base_url(),
         codex_auth: Some(std::path::PathBuf::from("/nonexistent/nexo-test/auth.json")),
@@ -317,21 +318,36 @@ async fn a_revoked_refresh_token_tells_the_user_to_log_in_again() {
     let e = refresh_at(&at(&s), &oauth_of("codex", "rt1")).await.unwrap_err();
     token.assert_calls(1);
     assert_eq!(e.kind, ErrorKind::Auth);
-    for fact in ["codex", "400", "token revoked", "nexo auth login"] {
+    for fact in ["codex", "400: invalid_grant", "nexo auth login"] {
         assert!(e.message.contains(fact), "{fact:?} missing from {:?}", e.message);
+    }
+    // the server's own words may repeat a token
+    for (flow, path) in [("codex", "/oauth/token"), ("xai", "/token")] {
+        for status in [200, 400, 500] {
+            let s = MockServer::start();
+            s.mock(|w, t| {
+                w.method(POST).path(path);
+                t.status(status).body("rt1 is not good");
+            });
+            let e = refresh_at(&at(&s), &oauth_of(flow, "rt1")).await.unwrap_err();
+            assert!(e.kind == ErrorKind::Login && !e.message.contains("rt1"), "{e:?}");
+        }
     }
 }
 
 #[tokio::test]
-async fn a_renewal_the_server_fails_without_a_body_still_names_the_flow_and_status() {
+async fn a_renewal_the_server_fails_without_a_body_can_be_asked_again_and_names_the_flow_and_status() {
     let s = MockServer::start();
     s.mock(|w, t| {
         w.method(POST).path("/token");
         t.status(500);
     });
     let e = refresh_at(&at(&s), &oauth_of("xai", "rt1")).await.unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Auth);
-    for fact in ["xai", "500", "nexo auth login"] {
+    assert_eq!(e.kind, ErrorKind::Login);
+    assert!(e.is_retryable());
+    // the login is fine: nobody is sent to sign in again
+    assert!(!e.human().contains("nexo auth login"), "{}", e.human());
+    for fact in ["xai", "500"] {
         assert!(e.message.contains(fact), "{fact:?} missing from {:?}", e.message);
     }
 }
@@ -368,10 +384,164 @@ async fn a_renewal_the_server_never_answers_fails_naming_the_login() {
     cfg.auth = Some("codex".into());
     let e = prepare_in(&store, &at(&s), &cfg).await.unwrap_err();
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(e.kind, ErrorKind::Auth);
+    assert_eq!(e.kind, ErrorKind::Login);
     for fact in ["codex", "did not answer", "1s"] {
         assert!(e.message.contains(fact), "{fact:?} missing from {:?}", e.message);
     }
+}
+
+/// A login the way the store holds it, and the configuration of the provider that uses it.
+fn stored(store: &std::path::Path, name: &str, flow: &str, lasts: u64) -> ProviderConfig {
+    let Credential::Oauth { access, refresh, metadata, .. } = oauth_of(flow, "rt1") else { unreachable!() };
+    auth::set_in(store, name, Credential::Oauth { access, refresh, expires: auth::now() + lasts, metadata }).unwrap();
+    let (protocol, base) = match flow {
+        "claude" => ("anthropic", "https://api.anthropic.com"),
+        _ => ("openai-responses", "https://api.example"),
+    };
+    let mut cfg = ProviderConfig::new(protocol, base, None);
+    cfg.auth = Some(name.into());
+    cfg.login = Some(flow.into());
+    cfg
+}
+
+#[tokio::test]
+async fn a_token_that_still_works_is_used_while_the_sign_in_server_fails() {
+    let s = MockServer::start();
+    let down = s.mock(|w, t| {
+        w.method(POST).path("/token");
+        t.status(503);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("auth.json");
+    let cfg = stored(&store, "xai", "xai", 30);
+    let (_, key) = prepare_in(&store, &at(&s), &cfg).await.unwrap();
+    assert_eq!(key.as_deref(), Some("at1"));
+    down.assert_calls(1);
+    // one about to expire is not sent: the caller waits and asks again
+    let cfg = stored(&store, "xai", "xai", 5);
+    let e = prepare_in(&store, &at(&s), &cfg).await.unwrap_err();
+    assert!(e.kind == ErrorKind::Login && e.is_retryable(), "{e:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_sign_in_server_does_not_hold_up_a_token_that_still_works() {
+    let s = MockServer::start();
+    s.mock(|w, t| {
+        w.method(POST).path("/token");
+        let new = json!({"access_token": "at2", "refresh_token": "rt2", "expires_in": 3600});
+        t.status(200).delay(Duration::from_millis(700)).json_body(new);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("auth.json");
+    let cfg = stored(&store, "xai", "xai", 60);
+    let (_, key) = prepare_in(&store, &at(&s), &cfg).await.unwrap();
+    assert_eq!(key.as_deref(), Some("at1"), "the request goes with the token it has");
+    // the renewal went on by itself
+    let kept = || auth::read_from(&store).get("xai").map(|c| c.secret().to_string());
+    let t = std::time::Instant::now();
+    while kept().as_deref() != Some("at2") && t.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(kept().as_deref(), Some("at2"));
+}
+
+#[tokio::test]
+async fn a_claude_renewal_tells_a_login_that_ended_from_a_server_that_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("auth.json");
+    for (status, body, kind) in [
+        (400, r#"{"error":"invalid_grant","error_description":"private words"}"#, ErrorKind::Auth),
+        (401, "", ErrorKind::Auth),
+        (400, "private words", ErrorKind::Login),
+        (400, r#"{"type":"error","error":{"type":"private words"}}"#, ErrorKind::Login),
+        (429, "", ErrorKind::Login),
+        (503, "private words", ErrorKind::Login),
+    ] {
+        let s = MockServer::start();
+        let asked = s.mock(|w, t| {
+            w.method(POST).path("/claude/token").body_includes("refresh_token=rt1");
+            t.status(status).body(body);
+        });
+        let cfg = stored(&store, "anthropic-oauth", "claude", 5);
+        let e = prepare_in(&store, &at(&s), &cfg).await.unwrap_err();
+        asked.assert_calls(1);
+        assert_eq!(e.kind, kind, "{status} {body}: {e:?}");
+        assert!(e.message.contains(&status.to_string()), "{e:?}");
+        assert!(!e.message.contains("private"), "{e:?}");
+        assert_eq!(e.message.contains("run `nexo auth login anthropic-oauth`"), status < 429, "{e:?}");
+        assert_eq!(auth::read_from(&store)["anthropic-oauth"].secret(), "at1", "the stored login stays");
+    }
+}
+
+#[tokio::test]
+async fn a_claude_renewal_with_no_network_can_be_asked_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("auth.json");
+    let cfg = stored(&store, "anthropic-oauth", "claude", 5);
+    // nothing listens there, as when the PC woke a moment ago
+    let nowhere = Endpoints { claude_token: "http://127.0.0.1:9/token".into(), ..Endpoints::default() };
+    let e = prepare_in(&store, &nowhere, &cfg).await.unwrap_err();
+    assert!(e.kind == ErrorKind::Login && e.is_retryable() && e.unsent(), "{e:?}");
+    assert!(e.message.contains("could not be reached"), "{e:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_renewal_the_codex_cli_did_first_is_taken_from_its_file() {
+    let s = MockServer::start();
+    // the CLI spent the refresh token a moment before nexo sent it, and has not written its new tokens yet
+    s.mock(|w, t| {
+        w.method(POST).path("/oauth/token");
+        t.status(400).delay(Duration::from_millis(100)).json_body(json!({"error": "invalid_grant"}));
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("cli.json");
+    let write = |file: &std::path::Path, access: &str, refresh: &str| {
+        let v = json!({"auth_mode": "chatgpt", "tokens": {"access_token": access, "refresh_token": refresh}});
+        std::fs::write(file, v.to_string()).unwrap();
+    };
+    write(&file, &jwt(json!({"exp": auth::now() - 10})), "rt1");
+    let store = dir.path().join("auth.json");
+    auth::set_in(&store, "codex", crate::codex::from_cli(&file).unwrap()).unwrap();
+    let fresh = jwt(json!({"exp": auth::now() + 3600}));
+    let (late, new) = (file.clone(), fresh.clone());
+    let cli = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        write(&late, &new, "rt2");
+    });
+    let mut cfg = ProviderConfig::new("openai-responses", CODEX_BASE_URL, None);
+    cfg.auth = Some("codex".into());
+    let got = prepare_in(&store, &at(&s), &cfg).await;
+    cli.await.unwrap();
+    assert_eq!(got.unwrap().1, Some(fresh.clone()));
+    assert_eq!(auth::read_from(&store)["codex"].secret(), fresh);
+}
+
+#[test]
+fn a_login_that_ends_in_the_next_days_is_said_and_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("auth.json");
+    let mut cfg = ProviderConfig::new("anthropic", "https://api.anthropic.com", None);
+    cfg.auth = Some("anthropic-oauth".into());
+    let said = |left: Option<u64>| {
+        let mut md = BTreeMap::from([("flow".to_string(), "claude".to_string())]);
+        md.extend(left.map(|n| (auth::LOGIN_ENDS.to_string(), (auth::now() + n).to_string())));
+        let cred = Credential::Oauth { access: "at1".into(), refresh: "rt1".into(), expires: 0, metadata: md };
+        auth::set_in(&store, "anthropic-oauth", cred).unwrap();
+        ends_soon_in(&store, &cfg)
+    };
+    assert_eq!(said(None), None);
+    assert_eq!(said(Some(4 * 86_400)), None);
+    let soon = said(Some(5 * 3600 + 60)).unwrap();
+    assert!(soon.contains("in about 5 h") && soon.contains("`nexo auth login anthropic-oauth`"), "{soon}");
+    assert!(said(Some(60 * 3600)).unwrap().contains("in about 2 days"));
+    assert!(said(Some(0)).unwrap().contains("any moment now"));
+    // one kept from before under the name of the API provider is signed in again under its own
+    let old = auth::read_from(&store).remove("anthropic-oauth").unwrap();
+    auth::set_in(&store, "anthropic", old).unwrap();
+    cfg.auth = Some("anthropic".into());
+    assert!(ends_soon_in(&store, &cfg).unwrap().contains("`nexo auth login anthropic-oauth`"));
+    cfg.auth = None;
+    assert_eq!(ends_soon_in(&store, &cfg), None);
 }
 
 #[tokio::test]

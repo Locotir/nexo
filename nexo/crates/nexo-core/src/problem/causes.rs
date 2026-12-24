@@ -36,6 +36,13 @@ impl Problem {
             // a firewall's or CDN's HTML block page is a 403 too, but it says nothing about the key
             ErrorKind::Auth if status == Some(403) && m.contains("web page") => unreadable(&host, &url),
             ErrorKind::Auth => key_rejected(e, ctx, &who),
+            ErrorKind::Login => Problem::new(
+                format!("The login to {who} was not renewed"),
+                "Its sign-in server failed or did not answer.",
+            )
+            .step("Wait a minute, then send again.")
+            .step(format!("If it keeps happening, run `nexo auth login {}`.", ctx.provider))
+            .step(switch),
             ErrorKind::RateLimit => {
                 let (why, first) = match e.retry_after {
                     Some(d) => (

@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use nexo_core::auth;
@@ -5,9 +7,19 @@ use nexo_core::auth::Credential;
 use nexo_core::{ErrorKind, ProviderConfig, ProviderError};
 
 use super::form;
-use super::oauth::{fail, post, said, tokens, Body};
+use super::oauth::{fail, later, not_renewed, post, text, tokens, Body};
 use super::xai::XAI_CLIENT;
 use super::{Endpoints, CODEX_CLIENT};
+
+/// A login is renewed this many seconds before its access token expires. Until then a renewal that fails for now
+/// stops no request: the token still works.
+pub(crate) const MARGIN: u64 = 300;
+
+/// The least a token has to last (seconds) for a request to go out with it when it could not be renewed.
+const ENOUGH: u64 = 10;
+
+/// How long before a login ends the person is told (seconds).
+const WARN_BEFORE: u64 = 3 * 86_400;
 
 /// A fresh access token for `cred`, when its flow has one to give.
 pub async fn refresh(cred: &Credential) -> Result<Credential, ProviderError> {
@@ -16,7 +28,7 @@ pub async fn refresh(cred: &Credential) -> Result<Credential, ProviderError> {
 
 pub async fn refresh_at(at: &Endpoints, cred: &Credential) -> Result<Credential, ProviderError> {
     if cred.metadata("flow") == Some("claude") {
-        return super::claude::refresh(cred).await;
+        return super::claude::refresh_at(&at.claude_token, cred).await;
     }
     // a login that lives in the Codex CLI's file is renewed together with that file
     if cred.metadata("flow") == Some("codex") {
@@ -37,18 +49,19 @@ pub(crate) async fn refresh_plain(at: &Endpoints, cred: &Credential) -> Result<C
         _ => return Ok(cred.clone()),
     };
     if refresh.is_empty() {
-        return Err(fail(format!("the {flow} login has expired: run `nexo auth login` again")));
+        return Err(fail(format!("the {flow} login has expired; run `nexo auth login`")));
     }
     let (st, v) = post(
         &url,
         Body::Form(form(&[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", client)])),
     )
-    .await?;
+    .await
+    .map_err(|e| later(format!("the {flow} sign-in server could not be reached: {}", e.message)))?;
     if !(200..300).contains(&st) {
-        return Err(fail(format!(
-            "the {flow} login could not be renewed ({st}: {}); run `nexo auth login` again",
-            said(&v)
-        )));
+        return Err(not_renewed(&flow, st, &v));
+    }
+    if text(&v, "access_token").is_none() {
+        return Err(later(format!("the {flow} sign-in server answered without a token (HTTP {st})")));
     }
     tokens(&flow, st, &v, Some(cred))
 }
@@ -87,15 +100,30 @@ pub async fn prepare_in(
     // and that login would then fail to write over the file. Not an `Auth` error: those are shown with the
     // advice to log in again, which is the wrong one here.
     let unreadable = |e: std::io::Error| ProviderError::new(ErrorKind::Other, e.to_string());
-    let Some(mut cred) = auth::read_checked(store).map_err(unreadable)?.remove(name) else {
+    let Some(stored) = auth::read_checked(store).map_err(unreadable)?.remove(name) else {
         return Ok((cfg.clone(), None));
     };
+    let unsaved = unsaved(store, name, &stored);
+    // one the store could not take is offered to it again
+    let save = unsaved.is_some();
+    let mut cred = unsaved.unwrap_or(stored);
     if claude_only && cred.metadata("flow") != Some("claude") {
         return Err(fail("anthropic-oauth requires a Claude OAuth login; run `nexo auth login anthropic-oauth`"));
     }
     validate_claude_destination(cfg, &cred)?;
-    if cred.expiring(auth::now(), 60) {
-        cred = renew_locked(store, at, name, cfg).await?.unwrap_or(cred);
+    if save || cred.expiring(auth::now(), MARGIN) {
+        // while the token still works, a sign-in server that hangs holds a request up for a moment only; the renewal
+        // goes on by itself and is saved
+        let wait = if cred.expiring(auth::now(), ENOUGH) { Duration::MAX } else { MOMENT };
+        let renewed = tokio::time::timeout(wait, renew_locked(store, at, name, cfg));
+        let slow = |_| Err(later(format!("the renewal of {name} takes longer than {MOMENT:?}")));
+        match renewed.await.unwrap_or_else(slow) {
+            Ok(renewed) => cred = renewed.unwrap_or(cred),
+            Err(e) if !cred.expiring(auth::now(), ENOUGH) => {
+                tracing::warn!("{e}; the token of {name} still works and is used meanwhile");
+            }
+            Err(e) => return Err(e),
+        }
     }
     if claude_only && cred.metadata("flow") != Some("claude") {
         return Err(fail("anthropic-oauth requires a Claude OAuth login"));
@@ -122,6 +150,9 @@ fn validate_claude_destination(cfg: &ProviderConfig, cred: &Credential) -> Resul
     Ok(())
 }
 
+/// How long a request waits for a renewal its token can do without.
+const MOMENT: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(5) };
+
 /// The whole renewal request, inside the task that holds the store's lock: whatever the server does, the
 /// lock is let go within it, well before the others give up waiting for it (`Lock::WAIT`, 60s).
 pub(super) const RENEWAL_LIMIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(40) };
@@ -139,31 +170,140 @@ pub(super) async fn renew_locked(
     let lock = tokio::task::spawn_blocking(move || auth::lock_in(&f))
         .await
         .map_err(|e| fail(format!("the credential store could not be locked: {e}")))?
-        .map_err(|e| fail(format!("the credential store could not be locked: {e}")))?;
-    let Some(cred) = lock.get(name) else { return Ok(None) };
+        .map_err(|e| {
+            let why = format!("the credential store could not be locked: {e}");
+            if e.kind() == std::io::ErrorKind::TimedOut {
+                later(why)
+            } else {
+                fail(why)
+            }
+        })?;
+    let Some(stored) = lock.get(name) else { return Ok(None) };
+    let unsaved = unsaved(store, name, &stored);
+    let save = unsaved.is_some();
+    let cred = unsaved.unwrap_or_else(|| stored.clone());
     validate_claude_destination(cfg, &cred)?;
-    if !cred.expiring(auth::now(), 60) {
+    if !cred.expiring(auth::now(), MARGIN) {
+        if save {
+            keep(&lock, store, name, stored, &cred);
+        }
         return Ok(Some(cred));
     }
+    let command = sign_in_command(name, &cred);
     // the server may spend the old refresh token before it answers: the renewal and its save go on
     // in a task of their own, holding the lock, even when this request stops waiting or is dropped
-    let (at, owned) = (at.clone(), name.to_string());
+    let (at, file, owned) = (at.clone(), store.to_path_buf(), name.to_string());
     let task = tokio::spawn(async move {
-        let renewed = tokio::time::timeout(RENEWAL_LIMIT, refresh_at(&at, &cred)).await.map_err(|_| {
-            fail(format!("the server did not answer the renewal of {owned} in {}s", RENEWAL_LIMIT.as_secs()))
+        let ask = async {
+            match refresh_at(&at, &cred).await {
+                // nobody else writes the store meanwhile, but the Codex CLI writes its own file
+                Err(e) if e.kind == ErrorKind::Auth => match cred.metadata("source_file") {
+                    Some(f) => renewed_by_cli(&cred, Path::new(f)).await.ok_or(e),
+                    None => Err(e),
+                },
+                r => r,
+            }
+        };
+        let renewed = tokio::time::timeout(RENEWAL_LIMIT, ask).await.map_err(|_| {
+            later(format!("the server did not answer the renewal of {owned} in {}s", RENEWAL_LIMIT.as_secs()))
         })??;
-        // a store that cannot be written still leaves this request working
-        if let Err(e) = lock.set(&owned, renewed.clone()) {
-            tracing::warn!("could not save the renewed login for {owned}: {e}");
-        }
+        keep(&lock, &file, &owned, stored, &renewed);
         Ok::<_, ProviderError>(renewed)
     });
     // bounded: on timeout only this request fails; the next one reads what the task saved
     let renewed = tokio::time::timeout(Duration::from_secs(30), task)
         .await
-        .map_err(|_| fail(format!("renewing the login for {name} took over 30s; try again")))?
-        .map_err(|e| fail(format!("renewing the login for {name} failed: {e}")))??;
-    Ok(Some(renewed))
+        .map_err(|_| later(format!("renewing the login for {name} took over 30s")))?
+        .map_err(|e| fail(format!("renewing the login for {name} failed: {e}")))?;
+    // the command as it has to be typed for this login: a second account goes by a name of its own
+    renewed.map(Some).map_err(|e| ProviderError { message: e.message.replace("`nexo auth login`", &command), ..e })
+}
+
+/// The command that signs in again to the login `name`, as it has to be typed: every Claude login is made under one
+/// name, also one kept from before under another.
+fn sign_in_command(name: &str, cred: &Credential) -> String {
+    let login = if cred.metadata("flow") == Some("claude") { "anthropic-oauth" } else { name };
+    format!("`nexo auth login {login}`")
+}
+
+/// A renewed login the store could not take, as on a full disk.
+struct Unsaved {
+    store: PathBuf,
+    name: String,
+    /// What the store still holds. Its refresh token is spent: the server would answer that the login has ended.
+    spent: Credential,
+    renewed: Credential,
+    /// What the person has to know; None once told.
+    warning: Option<String>,
+}
+
+/// Those of this process, which goes on with them until they are saved.
+static UNSAVED: Mutex<Vec<Unsaved>> = Mutex::new(Vec::new());
+
+/// The renewed login that takes the place of `stored`, which the store could not be rid of.
+fn unsaved(store: &Path, name: &str, stored: &Credential) -> Option<Credential> {
+    let all = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
+    all.iter().find(|u| u.store == store && u.name == name && u.spent == *stored).map(|u| u.renewed.clone())
+}
+
+/// Writes the renewed login over `spent` in the locked store, or keeps it for this process when that fails.
+fn keep(lock: &auth::Locked, store: &Path, name: &str, spent: Credential, renewed: &Credential) {
+    let wrote = lock.set(name, renewed.clone());
+    let mut all = UNSAVED.lock().unwrap_or_else(|e| e.into_inner());
+    let before = all.iter().position(|u| u.store == store && u.name == name).map(|i| all.remove(i));
+    let Err(e) = wrote else { return };
+    tracing::warn!("could not save the renewed login for {name}: {e}");
+    let warning = match before {
+        Some(u) => u.warning,
+        None => Some(format!(
+            "the renewed login of {name} could not be saved ({e}): nexo tries again at each request, and if it closes \
+             before that works, run {}",
+            sign_in_command(name, renewed)
+        )),
+    };
+    all.push(Unsaved { store: store.to_path_buf(), name: name.to_string(), spent, renewed: renewed.clone(), warning });
+}
+
+/// What to tell the person of a renewed login that could not be saved: once.
+pub fn unsaved_warning() -> Option<String> {
+    UNSAVED.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find_map(|u| u.warning.take())
+}
+
+/// The login the Codex CLI, which does not take nexo's lock, renewed at the same moment as `refused`, once it is in
+/// its `file`: the server answered the CLI first, so its write is moments away.
+async fn renewed_by_cli(refused: &Credential, file: &Path) -> Option<Credential> {
+    for wait in [0, 200, 400] {
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+        let new = crate::codex::from_cli(file)
+            .ok()
+            .filter(|c| c.secret() != refused.secret() && !c.expiring(auth::now(), MARGIN));
+        if new.is_some() {
+            return new;
+        }
+    }
+    None
+}
+
+/// What to tell the person when the stored login `cfg` uses ends in the next days: no renewal extends it, so a long
+/// run would stop there.
+pub fn ends_soon(cfg: &ProviderConfig) -> Option<String> {
+    ends_soon_in(&auth::file(), cfg)
+}
+
+pub fn ends_soon_in(store: &std::path::Path, cfg: &ProviderConfig) -> Option<String> {
+    let name = cfg.auth.as_deref()?;
+    let cred = auth::read_from(store).remove(name)?;
+    let left = cred.login_ends()?.saturating_sub(auth::now());
+    if left > WARN_BEFORE {
+        return None;
+    }
+    let when = match left / 3600 {
+        0 => "any moment now".to_string(),
+        h if h < 48 => format!("in about {h} h"),
+        h => format!("in about {} days", h / 24),
+    };
+    let command = sign_in_command(name, &cred);
+    Some(format!("the login of {name} ends {when} and work then stops: run {command} before a long run"))
 }
 
 /// What a login adds to the provider's configuration.

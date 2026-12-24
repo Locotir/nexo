@@ -3,6 +3,12 @@ use super::*;
 /// Times a round whose model call broke off is asked again before the sub-agent gives up.
 pub(super) const ROUND_RETRIES: u32 = 3;
 
+/// The same for a round that failed with `e`. One that never reached the provider has one more, a minute in all (4, 8, 16
+/// and 32 s): a PC that woke from sleep can take half of that to get its network back.
+fn round_retries(e: &ProviderError, cfg: &ProviderConfig) -> u32 {
+    ROUND_RETRIES + u32::from(e.may_be_network(cfg))
+}
+
 fn retry_wait(e: &ProviderError, attempt: u32) -> Duration {
     e.retry_after.unwrap_or(Duration::from_secs(2u64 << attempt))
 }

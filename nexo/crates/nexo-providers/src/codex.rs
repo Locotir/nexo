@@ -300,11 +300,14 @@ pub(crate) async fn renew_shared(at: &Endpoints, cred: &Credential, file: &Path)
     let mut base = cred.clone();
     if let Ok(t) = read_cli(file) {
         let theirs = cli_credential(file, t);
-        if theirs.secret() != cred.secret() && !theirs.expiring(auth::now(), 60) {
+        if theirs.secret() != cred.secret() && !theirs.expiring(auth::now(), crate::login::MARGIN) {
             return Ok(theirs);
         }
-        // the refresh token the CLI holds is the newest one there is
-        base = theirs;
+        // the refresh token the CLI holds is the newest one there is, unless its file could not take nexo's
+        let ends = |c: &Credential| if let Credential::Oauth { expires, .. } = c { *expires } else { 0 };
+        if theirs.secret() == cred.secret() || ends(&theirs) >= ends(cred) {
+            base = theirs;
+        }
     }
     let renewed = crate::login::refresh_plain(at, &base).await?;
     if let Err(e) = write_back(file, &renewed) {
@@ -552,6 +555,21 @@ mod tests {
         )
         .await;
         assert!(*shown.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_cli_login_the_first_request_would_renew_is_renewed_at_the_sign_in() {
+        let d = tempfile::tempdir().unwrap();
+        let f = cli_file(d.path(), &jwt(json!({"exp": auth::now() + 120})), "rt1");
+        let s = MockServer::start();
+        let renew = s.mock(|w, t| {
+            w.method(POST).path("/oauth/token").body_includes("refresh_token=rt1");
+            t.status(200).json_body(json!({"access_token": "at2", "refresh_token": "rt2", "expires_in": 3600}));
+        });
+        let at = endpoints(&s, Some(f));
+        let cred = crate::login::login_at(&at, "codex", &|_| panic!("no browser needed")).await.unwrap();
+        renew.assert();
+        assert_eq!(cred.secret(), "at2");
     }
 
     #[tokio::test]

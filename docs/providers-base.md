@@ -111,11 +111,20 @@ preset (or the models.dev catalogue). Reasoning tokens are part of output.
   network errors: retry with exponential backoff (1 s, 2 s, 4 s, 8 s, 16 s,
   then 30 s, with up to a quarter more as jitter; honour `retry-after` up to
   120 s, and a longer wait is not retried), at most `retries` times (4 by
-  default). A `429` that says the balance is empty is not retried.
+  default). One time more when no connection was made, except to an address of
+  this machine: a PC that woke from sleep has its network back within half a
+  minute. Each try reads the key anew, so a
+  login token that ends during a wait is renewed first. A `429` that says the
+  balance is empty is not retried.
 * `400`/`413`/`422` whose message names context length / token limit: not
   retryable as such; under RACE the harness answers with a smaller view
   (up to three times in one call), never a summary.
 * `401`/`403`: not retryable; report which key variable is missing.
+* A stored login is renewed five minutes before its token expires, by one process
+  at a time. When the renewal fails and the token still works, the token is used.
+  When it does not, the failure is retried like a network error, unless the server
+  says the login is over (`invalid_grant`, `401`): that is reported at once with the
+  command that signs in again.
 * A stream cut mid-way cannot be resumed: the whole request is retried if
   no `TextDelta` reached the user yet, else the partial message is kept and
   the cut reported.

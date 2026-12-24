@@ -29,6 +29,16 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
         )
     };
     emit(&events, AgentEvent::TurnStart { turn: turn_no });
+    {
+        // while there is time to sign in again: once a login ends, every request of the run fails
+        let mut st = state.lock().await;
+        if !st.login_warned {
+            if let Some(why) = nexo_providers::login::ends_soon(&st.target.get().1) {
+                st.login_warned = true;
+                notice(&events, Level::Warn, why);
+            }
+        }
+    }
     let mut compacted = false;
     // new, smaller views made after context errors in this call (at most MAX_REFITS, before the turn ends)
     let mut refits = 0u32;
@@ -215,6 +225,9 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
             r = client.stream_observed(&cfg, &req, retries, retry_observer(&events)) => r,
             _ = cancel.cancelled() => return TurnEnd::Interrupted,
         };
+        if let Some(why) = nexo_providers::login::unsaved_warning() {
+            notice(&events, Level::Warn, why);
+        }
         let mut stream = match started {
             Ok(s) => s,
             Err(e) => match learn(&state, &e, &req.model, req.max_tokens).await {

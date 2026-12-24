@@ -257,19 +257,23 @@ impl ProviderConfig {
             return b;
         }
         if self.login.is_some() {
-            return Billing::Plan;
+            Billing::Plan
+        } else if self.on_this_machine() {
+            Billing::Local
+        } else {
+            Billing::Api
         }
+    }
+
+    /// Whether the base URL is an address of this machine.
+    pub fn on_this_machine(&self) -> bool {
         let host = self.base_url.split("://").nth(1).unwrap_or(&self.base_url);
         let host = host.split('/').next().unwrap_or_default();
         let host = match host.strip_prefix('[') {
             Some(v6) => v6.split(']').next().unwrap_or_default(),
             None => host.rsplit_once(':').map_or(host, |(h, _)| h),
         };
-        if matches!(host, "localhost" | "127.0.0.1" | "::1" | "0.0.0.0") {
-            Billing::Local
-        } else {
-            Billing::Api
-        }
+        matches!(host, "localhost" | "127.0.0.1" | "::1" | "0.0.0.0")
     }
 
     pub fn pricing_for(&self, model: &str) -> Option<Pricing> {

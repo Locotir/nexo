@@ -27,8 +27,10 @@ pub use choices::{choices, choices_in, open_url, Choice};
 pub use codex::account_id;
 pub use nexo_http::form;
 pub(crate) use oauth::{fail, post, text, tokens, Body};
-pub(crate) use renew::refresh_plain;
-pub use renew::{apply, direct_key, prepare, prepare_in, refresh, refresh_at};
+pub use renew::{
+    apply, direct_key, ends_soon, ends_soon_in, prepare, prepare_in, refresh, refresh_at, unsaved_warning,
+};
+pub(crate) use renew::{refresh_plain, MARGIN};
 
 use std::time::Duration;
 
@@ -61,6 +63,8 @@ pub struct Endpoints {
     pub github_api: String,
     pub openai_issuer: String,
     pub xai_issuer: String,
+    /// Where a Claude login is renewed.
+    pub claude_token: String,
     /// Where SuperGrok's plan credits are read: the Grok CLI's chat proxy.
     pub xai_billing: String,
     /// Where a Claude login's plan usage is read (`/api/oauth/usage`).
@@ -80,6 +84,7 @@ impl Default for Endpoints {
             github_api: "https://api.github.com".into(),
             openai_issuer: "https://auth.openai.com".into(),
             xai_issuer: "https://auth.x.ai/oauth2".into(),
+            claude_token: claude::TOKEN_URL.into(),
             xai_billing: "https://cli-chat-proxy.grok.com/v1".into(),
             anthropic_api: "https://api.anthropic.com".into(),
             codex_auth: None,
@@ -119,7 +124,7 @@ pub async fn login_at(
                 // a CLI login that ended long ago may hold a refresh token the server no longer takes:
                 // it is renewed now, and when that fails the browser sign-in runs instead of keeping it
                 let cred = crate::codex::from_cli(&file)?;
-                if !cred.expiring(auth::now(), 60) {
+                if !cred.expiring(auth::now(), MARGIN) {
                     return Ok(cred);
                 }
                 match crate::codex::renew_shared(at, &cred, &file).await {

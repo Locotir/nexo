@@ -95,8 +95,15 @@ impl OAuth {
         }
     }
 
-    /// Trades the refresh token for new tokens, with the store locked so two sessions do not both do it.
+    /// Renews the login in a task of its own: the server may spend the old refresh token before it answers, so the new
+    /// one is saved also when the call that needed it is cancelled meanwhile.
     async fn renew(&self, force: bool) -> Option<Credential> {
+        let own = OAuth { key: self.key.clone(), file: self.file.clone(), client: self.client.clone() };
+        tokio::spawn(async move { own.trade(force).await }).await.ok().flatten()
+    }
+
+    /// Trades the refresh token for new tokens, with the store locked so two sessions do not both do it.
+    async fn trade(&self, force: bool) -> Option<Credential> {
         let lock = auth::lock_in(&self.file).ok()?;
         // another session may have renewed them while this one waited for the lock
         let cred = lock.get(&self.key)?;
@@ -493,5 +500,43 @@ mod tests {
         assert!(validate_oauth_url("https://metadata.google.internal/computeMetadata/v1/").is_err());
         assert!(validate_oauth_url("https://[fd00:ec2::254]/latest").is_err());
         assert!(validate_oauth_url("https://[fe80::1]/token").is_err());
+    }
+
+    #[tokio::test]
+    async fn a_renewal_is_saved_also_when_the_call_that_needed_it_is_cancelled() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("auth.json");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/token", listener.local_addr().unwrap());
+        let metadata = [("token_endpoint".to_string(), endpoint), ("client_id".to_string(), "c".to_string())].into();
+        let old = Credential::Oauth { access: "a1".into(), refresh: "r1".into(), expires: auth::now(), metadata };
+        auth::set_in(&file, &key("srv"), old).unwrap();
+        let oauth = OAuth::new("srv", &file, nexo_http::build_client(Client::builder).unwrap());
+        // the server has spent `r1` when the person presses Esc, and answers after that
+        let mut call = Box::pin(oauth.token(false));
+        let mut socket = tokio::select! {
+            _ = &mut call => panic!("it did not ask"),
+            s = listener.accept() => s.unwrap().0,
+        };
+        let mut got = [0u8; 4096];
+        let n = tokio::select! {
+            _ = &mut call => panic!("it did not wait for the answer"),
+            n = socket.read(&mut got) => n.unwrap(),
+        };
+        assert!(n > 0);
+        drop(call);
+        let body = r#"{"access_token":"a2","refresh_token":"r2","expires_in":3600}"#;
+        let head = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close";
+        let _ = socket.write_all(format!("{head}\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).await;
+        let kept = || match auth::read_from(&file).remove(&key("srv")) {
+            Some(Credential::Oauth { refresh, .. }) => refresh,
+            _ => String::new(),
+        };
+        let t = std::time::Instant::now();
+        while kept() != "r2" && t.elapsed() < Duration::from_secs(5) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(kept(), "r2", "the only token that still renews the login");
     }
 }

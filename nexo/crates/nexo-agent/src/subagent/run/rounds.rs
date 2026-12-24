@@ -400,8 +400,12 @@ impl Run {
                             }
                         }
                     }
+                    // an uncapped backend may still be generating after a failure, so it is not asked again, unless
+                    // the request never reached it
                     Err(Failure::Model(e))
-                        if !uncapped(&cfg) && self.client.worth_retrying(&e) && tries < ROUND_RETRIES =>
+                        if (!uncapped(&cfg) || e.unsent())
+                            && self.client.worth_retrying(&e)
+                            && tries < round_retries(&e, &cfg) =>
                     {
                         tries += 1;
                         // Never shorten a server's requested delay. The client decides whether it is worth waiting.

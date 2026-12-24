@@ -63,6 +63,12 @@ impl Credential {
         }
     }
 
+    /// When the login itself ends (unix seconds), where the vendor said so at the sign-in: renewing the access
+    /// token does not move it, only signing in again does.
+    pub fn login_ends(&self) -> Option<u64> {
+        self.metadata(LOGIN_ENDS)?.parse().ok()
+    }
+
     /// `api key` or `<flow> login`, for listings.
     pub fn kind(&self) -> String {
         match self {
@@ -73,6 +79,9 @@ impl Credential {
         }
     }
 }
+
+/// The metadata entry of [`Credential::login_ends`].
+pub const LOGIN_ENDS: &str = "login_ends";
 
 /// The store's file: `$NEXO_AUTH_FILE`, else `<data dir>/auth.json`.
 pub fn file() -> PathBuf {
@@ -265,13 +274,23 @@ pub fn write_to<T: Serialize>(path: &Path, map: &BTreeMap<String, T>) -> std::io
         let mut f = o.open(&tmp)?;
         f.write_all(text.as_bytes())?;
         f.write_all(b"\n")?;
+        // on disk before it takes the old one's place: a power cut must not leave an empty store, and a renewed
+        // login cannot be renewed again with the token it had before
+        f.sync_all()?;
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
     }
-    std::fs::rename(&tmp, path)
+    std::fs::rename(&tmp, path)?;
+    // the rename too: until the folder is on disk a power cut can bring back the old store, with a refresh token that
+    // is spent. The new store is in place whatever this says.
+    #[cfg(unix)]
+    if let Some(d) = path.parent() {
+        let _ = std::fs::File::open(d).and_then(|d| d.sync_all());
+    }
+    Ok(())
 }
 
 /// Seconds since the epoch.

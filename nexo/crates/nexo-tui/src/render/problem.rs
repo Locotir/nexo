@@ -376,7 +376,14 @@ mod more_tests {
         ] {
             texts.push(Problem::of(&ProviderError::from_http(status, body), &ctx).plain());
         }
-        for kind in [ErrorKind::Network, ErrorKind::Parse, ErrorKind::Auth, ErrorKind::Other, ErrorKind::BadRequest] {
+        for kind in [
+            ErrorKind::Network,
+            ErrorKind::Login,
+            ErrorKind::Parse,
+            ErrorKind::Auth,
+            ErrorKind::Other,
+            ErrorKind::BadRequest,
+        ] {
             for msg in ["timed out", "connection reset", "something odd", "no key found", "content_filter"] {
                 texts.push(Problem::of(&ProviderError::new(kind, msg), &ctx).plain());
             }

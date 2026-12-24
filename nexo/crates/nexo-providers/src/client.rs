@@ -72,11 +72,17 @@ fn jitter_share() -> f64 {
     f64::from(nanos % 1000) / 4000.0
 }
 
+/// The most times a request that failed with `e` is sent again. One that never reached the server has one more: the
+/// waits of the default then last 31 s at least, longer than a PC that woke from sleep takes to get its network back.
+fn most_retries(e: &ProviderError, cfg: &ProviderConfig, retries: u32) -> u32 {
+    retries + u32::from(retries > 0 && e.may_be_network(cfg))
+}
+
 /// One request and what re-issuing it takes.
 struct Call {
     protocol: Arc<dyn Protocol>,
+    /// As the caller gave it: each try gets its key anew.
     cfg: ProviderConfig,
-    key: Option<String>,
     /// Populated only when further retries are allowed (`attempt < retries`), avoiding cloning
     /// large request histories on non-retried calls such as sub-agent rounds (`retries == 0`).
     req: Option<ModelRequest>,
@@ -97,11 +103,18 @@ pub struct Client {
     /// Longest wait the server may ask for with `Retry-After` and still be waited for. A longer one is
     /// returned to the caller at once: it says how long to wait, and the screen shows that.
     pub retry_ceiling: Duration,
+    /// Where stored logins are renewed (a test points it at a local server).
+    pub logins: crate::login::Endpoints,
 }
 
 impl Client {
     pub fn new(registry: Registry) -> Client {
-        Client { registry, max_backoff: Duration::from_secs(30), retry_ceiling: Duration::from_secs(120) }
+        Client {
+            registry,
+            max_backoff: Duration::from_secs(30),
+            retry_ceiling: Duration::from_secs(120),
+            logins: Default::default(),
+        }
     }
 
     pub fn registry(&self) -> &Registry {
@@ -155,35 +168,64 @@ impl Client {
         on_retry: Option<RetryObserver>,
     ) -> Result<EventStream, ProviderError> {
         let protocol = self.protocol(cfg)?;
-        let (shaped, key) = crate::login::prepare(cfg).await.map_err(|e| self.explain(cfg, true, e))?;
-        let cfg = &shaped;
         let mut attempt = 0u32;
         let mut told: Option<Retry> = None;
+        // a login that could not be renewed for now is asked for again like a request that failed, out of the
+        // same retries: a sign-in server that stumbles once must not end the turn
         let inner = loop {
-            match protocol.stream(cfg, key.as_deref(), req).await {
+            let e = match self.open(&protocol, cfg, req).await {
                 Ok(s) => {
                     if let (Some(on), Some(r)) = (&on_retry, &told) {
                         on(r.taken());
                     }
                     break s;
                 }
-                Err(e) if self.worth_retrying(&e) && attempt < retries => {
-                    attempt += 1;
-                    let wait = self.backoff(attempt, &e);
-                    tracing::warn!(attempt, ?wait, "{e}; retrying");
-                    let r = Retry::after(&e, attempt, retries, wait);
-                    if let Some(on) = &on_retry {
-                        on(r.clone());
-                    }
-                    told = Some(r);
-                    tokio::time::sleep(wait).await;
-                }
-                Err(e) => return Err(self.explain(cfg, key.is_some(), e)),
+                Err(e) => e,
+            };
+            let most = most_retries(&e, cfg, retries);
+            if !self.worth_retrying(&e) || attempt >= most {
+                return Err(e);
             }
+            attempt += 1;
+            told = Some(self.wait_again(&e, attempt, most, &on_retry).await);
         };
         let can_retry = attempt < retries;
-        let call = Call { protocol, cfg: shaped, key, req: can_retry.then(|| req.clone()), retries, on_retry };
+        let call = Call { protocol, cfg: cfg.clone(), req: can_retry.then(|| req.clone()), retries, on_retry };
         Ok(self.forward(inner, call, attempt))
+    }
+
+    /// One try of a request. Its key is read anew each time: the token of a login can end during a wait, or while the
+    /// PC sleeps with the request under way, and the old one would be answered with a 401.
+    async fn open(
+        &self,
+        protocol: &Arc<dyn Protocol>,
+        cfg: &ProviderConfig,
+        req: &ModelRequest,
+    ) -> Result<EventStream, ProviderError> {
+        let (shaped, key) = self.prepare(cfg).await.map_err(|e| self.explain(cfg, true, e))?;
+        protocol.stream(&shaped, key.as_deref(), req).await.map_err(|e| self.explain(&shaped, key.is_some(), e))
+    }
+
+    async fn prepare(&self, cfg: &ProviderConfig) -> Result<(ProviderConfig, Option<String>), ProviderError> {
+        crate::login::prepare_in(&nexo_core::auth::file(), &self.logins, cfg).await
+    }
+
+    /// Tells of retry `attempt` after `e` and sits through its wait.
+    async fn wait_again(
+        &self,
+        e: &ProviderError,
+        attempt: u32,
+        retries: u32,
+        on_retry: &Option<RetryObserver>,
+    ) -> Retry {
+        let wait = self.backoff(attempt, e);
+        tracing::warn!(attempt, ?wait, "{e}; retrying");
+        let r = Retry::after(e, attempt, retries, wait);
+        if let Some(on) = on_retry {
+            on(r.clone());
+        }
+        tokio::time::sleep(wait).await;
+        r
     }
 
     /// Forwards the events; a retryable error before any content re-issues the request.
@@ -191,7 +233,7 @@ impl Client {
         // Bound read-ahead by event count; individual provider events may still be large.
         let (tx, rx) = mpsc::channel::<StreamEvent>(16);
         let this = self.clone();
-        let Call { protocol, cfg, key, req, retries, on_retry } = call;
+        let Call { protocol, cfg, req, retries, on_retry } = call;
         tokio::spawn(async move {
             // what comes before the first content (start, opaque reasoning, usage) is held
             // back, so a retry never hands the caller the same preamble twice; the usage of an
@@ -252,7 +294,7 @@ impl Client {
                                 if tx.is_closed() {
                                     return;
                                 }
-                                let told = Retry::after(&last, attempt, retries, wait);
+                                let told = Retry::after(&last, attempt, most_retries(&last, &cfg, retries), wait);
                                 if let Some(on) = &on_retry {
                                     on(told.clone());
                                 }
@@ -263,7 +305,7 @@ impl Client {
                                 let reopened = tokio::select! {
                                     biased;
                                     _ = tx.closed() => return,
-                                    result = protocol.stream(&cfg, key.as_deref(), req.as_ref().expect("retry request cloned")) => result,
+                                    result = this.open(&protocol, &cfg, req.as_ref().expect("retry request cloned")) => result,
                                 };
                                 match reopened {
                                     Ok(s) => {
@@ -273,12 +315,14 @@ impl Client {
                                         inner = s;
                                         continue 'attempts;
                                     }
-                                    Err(e) if this.worth_retrying(&e) && attempt < retries => last = e,
+                                    Err(e) if this.worth_retrying(&e) && attempt < most_retries(&e, &cfg, retries) => {
+                                        last = e
+                                    }
                                     Err(e) => {
                                         for h in held.drain(..) {
                                             let _ = tx.send(h).await;
                                         }
-                                        let _ = tx.send(StreamEvent::Error(this.explain(&cfg, key.is_some(), e))).await;
+                                        let _ = tx.send(StreamEvent::Error(e)).await;
                                         let _ = tx.send(StreamEvent::Done).await;
                                         return;
                                     }
@@ -332,14 +376,14 @@ impl Client {
 
     pub async fn list_models(&self, cfg: &ProviderConfig) -> Result<Vec<ModelInfo>, ProviderError> {
         let protocol = self.protocol(cfg)?;
-        let (shaped, key) = crate::login::prepare(cfg).await.map_err(|e| self.explain(cfg, true, e))?;
+        let (shaped, key) = self.prepare(cfg).await.map_err(|e| self.explain(cfg, true, e))?;
         protocol.list_models(&shaped, key.as_deref()).await.map_err(|e| self.explain(cfg, key.is_some(), e))
     }
 
     /// The provider's count of the input tokens `req` takes, or `None` where its protocol cannot ask for one.
     pub async fn count_input(&self, cfg: &ProviderConfig, req: &ModelRequest) -> Result<Option<u64>, ProviderError> {
         let protocol = self.protocol(cfg)?;
-        let (shaped, key) = crate::login::prepare(cfg).await.map_err(|e| self.explain(cfg, true, e))?;
+        let (shaped, key) = self.prepare(cfg).await.map_err(|e| self.explain(cfg, true, e))?;
         protocol.count_input(&shaped, key.as_deref(), req).await.map_err(|e| self.explain(cfg, key.is_some(), e))
     }
 }
@@ -416,7 +460,6 @@ mod tests {
         let call = Call {
             protocol,
             cfg: ProviderConfig::new("scripted", "http://127.0.0.1:9", None),
-            key: None,
             req: Some(ModelRequest::new("m", "", vec![Message::user("hi")])),
             retries,
             on_retry: None,
@@ -447,6 +490,57 @@ mod tests {
         assert!(evs.contains(&StreamEvent::TextDelta("hi".into())), "{evs:?}");
         let told = seen.lock().unwrap();
         told.clone()
+    }
+
+    /// Fails with the error until `.0` after the first request, as on a PC that has just woken from sleep.
+    struct Waking(Duration, ProviderError, Mutex<Vec<tokio::time::Instant>>);
+
+    #[async_trait]
+    impl Protocol for Waking {
+        fn id(&self) -> &'static str {
+            "scripted"
+        }
+
+        async fn stream(
+            &self,
+            _cfg: &ProviderConfig,
+            _key: Option<&str>,
+            _req: &ModelRequest,
+        ) -> Result<EventStream, ProviderError> {
+            let mut asked = self.2.lock().unwrap();
+            asked.push(tokio::time::Instant::now());
+            if asked[0].elapsed() < self.0 {
+                return Err(self.1.clone());
+            }
+            Ok(Box::pin(futures::stream::iter(vec![StreamEvent::TextDelta("hi".into()), StreamEvent::Done])))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_default_retries_last_until_a_network_that_needs_half_a_minute_after_a_sleep_is_back() {
+        let retries = nexo_core::config::AgentConfig::default().retries;
+        let far = ProviderConfig::new("scripted", "https://api.example.com/v1", None);
+        let ollama = ProviderConfig::new("scripted", "http://localhost:11434/v1", None);
+        let req = ModelRequest::new("m", "", vec![Message::user("hi")]);
+        let mut unreached = ProviderError::new(ErrorKind::Network, "no such host");
+        unreached.no_connection = true;
+        let silent = ProviderError::new(ErrorKind::Network, "no answer for 300 s");
+        // the last two are sent no more often than before: a server of this machine that is switched off, and a request
+        // the server may have taken, and billed
+        for (cfg, back, e, works, asked) in [
+            (&far, 20, &unreached, true, 6),
+            (&far, 30, &unreached, true, 6),
+            (&far, 90, &unreached, false, 6),
+            (&ollama, 90, &unreached, false, 5),
+            (&far, 90, &silent, false, 5),
+        ] {
+            let network = Arc::new(Waking(Duration::from_secs(back), e.clone(), Mutex::new(Vec::new())));
+            let mut registry = Registry::new();
+            registry.register(network.clone());
+            let got = Client::new(registry).stream(cfg, &req, retries).await;
+            assert_eq!(got.is_ok(), works, "back after {back} s");
+            assert_eq!(network.2.lock().unwrap().len(), asked, "back after {back} s");
+        }
     }
 
     /// The retries alone, without the words that a request was taken.
@@ -585,7 +679,6 @@ mod gone {
         let call = Call {
             protocol: Arc::new(Counting(calls.clone())),
             cfg: ProviderConfig::new("counting", "http://127.0.0.1:9", None),
-            key: None,
             req: Some(ModelRequest::new("m", "", vec![Message::user("hi")])),
             retries: 3,
             on_retry: None,

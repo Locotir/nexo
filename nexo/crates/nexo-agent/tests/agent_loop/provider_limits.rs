@@ -732,3 +732,25 @@ async fn a_model_the_server_does_not_list_is_flagged_at_the_switch() {
     );
     r.stop().await;
 }
+
+#[tokio::test]
+async fn a_login_that_ends_soon_is_said_once_when_work_starts() {
+    use nexo_core::auth::{self, Credential};
+    let d = test_tmpdir().unwrap();
+    let ends = (auth::now() + 5 * 3600 + 60).to_string();
+    let metadata = [("flow".to_string(), "claude".to_string()), (auth::LOGIN_ENDS.to_string(), ends)].into();
+    let cred = Credential::Oauth { access: "a".into(), refresh: "r".into(), expires: 0, metadata };
+    auth::set_in(&data_dir().join("auth.json"), "ends-soon", cred).unwrap();
+    let mut cfg = config(PermissionMode::Ask);
+    cfg.providers.get_mut("mock").unwrap().auth = Some("ends-soon".into());
+    let client = Scripted::new(vec![Reply::Events(text("one")), Reply::Events(text("two"))]);
+    let mut r = start(client, cfg, None, d.path()).await;
+    r.next().await;
+    let mut said = Vec::new();
+    for ask in ["first", "second"] {
+        r.send(AgentCommand::Submit { text: ask.into(), attachments: vec![] });
+        said.push(notices(&r.turn().await).iter().filter(|n| n.contains("`nexo auth login anthropic-oauth`")).count());
+    }
+    assert_eq!(said, [1, 0]);
+    r.stop().await;
+}

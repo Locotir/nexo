@@ -18,6 +18,37 @@ pub(crate) fn fail(msg: impl Into<String>) -> ProviderError {
     ProviderError::new(ErrorKind::Auth, msg)
 }
 
+/// A renewal that failed in a way that may pass: the caller asks again.
+pub(crate) fn later(msg: impl Into<String>) -> ProviderError {
+    ProviderError::new(ErrorKind::Login, msg)
+}
+
+/// The refusals of RFC 6749 that say the login itself is over: the same refresh token is refused again.
+const ENDED: &[&str] = &["invalid_grant", "invalid_client", "unauthorized_client"];
+/// The others a token endpoint is known to give.
+const UNCLEAR: &[&str] =
+    &["invalid_request", "invalid_request_error", "invalid_scope", "unsupported_grant_type", "temporarily_unavailable"];
+
+/// The code of a token endpoint's refusal, when it is a known one. Never its own words, which may repeat a token.
+pub(super) fn refusal_code(v: &Value) -> Option<&'static str> {
+    let said = v["error"].as_str().or_else(|| v["error"]["type"].as_str())?;
+    ENDED.iter().chain(UNCLEAR).copied().find(|c| *c == said)
+}
+
+/// A token endpoint's answer that did not renew a login. One that says the login is over asks for a new sign-in.
+/// Any other may pass: a server that fails, or a refusal that does not say why. `renew_locked` puts the login's name
+/// in the command.
+pub(super) fn not_renewed(who: &str, status: u16, v: &Value) -> ProviderError {
+    let code = refusal_code(v);
+    let why = code.map_or(format!("HTTP {status}"), |c| format!("HTTP {status}: {c}"));
+    if status == 401 || code.is_some_and(|c| ENDED.contains(&c)) {
+        return fail(format!("the {who} login has ended and cannot be renewed ({why}); run `nexo auth login`"));
+    }
+    let refused = (400..500).contains(&status) && !matches!(status, 408 | 429);
+    let hint = if refused { "; if it goes on, run `nexo auth login`" } else { "" };
+    later(format!("the {who} sign-in server did not renew the login ({why}){hint}"))
+}
+
 pub(crate) enum Body {
     Json(Value),
     Form(String),

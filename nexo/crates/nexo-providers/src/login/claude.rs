@@ -9,6 +9,7 @@ use nexo_core::auth::{self, Credential};
 use nexo_core::ProviderError;
 use serde_json::Value;
 
+use super::oauth::{later, not_renewed};
 use super::{fail, form};
 
 pub const WARNING: &str = "Using Claude Code OAuth in Nexo may violate Anthropic's policies or terms. Your account may be restricted. Continue only if you understand and accept these risks; otherwise use an API key.";
@@ -82,18 +83,14 @@ pub fn begin(consent: bool) -> Result<Authorization, ProviderError> {
     Ok(Authorization { url: format!("{AUTHORIZE_URL}?{query}"), verifier: pkce.verifier, state })
 }
 
-/// Refresh an existing Claude credential. Call under the credential-store lock:
+/// Refresh an existing Claude credential at `token_url`. Call under the credential-store lock:
 /// refresh tokens may rotate and must not be spent concurrently.
-pub async fn refresh(cred: &Credential) -> Result<Credential, ProviderError> {
-    refresh_at(TOKEN_URL, cred).await
-}
-
-async fn refresh_at(token_url: &str, cred: &Credential) -> Result<Credential, ProviderError> {
+pub(super) async fn refresh_at(token_url: &str, cred: &Credential) -> Result<Credential, ProviderError> {
     let Credential::Oauth { refresh, .. } = cred else {
         return Err(fail("not a Claude OAuth credential"));
     };
     if cred.metadata("flow") != Some("claude") || refresh.is_empty() {
-        return Err(fail("Claude OAuth refresh token unavailable; sign in again"));
+        return Err(fail("the Claude login has no refresh token; run `nexo auth login`"));
     }
     let body = form(&[("grant_type", "refresh_token"), ("refresh_token", refresh), ("client_id", CLIENT_ID)]);
     request(token_url, body, Some(cred)).await
@@ -104,6 +101,11 @@ async fn request(url: &str, body: String, old: Option<&Credential>) -> Result<Cr
     // these may contain credentials or an echoed authorization code.
     // 307/308 redirects preserve POST bodies, including refresh tokens and PKCE
     // verifiers. Never follow redirects from the token endpoint.
+    // A renewal that got no answer is asked again; a sign-in is the person's to start again.
+    let unanswered = || match old {
+        Some(_) => later("the Claude sign-in server could not be reached"),
+        None => fail("Claude OAuth token request failed"),
+    };
     let client = crate::tls::build_client(|| {
         reqwest::Client::builder()
             .user_agent(crate::http::USER_AGENT)
@@ -119,12 +121,19 @@ async fn request(url: &str, body: String, old: Option<&Credential>) -> Result<Cr
         .body(body)
         .send()
         .await
-        .map_err(|_| fail("Claude OAuth token request failed"))?;
+        .map_err(|_| unanswered())?;
     let status = response.status().as_u16();
     if !(200..300).contains(&status) {
-        return Err(fail(format!("Claude OAuth token request failed (HTTP {status})")));
+        if old.is_none() {
+            return Err(fail(format!("Claude OAuth token request failed (HTTP {status})")));
+        }
+        let said = response.json::<Value>().await.unwrap_or_default();
+        return Err(not_renewed("Claude", status, &said));
     }
-    let value = response.json::<Value>().await.map_err(|_| fail("Claude OAuth token response was invalid"))?;
+    let value = response.json::<Value>().await.map_err(|_| match old {
+        Some(_) => unanswered(),
+        None => fail("Claude OAuth token response was invalid"),
+    })?;
     parse_tokens(&value, old)
 }
 
@@ -147,6 +156,16 @@ fn parse_tokens(value: &Value, old: Option<&Credential>) -> Result<Credential, P
         _ => BTreeMap::new(),
     };
     metadata.insert("flow".into(), "claude".into());
+    // The date the login ends comes with the sign-in. A renewal does not extend it: what it says may only bring
+    // the date nearer, and says nothing when the sign-in gave none.
+    let said = value.get("refresh_token_expires_in").and_then(Value::as_u64).map(|n| auth::now().saturating_add(n));
+    let ends = match old {
+        None => said,
+        Some(o) => o.login_ends().map(|known| said.map_or(known, |s| s.min(known))),
+    };
+    if let Some(ends) = ends {
+        metadata.insert(auth::LOGIN_ENDS.into(), ends.to_string());
+    }
     Ok(Credential::Oauth { access: access.into(), refresh: refresh.into(), expires, metadata })
 }
 
@@ -246,6 +265,27 @@ mod tests {
             redirect.assert_async().await;
         }
         leaked.assert_calls_async(0).await;
+    }
+
+    #[test]
+    fn the_date_a_login_ends_comes_with_the_sign_in_and_a_renewal_never_moves_it_away() {
+        let answer = |ends: Option<u64>| {
+            let mut v = json!({"access_token":"a", "refresh_token":"r", "expires_in":28800});
+            if let Some(n) = ends {
+                v["refresh_token_expires_in"] = json!(n);
+            }
+            v
+        };
+        let login = parse_tokens(&answer(Some(1000)), None).unwrap();
+        let ends = login.login_ends().unwrap();
+        assert!((auth::now() + 990..=auth::now() + 1000).contains(&ends));
+        let later = parse_tokens(&answer(Some(9000)), Some(&login)).unwrap();
+        assert_eq!(later.login_ends(), Some(ends));
+        assert_eq!(parse_tokens(&answer(None), Some(&login)).unwrap().login_ends(), Some(ends));
+        assert!(parse_tokens(&answer(Some(10)), Some(&login)).unwrap().login_ends().unwrap() < ends);
+        // a login made before the date was kept: what a renewal says is not taken for it
+        let unknown = parse_tokens(&answer(None), None).unwrap();
+        assert_eq!(parse_tokens(&answer(Some(9000)), Some(&unknown)).unwrap().login_ends(), None);
     }
 
     #[test]

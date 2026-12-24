@@ -303,7 +303,7 @@ pub fn net_error(e: reqwest::Error) -> ProviderError {
     } else {
         ErrorKind::Other
     };
-    ProviderError::new(kind, with_causes(&e))
+    ProviderError { no_connection: e.is_connect(), ..ProviderError::new(kind, with_causes(&e)) }
 }
 
 /// An error with the causes under it (`a: b: c`). reqwest says only "error sending request" and keeps
@@ -483,6 +483,7 @@ mod tests {
         }
         let p = net_error(refused.expect("eight freed ports in a row were all taken by other programs"));
         assert_eq!(p.kind, ErrorKind::Network);
+        assert!(p.unsent(), "nothing listened, so nothing was sent: {p:?}");
         let m = p.message.to_ascii_lowercase();
         assert!(m.contains("refused") || m.contains("os error 111") || m.contains("10061"), "{m}");
     }

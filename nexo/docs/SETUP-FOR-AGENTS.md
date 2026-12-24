@@ -52,7 +52,10 @@ A key in the environment, a file or a command always wins over the store.
 Each login prints a web address and a code: the person opens the address,
 types the code, and nexo waits until they have approved. The tokens go to the
 credential store (`nexo auth list` shows where) and are renewed by nexo when
-they expire. An assistant running the command must show the address and the
+they expire. A subscription login itself can end on a date the vendor sets,
+however often nexo renews it: only signing in again extends it. When the vendor
+gives the date at the sign-in, `nexo auth list` shows it and nexo warns during
+its last three days. An assistant running the command must show the address and the
 code to the person and wait; it cannot approve for them.
 
 `nexo usage` shows how much of a ChatGPT or Copilot plan is left and when it
