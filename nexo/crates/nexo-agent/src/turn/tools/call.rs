@@ -241,6 +241,7 @@ pub(super) async fn run_call(
             };
             drop(ctx);
             let _ = forwarder.await;
+            let out = nexo_core::tool::name_args(tool.as_ref(), args, out);
             // a failed call to an MCP tool this agent was offered by name only carries its whole schema
             let out = if out.is_error && tool.server().is_some() {
                 nexo_core::tool::with_schema(tool.as_ref(), &state.lock().await.mcp_short, out)

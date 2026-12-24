@@ -371,6 +371,11 @@ pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) 
         if cut && c.error.is_none() {
             leave_out_cut_args(&mut msg);
         }
+        for p in &mut msg.content {
+            if let Part::ToolCall { name, args, .. } = p {
+                nexo_core::tool::rename_args(name, args);
+            }
+        }
         let kept = if over_budget { without_reasoning(&msg) } else { msg.clone() };
         {
             let st = state.lock().await;

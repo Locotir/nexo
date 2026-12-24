@@ -68,7 +68,8 @@ impl Run {
                 }
                 Some(StreamEvent::ToolCallStart { .. }) => open += 1,
                 Some(StreamEvent::Finish(FinishReason::Length)) => cut = true,
-                Some(StreamEvent::ToolCallEnd { id, name, args }) => {
+                Some(StreamEvent::ToolCallEnd { id, name, mut args }) => {
+                    nexo_core::tool::rename_args(&name, &mut args);
                     open = open.saturating_sub(1);
                     calls.push((id, name, args));
                 }

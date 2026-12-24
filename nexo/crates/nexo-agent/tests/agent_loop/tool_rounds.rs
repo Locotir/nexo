@@ -810,3 +810,36 @@ async fn group_cost_captures_request_billing_before_midstream_provider_switch() 
         r.stop().await;
     }
 }
+
+/// A model that learned another harness: its names run the tool, and the history the next request carries has ours.
+#[tokio::test]
+async fn arguments_named_as_in_another_harness_run_and_the_history_has_our_names() {
+    let d = test_tmpdir().unwrap();
+    std::fs::write(d.path().join("a.txt"), "the text\n").unwrap();
+    let client = Scripted::new(vec![
+        Reply::Events(call("r1", "jobs", json!({"action": "list", "timeout": 5}))),
+        Reply::Events(call("r2", "read", json!({"filename": "a.txt"}))),
+        Reply::Events(text("done")),
+    ]);
+    let set = ToolSet::new().with(Arc::new(nexo_tools::read::Read)).with(Arc::new(nexo_tools::jobs::Jobs));
+    let mut r = start_with(client.clone(), config(PermissionMode::Auto), None, d.path(), set).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "read it".into(), attachments: vec![] });
+    let evs = r.turn().await;
+    let said = |id: &str| {
+        let done = |e: &AgentEvent| match e {
+            AgentEvent::ToolDone { id: i, output, .. } if i == id => Some((output.is_error, output.content.clone())),
+            _ => None,
+        };
+        evs.iter().find_map(done).unwrap()
+    };
+    let (failed, content) = said("r1");
+    assert!(!failed && !content.contains("unknown:"), "{content}");
+    let (failed, content) = said("r2");
+    let names = "[unknown: `filename`; `read` takes: path, paths, symbol, offset, limit]";
+    assert!(failed && content.ends_with(names), "{content}");
+    let args: Vec<Value> =
+        client.requests()[1].messages.iter().flat_map(|m| m.tool_calls()).map(|c| c.2.clone()).collect();
+    assert_eq!(args, [json!({"action": "list", "wait": 5})]);
+    r.stop().await;
+}

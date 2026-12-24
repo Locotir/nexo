@@ -14,9 +14,11 @@ use tokio_util::sync::CancellationToken;
 use crate::message::{ImageSource, Message};
 use crate::provider::ToolSpec;
 
+mod args;
 pub mod catalog;
 mod gate;
 mod short;
+pub use args::{name_args, rename_args};
 pub use short::{mcp_share, with_schema, McpShortened, MCP_SMALL_TOKENS};
 
 /// What a tool does to the world; the permission policy decides by it.

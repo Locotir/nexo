@@ -614,8 +614,11 @@ impl Run {
                     }
                 }
                 let out = match self.tools.get(&name) {
-                    Some(t) if out.is_error => nexo_core::tool::with_schema(t.as_ref(), &short, out),
-                    _ => out,
+                    Some(t) => {
+                        let out = nexo_core::tool::name_args(t.as_ref(), &a, out);
+                        nexo_core::tool::with_schema(t.as_ref(), &short, out)
+                    }
+                    None => out,
                 };
                 if let Some(s) = &self.sub {
                     s.item(SubItem::Result {
