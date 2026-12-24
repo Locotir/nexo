@@ -332,6 +332,20 @@ impl App {
             TurnEnd::Interrupted => None,
         };
         self.notify_turn_end(elapsed_ms, how);
+        // the model was asked and wrote nothing, called nothing: without a line the message looks lost
+        let silent = matches!(reason, TurnEnd::Done)
+            && !self.turn_usage.is_empty()
+            && matches!(
+                self.blocks.iter().rev().find(|b| match b {
+                    Block::Added { .. } | Block::Reasoning { .. } => false,
+                    Block::Assistant { text, .. } => !text.trim().is_empty(),
+                    _ => true,
+                }),
+                Some(Block::User { .. })
+            );
+        if silent {
+            self.notice(Level::Warn, "the model sent an empty reply; send your message again");
+        }
         if !self.turn_usage.is_empty() {
             let usage = self.turn_usage;
             let cost_usd = (self.cost - self.turn_cost_start).max(0.0);

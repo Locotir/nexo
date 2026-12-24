@@ -643,3 +643,22 @@ fn a_newborn_reply_is_dim_then_settles_and_mono_or_no_animations_never_fade() {
     m.fx.clock = Some(t0 + std::time::Duration::from_secs(5));
     assert_eq!(a0, first_fg(&mut m), "mono does not fade");
 }
+
+#[test]
+fn a_turn_that_wrote_nothing_says_so() {
+    for text in ["", "Hello"] {
+        let (mut a, _rx) = bare();
+        a.push(Block::User { text: "hi".into(), at: None, looped: None });
+        a.handle_agent(AgentEvent::TurnStart { turn: 1 });
+        a.handle_agent(AgentEvent::AssistantStart);
+        if !text.is_empty() {
+            a.handle_agent(AgentEvent::TextDelta { text: text.into() });
+        }
+        a.handle_agent(AgentEvent::AssistantDone { message: Message::assistant(text) });
+        let u = Usage { input: 1, ..Default::default() };
+        a.handle_agent(AgentEvent::Usage { turn: u, call: u, session: u, cost_usd: 0.0 });
+        a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
+        let said = a.blocks.iter().any(|b| matches!(b, Block::Notice { text, .. } if text.contains("empty reply")));
+        assert_eq!(said, text.is_empty(), "{text:?}: {:?}", a.blocks);
+    }
+}
