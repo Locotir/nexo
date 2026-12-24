@@ -199,11 +199,59 @@ async fn odd_results_become_short_clear_text() {
     let o = call_tool(&client, "rpcerr", json!({})).await;
     assert!(o.is_error && o.content.contains("boom") && o.content.contains("odd:rpcerr"), "{o:?}");
     let o = call_tool(&client, "image", json!({})).await;
-    assert!(!o.is_error && o.content == "[image]", "{o:?}");
+    assert!(!o.is_error && o.content == "[image, not shown: not a PNG, JPEG, GIF or WebP]", "{o:?}");
+    assert!(o.images.is_empty());
     for n in ["empty", "bare"] {
         let o = call_tool(&client, n, json!({})).await;
         assert!(!o.is_error && o.content == "(no content)", "{n}: {o:?}");
     }
+    client.close().await;
+}
+
+/// A PNG of `side` x 1 px as far as its header goes, which is all that is read of it.
+fn png(side: u32) -> String {
+    use base64::Engine;
+    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    b.extend(side.to_be_bytes());
+    b.extend(1u32.to_be_bytes());
+    base64::engine::general_purpose::STANDARD.encode(b)
+}
+
+#[tokio::test]
+async fn a_picture_reaches_a_model_that_sees_and_is_a_word_for_one_that_does_not() {
+    // the type the server gives is wrong: the bytes decide
+    let part = |data: &str| json!({"type": "image", "data": data, "mimeType": "image/jpeg"});
+    let shown = json!([{"type": "text", "text": "the page"}, part(&png(40)), part(&png(4000))]);
+    let many = Value::Array((0..22).map(|_| part(&png(40))).collect());
+    let reply = |content: &Value| ok_reply(&format!("'{}'", json!({"content": content})));
+    let failed = json!({"content": [{"type": "text", "text": "no such button"}, part(&png(40))], "isError": true});
+    let failed = ok_reply(&format!("'{failed}'"));
+    let call =
+        format!(r#"case "$l" in *many*) {} ;; *failed*) {failed} ;; *) {} ;; esac"#, reply(&many), reply(&shown));
+    let list = r#"'{"tools":[{"name":"shot"},{"name":"many"},{"name":"failed"}]}'"#;
+    let client =
+        McpClient::connect("eyes", &cfg(script("", INIT_REPLY, &ok_reply(list), &call))).await.expect("connect");
+    let o = call_tool(&client, "shot", json!({})).await;
+    let want =
+        "the page\n[image: PNG of 40x1 px, 24 bytes]\n[image, not shown: PNG of 4000x1 px, 24 bytes is too large \
+                (at most 5 MB and 2000 px on the long side)]";
+    assert_eq!(o.content, want);
+    let data = nexo_core::message::ImageSource::Base64 { media_type: "image/png".into(), data: png(40).into() };
+    assert_eq!(o.images, [data]);
+    let o = call_tool(&client, "many", json!({})).await;
+    assert_eq!(o.images.len(), 20);
+    assert!(o.content.ends_with("[image, not shown: only the first 20 are]"), "{}", o.content);
+    // a failed result with a picture in it is a request Claude's API refuses
+    let o = call_tool(&client, "failed", json!({})).await;
+    assert!(o.is_error && o.images.is_empty() && o.content.contains("no such button"), "{o:?}");
+    assert!(o.content.contains("[image]"), "{}", o.content);
+
+    let tools = client.tools();
+    let shot = tools.iter().find(|t| t.name().ends_with("__shot")).unwrap();
+    let blind = ToolContext { vision: false, ..ctx() };
+    let o = shot.run(json!({}), &blind).await;
+    assert_eq!(o.content, "the page\n[image]\n[image]");
+    assert!(o.images.is_empty());
     client.close().await;
 }
 

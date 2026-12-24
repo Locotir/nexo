@@ -9,6 +9,7 @@ use super::types::{PromptArg, PromptDef, PromptText, ResourceDef, TemplateDef, T
 use anyhow::{anyhow, Context};
 use async_trait::async_trait;
 use nexo_core::config::McpServerConfig;
+use nexo_core::message::ImageSource;
 use nexo_core::{Tool, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -556,10 +557,18 @@ impl Tool for McpTool {
             Ok(Err(e)) => ToolOutput::error(format!("mcp {}:{}: {e}", self.server, self.def.name)),
             Ok(Ok(result)) => {
                 let is_error = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
-                let mut text = String::new();
+                let (mut text, mut images) = (String::new(), Vec::new());
                 for c in result.get("content").and_then(Value::as_array).into_iter().flatten() {
                     match c.get("type").and_then(Value::as_str) {
                         Some("text") => text.push_str(c.get("text").and_then(Value::as_str).unwrap_or("")),
+                        // not in a failed result: Claude's API refuses the whole request of one that holds a picture
+                        Some("image") if ctx.vision && !is_error => match picture(c, &images) {
+                            Ok((what, image)) => {
+                                text.push_str(&format!("[image: {what}]"));
+                                images.push(image);
+                            }
+                            Err(why) => text.push_str(&format!("[image, not shown: {why}]")),
+                        },
                         Some("image") => text.push_str("[image]"),
                         Some("audio") => text.push_str("[audio]"),
                         Some("resource") => {
@@ -588,10 +597,37 @@ impl Tool for McpTool {
                 }
                 let text = capped;
                 let text = if text.is_empty() { "(no content)".to_string() } else { text };
-                ToolOutput { content: text, is_error, display: nexo_core::ToolDisplay::Plain, images: Vec::new() }
+                ToolOutput { content: text, is_error, display: nexo_core::ToolDisplay::Plain, images }
             }
         }
     }
+}
+
+/// The most the pictures of one result may take in a request (12 MB, a third more as base64): half of the largest
+/// request Claude takes.
+const MAX_PICTURES: usize = 16_000_000;
+
+/// The picture of an `image` part, with what it is, under the limits `read` has for a file, and as many in one result
+/// as `read` shows in one call. What it is comes from its bytes: a type that does not fit them makes a vendor refuse
+/// the whole request.
+fn picture(part: &Value, shown: &[ImageSource]) -> Result<(String, ImageSource), String> {
+    use crate::picture::{sniff, MAX_BYTES, MAX_SIDE};
+    use base64::Engine;
+    if shown.len() >= crate::read::MAX_PATHS {
+        return Err(format!("only the first {} are", crate::read::MAX_PATHS));
+    }
+    let data = part.get("data").and_then(Value::as_str).unwrap_or("");
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|_| "its data is not base64")?;
+    let pic = sniff(&bytes).ok_or("not a PNG, JPEG, GIF or WebP")?;
+    let what = format!("{} of {}x{} px, {} bytes", pic.label(), pic.width, pic.height, bytes.len());
+    if bytes.len() > MAX_BYTES || pic.width.max(pic.height) > MAX_SIDE {
+        return Err(format!("{what} is too large (at most 5 MB and {MAX_SIDE} px on the long side)"));
+    }
+    let sent = |i: &ImageSource| if let ImageSource::Base64 { data, .. } = i { data.len() } else { 0 };
+    if shown.iter().map(sent).sum::<usize>() + data.len() > MAX_PICTURES {
+        return Err(format!("{what} is one too many: the pictures of a result may have 12 MB together"));
+    }
+    Ok((what, ImageSource::Base64 { media_type: pic.media_type.into(), data: data.to_string().into() }))
 }
 
 /// Reads up to a newline into `buf`, stopping once it holds more than [`MAX_LINE`] bytes.

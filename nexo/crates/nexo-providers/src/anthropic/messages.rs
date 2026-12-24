@@ -32,8 +32,9 @@ pub(super) fn convert(m: &Message, model: &str) -> (Value, bool) {
             }
             Part::ToolResult { call_id, content: c, is_error, .. } => {
                 let c = crate::result_parts(c);
-                // a result with pictures is a list of blocks, the rest a plain string
-                let body = if c.iter().any(|p| matches!(p, Part::Image { .. })) {
+                // a result with pictures is a list of blocks, the rest a plain string. A failed one goes without them:
+                // with `is_error` any block but text is a 400, and it would come back with every later request
+                let body = if !is_error && c.iter().any(|p| matches!(p, Part::Image { .. })) {
                     let blocks: Vec<Value> = c
                         .iter()
                         .filter_map(|p| match p {
@@ -47,7 +48,8 @@ pub(super) fn convert(m: &Message, model: &str) -> (Value, bool) {
                         .collect();
                     Value::Array(blocks)
                 } else {
-                    Value::String(crate::result_text(&c))
+                    let text = crate::result_text(&c);
+                    Value::String(if *is_error && text.trim().is_empty() { "failed".into() } else { text })
                 };
                 let mut r = json!({"type": "tool_result", "tool_use_id": call_id, "content": body});
                 if *is_error {
@@ -75,12 +77,30 @@ pub(super) fn image_source(s: &ImageSource) -> Value {
 mod nested_result_tests {
     #[test]
     fn nested_tool_result_images_are_preserved() {
-        let (v, _) = super::convert(&crate::nested_image_result(), "model");
+        let mut m = crate::nested_image_result();
+        let nexo_core::Part::ToolResult { is_error, .. } = &mut m.content[0] else { panic!() };
+        *is_error = false;
+        let (v, _) = super::convert(&m, "model");
         let r = &v["content"][0];
         assert_eq!(r["tool_use_id"], "outer");
-        assert_eq!(r["is_error"], true);
+        assert!(r.get("is_error").is_none());
         assert_eq!(r["content"][1]["text"], "nested");
         assert_eq!(r["content"][2]["source"]["url"], "https://example.invalid/p.png");
         assert_eq!(r["content"][3]["text"], "after");
+    }
+
+    /// Claude's API answers 400 to a failed result that holds anything but text, also one of a saved session.
+    #[test]
+    fn a_failed_result_goes_without_its_pictures() {
+        let (v, _) = super::convert(&crate::nested_image_result(), "model");
+        let r = &v["content"][0];
+        assert_eq!(r["is_error"], true);
+        assert_eq!(r["content"], "before\nnested\nafter");
+        let mut m = crate::nested_image_result();
+        let nexo_core::Part::ToolResult { content, .. } = &mut m.content[0] else { panic!() };
+        content.retain(|p| p.as_text().is_none());
+        let nexo_core::Part::ToolResult { content, .. } = &mut content[0] else { panic!() };
+        content.retain(|p| p.as_text().is_none());
+        assert_eq!(super::convert(&m, "model").0["content"][0]["content"], "failed", "a picture was all it had");
     }
 }

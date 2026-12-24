@@ -803,3 +803,44 @@ async fn codex_uncapped_stream_is_bounded_terminal_and_keeps_previous_tool_progr
         }
     }
 }
+
+/// A tool whose answer is a picture, as `read` gives for a PNG and an MCP server for a screenshot.
+struct Camera;
+
+#[async_trait]
+impl Tool for Camera {
+    fn name(&self) -> &str {
+        "read"
+    }
+    fn spec(&self) -> ToolSpec {
+        Read(0).spec()
+    }
+    fn kind(&self) -> ToolKind {
+        ToolKind::Read
+    }
+    fn summary(&self, _: &Value) -> String {
+        "read".into()
+    }
+    async fn run(&self, _: Value, _: &ToolContext) -> ToolOutput {
+        let picture =
+            nexo_core::message::ImageSource::Base64 { media_type: "image/png".into(), data: "AAAA".to_string().into() };
+        ToolOutput::ok("a picture").with_images(vec![picture])
+    }
+}
+
+#[tokio::test]
+async fn a_picture_a_tool_returns_reaches_the_model_of_the_sub_agent() {
+    let client = Scripted::new(1, None);
+    let cfg = ProviderConfig { default_model: Some("m".into()), ..Default::default() };
+    let mut tools = ToolSet::new();
+    tools.add(Arc::new(Camera));
+    let sub = SubAgent::new(client.clone(), Target::new("p", cfg, "m"), &tools, Vec::new(), Default::default());
+    let dir = tempfile::tempdir().unwrap();
+    let out = sub.run(json!({ "prompt": BRIEF_TASK, "agent": "explore" }), &ToolContext::new(dir.path().into())).await;
+    assert!(!out.is_error, "{out:?}");
+    let seen = client.seen.lock().unwrap();
+    let Some(Part::ToolResult { content, .. }) = seen[1].messages.last().and_then(|m| m.content.first()) else {
+        panic!("no result was sent: {:?}", seen[1].messages.last())
+    };
+    assert!(matches!(content[..], [Part::Text { .. }, Part::Image { .. }]), "{content:?}");
+}

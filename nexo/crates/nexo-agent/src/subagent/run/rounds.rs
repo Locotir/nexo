@@ -628,12 +628,10 @@ impl Run {
                         output: if name == "skill" { "[worker skill]".into() } else { out.content.clone() },
                     });
                 }
-                results.push(Part::ToolResult {
-                    call_id: id,
-                    name: Some(name),
-                    content: vec![Part::text(if out.content.is_empty() { "(no output)".into() } else { out.content })],
-                    is_error: out.is_error,
-                });
+                let text = if out.content.is_empty() { "(no output)".into() } else { out.content };
+                let mut content = vec![Part::text(text)];
+                content.extend(out.images.into_iter().map(|source| Part::Image { source }));
+                results.push(Part::ToolResult { call_id: id, name: Some(name), content, is_error: out.is_error });
             }
             messages.push(Message::new(Role::Assistant, asked));
             messages.push(Message::tool_results(results));
