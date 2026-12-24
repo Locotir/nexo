@@ -257,7 +257,16 @@ pub fn key(app: &mut App, k: KeyEvent) {
             // `/` opens the commands window as usual, `?` is help
             KeyCode::Char('/') if plain => {}
             KeyCode::Char('?') if plain => return app.run_command(crate::commands::Command::Help),
-            KeyCode::Char(_) if plain => return app.open_setup(),
+            KeyCode::Char(c) if plain => {
+                app.open_setup();
+                // the key that opened it is the first of what is being typed
+                if let Some(crate::modal::Modal::Setup(s)) = &mut app.modal {
+                    if s.step == crate::modal::setup::Step::Start && !c.is_whitespace() {
+                        s.key(k);
+                    }
+                }
+                return;
+            }
             KeyCode::Enter => return app.open_setup(),
             _ => {}
         }

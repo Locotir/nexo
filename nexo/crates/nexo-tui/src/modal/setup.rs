@@ -73,6 +73,8 @@ pub enum SetupOut {
     Send(AgentCommand),
     /// Send and close (a switch to a configured model, the final save).
     SendAndClose(AgentCommand),
+    /// A request typed where a model is chosen: it waits in the draft.
+    Keep(String),
     /// Text for the clipboard (the full sign-in link).
     Copy(String),
 }

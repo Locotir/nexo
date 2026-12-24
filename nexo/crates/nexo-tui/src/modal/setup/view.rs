@@ -78,7 +78,9 @@ impl Setup {
                     say(&mut lines, "Looking for local models…", dim);
                 }
                 if !self.field.is_empty() {
-                    lines.push(prompt(self.field.clone(), true));
+                    // words are a request, not a key: they are read as they are typed
+                    let words = self.field.trim().contains(char::is_whitespace);
+                    lines.push(prompt(self.field.clone(), !words));
                 }
             }
             // on a short screen the list comes first: the intro is dropped

@@ -471,6 +471,8 @@ pub enum ModalOut {
     Send(nexo_core::agent::AgentCommand),
     /// A command for the agent, and the modal closes.
     SendAndClose(nexo_core::agent::AgentCommand),
+    /// Text for the draft; the modal stays.
+    Keep(String),
     /// Text for the clipboard; the modal stays.
     Copy(String),
     /// Open the conversation of the sub-agent run with this id; the modal closes.
@@ -493,6 +495,7 @@ impl From<SetupOut> for ModalOut {
         match o {
             SetupOut::Nothing => ModalOut::Nothing,
             SetupOut::Close => ModalOut::Close,
+            SetupOut::Keep(t) => ModalOut::Keep(t),
             SetupOut::Send(c) => ModalOut::Send(c),
             SetupOut::SendAndClose(c) => ModalOut::SendAndClose(c),
             SetupOut::Copy(t) => ModalOut::Copy(t),

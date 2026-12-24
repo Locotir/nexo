@@ -537,6 +537,10 @@ impl App {
                 }
                 self.dirty = true;
             }
+            ModalOut::Keep(text) => {
+                self.input.clear();
+                self.input.insert_paste(&text);
+            }
             ModalOut::Copy(text) => match crate::clipboard::copy(&text) {
                 Ok(how) => self.flash_toast(&format!("copied ({how})")),
                 Err(e) => self.notice(Level::Warn, format!("copy failed: {e}")),

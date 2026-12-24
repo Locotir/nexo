@@ -326,6 +326,10 @@ impl Setup {
                 // the terminal and takes the other road); anything else is dropped, never held or sent
                 if keys::starts_like_key(&typed, 1) && keys::looks_like_key(&typed) {
                     self.key_pasted(typed)
+                } else if typed.contains(char::is_whitespace) {
+                    // no key has a space: it is the first request, and it waits for the model
+                    self.error = Some("Your message is kept. It needs a model first.".into());
+                    SetupOut::Keep(typed)
                 } else {
                     self.error =
                         Some("That is not a key nexo knows. Pick its service below, then paste the key.".into());

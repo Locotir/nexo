@@ -378,3 +378,25 @@ fn choosing_the_model_already_in_use_opens_a_locked_home() {
     b.set_model(None, "other".into());
     assert!(b.locked);
 }
+
+#[test]
+fn a_request_typed_or_pasted_before_there_is_a_model_waits_in_the_draft() {
+    let mut a = app("codex", codex());
+    a.opts.provider = String::new();
+    a.opts.model = String::new();
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let mut a = App::new(a.opts.clone(), tx);
+    type_line(&mut a, "why does it fail");
+    let s = screen(&mut a);
+    assert!(s.contains("why does it fail"), "read as it is typed, from its first letter: {s}");
+    press(&mut a, KeyCode::Enter);
+    let s = screen(&mut a);
+    assert!(s.contains("Your message is kept") && !s.contains("not a key"), "{s}");
+    assert_eq!(a.input.full_text(), "why does it fail");
+    a.modal = None;
+    event::handle(&mut a, crossterm::event::Event::Paste("fix the test".into()));
+    assert!(matches!(a.modal, Some(Modal::Setup(_))));
+    assert_eq!(a.input.full_text(), "fix the test");
+    a.handle_agent(AgentEvent::ModelChanged { provider: "codex".into(), model: "m".into() });
+    assert_eq!(a.input.full_text(), "fix the test", "there when the model works");
+}
