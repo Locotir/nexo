@@ -202,6 +202,25 @@ impl PermissionGate for HeadlessGate {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_refused_long_command_is_not_repeated_as_a_rule() {
+        use nexo_core::permission::{PermissionDecision, PermissionGate, PermissionRequest};
+        let long = format!("bash(cd a && {})", "x".repeat(900));
+        let req = PermissionRequest {
+            agent: None,
+            id: "c1".into(),
+            tool: "bash".into(),
+            kind: nexo_core::tool::ToolKind::Exec,
+            summary: "bash: x".into(),
+            detail: nexo_core::tool::ToolDisplay::Plain,
+            suggested_rules: vec![long, "bash".into()],
+        };
+        let PermissionDecision::Deny { reason: Some(why) } = super::HeadlessGate.ask(req).await else {
+            panic!("a run that cannot ask refuses")
+        };
+        assert!(why.ends_with("an allow rule such as bash") && !why.contains("xxx"), "{why}");
+    }
+
     #[test]
     fn a_hermetic_session_has_no_web_tools() {
         let mut c = super::Config::default();

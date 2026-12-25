@@ -519,6 +519,23 @@ mod tests {
     }
 
     #[test]
+    fn the_name_of_the_always_option_stays_short_for_a_long_command() {
+        let req = PermissionRequest {
+            agent: None,
+            id: "c1".into(),
+            tool: "bash".into(),
+            kind: ToolKind::Exec,
+            summary: "bash: x".into(),
+            detail: ToolDisplay::Plain,
+            suggested_rules: vec![format!("bash(cd a\n{})", "x".repeat(900))],
+        };
+        let options = permission_options(&req);
+        let name = options[1]["name"].as_str().unwrap();
+        assert!(name.starts_with("Always allow bash(cd a") && !name.contains('\n'), "{name}");
+        assert!(name.chars().count() < 230, "{name}");
+    }
+
+    #[test]
     fn answers_map_to_decisions() {
         let req = PermissionRequest {
             agent: None,
