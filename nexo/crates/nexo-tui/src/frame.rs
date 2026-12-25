@@ -141,6 +141,8 @@ impl Pacer {
 /// Draws one frame of the real screen inside a synchronized update (DEC 2026), so a terminal
 /// that knows it never shows half a frame; the others ignore the sequences.
 pub fn draw_synced(term: &mut Terminal<CrosstermBackend<Stdout>>, app: &mut crate::App) -> anyhow::Result<()> {
+    // another thread may ask the terminal something (`ground`): not in the middle of a frame
+    let _whole = std::io::stdout().lock();
     crossterm::queue!(term.backend_mut(), BeginSynchronizedUpdate)?;
     let drawn = crate::draw_screen(term, app);
     // the end is written even when the frame failed, so the terminal is never left waiting

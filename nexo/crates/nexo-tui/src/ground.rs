@@ -72,8 +72,8 @@ mod asking {
     /// The longest start in all, even when bytes keep coming in: what comes later is read by the thread of the keys.
     const WHOLE: Duration = Duration::from_millis(1500);
     /// How long after the question an answer may still come, in any order. Until then what is typed is read here, after that by
-    /// crossterm, which would type an answer. An Esc may be the first byte of one: it waits for the next key or for the
-    /// end of this time.
+    /// crossterm, which would type an answer. An Esc may be the first byte of one: it waits for the next key, for an
+    /// answer (when only the colour is missing, `Reader` asks for a new end mark) or for the end of this time.
     const LATE: Duration = Duration::from_secs(5);
     /// A nexo that ends this long after the question does not wait for an answer.
     const ENDING: Duration = Duration::from_secs(3);
@@ -303,6 +303,51 @@ mod asking {
             }));
             assert_eq!(got, ['a', 'b'].map(|c| Event::Key(crossterm::event::KeyCode::Char(c).into())), "cut at {at}");
             late.join().unwrap();
+        }
+    }
+
+    /// Only the colour is missing. An Esc is handed on once, as soon as the terminal has answered a new end mark; the
+    /// first byte of a colour never is, however long the rest of it takes.
+    #[cfg(test)]
+    #[test]
+    fn an_esc_does_not_wait_for_a_colour_that_never_comes() {
+        use crossterm::event::KeyCode;
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        let _one = lock(&ONE_AT_A_TIME);
+        for (rest, keys) in [("", &[KeyCode::Esc, KeyCode::Char('b')][..]), ("]11;rgb:1/1/1\x07", &[][..])] {
+            let (mut terminal, nexo) = std::os::unix::net::UnixStream::pair().unwrap();
+            terminal.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut reader = Reader::on(nexo.as_raw_fd(), None);
+            (reader.ends, reader.colour) = (0, true);
+            let mut out = nexo.try_clone().unwrap();
+            reader.ask_end = Some(Box::new(move || out.write_all(b"\x1b[c").unwrap()));
+            *lock(&READER) = Some(reader);
+            OWED.store(true, Ordering::Release);
+            let start = Instant::now();
+            terminal.write_all(b"\x1b").unwrap();
+            let answers = std::thread::spawn(move || {
+                let mut asked = [0; 3];
+                terminal.read_exact(&mut asked).unwrap();
+                assert_eq!(&asked, b"\x1b[c");
+                std::thread::sleep(Duration::from_millis(80));
+                terminal.write_all(format!("{rest}\x1b[?62;22cb").as_bytes()).unwrap();
+                terminal
+            });
+            let mut got = Vec::new();
+            // after `b` nobody listens; with the colour all has come, and `b` is left for crossterm
+            finish(&AtomicBool::new(false), |e| {
+                got.push(e);
+                got.len() < 2
+            });
+            let terminal = answers.join().unwrap();
+            assert_eq!(got, keys.iter().map(|k| Event::Key((*k).into())).collect::<Vec<_>>(), "{rest:?}");
+            assert_eq!(owed(), rest.is_empty());
+            assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+            drop(terminal);
+            *lock(&READER) = None;
+            OWED.store(false, Ordering::Release);
+            lock(&LEFT).clear();
         }
     }
 
