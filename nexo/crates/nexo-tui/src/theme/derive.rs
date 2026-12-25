@@ -168,8 +168,13 @@ impl Theme {
     /// `shown`. The fills of a diff, the tints and the rows have no say here: see [`Theme::fit_rows`].
     fn fit(&mut self, light: bool, shown: fn(Color) -> Color) {
         let ink = if light { BLACK } else { WHITE };
-        // without an answer the ground is taken as black or white
-        let ground = self.place.ground.map_or(if light { WHITE } else { BLACK }, |(r, g, b)| Color::Rgb(r, g, b));
+        let Some((r, g, b)) = self.place.ground else {
+            // nobody knows whether it is black or white: a colour that reads on both, or the terminal's own ink
+            self.inks_mut().into_iter().for_each(|c| *c = on_either(*c, shown));
+            self.place.worst = Some(if light { WHITE } else { BLACK });
+            return;
+        };
+        let ground = Color::Rgb(r, g, b);
         let mut worst = ground;
         for c in [self.modal_bg, self.bg_alt, self.code_bg] {
             let c = shown(c);
@@ -267,7 +272,8 @@ impl Theme {
     /// How this theme's colours were mapped to what the terminal shows.
     fn palette(&self) -> fn(Color) -> Color {
         // not `fg`: that is the terminal's own where its ground is not known
-        match self.accent {
+        // nor a text colour: one that does not read there is `Reset`
+        match self.border {
             Color::Rgb(..) => |c| c,
             Color::Indexed(_) => to_indexed,
             _ => to_ansi16,
@@ -299,7 +305,10 @@ impl Theme {
     pub fn readable(&self, c: Color) -> Color {
         let Some(worst) = self.place.worst else { return self.adapt(c) };
         let (ink, shown) = (if self.is_light() { BLACK } else { WHITE }, self.palette());
-        shown(nudge(c, ink, worst, shown))
+        match self.place.ground {
+            Some(_) => shown(nudge(c, ink, worst, shown)),
+            None => shown(on_either(c, shown)),
+        }
     }
 
     /// `hue` laid over the surface `base` at `amount`; where `nexo` was fitted, only as much as lets `text` read.
@@ -352,7 +361,8 @@ impl Theme {
 
     /// The text on a fill of `fill` (a badge, a lit button).
     pub(crate) fn ink_on(&self, fill: Color) -> Color {
-        if self.place.worst.is_none() {
+        // a fill the terminal has no colour for is not painted: its own ink reads there
+        if self.place.worst.is_none() || fill == Color::Reset {
             return self.bg;
         }
         let inks = [self.ground(), self.palette()(BLACK), self.palette()(WHITE)];
@@ -366,6 +376,15 @@ impl Theme {
             None => contrast_ratio(text, on).is_none_or(|r| r >= READS),
         }
     }
+}
+
+/// `c` moved as little as it takes to read on black and on white. `Reset`, the terminal's own ink, when no step does.
+fn on_either(c: Color, shown: fn(Color) -> Color) -> Color {
+    if shown_rgb(c).is_none() {
+        return c;
+    }
+    let mut steps = (0..=100).flat_map(|n| [BLACK, WHITE].map(|ink| mix(c, ink, n as f32 / 100.0)));
+    steps.find(|c| [BLACK, WHITE].iter().all(|on| ratio(shown(*c), *on) >= READS)).unwrap_or(Color::Reset)
 }
 
 /// `c` moved towards `ink` until it reads on `worst`.

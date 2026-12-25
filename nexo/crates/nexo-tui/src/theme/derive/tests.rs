@@ -206,6 +206,34 @@ fn without_an_answer_no_surface_is_painted() {
     }
 }
 
+/// The colours of `nexo` and of the code in it, where nobody knows whether the terminal is black or white.
+#[test]
+fn without_an_answer_every_text_reads_on_black_and_on_white() {
+    for light in [false, true] {
+        for depth in [Depth::True, Depth::Indexed256, Depth::Ansi16] {
+            let mut t = Theme::nexo_on(None, light);
+            if depth != Depth::True {
+                t = t.downsampled_to(depth);
+            }
+            let code = "// a note\nfn main() { let s = \"text\"; print(42); }";
+            let lines = crate::render::code::highlight(code, "rust", &t);
+            let mut inks: Vec<Color> = lines.iter().flat_map(|l| &l.spans).filter_map(|s| s.style.fg).collect();
+            assert!(inks.len() > 5, "the code is highlighted");
+            inks.extend(t.clone().inks_mut().map(|c| *c));
+            for ink in inks {
+                for paper in [BLACK, WHITE] {
+                    assert!(ratio(ink, paper) >= READS, "{depth:?}: {ink:?} is {:.2} on {paper:?}", ratio(ink, paper));
+                }
+            }
+            for fill in [t.accent, t.accent2, t.error] {
+                assert!(fill != Color::Reset || t.ink_on(fill) == Color::Reset, "{depth:?}: a badge with no fill");
+            }
+        }
+    }
+    let t = Theme::nexo_on(None, false);
+    assert!([t.accent, t.error, t.success].iter().all(|c| matches!(c, Color::Rgb(..))), "24-bit colour keeps the hues");
+}
+
 #[test]
 fn a_light_ground_gets_dark_text_and_stays_nexo() {
     for hex in [0xffffff, 0xfdf6e3, 0xeee8d5] {

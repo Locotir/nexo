@@ -142,7 +142,9 @@ impl Theme {
 
     /// `nexo` for this terminal: on the background it said it has, else on what `COLORFGBG` hints.
     fn nexo_here() -> Theme {
-        Theme::nexo_on(crate::ground::known(), light_background(std::env::var("COLORFGBG").ok().as_deref()))
+        // the Linux console is not asked, and is black
+        let console = std::env::var("TERM").is_ok_and(|t| t == "linux").then_some((0, 0, 0));
+        Theme::nexo_on(crate::ground::known().or(console), light_background(std::env::var("COLORFGBG").ok().as_deref()))
     }
 
     /// The theme asked for (`auto`: `light` on a light terminal background, else `nexo`;
