@@ -37,7 +37,7 @@ pub(super) fn spawn_job_review(state: &Shared, jobs: Jobs) {
         loop {
             tokio::time::sleep(Duration::from_secs(tick)).await;
             let Some(state) = weak.upgrade() else { return };
-            let (first, client, target, retries, request, events, over) = {
+            let (first, client, target, retries, events, over) = {
                 let st = state.lock().await;
                 let a = &st.config.agent;
                 (
@@ -45,7 +45,6 @@ pub(super) fn spawn_job_review(state: &Shared, jobs: Jobs) {
                     st.client.clone(),
                     st.target.clone(),
                     a.retries,
-                    crate::review::request_of(&st.history),
                     st.events.clone(),
                     // a stop of the person holds the reviews too: a job that runs on is judged when they write
                     over_budget(&st) || st.quiet(),
@@ -69,7 +68,16 @@ pub(super) fn spawn_job_review(state: &Shared, jobs: Jobs) {
                 if secs < next {
                     continue;
                 }
+                // it printed nothing since the last look (or at all): there is nothing to judge but its silence, and a
+                // job that was asked for is not ended for that
+                if j.lines <= seen {
+                    due.insert(j.id, (secs.max(1) * 2, j.lines));
+                    continue;
+                }
                 let Some(generation) = jobs.review_generation(j.id) else { continue };
+                let Some(state) = weak.upgrade() else { return };
+                let request = crate::review::request_of(&state.lock().await.history, j.id);
+                drop(state);
                 let tail = tails.iter().find(|t| t.id == j.id).map(|t| t.text.as_str()).unwrap_or("");
                 let ask = crate::review::prompt(&j.label, secs, j.lines, j.lines.saturating_sub(seen), tail, &request);
                 match crate::review::ask(&*client, &target, retries, ask).await {

@@ -362,7 +362,7 @@ async fn an_esc_as_the_turn_ends_done_keeps_the_queue_waiting() {
 async fn a_held_session_reviews_no_running_job() {
     let d = test_tmpdir().unwrap();
     let client = Scripted::new(vec![
-        Reply::Events(call("b1", "bash", json!({"command": "sleep 3", "background": true}))),
+        Reply::Events(call("b1", "bash", json!({"command": "echo up; sleep 3", "background": true}))),
         Reply::Events(text("started")),
         Reply::Events(text("CONTINUE")),
     ]);

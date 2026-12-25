@@ -135,12 +135,37 @@ async fn a_background_command_past_its_time_is_weighed_apart_and_stopped_when_th
     r.stop().await;
 }
 
+/// Its silence is all there would be to judge: nobody is asked, so nobody can say STOP.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_that_printed_nothing_is_not_put_to_a_review() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![
+        Reply::Events(call("b1", "bash", json!({"command": "sleep 3", "background": true}))),
+        Reply::Events(text("started")),
+        Reply::Events(text("STOP")),
+    ]);
+    let set = tools().with(Arc::new(nexo_tools::bash::Bash));
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.agent.job_review = 1;
+    let mut r = start_with(client.clone(), cfg, None, d.path(), set).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "run it in the background".into(), attachments: vec![] });
+    r.turn().await;
+    r.turn().await;
+    let reqs = client.requests();
+    assert!(!reqs.iter().any(|q| q.system.contains("CONTINUE or STOP")), "a silent job was put to a review");
+    let told = reqs.last().unwrap().messages.iter().map(|m| m.text()).collect::<Vec<_>>().join("\n");
+    assert!(told.contains("done (exit 0)"), "{told}");
+    r.stop().await;
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_review_that_says_continue_leaves_the_command_running() {
     let d = test_tmpdir().unwrap();
     let client = Scripted::new(vec![
-        Reply::Events(call("b1", "bash", json!({"command": "sleep 3", "background": true}))),
+        Reply::Events(call("b1", "bash", json!({"command": "echo up; sleep 3", "background": true}))),
         Reply::Events(text("started")),
         // every request from here on, the looks and the turn the job's end starts, hears CONTINUE
         Reply::Events(text("CONTINUE")),

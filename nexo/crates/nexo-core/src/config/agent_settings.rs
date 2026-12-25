@@ -146,9 +146,10 @@ pub struct AgentConfig {
     pub check_in: bool,
     /// A background shell command still running after this many seconds is weighed by one request of its
     /// own, apart from the conversation and with no tools: the command, how long it has run, how much it
-    /// printed since the last look, the end of its output and the request in progress. The answer is one
+    /// printed since the last look, the end of its output and the request it was started for. The answer is one
     /// word: STOP ends the job and the model is told why; CONTINUE, or no clear answer, leaves it running
-    /// and the next look comes twice as late (0: never).
+    /// and the next look comes twice as late (0: never). A command that printed nothing since the last look is
+    /// not asked about: silence alone ends no job.
     pub job_review: u32,
     /// Shell commands run in a new git worktree (`nexo --worktree`, or a sub-agent with `isolation: worktree`),
     /// for example `npm ci`. Files named in `.worktreeinclude` are copied there too. A project that is not

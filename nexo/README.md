@@ -183,6 +183,7 @@ Other `[agent]` keys:
 | `max_tokens` | `16384` | the reply size asked of the model |
 | `reasoning_budget` | `8000` | tokens a reply may reason before it says or calls anything; past it the reply is cut, its reasoning dropped, and the model asked for a call or the answer at its lowest listed effort (off, minimal or low) until a reply calls or answers; the third cut in a row stops the turn, and a model that lists none of those levels gets its third reply free up to `max_tokens` instead (`0` off; skipped when an effort level is set) |
 | `goal_retry` | `true` | an active goal goes on by itself after a failure that passes, or when the limit of a subscription login renews; with a key billed per token only a failure that cost nothing (no connection, a refused request) is waited out, never a limit of more than 15 minutes; `nexo -p` and team lanes never wait here |
+| `job_review` | `600` | seconds a background command runs before one small request to the session's model (its cost counts) asks if it is stuck: by its new output it may be stopped (waiting for input, the same lines or failures over and over), never for silence alone, and the model is told; the next look comes twice as late; `0` never looks |
 | `parallel_tasks` | `true` | `false` runs sub-agents that can change files one after another |
 | `subagents` | `true` | `false` removes the `task` tool |
 | `subagent_brief`, `subagent_brief_engine` | `3000`, `auto` | the briefing a sub-agent gets (see below) |
