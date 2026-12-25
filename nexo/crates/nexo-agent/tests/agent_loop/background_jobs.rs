@@ -135,13 +135,16 @@ async fn a_background_command_past_its_time_is_weighed_apart_and_stopped_when_th
     r.stop().await;
 }
 
+/// A script that waited in silence for a file, as it was asked to, was once ended as "no longer worth waiting for".
 /// Its silence is all there would be to judge: nobody is asked, so nobody can say STOP.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_command_that_printed_nothing_is_not_put_to_a_review() {
+async fn a_command_that_waits_in_silence_is_not_put_to_a_review() {
     let d = test_tmpdir().unwrap();
+    std::fs::write(d.path().join("hold"), "").unwrap();
+    let wait = "(sleep 3; rm hold) & while [ -e hold ]; do sleep 0.2; done";
     let client = Scripted::new(vec![
-        Reply::Events(call("b1", "bash", json!({"command": "sleep 3", "background": true}))),
+        Reply::Events(call("b1", "bash", json!({"command": wait, "background": true}))),
         Reply::Events(text("started")),
         Reply::Events(text("STOP")),
     ]);
