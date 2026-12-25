@@ -496,6 +496,23 @@ async fn a_background_command_with_a_condition_is_refused_not_started_at_once() 
     assert!(!out.is_error, "{}", out.content);
 }
 
+/// Nothing ends a background command that waits, so the wait the refusal tells of ends by itself.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_wait_advised_for_a_background_command_has_a_limit() {
+    let d = tempfile::tempdir().unwrap();
+    let c = ToolContext::new(d.path().to_path_buf());
+    let args = json!({"command": "echo x", "wait_until": "false", "background": true, "timeout": 1});
+    let out = Bash.run(args, &c).await;
+    let advised = out.content.split('`').find(|s| s.contains("CONDITION")).expect("a command is advised").to_string();
+    for (condition, ran) in [("false", false), ("true", true)] {
+        let line = advised.replace("CONDITION", condition).replace("COMMAND", "touch ran.txt");
+        let out = Bash.run(json!({"command": line, "timeout": 20}), &c).await;
+        assert!(!out.content.contains("timed out after"), "{line}: {}", out.content);
+        assert_eq!(d.path().join("ran.txt").exists(), ran, "{line}: {}", out.content);
+    }
+}
+
 #[tokio::test]
 async fn a_message_of_the_person_releases_the_wait() {
     if !posix() {

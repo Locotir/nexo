@@ -95,10 +95,13 @@ impl Tool for Bash {
             return ToolOutput::error("bash: `command` is required");
         };
         if bool_arg(&args, "background") && str_arg(&args, "wait_until").is_some() {
-            return ToolOutput::error(
+            // nothing limits a job, so the wait it is told to make has a limit of its own
+            let cap = int_arg(&args, "timeout").unwrap_or(DEFAULT_TIMEOUT_S).clamp(1, MAX_TIMEOUT_S);
+            return ToolOutput::error(format!(
                 "bash: not run. `wait_until` does not work with `background: true`. Leave `background` out, or put the \
-                 wait in the command itself: `until CONDITION; do sleep 1; done; COMMAND`",
-            );
+                 wait in the command itself: `{}`",
+                wait_command(cfg!(target_os = "macos"), cap, "CONDITION", " && COMMAND")
+            ));
         }
         if bool_arg(&args, "detach") {
             if !bool_arg(&args, "background") {
