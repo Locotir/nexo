@@ -41,6 +41,10 @@ fn a_test_of_a_file_or_a_value_is_a_read_unless_it_could_run_something() {
         "[ -e a ] && rm a",
         r#"[ "${o:=-v}" "a[\$${e}(touch x)]" ]"#,
         r#"[ $e-v "a[\$$e(touch x)]" ]"#,
+        r#"ls 'a[$(touch y)]'; [ "$e-v" "$_" ]"#,
+        r#"ls 'a[$(touch y)]'; [ "$_" -eq 1 ]"#,
+        r#"ls '[$(touch y)]'; [ "a$_" -eq 1 ]"#,
+        "[ \"a$BASH_\\\nCOMMAND\" -eq 1 ]",
     ]);
 }
 
@@ -68,6 +72,38 @@ fn an_expansion_that_evaluates_or_assigns_is_not_a_read() {
 }
 
 #[test]
+fn a_command_behind_a_quote_the_shell_reads_another_way_is_not_a_read() {
+    all_ask(&[
+        r#"cat "${x:-"'"}" ; touch y ; cat "${x:-"'"}""#,
+        r#"cat "${x:-\}"'"}" ; touch y ; cat "'""#,
+        r"cat $$'\' ; touch y ; cat '\'",
+    ]);
+    all_read(&[r#"cat "${x:-a}" "it's" /tmp/$$"#, r#"cat "${x//\"/}""#]);
+}
+
+#[test]
+fn a_variable_in_a_sed_script_is_not_a_read() {
+    all_ask(&[
+        r#"ls 'x/e touch y #'; sed -n "/$_/p" f"#,
+        r#"sed -n "/$x/p" f"#,
+        r#"sed -n -e "/$x/p" f"#,
+        "sed -n -e/$x/p f",
+        "sed -n --expression=$x f",
+        // empty, it leaves the next word as the script
+        "sed -n $p 'w out'",
+        "sed -n -- $p 'w out'",
+        "sed -n -e $p 'w out'",
+    ]);
+    all_read(&[
+        r#"sed -n 1p "$f""#,
+        "sed -n -e 1p $DIR/f",
+        "sed -n -- 1p $f",
+        r#"sed -n "\$p" f"#,
+        r#"sed -n '/^a$/,$p' "$HOME/f""#,
+    ]);
+}
+
+#[test]
 fn an_option_that_a_variable_hides_is_not_a_read() {
     all_ask(&[
         "find . $e-delete",
@@ -81,8 +117,28 @@ fn an_option_that_a_variable_hides_is_not_a_read() {
         "sed -n p $e-i f",
         "git log $e--output=f",
         "file $e-C f",
+        "ls '. -delete'; find ./$_",
+        "find . -name x$PS4-delete",
+        "find . -name x$PS4$e-delete",
+        "find . -name x$PS4\"$e-delete\"",
+        "find . $BASH_EXECUTION_STRING",
+        "find . -delete$e",
+        r#"find . "${x%a}""#,
+        r#"rg -"$e"-pre=sh x"#,
+        r#"rg --pre$e sh x"#,
+        "rg --$e x",
+        r#"rg "-i${x:-z}" x a.gz"#,
+        r#"git log "--format=%${x:-GS}""#,
+        r#"git log --format=%$e'GS'"#,
     ]);
     all_read(&[
+        r#"rg x "${DIR:-src}" "${T:-}""#,
+        "rg -A$N x src",
+        "rg '$foo->bar' src",
+        "rg '^a$|^-b$' src",
+        r#"rg "a$|b$" src"#,
+        r#"git log --since="$D" -n$N "$a..$b" origin/$c"#,
+        r#"find "$HOME/log-$n-old" "src/${f%.rs}.ts" $DIR/src"#,
         r#"find "$HOME" -name x"#,
         r#"find "$HOME/src" "${PWD}/a-b" -type f"#,
         "rg 'x$' src",

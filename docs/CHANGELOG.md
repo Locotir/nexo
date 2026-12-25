@@ -57,7 +57,7 @@ dates; newest first.
 ### Fixed
 - The rule offered with "allow always" covers the command it is offered for: a command without arguments and a line of several commands were asked about again. A line no pattern can cover is offered word for word, and its rule tells spaces inside quotes apart.
 - A deny rule such as `bash(cat *)` also holds for a command that only reads; it was passed over.
-- A command that reads but holds an expansion that assigns or evaluates (`${x:=..}`, `${x:1}`, `$[..]`), or a variable that may hide an option (`find . $e-delete`), is asked about like any other command.
+- A command that reads but holds an expansion that assigns or evaluates (`${x:=..}`, `${x:1}`, `$[..]`), a quote inside `"${..}"`, a variable in a `sed` script or one that may hide an option (`find . $e-delete`), is asked about like any other command. Saved allow rules no longer cover such an expansion or quote (`git log "${x:0:7}"` with `bash(git *)`), nor an option hidden like that from `git`, `find` or `env`.
 - A `wait_until` shows what its condition answered, and a message of yours ends the wait.
 - A background command that ends and leaves a process running says under which job it goes on, and that process is shown as `ended`, not as failed, when it stops.
 - A stored login (Claude, ChatGPT, xAI) whose renewal fails for a moment no longer ends the turn, pauses the goal or stops the sub-agents: nexo waits, says so and asks again, within the usual retries. The login is renewed five minutes before its token expires, and the token is used while it still works.

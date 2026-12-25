@@ -57,6 +57,10 @@ fn allow_rules_ask_for_what_the_parser_cannot_vouch_for() {
         "git log \"${x@P}\"",
         "git log \"${x:=a[\\$(touch y)]}\" \"${HOME:x}\"",
         "git log \"$\\\n(touch y)\"",
+        // a quote, and the pair `$$`, that would hide the command after them
+        r#"git log "${x:-"'"}" ; touch y ; git log "${x:-"'"}""#,
+        r"git log $$'\' ; touch y ; git log '\'",
+        "git $e-c alias.z='!touch y' z",
         "git log $(id)",
         "git log \"`id`\"",
         // options that run code
@@ -73,6 +77,10 @@ fn allow_rules_ask_for_what_the_parser_cannot_vouch_for() {
     for (rule, cmd) in [
         ("bash(find *)", "find . -exec rm {} ;"),
         ("bash(find *)", "find . -name x -delete"),
+        ("bash(find *)", "find . $e-delete"),
+        ("bash(find *)", "find . ${e}-delete"),
+        ("bash(find *)", "find . -name x$PS4-delete"),
+        ("bash(env *)", "env $e-S 'rm x'"),
         ("bash(xargs *)", "xargs rm"),
         ("bash(env *)", "env -S 'rm -rf x'"),
         ("bash(env *)", "env -iS'rm x'"),
@@ -92,6 +100,8 @@ fn allow_rules_ask_for_what_the_parser_cannot_vouch_for() {
         ("bash(cargo test*)", "cargo test 2>/dev/null"),
         ("bash(ls*)", "ls | ls -l"),
         ("bash(find *)", "find . -name '*.rs'"),
+        ("bash(find *)", "find \"$HOME/a\" ${DIR:-src} -name \"*$x-*\""),
+        ("bash(git *)", "git commit -m \"fix $a-$b\" --author=\"$who\""),
         ("bash(env *)", "env FOO=S cargo"),
     ] {
         assert_eq!(decide_bash(rule, "bash(nothing)", cmd), Decision::Allow, "{rule} {cmd}");
@@ -704,10 +714,14 @@ fn deny_rules_hold_for_words_the_lexer_cannot_know() {
         "x='$(rm -rf y)'; : ${x@P}",
         "echo 'open ; rm x",
         "bash -c '$\"ls\" x'",
+        r#"cat "${x:-"'"}" ; rm y ; cat "${x:-"'"}""#,
+        r"cat $$'\' ; rm y ; cat '\'",
     ] {
         assert!(matches!(decide_bash("bash", "bash(rm *)", cmd), Decision::Deny(_)), "{cmd}");
     }
     assert_eq!(decide_bash("bash", "bash(rm *)", "echo \"\\$\" ; ls y"), Decision::Allow);
+    // a quote in a substitution inside `"${..}"` is an everyday line, not an unknown word
+    assert_eq!(decide_bash("bash", "bash(rm *)", "cd \"${D:-$(dirname \"$0\")}\""), Decision::Allow);
 }
 
 #[test]

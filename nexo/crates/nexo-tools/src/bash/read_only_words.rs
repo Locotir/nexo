@@ -10,31 +10,36 @@ pub(super) fn only_looks(command: &str) -> bool {
 /// of what it runs, so none of its commands is a read.
 pub(super) fn looks_only_in(kind: &str, command: &str) -> bool {
     kind != "powershell"
-        && command_words(command).is_some_and(|segs| !segs.is_empty() && segs.iter().all(|s| reads_only(s)))
+        && commands(command).is_some_and(|cs| !cs.is_empty() && cs.iter().all(|c| reads_only(&c.words, c)))
 }
 
 /// The words of each part of the pipeline or list of `command`, split the way a shell would for plain
 /// text, and nothing run or expanded. `None` for a command that redirects to a file, groups, or
-/// substitutes (`$(...)`, backticks) or evaluates (`${x:=..}`, `$[..]`), leaves a quote open, or holds a `$".."` (bash and a plain `sh` give it
-/// different words): its words say too little to judge.
+/// substitutes (`$(...)`, backticks) or evaluates (`${x:=..}`, `$[..]`), leaves a quote open, or holds a `$".."`
+/// (bash and a plain `sh` give it different words): its words say too little to judge.
 /// A `2>&1` or a write into `/dev/null` after the last word writes no file, so it is left out.
 pub fn command_words(command: &str) -> Option<Vec<Vec<String>>> {
+    Some(commands(command)?.into_iter().map(|c| c.words).collect())
+}
+
+/// The commands [`command_words`] gives the words of.
+fn commands(command: &str) -> Option<Vec<Cmd>> {
     use nexo_core::shell::{lex, End};
     let lx = lex(command, true);
     if lx.open_quote || !lx.substs.is_empty() || lx.evaluates || lx.braces || lx.bad_heredoc || lx.locale {
         return None;
     }
-    let mut segs = Vec::new();
-    for c in &lx.cmds {
+    let mut found = Vec::new();
+    for c in lx.cmds {
         let writes_nothing = c.redirects.iter().all(|r| r.at == c.words.len() && throws_away(r));
         if !writes_nothing || c.heredoc.is_some() || matches!(c.end, End::Amp | End::Open | End::Close) {
             return None;
         }
         if !c.words.is_empty() {
-            segs.push(c.words.clone());
+            found.push(c);
         }
     }
-    Some(segs)
+    Some(found)
 }
 
 /// `2>&1`, or output sent into `/dev/null` itself (not `/dev/nullx`).
@@ -43,6 +48,7 @@ fn throws_away(r: &nexo_core::shell::Redirect) -> bool {
     (r.fd.as_deref() == Some("2") && r.op == ">&" && to == Some("1")) || (r.writes() && to == Some("/dev/null"))
 }
 
+use nexo_core::shell::Cmd;
 use nexo_dbg::{dbg_class, DbgClass};
 
 /// Whether a command line holds a `nexo dbg` command that writes into a program or attaches to a process.
@@ -64,18 +70,18 @@ pub fn changes_a_program(tool: &str, args: &serde_json::Value) -> bool {
     dbg_changes(command)
 }
 
-/// One command (its words) of the reading kind.
-pub(super) fn reads_only(words: &[String]) -> bool {
+/// One command of the reading kind: `words` are those of `cmd`, or the same ones under another name (`nexo re`).
+fn reads_only(words: &[String], cmd: &Cmd) -> bool {
     let args = &words[1..];
     match words[0].as_str() {
         "cat" | "head" | "tail" | "grep" | "egrep" | "fgrep" | "ls" | "wc" | "stat" => true,
-        // bash runs a `$(..)` inside the subscript `-v` is given (some shells inside any number), quoted or not, and a
-        // variable may hold back a part of either: no subscript, no parenthesis
+        // what follows can write or run something through an option, or through a `$(..)` in a word of `[`
+        _ if cmd.hides_option() => false,
+        // bash runs a `$(..)` inside the subscript `-v` is given (some shells inside any number), quoted or not: no
+        // subscript and no parenthesis in the words, and no variable that holds a word of the line (refused above)
         "[" | "test" => {
             !args.iter().any(|w| w == "-v" || w.contains("@P") || (w != "]" && w.contains(['[', '(', '`'])))
         }
-        // the programs below have options that write or run something
-        _ if args.iter().any(|w| hides_option(w)) => false,
         // `--pre` and `--hostname-bin` run the program they name (`--pre-glob` picks the files `--pre` gets),
         // and `-z` runs the decompressors (`gzip`, `xz`, ...)
         "rg" => !args.iter().any(|w| {
@@ -94,7 +100,7 @@ pub(super) fn reads_only(words: &[String]) -> bool {
         "nexo" if words.get(1).map(String::as_str) == Some("re") => {
             let mut as_bin = words.to_vec();
             as_bin[1] = "bin".into();
-            words.len() == 2 || reads_only(&as_bin) || dbg_class(&words[2..]) == DbgClass::Control
+            words.len() == 2 || reads_only(&as_bin, cmd) || dbg_class(&words[2..]) == DbgClass::Control
         }
         "nexo" => {
             words.get(1).map(String::as_str) == Some("bin")
@@ -120,7 +126,7 @@ pub(super) fn reads_only(words: &[String]) -> bool {
                     )
                 ) || (words.get(2).map(String::as_str) == Some("crypto") && !words.iter().any(|w| w == "--save")))
         }
-        "sed" => sed_prints(args),
+        "sed" => sed_prints(cmd),
         "find" => !args.iter().any(|w| {
             matches!(
                 w.as_str(),
@@ -137,31 +143,6 @@ pub(super) fn reads_only(words: &[String]) -> bool {
         }
         _ => false,
     }
-}
-
-/// Whether a variable in `word` may leave an option there that the word does not show: `$e-delete` is `-delete` when
-/// `e` is empty, `-del$e` may end in anything, `$_` is the last word of the command before, `$IFS` splits the word. A
-/// quoted `'$x-y'` looks the same here: it asks.
-fn hides_option(word: &str) -> bool {
-    if word.contains("$IFS") || word.contains("${IFS") {
-        return true;
-    }
-    if word.starts_with('-') {
-        return word.split('$').skip(1).any(|after| !after.is_empty());
-    }
-    let named = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    let mut rest = word;
-    while let Some(after) = rest.strip_prefix('$').filter(|a| !a.is_empty()) {
-        let (name, tail) = match after.strip_prefix('{') {
-            Some(inside) => inside.split_once('}').unwrap_or(("", "")),
-            None => after.split_at(after.find(|c| !named(c)).unwrap_or(after.len())),
-        };
-        if name.is_empty() || name == "_" || !name.chars().all(named) {
-            return true;
-        }
-        rest = tail;
-    }
-    rest.len() < word.len() && rest.starts_with('-')
 }
 
 /// Whether `word` is the long option `name`, alone or with its value (`--pre`, `--pre=sh`).
@@ -184,21 +165,31 @@ fn short_has(word: &str, letters: &[char]) -> bool {
 /// `sed -n` whose every script only prints lines ([`prints_lines`]): each `-e` (or `--expression`) or, without
 /// one, the first word that is not an option. An option after that word is not a read: GNU sed moves it in front,
 /// BSD sed takes it for a file, so the two would run different scripts. `-i` writes the files, `-f` reads a script
-/// this does not see, and an option not named here may take the next word as its value: none of them is a read.
-fn sed_prints(args: &[String]) -> bool {
+/// this does not see, and an option not named here may take the next word as its value: none of them is a read. Nor is a
+/// variable where a script may be: it could bring a command, and when empty the next word is the script.
+fn sed_prints(cmd: &Cmd) -> bool {
     let (mut quiet, mut scripts, mut operands) = (false, Vec::new(), Vec::new());
-    let mut it = args.iter();
-    while let Some(w) = it.next() {
+    let mut it = cmd.words.iter().enumerate().skip(1);
+    while let Some((i, w)) = it.next() {
+        if cmd.expands(i) && (w.starts_with('-') || (scripts.is_empty() && operands.is_empty())) {
+            return false;
+        }
         let attached = w.strip_prefix("--expression=").or_else(|| w.strip_prefix("-e").filter(|s| !s.is_empty()));
         match w.as_str() {
-            "--" => operands.extend(it.by_ref()),
+            "--" => {
+                let rest: Vec<_> = it.by_ref().collect();
+                if scripts.is_empty() && operands.is_empty() && rest.first().is_some_and(|(i, _)| cmd.expands(*i)) {
+                    return false;
+                }
+                operands.extend(rest.into_iter().map(|(_, w)| w));
+            }
             _ if w.starts_with('-') && w != "-" && !operands.is_empty() => return false,
             "-n" | "--quiet" | "--silent" => quiet = true,
             "-E" | "-r" | "-s" | "-z" | "-u" | "--regexp-extended" | "--separate" | "--null-data" | "--unbuffered"
             | "--posix" | "--sandbox" => {}
             "-e" | "--expression" => match it.next() {
-                Some(s) => scripts.push(s.as_str()),
-                None => return false,
+                Some((i, s)) if !cmd.expands(i) => scripts.push(s.as_str()),
+                _ => return false,
             },
             _ if attached.is_some() => scripts.extend(attached),
             _ if w.starts_with('-') && w != "-" => return false,

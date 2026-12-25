@@ -2,9 +2,10 @@
 
 /// The simple commands of a shell line, split on `;`, `&&`, `||`, `|`, `&`, newlines and parentheses
 /// outside quotes, and whether it is more than the parser can vouch for: a substitution (`$(..)`,
-/// backticks, `<(..)`) that runs something else, an ANSI-C or locale string (`$'..'`, `$".."`), a quote left open, a `${..}` with an `@`
-/// operator (`${x@P}` runs what it expands), or a redirection that writes a file other than
-/// `/dev/null`. With `subst` the substitutions are split out as commands too (for deny rules).
+/// backticks, `<(..)`) that runs something else, an ANSI-C or locale string (`$'..'`, `$".."`), a quote
+/// left open or inside a `"${..}"`, an expansion that evaluates or has an `@` operator (`${x@P}` runs what
+/// it expands), or a redirection that writes a file other than `/dev/null`. With `subst` the substitutions
+/// are split out as commands too (for deny rules).
 pub(super) fn simple_commands(cmd: &str, subst: bool) -> (Vec<String>, bool) {
     use nexo_core::shell::{lex, End, Redirect};
     let lx = lex(cmd, false);
@@ -215,13 +216,15 @@ pub(super) fn unwrap_command(ws: Vec<String>) -> (Vec<String>, Vec<String>, bool
 
 /// A simple command whose options make its program run other code or delete what it finds, so an
 /// allow rule for the program does not cover it: `git -c alias.x='!sh'`, `find -exec`, `xargs`,
-/// `env -S`.
+/// `env -S`, or for `git`, `find` and `env` an option that a variable may hide (`find . $e-delete`).
 pub(super) fn runs_code(part: &str) -> bool {
+    let hidden = nexo_core::shell::lex(part, false).cmds.iter().any(|c| c.hides_option());
     let ws = words(part);
     let mut it = ws.iter().map(String::as_str).skip_while(|w| is_assignment(w));
     let Some(prog) = it.next() else { return false };
     let rest: Vec<&str> = it.collect();
     match basename(prog) {
+        "git" | "find" | "env" if hidden => true,
         "git" => {
             // options before the subcommand: `-c` and `--config-env` set config, which can name programs
             let mut global = rest.iter();
