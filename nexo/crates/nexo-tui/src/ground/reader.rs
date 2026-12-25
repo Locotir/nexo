@@ -47,6 +47,10 @@ pub(super) struct Reader {
     pub(super) asked: Instant,
     /// The end marks still to come.
     pub(super) ends: u8,
+    /// The background was asked for and has not come: it may come after the end mark.
+    pub(super) colour: bool,
+    /// No reading after this, whatever keeps coming.
+    pub(super) limit: Option<Instant>,
 }
 
 impl Reader {
@@ -63,12 +67,12 @@ impl Reader {
     pub(super) fn on(fd: RawFd, tty: Option<std::fs::File>) -> Reader {
         let now = Instant::now();
         let (got, ready) = (Vec::new(), VecDeque::new());
-        Reader { fd, _tty: tty, got, last: now, ready, asked: now, ends: 1 }
+        Reader { fd, _tty: tty, got, last: now, ready, asked: now, ends: 1, colour: false, limit: None }
     }
 
     /// Whether every answer has come, and all that was read is handed on.
     pub(super) fn done(&self) -> bool {
-        self.ends == 0 && self.ready.is_empty()
+        self.ends == 0 && !self.colour && self.ready.is_empty()
     }
 
     /// Whether what came last is not whole: it may be the start of an answer.
@@ -99,8 +103,10 @@ impl Reader {
     /// The next thing the terminal sent, one byte at a time: what follows the end of the answers is left for crossterm.
     pub(super) fn next(&mut self, until: Instant) -> Heard {
         let heard = self.hear(until);
-        if heard == Heard::End {
-            self.ends = self.ends.saturating_sub(1);
+        match heard {
+            Heard::End => self.ends = self.ends.saturating_sub(1),
+            Heard::Ground(_) => self.colour = false,
+            _ => {}
         }
         heard
     }
@@ -114,7 +120,11 @@ impl Reader {
             if self.in_answer() {
                 left = left.max(PAUSE.saturating_sub(self.last.elapsed()));
             }
-            if !crate::terminal::readable_within(self.fd, left) {
+            if let Some(limit) = self.limit {
+                left = left.min(limit.saturating_duration_since(Instant::now()));
+            }
+            let over = self.limit.is_some_and(|l| Instant::now() >= l);
+            if over || !crate::terminal::readable_within(self.fd, left) {
                 return Heard::Quiet;
             }
             let mut byte = 0u8;

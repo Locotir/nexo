@@ -205,3 +205,21 @@ fn a_started_answer_is_waited_for_and_a_lone_esc_is_a_key_once_none_can_come() {
     assert_eq!(r.give_up().map(Heard::Typed), Some(key(KeyCode::Char(']'), KeyModifiers::ALT)));
     assert_eq!(r.give_up(), None);
 }
+
+/// A key that is held, or an answer that drips in, does not hold the start.
+#[test]
+fn the_reading_ends_at_its_limit_though_bytes_keep_coming() {
+    let line = Line::new();
+    line.put(&[b'a'; 4096]);
+    let mut r = Reader::on(line.0[0], None);
+    let t = Instant::now();
+    r.limit = Some(t);
+    assert_eq!(r.next(t + Duration::from_secs(5)), Heard::Quiet);
+    // in the middle of an answer too, where a pause is waited for otherwise
+    let line = Line::new();
+    line.put(b"\x1b]1");
+    let mut r = Reader::on(line.0[0], None);
+    r.limit = Some(Instant::now() + Duration::from_millis(100));
+    assert_eq!(r.next(t), Heard::Quiet);
+    assert!(t.elapsed() < PAUSE, "{:?}", t.elapsed());
+}
