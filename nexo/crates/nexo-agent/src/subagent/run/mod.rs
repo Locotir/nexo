@@ -221,7 +221,7 @@ pub(super) fn stopped(messages: &[Message]) -> String {
     format!("stopped{}", progress(messages, usize::MAX, 0))
 }
 
-/// The answer to a call the person's stop came before: the text the main turn gives such a call, so the call
+/// The answer to a call the person's stop came before (it never started): the text the main turn gives such a call, so the call
 /// and its result still pair up.
 fn interrupted() -> ToolOutput {
     ToolOutput::error("The call did not run: interrupted by the person.")

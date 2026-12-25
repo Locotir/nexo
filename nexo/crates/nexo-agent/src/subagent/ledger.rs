@@ -213,7 +213,7 @@ fn ended(answer: Option<&(String, bool)>) -> String {
     if text.contains("\n\n[killed: timed out after") {
         return "timed out".into();
     }
-    if text.contains("\n\n[cancelled]") {
+    if text.contains("\n\n[cancelled]") || text == "interrupted by the person" {
         return "stopped".into();
     }
     if let Some(i) = text.find("\n\n[killed by a signal") {

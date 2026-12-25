@@ -82,7 +82,7 @@ pub fn well_formed(messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
             um.content = keep;
         }
         for (id, name) in calls.iter().zip(&found).filter(|(_, f)| !**f).map(|(c, _)| c) {
-            fixes.push(format!("the call {id} ({name}) had no result; it is answered as not run"));
+            fixes.push(format!("the call {id} ({name}) had no result; it may have run, and its answer says so"));
             taken.push(Part::ToolResult {
                 call_id: id.clone(),
                 name: Some(name.clone()),

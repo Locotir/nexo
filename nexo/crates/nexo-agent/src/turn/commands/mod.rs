@@ -1,6 +1,7 @@
 //! Part of the agent loop; see the parent module.
 
 use super::*;
+use nexo_core::message::NO_RESULT;
 
 mod projects;
 mod rewind;
@@ -143,8 +144,9 @@ pub(super) fn install_session(st: &mut State, session: Session) {
 }
 
 /// A session that stopped between its last calls and their results (closed, killed, cut off): the
-/// calls are answered as not run, and the answer is saved, so the history goes on as every protocol
-/// takes it instead of failing each request after.
+/// calls are answered with the output that was saved for them, or with [`NO_RESULT`] (a kill can come after the
+/// tool ran), and the answer is saved, so the history goes on as every protocol takes it instead of failing each
+/// request after.
 pub(super) fn close_open_calls(st: &mut State) {
     let calls: Vec<(String, String, Value)> = match st.history.last() {
         Some(m) if m.role == Role::Assistant => {
@@ -156,16 +158,33 @@ pub(super) fn close_open_calls(st: &mut State) {
         repair_history(st);
         return;
     }
-    let msg = Message::tool_results(cancelled_results(&calls, "the session ended before the tools ran"));
+    let mut lost = 0;
+    let archive = nexo_core::paths::cache_dir().join("intake");
+    let results = calls.iter().map(|(id, name, _)| {
+        // an empty one can be a line whose text went with a result that is damaged: that is no answer
+        let saved = st.session.outputs().get(id).filter(|o| !o.content.is_empty());
+        lost += usize::from(saved.is_none());
+        let text = saved.map_or(NO_RESULT, |o| o.content.as_str());
+        // a long one is bounded as when a call ends
+        let capped = crate::intake::cap_at_intake(name, text, &archive, crate::intake::DEFAULT_CAP_CHARS);
+        Part::ToolResult {
+            call_id: id.clone(),
+            name: Some(name.clone()),
+            content: vec![Part::text(capped.unwrap_or_else(|| text.to_string()))],
+            is_error: saved.is_none_or(|o| o.is_error),
+        }
+    });
+    let msg = Message::tool_results(results.collect());
     st.history.push(msg.clone());
     let _ = st.session.append(&msg);
     saving(st);
-    let n = calls.len();
-    notice(
-        &st.events,
-        Level::Info,
-        format!("{n} tool call(s) left open when the session ended are answered as not run"),
-    );
+    if lost > 0 {
+        notice(
+            &st.events,
+            Level::Warn,
+            format!("the session ended before the result of {lost} tool call(s) was saved: they may have run, so check before repeating them"),
+        );
+    }
     repair_history(st);
 }
 

@@ -157,7 +157,7 @@ fn a_well_formed_history_comes_back_as_it_is() {
 }
 
 #[test]
-fn a_call_with_no_result_is_answered_as_not_run() {
+fn a_call_with_no_result_is_answered_as_one_that_may_have_run() {
     // the session stopped between the calls and their results
     let ms = vec![Message::user("go"), calls(&["a", "b"])];
     let (out, fixes) = well_formed(ms);
@@ -167,6 +167,10 @@ fn a_call_with_no_result_is_answered_as_not_run() {
     assert!(out[2].content.iter().all(|p| matches!(p, Part::ToolResult { is_error: true, content, .. }
         if result_text(content) == NO_RESULT)));
     assert_eq!(fixes.len(), 2, "{fixes:?}");
+    // the program can have been killed after the call ran: neither the model nor the person is told it did not
+    for said in fixes.iter().map(String::as_str).chain([NO_RESULT]) {
+        assert!(said.contains("may have run") && !said.contains("not run"), "{said}");
+    }
     // one of two answered, and the next turn already begun
     let ms = vec![calls(&["a", "b"]), results(&["a"]), Message::assistant("so"), Message::user("more")];
     let (out, fixes) = well_formed(ms);

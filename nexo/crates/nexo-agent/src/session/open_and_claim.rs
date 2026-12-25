@@ -204,6 +204,8 @@ impl Session {
         let mut skipped = 0;
         // outputs whose line left the text to the tool-result message: filled in from it once the messages are read
         let mut bare = std::collections::BTreeSet::new();
+        // the calls whose output was saved after the last message
+        let mut since = std::collections::BTreeSet::new();
         // `race` lines are measurement events dropped below (`Line::Race`); a long session holds
         // tens of thousands of them. Skipping them by prefix before serde avoids deserializing a
         // `MaskEvent` (and the whole `Line` enum with preserve_order) only to throw it away.
@@ -315,12 +317,14 @@ impl Session {
                         if stop.as_deref().is_some_and(|l| message.text().starts_with(l)) {
                             stop = None;
                         }
+                        since.clear();
                         stamps.push(ts);
                         marks.push(looped);
                         messages.push(message)
                     }
                     Line::Stop { line, .. } => stop = Some(line),
                     Line::ToolOutput { call_id, output, result_chars, .. } => {
+                        since.insert(call_id.clone());
                         if result_chars.is_some() {
                             bare.insert(call_id.clone());
                         } else {
@@ -385,6 +389,13 @@ impl Session {
             }
         }
         fill_bare(&mut outputs, bare, &messages);
+        // a call that ends the file has no result yet: an output saved before it is of an older call (some servers
+        // use an id again), and must not be taken for its answer
+        if let Some(m) = messages.last() {
+            for (id, _, _) in m.tool_calls().filter(|(id, _, _)| !since.contains(*id)) {
+                outputs.remove(id);
+            }
+        }
         if is_note_title(&meta.title) {
             meta.title = first_words_title(&messages);
         }

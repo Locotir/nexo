@@ -674,11 +674,65 @@ async fn a_session_that_ended_between_a_call_and_its_result_goes_on() {
     let sent = &reqs[0].messages;
     assert!(nexo_core::message::is_well_formed(sent), "{sent:?}");
     assert!(matches!(&sent[2].content[0], Part::ToolResult { call_id, is_error: true, content, .. }
-        if call_id == "c1" && nexo_core::message::result_text(content).contains("the session ended before the tools ran")));
+        if call_id == "c1" && nexo_core::message::result_text(content) == nexo_core::message::NO_RESULT));
     r.stop().await;
     // the answer was saved: the session reads well formed from now on
     let s = nexo_agent::session::Session::open(&id).unwrap();
     assert!(nexo_core::message::is_well_formed(s.messages()));
+}
+
+/// The person's words, two calls in one reply, and the output of the first, which finished; the round never did.
+/// `killed`: the file as a kill leaves it, with nothing written on the way out. The results the model is sent on
+/// resume, and the notices the person reads.
+async fn resumed_after_a_finished_call(killed: bool) -> (Vec<(String, bool)>, Vec<String>) {
+    let d = test_tmpdir().unwrap();
+    data_dir();
+    let mut s = nexo_agent::session::Session::create(d.path(), "mock", "m1").unwrap();
+    s.append(&Message::user("push it")).unwrap();
+    let ask = |id: &str, command: &str| Part::tool_call(id, "bash", json!({ "command": command }));
+    s.append(&Message::new(Role::Assistant, vec![ask("c1", "git push"), ask("c2", "make")])).unwrap();
+    s.hold_output("c1", &ToolOutput::ok("pushed"));
+    let (id, path) = (s.id().to_string(), s.path().to_path_buf());
+    let at_the_kill = std::fs::read(&path).unwrap();
+    drop(s);
+    if killed {
+        std::fs::write(&path, at_the_kill).unwrap();
+    }
+    let client = Scripted::new(vec![Reply::Events(text("ok"))]);
+    let mut r = start(client.clone(), config(PermissionMode::Ask), Some(id), d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "go on".into(), attachments: vec![] });
+    let evs = r.turn().await;
+    let notices = evs.iter().filter_map(|e| match e {
+        AgentEvent::Notice { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    let notices = notices.collect();
+    let sent = client.requests().remove(0).messages;
+    let results = sent[2].content.iter().filter_map(|p| match p {
+        Part::ToolResult { content, is_error, .. } => Some((text_of_parts(content), *is_error)),
+        _ => None,
+    });
+    let results = results.collect();
+    r.stop().await;
+    (results, notices)
+}
+
+#[tokio::test]
+async fn a_kill_between_a_command_and_its_result_never_says_that_it_did_not_run() {
+    let (results, notices) = resumed_after_a_finished_call(true).await;
+    let unknown = (nexo_core::message::NO_RESULT.to_string(), true);
+    assert_eq!(results, [unknown.clone(), unknown]);
+    assert!(results[0].0.contains("may have run") && !results[0].0.contains("did not run"));
+    let said = notices.iter().find(|n| n.contains("2 tool call(s)")).expect("the person is told");
+    assert!(said.contains("may have run") && !said.contains("not run"), "{said}");
+}
+
+#[tokio::test]
+async fn a_command_whose_output_was_saved_gets_it_back_on_resume() {
+    let (results, notices) = resumed_after_a_finished_call(false).await;
+    assert_eq!(results, [("pushed".to_string(), false), (nexo_core::message::NO_RESULT.to_string(), true)]);
+    assert!(notices.iter().any(|n| n.contains("1 tool call(s)")), "{notices:?}");
 }
 
 /// A tool that writes, edits or runs at once; a path starting with `missing` makes it fail.

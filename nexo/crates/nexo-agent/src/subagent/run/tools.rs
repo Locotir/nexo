@@ -166,7 +166,9 @@ impl Run {
             tokio::select! {
                 o = t.run(args.clone(), ctx) => o,
                 _ = ctx.cancel.cancelled() => {
-                    return Done { out: interrupted(), args: args.clone(), summary, why, denied: false };
+                    // it had started: the words of the main turn, which do not say that it did not run
+                    let out = ToolOutput::error("interrupted by the person");
+                    return Done { out, args: args.clone(), summary, why, denied: false };
                 }
             }
         };

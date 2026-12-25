@@ -84,6 +84,8 @@ fn a_command_that_timed_out_was_stopped_or_has_no_result_says_so() {
     let m = log(&[&[
         ("bash", json!({"command": "sleep 99"}), "\n\n[killed: timed out after 120 s]", true),
         ("bash", json!({"command": "sleep 98"}), "x\n\n[cancelled]", true),
+        ("bash", json!({"command": "sleep 97"}), "interrupted by the person", true),
+        ("bash", json!({"command": "sleep 96"}), "The call did not run: interrupted by the person.", true),
         ("bash", json!({"command": "make\nmake install"}), "Started background job 4: `make`.", false),
     ]]);
     let mut m = m;
@@ -94,6 +96,8 @@ fn a_command_that_timed_out_was_stopped_or_has_no_result_says_so() {
         vec![
             "ran `sleep 99`: timed out",
             "ran `sleep 98`: stopped",
+            "ran `sleep 97`: stopped",
+            "ran `sleep 96`: could not run",
             "ran `make…`: started in the background",
             "ran `ls`: no result",
         ]

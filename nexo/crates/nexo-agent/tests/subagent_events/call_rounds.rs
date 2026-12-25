@@ -221,5 +221,16 @@ async fn a_stop_does_not_wait_for_a_read_that_ignores_it_nor_for_the_reads_start
     cancel.cancel();
     let out = tokio::time::timeout(Duration::from_secs(10), run).await.expect("the stop waited for a read").unwrap();
     assert!(out.is_error && out.content.contains("interrupted"), "{}", out.content);
+    // the calls had started: nothing says that they did not run
+    let subs = ctx.jobs.subs();
+    let items = subs.transcript(&subs.list()[0].id).unwrap().items;
+    let cut: Vec<&str> = items
+        .iter()
+        .filter_map(|i| match i {
+            SubItem::Result { id, output, .. } if id != "c2" => Some(output.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(cut, ["interrupted by the person"; 2]);
     assert_eq!(client.sub_count(), 1, "the next round was asked for after the stop");
 }

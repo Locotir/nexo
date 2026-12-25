@@ -2069,6 +2069,17 @@ fn an_output_still_held_when_the_session_is_let_go_is_written_whole() {
 }
 
 #[test]
+fn the_output_of_an_older_call_is_not_the_one_of_a_new_call_with_its_id() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = answered(d.path(), &ToolOutput::ok("first"), "first");
+    assert_eq!(Session::open_path(s.path()).unwrap().outputs()["c1"].content, "first");
+    // the server counts its ids from the start again, and nexo is killed before the second result is saved
+    s.append(&Message::new(Role::Assistant, vec![Part::tool_call("c1", "bash", serde_json::json!({"command": "ls"}))]))
+        .unwrap();
+    assert!(!Session::open_path(s.path()).unwrap().outputs().contains_key("c1"));
+}
+
+#[test]
 fn a_session_file_that_vanished_is_told_when_an_output_is_held_not_when_the_round_ends() {
     let d = tempfile::tempdir().unwrap();
     let mut s = Session::create_in(d.path(), Path::new("/p"), "mock", "m1").unwrap();

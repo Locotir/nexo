@@ -256,8 +256,10 @@ pub fn result_text(content: &[Part]) -> String {
     content.iter().filter_map(Part::as_text).collect::<Vec<_>>().join("\n")
 }
 
-/// The text of a result for a call that has none recorded.
-pub const NO_RESULT: &str = "The call did not run: no result was recorded.";
+/// The text of a result for a call that has none recorded. A program killed after the call ran leaves the same
+/// history as one killed before it, so this never says that the call did not run.
+pub const NO_RESULT: &str =
+    "No result of this call was saved. It may have run: check what it did before you run it again.";
 
 /// `content` as a list of parts, or as a plain string meaning one text part.
 mod string_or_parts {

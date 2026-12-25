@@ -906,7 +906,8 @@ On `● same prefix` and `● sent` the card adds an estimate of that output's c
 said, never silent: a `curator_spec` setting RACE cannot run or an
 unknown policy name shows a warning in the transcript and in the log. A history
 that stopped between a tool call and its result (a session closed or killed
-mid-step) is mended before it is sent: the missing result is represented as not run.
+mid-step) is mended before it is sent: the missing result says that the call may have
+run and must be checked before it is repeated.
 
 Savings per recording, live runs and the cache-aware simulation: [`docs/results.md`](../docs/results.md).
 
