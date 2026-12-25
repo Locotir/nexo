@@ -201,7 +201,7 @@ async fn a_stalled_renewal_lets_the_store_lock_go() {
     s.mock(|w, t| {
         w.method(POST).path("/oauth/token");
         t.status(200)
-            .delay(Duration::from_secs(6))
+            .delay(Duration::from_secs(10))
             .json_body(json!({"access_token": "at2", "refresh_token": "rt2", "expires_in": 3600}));
     });
     let dir = std::env::temp_dir().join(format!("nexo-login-stall-test-{}", std::process::id()));
@@ -220,7 +220,7 @@ async fn a_stalled_renewal_lets_the_store_lock_go() {
     let wrote = tokio::task::spawn_blocking(move || auth::remove_in(&st, "other")).await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(wrote.is_ok(), "{wrote:?}");
-    assert!(started.elapsed() < Duration::from_secs(4), "the lock was held {:?}", started.elapsed());
+    assert!(started.elapsed() < Duration::from_secs(7), "the lock was held {:?}", started.elapsed());
 }
 
 #[tokio::test]
@@ -372,9 +372,9 @@ async fn a_renewal_the_server_never_answers_fails_naming_the_login() {
     let s = MockServer::start();
     s.mock(|w, t| {
         w.method(POST).path("/oauth/token");
-        // longer than RENEWAL_LIMIT, which is one second under test
+        // longer than RENEWAL_LIMIT, which is four seconds under test
         t.status(200)
-            .delay(Duration::from_millis(2500))
+            .delay(Duration::from_secs(8))
             .json_body(json!({"access_token": "at2", "refresh_token": "rt2", "expires_in": 3600}));
     });
     let dir = std::env::temp_dir().join(format!("nexo-login-timeout-test-{}", std::process::id()));
@@ -385,7 +385,7 @@ async fn a_renewal_the_server_never_answers_fails_naming_the_login() {
     let e = prepare_in(&store, &at(&s), &cfg).await.unwrap_err();
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(e.kind, ErrorKind::Login);
-    for fact in ["codex", "did not answer", "1s"] {
+    for fact in ["codex", "did not answer", "4s"] {
         assert!(e.message.contains(fact), "{fact:?} missing from {:?}", e.message);
     }
 }

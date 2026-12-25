@@ -156,7 +156,8 @@ const MOMENT: Duration = if cfg!(test) { Duration::from_millis(200) } else { Dur
 
 /// The whole renewal request, inside the task that holds the store's lock: whatever the server does, the
 /// lock is let go within it, well before the others give up waiting for it (`Lock::WAIT`, 60s).
-pub(super) const RENEWAL_LIMIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(40) };
+/// Under test it still leaves Windows the two seconds it takes to give up on a closed port.
+pub(super) const RENEWAL_LIMIT: Duration = if cfg!(test) { Duration::from_secs(4) } else { Duration::from_secs(40) };
 
 /// How many renewals run. One goes on when the request that asked for it stopped waiting, and the server may
 /// have spent the old refresh token by then.
