@@ -164,10 +164,8 @@ fn the_card_says_which_key_holds_for_the_session_and_which_is_saved() {
 fn a_rule_too_long_for_the_card_keeps_the_end_that_says_how_much_it_covers() {
     let mut r = req();
     r.suggested_rules = vec![format!("bash(A={} cargo *)", "x".repeat(80)), format!("bash(cd a\n{})", "y".repeat(80))];
-    let rows: Vec<String> = Modal::permission_rules(&r, 40, &Theme::dark(), false)
-        .iter()
-        .map(crate::render::markdown::text_of)
-        .collect();
+    let rows: Vec<String> =
+        Modal::permission_rules(&r, 40, &Theme::dark(), false).iter().map(crate::render::markdown::text_of).collect();
     assert!(rows[0].ends_with("… *)") && rows[1].contains("cd a y") && rows[1].ends_with("…)"), "{rows:?}");
     assert!(rows.iter().all(|l| crate::render::wrap::width(l) == 40), "{rows:?}");
 }

@@ -275,7 +275,8 @@ mod tests {
 
     #[test]
     fn a_job_that_left_a_process_running_went_well_and_says_so() {
-        let row = "- job 1 `serve & echo up` done (exit 0; what it started runs on as job 2) after 10 ms, 1 lines of output";
+        let row =
+            "- job 1 `serve & echo up` done (exit 0; what it started runs on as job 2) after 10 ms, 1 lines of output";
         let r = parse_job_row(row).unwrap();
         assert!(r.ok && !r.brief && r.facts.contains("runs on as job 2") && !r.facts.contains("failed"), "{}", r.facts);
     }

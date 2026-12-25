@@ -1225,7 +1225,10 @@ async fn a_process_left_running_is_said_to_hold_the_output() {
     assert!(!r.info.status.running(), "{:?}", r.info.status);
     // nobody saw how it ended: neither done nor failed
     let note = c.jobs.note_ended(&[r.info]);
-    assert!(note.contains(" ended (its output closed;") && !note.contains("done") && !note.contains("failed"), "{note}");
+    assert!(
+        note.contains(" ended (its output closed;") && !note.contains("done") && !note.contains("failed"),
+        "{note}"
+    );
 
     // stopping the job stops the process the command left
     let out = Bash.run(json!({"command": "sleep 20 & echo $!", "timeout": 30}), &c).await;
