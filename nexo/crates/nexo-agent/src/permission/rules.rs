@@ -6,7 +6,7 @@ use globset::{Glob, GlobBuilder, GlobMatcher};
 use nexo_core::tool::ToolKind;
 use serde_json::Value;
 
-use super::bash::{deny_forms, runs_code, simple_commands};
+use super::bash::{deny_forms, read_forms, runs_code, simple_commands};
 use super::paths::{lexical, no_link_inside, path_forms, real_forms, resolved_pattern};
 
 /// `name` and the pattern of `name(pattern)`.
@@ -133,6 +133,9 @@ pub fn rule_matches_as(rule: &str, tool: &str, kind: ToolKind, args: &Value, cwd
         return true;
     }
     let Some(g) = glob(pattern) else { return false };
+    // a command that only looks is still a command to the rule that denies it (`bash(cat *)`)
+    let looks = deny && tool == "bash" && kind == ToolKind::Read;
+    let kind = if looks { ToolKind::Exec } else { kind };
     match (kind, target_of(kind, args)) {
         (ToolKind::Exec, Some(cmd)) => {
             let one = |c: &str| {
@@ -141,6 +144,10 @@ pub fn rule_matches_as(rule: &str, tool: &str, kind: ToolKind, args: &Value, cwd
                 g.is_match(c) || g.is_match(joined)
             };
             let cmd = cmd.trim();
+            if looks {
+                // its words are known, or it would not be a read: a rule has to name one of its commands
+                return one(cmd) || read_forms(cmd).iter().any(|p| one(p));
+            }
             if deny {
                 // each simple command also as the program would see it: quotes gone, wrappers
                 // (`sudo`, `env`, ...) skipped, `/bin/rm` as `rm`, and `bash -c '...'` read inside

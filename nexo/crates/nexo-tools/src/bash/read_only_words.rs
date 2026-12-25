@@ -69,8 +69,11 @@ pub(super) fn reads_only(words: &[String]) -> bool {
     let args = &words[1..];
     match words[0].as_str() {
         "cat" | "head" | "tail" | "grep" | "egrep" | "fgrep" | "ls" | "wc" | "stat" => true,
-        // bash runs a `$(..)` inside the subscript `-v` is given (some shells inside any number), quoted or not
-        "[" | "test" => !args.iter().any(|w| w == "-v" || w.contains("$(") || w.contains('`')),
+        // bash runs a `$(..)` inside the subscript `-v` is given (some shells inside any number), quoted or not, and
+        // what `${x@P}` expands
+        "[" | "test" => !args
+            .iter()
+            .any(|w| w == "-v" || w.contains("$(") || w.contains('`') || (w.contains("${") && w.contains('@'))),
         // `--pre` and `--hostname-bin` run the program they name (`--pre-glob` picks the files `--pre` gets),
         // and `-z` runs the decompressors (`gzip`, `xz`, ...)
         "rg" => !args.iter().any(|w| {

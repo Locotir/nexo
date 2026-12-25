@@ -572,6 +572,45 @@ fn a_wait_asks_only_for_what_is_not_allowed_yet_and_offers_the_rule_for_it() {
     assert!(policy(&["bash(curl *)"]).rules_to_offer("bash", ToolKind::Exec, &kept, &cwd()).is_empty());
 }
 
+/// What a policy with this one deny rule decides on a command of this kind, in the asking mode and in yolo.
+fn denied(deny: &str, kind: ToolKind, command: &str) -> [bool; 2] {
+    [PermissionMode::Ask, PermissionMode::Auto].map(|mode| {
+        let p = Policy { mode, allow: vec![], deny: vec![deny.into()] };
+        matches!(p.decide("bash", kind, &json!({ "command": command }), &cwd()), Decision::Deny(_))
+    })
+}
+
+#[test]
+fn a_deny_rule_holds_for_a_read_that_it_names() {
+    for (rule, cmd) in [
+        ("bash(cat *)", "cat f"),
+        ("bash(cat *)", "ls; cat f | head -n 3"),
+        ("bash(cat *)", "ls && 'cat'  f 2>/dev/null"),
+        ("bash(cat *)", "# Let's look\ncat f"),
+        ("bash(cat *)", "cat \"${a[@]}\""),
+        ("bash(grep 'a b' *)", "ls; grep 'a b' f"),
+        ("bash(cat * | head *)", "cat f | head -n 3"),
+        ("bash", "ls"),
+    ] {
+        assert!(nexo_tools::bash::command_words(cmd).is_some(), "{cmd}");
+        assert_eq!(denied(rule, ToolKind::Read, cmd), [true; 2], "{rule}: {cmd}");
+    }
+}
+
+#[test]
+fn a_deny_rule_leaves_a_read_that_it_does_not_name() {
+    for cmd in
+        ["# Let's look\nls", "ls # it's here", "# first; rm -rf x\nls", "grep \"${a[@]}\" f", "grep 'rm -rf x' f"]
+    {
+        assert!(nexo_tools::bash::command_words(cmd).is_some(), "{cmd}");
+        assert_eq!(denied("bash(rm -rf *)", ToolKind::Read, cmd), [false; 2], "{cmd}");
+    }
+    // what is not a read is judged as before: words that cannot be known are a match
+    for cmd in ["# Let's look\nmake", "echo \"${a[@]}\"", "ls; rm -rf x", "cat $(rm -rf x)"] {
+        assert_eq!(denied("bash(rm -rf *)", ToolKind::Exec, cmd), [true; 2], "{cmd}");
+    }
+}
+
 #[test]
 fn persists_a_rule_keeping_the_file() {
     let d = tempfile::tempdir().unwrap();

@@ -85,6 +85,14 @@ pub(super) fn deny_forms(cmd: &str, depth: usize, out: &mut Vec<String>) -> bool
     forms(cmd, depth, out, false)
 }
 
+/// The simple commands of a line that only looks, each as written and as its words: read the way the check that
+/// called it a read does (`command_words`), so a comment is no command and an apostrophe in it opens no quote.
+pub(super) fn read_forms(cmd: &str) -> Vec<String> {
+    let lx = nexo_core::shell::lex(cmd, true);
+    let commands = lx.cmds.iter().filter(|c| !c.words.is_empty());
+    commands.flat_map(|c| [lx.text(c.span.clone()).trim().to_string(), c.words.join(" ")]).collect()
+}
+
 /// The forms the hard floor looks at: the line, then each simple command as written and as its program sees it
 /// (wrappers and shell keywords skipped), with the words quoted again so a `;` inside a quoted word does not
 /// split into a second command the line never ran.

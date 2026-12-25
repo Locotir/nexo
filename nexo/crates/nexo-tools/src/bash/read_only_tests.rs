@@ -36,6 +36,7 @@ fn a_test_of_a_file_or_a_value_is_a_read_unless_it_could_run_something() {
         "[ 'a[$(touch x)]' -eq 1 ]",
         "[ 'a[`touch x`]' -eq 1 ]",
         "[ \"$(touch x)\" ]",
+        "[ \"${x@P}\" = a ]",
         "[ a > b ]",
         "[ -e a ] && rm a",
     ]);

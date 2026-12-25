@@ -176,9 +176,7 @@ impl Policy {
                 return Decision::Deny(format!("never run: {why}"));
             }
         }
-        // a command that only looks is still a command to the rule that denies it (`bash(cat *)`)
-        let denied_as = if tool == "bash" { ToolKind::Exec } else { kind };
-        if let Some(r) = self.deny.iter().find(|r| rule_matches_as(r, tool, denied_as, args, cwd, true)) {
+        if let Some(r) = self.deny.iter().find(|r| rule_matches_as(r, tool, kind, args, cwd, true)) {
             return Decision::Deny(format!("denied by rule `{r}`"));
         }
         // a note that saves a rule is a write to the instructions file: decided like one
