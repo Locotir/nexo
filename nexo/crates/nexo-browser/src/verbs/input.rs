@@ -130,6 +130,7 @@ impl Browser {
         let el = found.map_err(|_| Error::NotFound(target.to_string()))?;
         let input = upload::Input::read(el.call_js_fn(upload::BEFORE_JS, false).await?.result.value.as_ref());
         if let Some(why) = input.ok_or_else(|| unusable("not a file input"))?.refuses(&paths) {
+            let _ = el.call_js_fn(upload::DONE_JS, false).await;
             return Err(unusable(why));
         }
         let params = SetFileInputFilesParams::builder()
@@ -137,7 +138,10 @@ impl Browser {
             .backend_node_id(el.backend_node_id)
             .build()
             .map_err(Error::Config)?;
-        self.page().execute(params).await?;
+        if let Err(e) = self.page().execute(params).await {
+            let _ = el.call_js_fn(upload::DONE_JS, false).await;
+            return Err(e.into());
+        }
         let since = Instant::now();
         let got = loop {
             let answer = el.call_js_fn(upload::AFTER_JS, false).await.map_err(Error::from);

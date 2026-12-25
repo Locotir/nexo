@@ -182,10 +182,15 @@ impl RelayBrowser {
         let object = el.get("objectId").and_then(Value::as_str).ok_or_else(|| Error::NotFound(target.to_string()))?;
         let input = upload::Input::read(self.call_on(tab, object, upload::BEFORE_JS).await?.pointer("/result/value"));
         if let Some(why) = input.ok_or_else(|| unusable("not a file input"))?.refuses(&paths) {
+            let _ = self.call_on(tab, object, upload::DONE_JS).await;
             return Err(unusable(why));
         }
         let files: Vec<_> = paths.iter().map(|p| p.to_string_lossy()).collect();
-        self.inner.cdp(tab, "DOM.setFileInputFiles", json!({"files": files, "objectId": object})).await?;
+        let set = json!({"files": files, "objectId": object});
+        if let Err(e) = self.inner.cdp(tab, "DOM.setFileInputFiles", set).await {
+            let _ = self.call_on(tab, object, upload::DONE_JS).await;
+            return Err(e);
+        }
         let since = std::time::Instant::now();
         let got = loop {
             let answer = self.call_on(tab, object, upload::AFTER_JS).await;

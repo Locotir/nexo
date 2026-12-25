@@ -346,6 +346,7 @@ async fn upload_keys_and_raw_input() {
     let two = [file.clone(), second];
     assert_eq!(browser.upload("#many", &two).await.unwrap(), 2);
     assert!(browser.upload("#file", &two).await.unwrap_err().to_string().contains("it takes one file"));
+    assert_eq!(browser.eval(left).await.unwrap(), "0", "nor after files it does not take");
     let album = dir.path().join("album");
     std::fs::create_dir_all(album.join("in")).unwrap();
     std::fs::write(album.join("a.txt"), "a").unwrap();
