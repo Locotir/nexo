@@ -1,15 +1,15 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 PackageIdentifier: Locotir.nexo
-PackageVersion: 0.3.3
+PackageVersion: 0.3.4
 InstallerType: portable
 Commands:
 - nexo
 Installers:
 - Architecture: x64
-  InstallerUrl: https://github.com/Locotir/nexo/releases/download/v0.3.3/nexo-windows-x86_64.exe
-  InstallerSha256: 10B89E4D2B173B87FA044454EAF4A1AA1C1B08C924C8E9349330A95075334D21
+  InstallerUrl: https://github.com/Locotir/nexo/releases/download/v0.3.4/nexo-windows-x86_64.exe
+  InstallerSha256: A0EE21F80F1A25FADA9244D83C3F8881141C50472716E15C71EA426280F212CB
 - Architecture: arm64
-  InstallerUrl: https://github.com/Locotir/nexo/releases/download/v0.3.3/nexo-windows-aarch64.exe
-  InstallerSha256: 969CA57C139432B42AD84C5B5CB29D5B40C2B48D974267C98B9AD70FA558DCF2
+  InstallerUrl: https://github.com/Locotir/nexo/releases/download/v0.3.4/nexo-windows-aarch64.exe
+  InstallerSha256: 5E7ED2C1B870F2DA8CB21D47662D3C2C3AD700C2537C1413B31DD4B4D8D1EE99
 ManifestType: installer
 ManifestVersion: 1.6.0

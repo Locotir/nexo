@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 PackageIdentifier: Locotir.nexo
-PackageVersion: 0.3.3
+PackageVersion: 0.3.4
 PackageLocale: en-US
 Publisher: Locotir
 PublisherUrl: https://github.com/Locotir
