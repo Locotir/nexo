@@ -233,9 +233,9 @@ impl Session {
         enum Parsed {
             Skip,
             Usage(Box<UsageLine>),
-            Line(Box<Line>),
+            /// A line, and whether its display copy was damaged and left out.
+            Line(Box<Line>, bool),
             Bad,
-            Corrupt(anyhow::Error),
         }
         fn parse_one(b: &[u8]) -> Parsed {
             if b.starts_with(RACE) {
@@ -251,16 +251,18 @@ impl Session {
             }
             match serde_json::from_str::<Line>(l) {
                 Ok(mut line) => {
-                    // Inflate on the parsing workers too, but report errors in file order.
+                    // Inflate on the parsing workers too. The display is a copy for the screen: a damaged one costs
+                    // that copy, never the output nor the session.
+                    let mut damaged = false;
                     if let Line::ToolOutput { output, display_deflate, .. } = &mut line {
                         if let Some(data) = display_deflate.take() {
                             match recording::inflate_display(&data) {
                                 Ok(display) => output.display = display,
-                                Err(e) => return Parsed::Corrupt(e),
+                                Err(_) => damaged = true,
                             }
                         }
                     }
-                    Parsed::Line(Box::new(line))
+                    Parsed::Line(Box::new(line), damaged)
                 }
                 Err(_) => Parsed::Bad,
             }
@@ -292,10 +294,10 @@ impl Session {
         let cut_tail = cut_tail_start(&bytes);
         let size = bytes.len() as u64;
         drop(bytes);
+        skipped += parsed.iter().filter(|p| matches!(p, Parsed::Line(_, true))).count();
         for p in parsed {
             match p {
                 Parsed::Skip => {}
-                Parsed::Corrupt(e) => return Err(e),
                 Parsed::Bad => skipped += 1,
                 Parsed::Usage(u) => {
                     let UsageLine { tok_ratio, usage: u, cost_usd, kind, model } = *u;
@@ -311,7 +313,7 @@ impl Session {
                     usage += u;
                     cost += cost_usd;
                 }
-                Parsed::Line(line) => match *line {
+                Parsed::Line(line, _) => match *line {
                     Line::Message { message, ts, looped, .. } => {
                         // the request that carried the stop line took it
                         if stop.as_deref().is_some_and(|l| message.text().starts_with(l)) {

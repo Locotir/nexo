@@ -2352,6 +2352,32 @@ fn compressed_displays_round_trip_rewrite_rewind_fork_and_export() {
 }
 
 #[test]
+fn a_damaged_display_copy_does_not_stop_the_session_from_opening() {
+    let d = tempfile::tempdir().unwrap();
+    let text = "synthetic output line\n".repeat(2000);
+    let mut s = answered(d.path(), &ToolOutput::ok(&text).with_display(file_display(&text)), &text);
+    s.append(&Message::assistant("done")).unwrap();
+    let path = s.path().to_path_buf();
+    drop(s);
+    let good = std::fs::read_to_string(&path).unwrap();
+    let field = "\"display_deflate\":\"";
+    let at = good.find(field).unwrap() + field.len();
+    // not base64, base64 of something else, and a display of a kind this nexo does not know
+    let packed = |json: &str| {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(miniz_oxide::deflate::compress_to_vec(json.as_bytes(), 6))
+    };
+    let end = at + good[at..].find('"').unwrap();
+    for bad in ["*".to_string(), "/////w==".to_string(), packed(r#"{"kind":"from_the_future"}"#)] {
+        std::fs::write(&path, format!("{}{bad}{}", &good[..at], &good[end..])).unwrap();
+        let s = Session::open_path(&path).unwrap();
+        assert_eq!((s.messages().len(), s.skipped_lines()), (4, 1), "{bad}");
+        assert_eq!(s.outputs()["c1"].content, text, "the output itself is whole");
+        assert!(matches!(s.outputs()["c1"].display, ToolDisplay::Plain));
+    }
+}
+
+#[test]
 fn last_main_usage_survives_side_calls_resume_and_rewrite() {
     let d = tempfile::tempdir().unwrap();
     let mut s = Session::create_in(d.path(), Path::new("/project"), "mock", "model").unwrap();
