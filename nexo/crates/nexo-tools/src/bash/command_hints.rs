@@ -132,18 +132,44 @@ pub(super) fn wait_command(macos: bool, cap: u64, cond: &str, tail: &str) -> Str
 }
 
 /// Polls the shell condition `cond` about every 0.5 s for up to `timeout`. None once it succeeds
-/// (the command may run); otherwise the result to return at once: the condition never held, the
-/// call was cancelled, or the shell could not start. Plain polling, not inotify: it works the same
+/// (the command may run); otherwise the result to return at once, and the command does not run: the condition
+/// never held, the person wrote or stopped the call, or the shell could not start. What the last try answered
+/// is shown while it waits and said at the end. Plain polling, not inotify: it works the same
 /// for any condition and on every system, and half a second is no wait to speak of.
 pub(super) async fn wait_until(cond: &str, timeout: Duration, ctx: &ToolContext) -> Option<ToolOutput> {
     const EVERY: Duration = Duration::from_millis(500);
     let start = std::time::Instant::now();
+    let shown = one_line(cond, 200);
+    ctx.report(format!("waiting until `{shown}`"));
+    // a message of the person lets go of the wait, as it does of `jobs` with `wait`; the signal stays set for the
+    // round, so a try gets a second to answer: a condition that already holds still runs its command
+    let release = async {
+        match &ctx.detach {
+            Some(d) => d.wait().await,
+            None => std::future::pending().await,
+        };
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    tokio::pin!(release);
+    let mut answer = "no answer yet".to_string();
+    let mut reported = (String::new(), start);
+    let released = |answer: &str| {
+        let s = start.elapsed().as_secs();
+        ToolOutput::error(format!(
+            "[waited {s} s: wait released for the person's message; the condition did not hold yet (last try: {answer}) \
+             and the command did not run]"
+        ))
+    };
     loop {
         let mut last = Capture::new();
         let left = timeout.saturating_sub(start.elapsed()).max(Duration::from_secs(1));
-        match run_command(cond, &ctx.cwd, Some(left), &ctx.cancel, Some(&tmp_dir(&ctx.session_id)), |l| last.push(l))
-            .await
-        {
+        let tmp = tmp_dir(&ctx.session_id);
+        let end = tokio::select! {
+            biased;
+            end = run_command(cond, &ctx.cwd, Some(left), &ctx.cancel, Some(&tmp), |l| last.push(l)) => end,
+            _ = &mut release => return Some(released(&answer)),
+        };
+        match end {
             End::Exited(0) => return None,
             End::Cancelled => return Some(ToolOutput::error("[cancelled while waiting]")),
             End::Lost(e) => {
@@ -158,11 +184,19 @@ pub(super) async fn wait_until(cond: &str, timeout: Duration, ctx: &ToolContext)
                 let label = nexo_core::shell::shell().label();
                 return Some(ToolOutput::error(format!("{label}: cannot run the condition: {e}")));
             }
-            _ => {}
+            End::Exited(c) => answer = format!("exit {c}"),
+            End::Signalled(n) => answer = signal_words(n),
+            End::TimedOut => answer = "still running when the time was over".into(),
         }
         let waited = start.elapsed();
+        if reported.0 != answer || reported.1.elapsed() >= Duration::from_secs(10) {
+            ctx.report(format!("waiting until `{shown}`: {answer} after {} s", waited.as_secs()));
+            reported = (answer.clone(), std::time::Instant::now());
+        }
         if waited >= timeout {
-            let mut content = format!("[waited {} s: condition never held]", waited.as_secs());
+            let s = waited.as_secs();
+            let mut content =
+                format!("[waited {s} s: condition never held (last try: {answer}); the command did not run]");
             let out = last.text();
             if !out.trim().is_empty() {
                 content.push_str("\nlast output of the condition:\n");
@@ -173,6 +207,7 @@ pub(super) async fn wait_until(cond: &str, timeout: Duration, ctx: &ToolContext)
         tokio::select! {
             _ = tokio::time::sleep(EVERY.min(timeout - waited)) => {}
             _ = ctx.cancel.cancelled() => return Some(ToolOutput::error("[cancelled while waiting]")),
+            _ = &mut release => return Some(released(&answer)),
         }
     }
 }

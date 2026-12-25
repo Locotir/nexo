@@ -458,6 +458,58 @@ async fn a_condition_that_never_holds_is_reported_and_the_command_does_not_run()
 }
 
 #[tokio::test]
+async fn a_wait_shows_and_says_what_the_condition_answered() {
+    if !posix() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut c = ToolContext::new(d.path().to_path_buf());
+    c.progress = Some(tx);
+    let out = Bash.run(json!({"command": "touch ran.txt", "wait_until": "exit 7", "timeout": 1}), &c).await;
+    assert!(out.is_error && out.content.contains("last try: exit 7"), "{}", out.content);
+    assert!(out.content.contains("the command did not run") && !d.path().join("ran.txt").exists());
+    let mut lines = Vec::new();
+    while let Ok(p) = rx.try_recv() {
+        lines.push(p.line);
+    }
+    assert_eq!(lines.len(), 2, "one line at the start and one for a new answer: {lines:?}");
+    assert_eq!(lines[0], "waiting until `exit 7`");
+    assert!(lines[1].starts_with("waiting until `exit 7`: exit 7 after"), "{lines:?}");
+    // a condition that does not come back is not one that said no
+    let out = Bash.run(json!({"command": "true", "wait_until": "sleep 30", "timeout": 1}), &c).await;
+    assert!(out.content.contains("still running when the time was over"), "{}", out.content);
+}
+
+#[tokio::test]
+async fn a_message_of_the_person_releases_the_wait() {
+    if !posix() {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let mut c = ToolContext::new(d.path().to_path_buf());
+    let detach = nexo_core::jobs::Detach::default();
+    c.detach = Some(detach.clone());
+    // between two tries, and while a try hangs
+    for cond in ["false", "sleep 30"] {
+        detach.clear();
+        let t = std::time::Instant::now();
+        let run = Bash.run(json!({"command": "touch ran.txt", "wait_until": cond, "timeout": 60}), &c);
+        let out = tokio::join!(run, async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            detach.fire(nexo_core::jobs::DetachWhy::Message);
+        })
+        .0;
+        assert!(t.elapsed() < Duration::from_secs(10), "{cond}: {:?}", t.elapsed());
+        assert!(out.is_error && out.content.contains("released for the person"), "{cond}: {}", out.content);
+        assert!(!c.cancel.is_cancelled() && !d.path().join("ran.txt").exists(), "{cond}");
+    }
+    // the signal is still set: a condition that holds runs its command all the same
+    let out = Bash.run(json!({"command": "echo ran", "wait_until": "true"}), &c).await;
+    assert!(!out.is_error && out.content.contains("ran"), "{}", out.content);
+}
+
+#[tokio::test]
 async fn cancel_stops_the_wait() {
     if !posix() {
         return;
