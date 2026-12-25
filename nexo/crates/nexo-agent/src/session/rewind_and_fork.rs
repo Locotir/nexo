@@ -48,8 +48,8 @@ impl Session {
     }
 
     /// Writes the whole file again from memory, except the usage, model and context lines, which are copied from
-    /// the file as it stands, and the lines this nexo could not read, which go as they were: to a temporary file next
-    /// to it, renamed over it.
+    /// the file as it stands, and the lines of a newer nexo (`kept_unread`), which go as they were: to a temporary file
+    /// next to it, renamed over it.
     pub(super) fn rewrite(&mut self) -> anyhow::Result<()> {
         self.meta.messages = self.messages.len();
         self.meta.updated = now();
@@ -73,7 +73,7 @@ impl Session {
             // the calls already paid keep their line (time, model, kind, held tokens), so what was spent
             // before a compaction or a rewind can still be told call by call, and each setup stays before them
             let (copied, copied_cost, last_ctx) = copy_detail(&self.path, &mut f)?;
-            // what this nexo could not read stays, before the messages: a line that changed them has done so already
+            // the lines of a newer nexo stay, before the messages: one that changed them has done so already
             for line in &self.unread {
                 f.write_all(line)?;
                 f.write_all(b"\n")?;

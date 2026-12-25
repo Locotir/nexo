@@ -293,8 +293,7 @@ impl Session {
         }
         let open_tail = bytes.last().is_some_and(|b| *b != b'\n');
         let cut_tail = cut_tail_start(&bytes);
-        let whole = rest.len() - usize::from(cut_tail.is_some());
-        let bad = rest.iter().zip(&parsed).take(whole).filter(|(_, p)| matches!(p, Parsed::Bad));
+        let bad = rest.iter().zip(&parsed).filter(|(line, p)| matches!(p, Parsed::Bad) && kept_unread(line));
         let unread: Vec<Vec<u8>> = bad.map(|(line, _)| line.to_vec()).collect();
         drop(rest);
         let size = bytes.len() as u64;
@@ -565,6 +564,23 @@ fn fill_bare(
             out.content = (*text).to_string();
         }
     }
+}
+
+/// Whether a line that could not be read stays when the file is written again: it is whole, and either says what was
+/// spent or is of a type this nexo does not know. One of a type it knows goes: the messages, the outputs and the goal
+/// are written again from memory, and an old line of them would bring back what was taken out.
+fn kept_unread(line: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Typed {
+        r#type: String,
+    }
+    let typed = std::str::from_utf8(line).ok().and_then(|l| serde_json::from_str::<Typed>(l).ok());
+    typed.is_some_and(|Typed { r#type }| {
+        // the type alone is asked about: a known one lacks its fields, which is another error
+        r#type == "usage"
+            || serde_json::from_value::<Line>(serde_json::json!({ "type": r#type }))
+                .is_err_and(|e| e.to_string().starts_with("unknown variant"))
+    })
 }
 
 /// Where the last line of `bytes` starts when it is a line cut by a crash: it has no end and is not even a whole

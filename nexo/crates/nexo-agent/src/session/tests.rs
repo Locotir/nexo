@@ -2352,7 +2352,7 @@ fn compressed_displays_round_trip_rewrite_rewind_fork_and_export() {
 }
 
 #[test]
-fn lines_this_version_cannot_read_survive_a_compaction_and_a_rewind() {
+fn lines_of_a_newer_nexo_survive_a_compaction_and_a_rewind() {
     let d = tempfile::tempdir().unwrap();
     let path = busy_session(d.path());
     let good = std::fs::read(&path).unwrap();
@@ -2361,7 +2361,7 @@ fn lines_this_version_cannot_read_survive_a_compaction_and_a_rewind() {
         br#"{"type":"from_the_future","x":[1,2,3]}"#,
         br#"{"type":"race","ev":"from_the_future"}"#, // read past by the open, so not counted
         br#"{"type":"usage","usage":"of another shape"}"#,
-        b"{\"type\":\"title\",\"title\":\"\xff\xfe",
+        b"{\"type\":\"title\",\"title\":\"\xff\xfe", // broken: nobody can read it, so it goes
     ];
     for (i, line) in unread.iter().enumerate() {
         lines.insert(3 + 2 * i, line);
@@ -2376,15 +2376,49 @@ fn lines_this_version_cannot_read_survive_a_compaction_and_a_rewind() {
     let mut s = Session::open_path(&path).unwrap();
     assert_eq!(s.skipped_lines(), 4);
     s.reset_with(&[Message::user("the summary")]).unwrap();
-    assert_eq!((unread.map(count), s.skipped_lines()), ([1; 4], 3));
+    assert_eq!((unread.map(count), s.skipped_lines()), ([1, 1, 1, 0], 2));
     s.append(&Message::assistant("on")).unwrap();
     s.rewind(1).unwrap();
-    assert_eq!((unread.map(count), s.skipped_lines()), ([1; 4], 3));
+    assert_eq!((unread.map(count), s.skipped_lines()), ([1, 1, 1, 0], 2));
+    // before the messages: read after them, a line of a newer nexo could change them again
+    let now = std::fs::read_to_string(&path).unwrap();
+    let at = |what: &str| now.lines().position(|l| l.contains(what)).unwrap();
+    assert!(at("[1,2,3]") < at("the summary") && at("of another shape") < at("the summary"), "{now}");
     drop(s);
     assert!(!std::fs::read(&path).unwrap().ends_with(b"\"inp"));
     let back = Session::open_path(&path).unwrap();
-    assert_eq!((back.messages(), back.skipped_lines()), (&[Message::user("the summary")][..], 3));
+    assert_eq!((back.messages(), back.skipped_lines()), (&[Message::user("the summary")][..], 2));
     assert_eq!(back.usage().input, 21, "what was spent is as it was");
+}
+
+#[test]
+fn an_unreadable_line_of_a_known_type_does_not_bring_back_what_was_taken_out() {
+    let d = tempfile::tempdir().unwrap();
+    let path = busy_session(d.path());
+    // whole lines of a newer nexo: a message with a new kind of part, its output, and a goal in a new state
+    let newer = [
+        r#"{"type":"message","index":12,"ts":"2026-12-20T10:11:13Z","message":{"role":"user","content":[{"type":"from_the_future","text":"private words"}]}}"#,
+        r#"{"type":"tool_output","call_id":"c9","output":"private output"}"#,
+        r#"{"type":"goal","text":"the old goal","state":"from_the_future"}"#,
+    ];
+    let mut f = OpenOptions::new().append(true).open(&path).unwrap();
+    for line in newer {
+        writeln!(f, "{line}").unwrap();
+    }
+    drop(f);
+    let mut s = Session::open_path(&path).unwrap();
+    assert_eq!((s.messages().len(), s.skipped_lines()), (12, 3));
+    s.record_goal(None).unwrap();
+    s.rewind(4).unwrap();
+    assert_eq!(s.skipped_lines(), 0);
+    drop(s);
+    let file = std::fs::read_to_string(&path).unwrap();
+    for gone in ["private words", "private output", "the old goal"] {
+        assert!(!file.contains(gone), "{gone} is still in the file");
+    }
+    let back = Session::open_path(&path).unwrap();
+    // nothing is left to warn about at each opening
+    assert_eq!((back.messages().len(), back.goal(), back.skipped_lines()), (4, None, 0));
 }
 
 #[test]
