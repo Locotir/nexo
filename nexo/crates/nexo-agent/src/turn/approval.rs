@@ -13,7 +13,14 @@ pub(super) fn detail_of(name: &str, kind: ToolKind, args: &Value, cwd: &Path) ->
     let s = |k: &str| args.get(k).and_then(Value::as_str).map(str::to_string);
     match kind {
         ToolKind::Exec => ToolDisplay::Shell {
-            command: s("command").or_else(|| s("cmd")).unwrap_or_default(),
+            command: {
+                let command = s("command").or_else(|| s("cmd")).unwrap_or_default();
+                match permission::wait_condition(name, args) {
+                    // it runs too, so the person sees it
+                    Some(c) => format!("until {c}; do sleep 0.5; done\n{command}"),
+                    None => command,
+                }
+            },
             stdout: String::new(),
             stderr: String::new(),
             exit_code: None,
@@ -451,6 +458,8 @@ pub(super) async fn permit_why(
                 return (Verdict::Run, Why { decision: "allowed", by: "hook" });
             }
             notify_hooks(state, "permission_prompt", format!("nexo needs your permission to use {name}: {summary}"));
+            let suggested_rules = permission::suggested_rules(name, kind, args, cwd);
+            let none_offered = suggested_rules.is_empty();
             let req = PermissionRequest {
                 id: id.to_string(),
                 agent: agent.map(str::to_string),
@@ -458,7 +467,7 @@ pub(super) async fn permit_why(
                 kind,
                 summary,
                 detail: detail_of(name, kind, args, cwd),
-                suggested_rules: permission::suggested_rules(name, kind, args, cwd),
+                suggested_rules,
             };
             let d = tokio::select! {
                 d = gate.ask(req) => d,
@@ -467,10 +476,9 @@ pub(super) async fn permit_why(
             emit(events, AgentEvent::PermissionResolved { id: id.to_string(), decision: d.clone() });
             match d {
                 PermissionDecision::Allow => (Verdict::Run, ASKED),
-                // allowed this once, whatever the answer says: nothing is remembered for it
-                PermissionDecision::AllowAlways { .. } if permission::asks_every_time(name, kind, args) => {
-                    (Verdict::Run, ASKED)
-                }
+                // no rule was offered: allowed this once, whatever the answer says. A client that answers `always` all
+                // the same names the whole tool, which the person was not shown
+                PermissionDecision::AllowAlways { .. } if none_offered => (Verdict::Run, ASKED),
                 PermissionDecision::AllowAlways { rule, persist } => {
                     // the conversation was replaced while the question was open: this call still runs, but the
                     // rule belongs to the conversation that was asked, not to the new one
@@ -575,6 +583,15 @@ mod detail_tests {
         assert_eq!(network(json!({"action": "open", "url": "file:///tmp/a.html"})), ["file:///tmp/a.html"]);
         let d = detail_of("mcp_fake", ToolKind::Other, &json!({"a": 1}), Path::new("/"));
         assert_eq!(d, ToolDisplay::Plain);
+    }
+
+    #[test]
+    fn the_condition_of_a_wait_is_shown_with_the_command() {
+        let args = json!({"command": "cargo test", "wait_until": "rm -rf x"});
+        let ToolDisplay::Shell { command, .. } = detail_of("bash", ToolKind::Exec, &args, Path::new("/")) else {
+            panic!("a command")
+        };
+        assert_eq!(command, "until rm -rf x; do sleep 0.5; done\ncargo test");
     }
 
     #[test]

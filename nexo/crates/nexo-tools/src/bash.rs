@@ -75,8 +75,10 @@ impl Tool for Bash {
 
     fn call_kind(&self, args: &Value) -> ToolKind {
         let plain = !bool_arg(args, "background") && !bool_arg(args, "detach");
+        // the condition of a wait is a command too
+        let waits = str_arg(args, "wait_until").is_none_or(only_looks);
         match str_arg(args, "command") {
-            Some(c) if plain && only_looks(c) => ToolKind::Read,
+            Some(c) if plain && waits && only_looks(c) => ToolKind::Read,
             _ => ToolKind::Exec,
         }
     }

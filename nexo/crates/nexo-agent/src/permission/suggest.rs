@@ -80,6 +80,16 @@ pub fn suggested_rules(tool: &str, kind: ToolKind, args: &Value, cwd: &Path) -> 
                 out.push(format!("{tool}({})", spelled(cmd.trim())));
                 out.retain(|r| rule_matches(r, tool, kind, args, cwd));
             }
+            // the condition it waits for is asked about on its own: the rule has to cover both
+            if let Some(c) = super::wait_condition(tool, args) {
+                let one = serde_json::json!({ "command": c });
+                out.retain(|r| rule_matches(r, tool, kind, &one, cwd));
+            }
+            // with nothing of its own to offer, `always` would allow every command: offer no rule
+            out.retain(|r| !rule_holds_secret(r));
+            if out.is_empty() {
+                return out;
+            }
         }
         (ToolKind::Read | ToolKind::Write | ToolKind::Search, Some(p)) => {
             let forms = path_forms(&p, cwd);

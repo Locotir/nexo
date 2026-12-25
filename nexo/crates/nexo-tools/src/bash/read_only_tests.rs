@@ -21,6 +21,13 @@ fn all_read(cs: &[&str]) {
 }
 
 #[test]
+fn a_read_that_waits_on_a_command_that_is_not_one_is_no_read() {
+    let kind = |cond: &str| Bash.call_kind(&json!({"command": "cat a", "wait_until": cond}));
+    assert_eq!(kind("rm -rf x"), ToolKind::Exec);
+    assert_eq!((kind("grep -q x a"), kind(" ")), (ToolKind::Read, ToolKind::Read));
+}
+
+#[test]
 fn a_sed_command_hidden_after_a_regex_address_is_not_a_read() {
     all_ask(&[
         "sed -n '/./e touch pwned #/p' f.txt",

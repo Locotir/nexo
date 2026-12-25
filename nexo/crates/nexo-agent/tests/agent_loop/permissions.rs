@@ -1,5 +1,32 @@
 use super::*;
 
+/// The keys for "always" answer with the whole tool when the card offers no rule: that is not remembered.
+#[cfg(unix)]
+#[tokio::test]
+async fn always_on_a_card_that_offered_no_rule_allows_that_call_only() {
+    let d = test_tmpdir().unwrap();
+    let args = json!({"command": "touch a.txt", "wait_until": "mkdir -p b"});
+    let client = Scripted::new(vec![
+        Reply::Events(call("b1", "bash", args)),
+        Reply::Events(call("b2", "bash", json!({"command": "touch c.txt"}))),
+        Reply::Events(text("done")),
+    ]);
+    let set = tools().with(Arc::new(nexo_tools::bash::Bash));
+    let mut r = start_with(client, config(PermissionMode::Ask), None, d.path(), set).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "go".into(), attachments: vec![] });
+    for id in ["b1", "b2"] {
+        let evs = r.until(|e| matches!(e, AgentEvent::PermissionAsk { .. } | AgentEvent::TurnEnd { .. })).await;
+        let Some(AgentEvent::PermissionAsk { request }) = evs.last() else { panic!("{id} was not asked about") };
+        assert_eq!((request.id.as_str(), request.suggested_rules.is_empty()), (id, id == "b1"));
+        let decision = PermissionDecision::AllowAlways { rule: "bash".into(), persist: false };
+        r.send(AgentCommand::Permission { id: id.into(), decision });
+    }
+    r.turn().await;
+    assert!(d.path().join("a.txt").exists() && d.path().join("c.txt").exists());
+    r.stop().await;
+}
+
 #[tokio::test]
 async fn plan_mode_refuses_writes_until_the_plan_is_approved() {
     let d = test_tmpdir().unwrap();

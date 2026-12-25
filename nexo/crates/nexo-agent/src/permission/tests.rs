@@ -486,8 +486,29 @@ fn a_line_no_pattern_can_cover_is_offered_only_as_it_stands() {
             }
         }
     }
-    // a line that holds a secret is not written into a rule
-    assert_eq!(offered("cd a && curl https://user:pass@example.com"), ["bash"]);
+    // a line that holds a secret is not written into a rule, and the first rule is not every command instead
+    assert!(offered("cd a && curl https://user:pass@example.com").is_empty());
+}
+
+#[test]
+fn the_condition_a_command_waits_for_is_judged_and_shown_too() {
+    let call = |cmd: &str, cond: &str| json!({"command": cmd, "wait_until": cond});
+    let decide = |allow: &[&str], deny: &[&str], args: &Value| {
+        let own = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
+        let p = Policy { mode: PermissionMode::Ask, allow: own(allow), deny: own(deny) };
+        p.decide("bash", ToolKind::Exec, args, &cwd())
+    };
+    let args = call("cargo test", "rm -rf x");
+    assert_eq!(decide(&["bash(cargo *)"], &[], &args), Decision::Ask);
+    assert_eq!(decide(&["bash(cargo *)", "bash(rm *)"], &[], &args), Decision::Allow);
+    assert_eq!(decide(&["bash"], &[], &args), Decision::Allow);
+    assert!(matches!(decide(&["bash"], &["bash(rm *)"], &args), Decision::Deny(_)));
+    // a condition that only looks asks for nothing more
+    assert_eq!(decide(&["bash(cargo *)"], &[], &call("cargo test", "grep -q ok log")), Decision::Allow);
+    // a rule is offered when it covers both
+    let offered = |args: &Value| suggested_rules("bash", ToolKind::Exec, args, &cwd());
+    assert!(offered(&args).is_empty(), "{:?}", offered(&args));
+    assert_eq!(offered(&call("cargo test", "cargo check"))[0], "bash(cargo *)");
 }
 
 #[test]

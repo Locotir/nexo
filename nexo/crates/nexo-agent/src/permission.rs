@@ -57,6 +57,11 @@ pub use suggest::{flag_words, persist_rule, suggested_rules, with_flags};
 /// scripts and macros): asked about like a command, never run where only reads may.
 pub const RUNS_PROJECT_CODE: &[&str] = &["diagnostics"];
 
+/// The condition a `bash` call runs again and again before its command.
+pub fn wait_condition<'a>(tool: &str, args: &'a Value) -> Option<&'a str> {
+    args.get("wait_until").and_then(Value::as_str).map(str::trim).filter(|c| tool == "bash" && !c.is_empty())
+}
+
 /// A command no allow rule and no mode covers, so none is offered for it: one that outlives nexo, and one that
 /// writes into a program under the debugger or attaches to a process.
 pub fn asks_every_time(tool: &str, kind: ToolKind, args: &Value) -> bool {
@@ -95,6 +100,16 @@ impl Policy {
         } else {
             match self.decide_one(tool, kind, args, cwd) {
                 Decision::Deny(why) => return Decision::Deny(why),
+                Decision::Ask => ask = true,
+                Decision::Allow => {}
+            }
+        }
+        // so is the condition a command waits for
+        if let Some(c) = wait_condition(tool, args) {
+            let one = serde_json::json!({ "command": c });
+            let kind = nexo_core::Tool::call_kind(&nexo_tools::bash::Bash, &one);
+            match self.decide_one(tool, kind, &one, cwd) {
+                Decision::Deny(why) => return Decision::Deny(format!("wait_until: {why}")),
                 Decision::Ask => ask = true,
                 Decision::Allow => {}
             }
