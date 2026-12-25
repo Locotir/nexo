@@ -453,4 +453,13 @@ fn a_session_that_cannot_be_resumed_is_said_before_the_interface_opens() {
     let o = nexo(d.path(), MOCK, &["--continue"]);
     assert_eq!(o.status.code(), Some(1), "{}", err(&o));
     assert!(err(&o).contains("in use by another nexo"), "{}", err(&o));
+    // one that holds nothing, and one whose first line is broken
+    std::fs::remove_file(file.with_extension("jsonl.lock")).unwrap();
+    let id = file.file_stem().unwrap().to_str().unwrap().to_string();
+    for (text, said) in [("", "empty session file"), ("{\"type\":\"me", "is damaged at line 1")] {
+        std::fs::write(&file, text).unwrap();
+        let o = nexo(d.path(), MOCK, &["--resume", &id]);
+        assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+        assert!(err(&o).contains(said), "{}", err(&o));
+    }
 }

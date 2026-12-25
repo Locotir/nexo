@@ -83,6 +83,7 @@ impl Input {
             }
             (None, 'u') => {
                 e.undo();
+                self.restore_pastes();
             }
             (None, 'p') => {
                 e.paste();

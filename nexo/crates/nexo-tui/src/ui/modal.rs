@@ -35,6 +35,7 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
     let key = app.modal.as_ref().map_or(0, crate::dialog_size::modal_key);
     let gfx = matches!(app.modal, Some(Modal::Goal(_))).then(|| app.fx.goal.clone()).unwrap_or_default();
     let quiet = app.quiet();
+    let draft_keys = app.draft_has_the_keys();
     let jobs_since = app.fx.jobs_at.map_or(0, |t| now.saturating_duration_since(t).as_millis() as u64);
     let Some(modal) = &mut app.modal else { return };
     if area.width < 12 || area.height < 5 {
@@ -99,7 +100,10 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                 if lines.len() as u16 + pinned.len() as u16 + 2 + btn_h > max_h {
                     lines = p.body(inner_w, &theme, true);
                 }
-                let b = crate::modal::permission_buttons(inner_w.saturating_sub(1));
+                let b = match draft_keys {
+                    true => crate::modal::permission_buttons_waiting(inner_w.saturating_sub(1)),
+                    false => crate::modal::permission_buttons(inner_w.saturating_sub(1)),
+                };
                 (crate::modal::permission_title(p.req.agent.as_deref(), &p.req.tool, inner_w), lines, Some(b))
             }
             Modal::Picker(p) => {
@@ -486,10 +490,13 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
             let style = match key {
                 'y' => theme.bold(theme.success),
                 'a' => theme.bold(theme.accent),
+                ' ' => theme.style(theme.fg),
                 _ => theme.bold(theme.error),
             };
             let wl = width(&label) as u16;
-            p.buttons.push((Rect::new(x, y, wl, 1), key));
+            if key != ' ' {
+                p.buttons.push((Rect::new(x, y, wl, 1), key));
+            }
             spans.push(Span::styled(label, style));
             spans.push(Span::raw(" ".repeat(gap)));
             x += wl + gap as u16;

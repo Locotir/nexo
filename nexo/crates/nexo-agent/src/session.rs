@@ -467,7 +467,6 @@ pub fn trash_dir_in(dir: &Path) -> PathBuf {
     dir.join("trash")
 }
 
-/// An id names one file of the folder, never a path out of it.
 /// Why session `id` cannot be gone on with here: it is not there, or another nexo has it. Read before the
 /// interface opens, which without its session has nobody to send a message to.
 pub fn resumable(id: &str) -> anyhow::Result<()> {
@@ -476,7 +475,13 @@ pub fn resumable(id: &str) -> anyhow::Result<()> {
 
 pub fn resumable_in(dir: &Path, id: &str) -> anyhow::Result<()> {
     let path = dir.join(format!("{}.jsonl", checked_id(id)?));
-    File::open(&path).map_err(|e| open_and_claim::read_error(&path, &e))?;
+    let f = File::open(&path).map_err(|e| open_and_claim::read_error(&path, &e))?;
+    // its first line says what it is: with none, or a broken one, opening it fails
+    let first = BufReader::new(f).split(b'\n').map_while(Result::ok).find(|l| !l.trim_ascii().is_empty());
+    let Some(first) = first else { anyhow::bail!("empty session file {}", path.display()) };
+    if !matches!(serde_json::from_slice(&first), Ok(Line::Meta(_))) {
+        anyhow::bail!("session file {} is damaged at line 1", path.display());
+    }
     let lock = lock_path(&path);
     match holder(&lock).filter(|p| *p != Some(std::process::id())) {
         Some(pid) => Err(in_use(&lock, pid)),
@@ -484,6 +489,7 @@ pub fn resumable_in(dir: &Path, id: &str) -> anyhow::Result<()> {
     }
 }
 
+/// An id names one file of the folder, never a path out of it.
 fn checked_id(id: &str) -> anyhow::Result<&str> {
     let ok = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     if ok {

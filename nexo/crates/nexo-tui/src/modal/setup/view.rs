@@ -69,7 +69,10 @@ impl Setup {
         match self.step {
             Step::Start => {
                 lines.push(self.head_line(
-                    "nexo needs a model to talk to. Choose where to get one.",
+                    match self.kept {
+                        true => "Your message is kept. Choose the model that answers it.",
+                        false => "nexo needs a model to talk to. Choose where to get one.",
+                    },
                     w,
                     theme,
                     spinner,
@@ -78,9 +81,8 @@ impl Setup {
                     say(&mut lines, "Looking for local models…", dim);
                 }
                 if !self.field.is_empty() {
-                    // words are a request, not a key: they are read as they are typed
-                    let words = self.field.trim().contains(char::is_whitespace);
-                    lines.push(prompt(self.field.clone(), !words));
+                    // words are a request: they are read as they are typed; what can be a key is hidden
+                    lines.push(prompt(self.field.clone(), !self.words_typed()));
                 }
             }
             // on a short screen the list comes first: the intro is dropped

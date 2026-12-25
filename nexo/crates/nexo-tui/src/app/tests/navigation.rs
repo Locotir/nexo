@@ -404,51 +404,146 @@ fn enter_on_a_run_says_whether_it_opens_the_live_run_or_its_log() {
     assert!(keys_at(&mut v).contains(&"⏎ log"));
 }
 
-#[test]
-fn a_message_being_typed_when_a_permission_opens_goes_on_in_the_draft_and_answers_nothing() {
-    let (mut a, mut rx) = with_run();
-    let t0 = Instant::now();
-    let mut ms = 0;
-    a.busy = true;
-    let mut write = |a: &mut App, text: &str| {
-        for c in text.chars() {
-            ms += 150;
-            a.fx.clock = Some(t0 + Duration::from_millis(ms));
-            press(a, KeyCode::Char(c));
-        }
-        ms
-    };
-    write(&mut a, "please s");
-    permission(&mut a);
-    let answered = |rx: &mut mpsc::UnboundedReceiver<AgentCommand>| {
-        drain(rx).iter().any(|c| matches!(c, AgentCommand::Permission { .. }))
-    };
-    let at = write(&mut a, "ay when any test fails 1 2");
-    assert!(matches!(a.modal, Some(Modal::Permission(_))) && !answered(&mut rx), "no letter answers");
-    assert_eq!(a.input.text(), "please say when any test fails 1 2", "no letter is lost");
-    // Enter sends the message, however long after; the card still waits, and then answers as always
-    a.fx.clock = Some(t0 + Duration::from_millis(at + 5000));
-    press(&mut a, KeyCode::Enter);
-    assert!(a.input.is_empty() && matches!(a.modal, Some(Modal::Permission(_))) && !answered(&mut rx));
-    a.fx.clock = Some(t0 + Duration::from_millis(at + 10_000));
-    press(&mut a, KeyCode::Char('y'));
-    assert!(a.modal.is_none() && answered(&mut rx), "read, then answered");
+/// A text typed key by key, 150 ms apart, from `ms` on; the time after it.
+fn write_at(a: &mut App, t0: Instant, mut ms: u64, text: &str) -> u64 {
+    for c in text.chars() {
+        ms += 150;
+        a.fx.clock = Some(t0 + Duration::from_millis(ms));
+        press(a, KeyCode::Char(c));
+    }
+    ms
+}
+
+fn permission_sent(rx: &mut mpsc::UnboundedReceiver<AgentCommand>) -> bool {
+    drain(rx).iter().any(|c| matches!(c, AgentCommand::Permission { .. }))
+}
+
+fn card(a: &App) -> bool {
+    matches!(a.modal, Some(Modal::Permission(_)))
 }
 
 #[test]
-fn a_message_written_over_an_open_card_is_not_an_answer() {
+fn a_draft_keeps_the_keys_when_a_permission_opens_until_the_down_key() {
+    let (mut a, mut rx) = with_run();
+    let t0 = Instant::now();
+    a.busy = true;
+    let ms = write_at(&mut a, t0, 0, "please s");
+    permission(&mut a);
+    let ms = write_at(&mut a, t0, ms, "ay yes, any test 1 2");
+    assert_eq!(a.input.text(), "please say yes, any test 1 2", "no letter is lost");
+    // the card says what its keys do now, at every width
+    for (w, h) in [(100, 30), (40, 16)] {
+        let text = frame(&mut a, w, h).join("\n");
+        assert!(text.contains("↓ to answer") && !text.contains("[y]") && !text.contains("Enter allow"), "{text}");
+    }
+    // Enter, however long after and however often, sends nothing and allows nothing
+    for s in [1, 5, 9] {
+        a.fx.clock = Some(t0 + Duration::from_millis(ms + s * 1000));
+        press(&mut a, KeyCode::Enter);
+    }
+    let cmds = drain(&mut rx);
+    assert!(card(&a) && !a.input.is_empty(), "the card and the draft stay");
+    assert!(!cmds.iter().any(|c| matches!(c, AgentCommand::Permission { .. } | AgentCommand::Submit { .. })));
+    press(&mut a, KeyCode::Down);
+    assert!(frame(&mut a, 100, 30).join("\n").contains("[y] allow"));
+    press(&mut a, KeyCode::Char('y'));
+    assert!(a.modal.is_none() && permission_sent(&mut rx), "then the card answers as always");
+    assert_eq!(a.input.text(), "please say yes, any test 1 2");
+}
+
+#[test]
+fn a_command_in_the_draft_never_replaces_an_open_card() {
     let (mut a, mut rx) = with_run();
     let t0 = Instant::now();
     a.fx.clock = Some(t0);
-    a.busy = true;
-    a.handle_agent(AgentEvent::Question { question: question("q1", false, Some("1. do it")) });
-    a.fx.clock = Some(t0 + Duration::from_secs(3));
-    for (i, c) in "wait, keep 2 names".chars().enumerate() {
-        // slower than any typing pause: once begun, the message stays a message
-        a.fx.clock = Some(t0 + Duration::from_secs(3 + 2 * i as u64));
-        press(&mut a, KeyCode::Char(c));
-    }
+    permission(&mut a);
+    let ms = write_at(&mut a, t0, 2000, "/model");
+    a.fx.clock = Some(t0 + Duration::from_millis(ms + 3000));
     press(&mut a, KeyCode::Enter);
-    assert!(matches!(a.modal, Some(Modal::Question(_))), "the plan still waits");
-    assert_eq!(answer_of(&mut rx), None);
+    assert!(card(&a) && !permission_sent(&mut rx));
+    // nor does the late answer to a command sent before it
+    a.handle_agent(AgentEvent::Sent { model: "m".into(), sections: vec![] });
+    assert!(card(&a));
+}
+
+#[test]
+fn a_message_begun_over_an_open_card_goes_to_the_draft_but_one_slip_does_not_lock_the_card() {
+    let (mut a, mut rx) = with_run();
+    let t0 = Instant::now();
+    a.fx.clock = Some(t0);
+    permission(&mut a);
+    write_at(&mut a, t0, 3000, "wait, say what it does");
+    assert!(card(&a) && !permission_sent(&mut rx));
+    assert_eq!(a.input.text(), "wait, say what it does", "from its first letter");
+    // one letter by mistake: the next deliberate key answers
+    let (mut a, mut rx) = with_run();
+    a.fx.clock = Some(t0);
+    permission(&mut a);
+    let ms = write_at(&mut a, t0, 3000, "x");
+    a.fx.clock = Some(t0 + Duration::from_millis(ms + 1500));
+    press(&mut a, KeyCode::Char('y'));
+    assert!(a.modal.is_none() && permission_sent(&mut rx) && a.input.is_empty());
+}
+
+#[test]
+fn enter_after_a_queued_message_does_not_allow_what_opened_meanwhile() {
+    let (mut a, mut rx) = with_run();
+    queue_two(&mut a, &mut rx);
+    let t0 = Instant::now();
+    a.fx.clock = Some(t0);
+    permission(&mut a);
+    a.fx.clock = Some(t0 + Duration::from_secs(3));
+    press(&mut a, KeyCode::Enter);
+    assert!(card(&a) && !permission_sent(&mut rx));
+    // the key of the card itself answers at once
+    press(&mut a, KeyCode::Char('y'));
+    assert!(a.modal.is_none() && permission_sent(&mut rx));
+}
+
+#[test]
+fn a_key_with_a_modifier_answers_no_card() {
+    let keys = [
+        (KeyCode::Enter, KeyModifiers::ALT),
+        (KeyCode::Enter, KeyModifiers::CONTROL),
+        (KeyCode::Enter, KeyModifiers::SHIFT),
+        (KeyCode::Char('y'), KeyModifiers::CONTROL),
+        (KeyCode::Char('a'), KeyModifiers::CONTROL),
+        (KeyCode::Char('y'), KeyModifiers::ALT),
+        (KeyCode::Char('1'), KeyModifiers::ALT),
+    ];
+    let t0 = Instant::now();
+    for (code, m) in keys {
+        let (mut a, mut rx) = with_run();
+        a.fx.clock = Some(t0);
+        permission(&mut a);
+        a.fx.clock = Some(t0 + Duration::from_secs(3));
+        crate::event::key(&mut a, KeyEvent::new(code, m));
+        assert!(card(&a) && !permission_sent(&mut rx), "{m:?} {code:?}");
+        let (mut a, mut rx) = with_run();
+        a.handle_agent(AgentEvent::Question { question: question("q1", false, None) });
+        crate::event::key(&mut a, KeyEvent::new(code, m));
+        assert!(a.modal.is_some() && answer_of(&mut rx).is_none(), "{m:?} {code:?}");
+    }
+}
+
+#[test]
+fn a_question_takes_no_half_sentence_and_its_time_limit_stops_while_the_person_writes() {
+    let (mut a, mut rx) = with_run();
+    let t0 = Instant::now();
+    let ms = write_at(&mut a, t0, 0, "keep the ");
+    let mut q = question("q1", false, None);
+    q.options.clear();
+    q.auto_at_ms = Some(u64::MAX);
+    a.handle_agent(AgentEvent::Question { question: q });
+    write_at(&mut a, t0, ms, "2 names");
+    press(&mut a, KeyCode::Enter);
+    assert!(frame(&mut a, 100, 30).join("\n").contains("↓ to answer"));
+    assert_eq!(a.input.text(), "keep the 2 names");
+    let sent = drain(&mut rx);
+    assert!(sent.iter().any(|c| matches!(c, AgentCommand::QuestionInteracted { id } if id == "q1")), "{sent:?}");
+    assert!(!sent.iter().any(|c| matches!(c, AgentCommand::Answer { .. })));
+    press(&mut a, KeyCode::Down);
+    write_at(&mut a, t0, ms + 5000, "both");
+    press(&mut a, KeyCode::Enter);
+    assert_eq!(answer_of(&mut rx), Some(("q1".into(), Some("both".into()))));
 }

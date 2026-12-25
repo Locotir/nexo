@@ -118,6 +118,10 @@ pub struct Setup {
     providers: Vec<(String, ProviderConfig)>,
     models: Vec<(String, String)>,
     current: String,
+    /// The field of the first screen holds something pasted, which can be a key: hidden, and never kept.
+    pasted: bool,
+    /// The person's first request waits in the draft.
+    kept: bool,
     /// The long list was reached from the first choices (Esc goes back to them).
     from_start: bool,
     /// The list a provider was picked from; Esc from its screens goes back there.
@@ -265,6 +269,8 @@ impl Setup {
             providers,
             models,
             current: current.to_string(),
+            pasted: false,
+            kept: false,
             from_start: false,
             origin: Step::Provider,
             pending_key: None,

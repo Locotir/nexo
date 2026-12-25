@@ -358,18 +358,46 @@ pub(super) fn network(m: &str, ctx: &ProblemCtx, who: &str, host: &str, url: &st
         .step(format!("Check the address ({url})."))
 }
 
-/// The raw words: status and address first, then what the provider said. Secrets are taken out.
-/// The provider's own sentence in the body of a refusal, on one row of the card.
+/// The provider's own sentence in a refusal, on one row of the card. The clients hand over the sentence itself,
+/// often after its type (`invalid_request_error: …`); a body kept as it came is JSON, cut when it was long.
 fn reason_of(e: &ProviderError) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(&e.message).ok()?;
-    let said = [v.pointer("/error/message"), v.get("message"), v.get("detail"), v.get("error")]
-        .into_iter()
-        .flatten()
-        .find_map(|m| m.as_str())?;
-    let line = safe(said).split_whitespace().collect::<Vec<_>>().join(" ");
-    Some(shorten(&line, 69)).filter(|l| !l.is_empty())
+    let body = e.message.trim();
+    let said = if body.starts_with(['{', '[']) {
+        match serde_json::from_str::<serde_json::Value>(body) {
+            Ok(v) => [v.pointer("/error/message"), v.get("message"), v.get("detail"), v.get("error")]
+                .into_iter()
+                .flatten()
+                .find_map(|m| m.as_str())?
+                .to_string(),
+            Err(_) => cut_message(body)?,
+        }
+    } else {
+        match body.split_once(": ") {
+            Some((kind, rest)) if kind.contains('_') && !kind.contains(' ') => rest.to_string(),
+            _ => body.to_string(),
+        }
+    };
+    let line = safe(&said).split_whitespace().collect::<Vec<_>>().join(" ");
+    // a page of a proxy, or no words at all: nothing to read
+    Some(shorten(&line, 69)).filter(|l| !l.is_empty() && !l.starts_with('<') && !l.starts_with("HTTP "))
 }
 
+/// The first `"message"` of a JSON text whose end is missing, as far as it goes.
+fn cut_message(json: &str) -> Option<String> {
+    let after = json.split_once("\"message\"")?.1.trim_start().strip_prefix(':')?;
+    let mut chars = after.trim_start().strip_prefix('"')?.chars();
+    let mut said = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => break,
+            '\\' => said.push(chars.next().filter(|c| !matches!(c, 'n' | 'r' | 't' | 'u')).unwrap_or(' ')),
+            c => said.push(c),
+        }
+    }
+    Some(said)
+}
+
+/// The raw words: status and address first, then what the provider said. Secrets are taken out.
 pub(super) fn detail_of(e: &ProviderError, host: &str, title: &str) -> Option<String> {
     if e.kind == ErrorKind::Auth && e.status.is_none() && e.message.to_ascii_lowercase().contains("no key found") {
         return None;

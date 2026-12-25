@@ -379,24 +379,70 @@ fn choosing_the_model_already_in_use_opens_a_locked_home() {
     assert!(b.locked);
 }
 
-#[test]
-fn a_request_typed_or_pasted_before_there_is_a_model_waits_in_the_draft() {
+/// The first screen with nothing configured.
+fn no_model() -> App {
     let mut a = app("codex", codex());
     a.opts.provider = String::new();
     a.opts.model = String::new();
     let (tx, _rx) = mpsc::unbounded_channel();
-    let mut a = App::new(a.opts.clone(), tx);
-    type_line(&mut a, "why does it fail");
-    let s = screen(&mut a);
-    assert!(s.contains("why does it fail"), "read as it is typed, from its first letter: {s}");
+    App::new(a.opts.clone(), tx)
+}
+
+#[test]
+fn a_request_typed_before_there_is_a_model_waits_in_the_draft() {
+    for text in ["why does it fail", "hello", "¿por qué falla?", "为什么失败"] {
+        let mut a = no_model();
+        type_line(&mut a, text);
+        let first = text.split(' ').next().unwrap();
+        assert!(a.modal.is_some());
+        if text.is_ascii() {
+            assert!(screen(&mut a).contains(first), "{text}: read as it is typed, from its first letter");
+        }
+        press(&mut a, KeyCode::Enter);
+        let s = screen(&mut a);
+        assert!(s.contains("Your message is kept") && !s.contains('✗'), "{s}");
+        assert_eq!(a.input.full_text(), text);
+        a.handle_agent(AgentEvent::ModelChanged { provider: "codex".into(), model: "m".into() });
+        assert_eq!(a.input.full_text(), text, "there when the model works");
+    }
+    let mut a = no_model();
+    for line in ["fix the test", "and the docs"] {
+        type_line(&mut a, line);
+        press(&mut a, KeyCode::Enter);
+    }
+    assert_eq!(a.input.full_text(), "fix the test\nand the docs");
+}
+
+#[test]
+fn what_can_hold_a_key_is_never_shown_nor_left_in_the_draft() {
+    let texts = [
+        "export OPENAI_API_KEY=sk-made-up-0123-made-up",
+        "my key is Zx81Zx81Zx81Zx81Zx81",
+        "sk-made-up-01\n  23-made-up-45",
+        "key 'gsk_12ab' ok",
+    ];
+    for text in texts {
+        // pasted on the first screen, pasted into the open setup, and typed by hand
+        for how in 0..3 {
+            let mut a = no_model();
+            if how == 1 {
+                a.open_setup();
+            }
+            match how {
+                2 => type_line(&mut a, &text.replace('\n', " ")),
+                _ => event::handle(&mut a, crossterm::event::Event::Paste(text.into())),
+            }
+            let hidden = |s: &str| !["0123", "Zx81Zx", "up-01", "12ab"].iter().any(|k| s.contains(k));
+            let s = screen(&mut a);
+            assert!(hidden(&s), "{how} {text}: {s}");
+            press(&mut a, KeyCode::Enter);
+            assert!(hidden(&screen(&mut a)) && a.input.full_text().is_empty(), "{how} {text}");
+        }
+    }
+    // words with nothing like a key in them, pasted: main never kept a paste either
+    let mut a = no_model();
+    a.open_setup();
+    event::handle(&mut a, crossterm::event::Event::Paste("some pasted words".into()));
     press(&mut a, KeyCode::Enter);
-    let s = screen(&mut a);
-    assert!(s.contains("Your message is kept") && !s.contains("not a key"), "{s}");
-    assert_eq!(a.input.full_text(), "why does it fail");
-    a.modal = None;
-    event::handle(&mut a, crossterm::event::Event::Paste("fix the test".into()));
-    assert!(matches!(a.modal, Some(Modal::Setup(_))));
-    assert_eq!(a.input.full_text(), "fix the test");
-    a.handle_agent(AgentEvent::ModelChanged { provider: "codex".into(), model: "m".into() });
-    assert_eq!(a.input.full_text(), "fix the test", "there when the model works");
+    assert!(a.input.full_text().is_empty());
 }

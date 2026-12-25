@@ -202,6 +202,9 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
     let base = theme.bar();
     let left = if app.modal.is_some() {
         match app.modal.as_ref() {
+            // a text being written has the keys: the row names the one that gives them to the card
+            Some(Modal::Permission(_)) if app.draft_has_the_keys() => " ↓ to answer · Esc deny".to_string(),
+            Some(Modal::Question(_)) if app.draft_has_the_keys() => " ↓ to answer · Esc close".to_string(),
             // y, a and n are the dialog's own buttons: here only the keys the buttons do not name
             Some(Modal::Permission(p)) if p.rules_shown == 0 => " Enter allow · Esc deny · ↑↓ scroll".to_string(),
             Some(Modal::Permission(_)) if area.width < 50 => " Enter allow · Esc deny · 1-9 rule".to_string(),

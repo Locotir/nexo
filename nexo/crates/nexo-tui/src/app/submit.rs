@@ -138,13 +138,35 @@ impl App {
         }
     }
 
+    /// A permission or a question opened: a text being written keeps the keys.
+    pub(super) fn card_opened(&mut self) {
+        self.card_keys.writing = !self.input.is_empty();
+        self.card_keys.held.clear();
+    }
+
+    /// Whether what is typed goes to the draft although a permission or a question is open.
+    pub(crate) fn draft_has_the_keys(&self) -> bool {
+        self.card_keys.writing && matches!(self.modal, Some(Modal::Permission(_) | Modal::Question(_)))
+    }
+
+    /// The person is there, writing: a question with a time limit does not answer itself meanwhile.
+    pub(crate) fn stop_countdown(&mut self) {
+        let Some(Modal::Question(a)) = &mut self.modal else { return };
+        if a.q.auto_at_ms.take().is_some() {
+            let id = a.q.id.clone();
+            self.send(AgentCommand::QuestionInteracted { id });
+        }
+    }
+
     pub(super) fn next_permission(&mut self) {
         if self.modal.is_none() {
             if let Some(r) = self.pending_permissions.pop_front() {
                 self.modal = Some(Modal::permission(r));
                 self.permission_at = Some(self.now());
+                self.card_opened();
             } else if let Some(q) = self.pending_questions.pop_front() {
                 self.modal = Some(Modal::question(q));
+                self.card_opened();
             }
         }
     }

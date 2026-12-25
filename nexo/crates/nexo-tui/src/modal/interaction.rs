@@ -34,6 +34,10 @@ impl Modal {
             Modal::Permission(p) => {
                 let id = p.req.id.clone();
                 let rules = p.req.suggested_rules.clone();
+                // a key with Ctrl or Alt, or Shift+Enter, is another key: it allows and denies nothing
+                if !crate::modal::plain(&key) {
+                    return ModalOut::Nothing;
+                }
                 let answer = |decision: PermissionDecision| ModalOut::Permission { id: id.clone(), decision };
                 match key.code {
                     KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => answer(PermissionDecision::Allow),

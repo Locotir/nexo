@@ -314,21 +314,42 @@ impl Setup {
         }
     }
 
+    /// Whether the field of the first screen holds a request typed by hand and nothing that could be a key: no piece
+    /// starts like one, no long piece mixes letters and digits, and a single word is only letters.
+    pub(super) fn words_typed(&self) -> bool {
+        let text = self.field.trim();
+        let secret = |p: &str| {
+            keys::starts_like_key(p, 0)
+                || (p.len() >= 16
+                    && p.contains(|c: char| c.is_ascii_digit())
+                    && p.contains(|c: char| c.is_ascii_alphabetic()))
+        };
+        let mut pieces = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        let one_word = !text.contains(char::is_whitespace);
+        let word = |c: char| c.is_alphabetic() || matches!(c, '¿' | '?' | '¡' | '!' | '.' | ',');
+        !self.pasted
+            && !text.is_empty()
+            && !pieces.any(secret)
+            && (!one_word || (text.chars().count() < 16 && text.chars().all(word)))
+    }
+
     pub(super) fn start_key(&mut self, key: crossterm::event::KeyEvent) -> SetupOut {
         use crossterm::event::{KeyCode, KeyModifiers};
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         self.error = None;
+        self.pasted &= !self.field.is_empty();
         match key.code {
             KeyCode::Enter if !self.field.is_empty() => {
                 let typed = keys::clean(&self.field);
+                let words = self.words_typed();
                 self.field.clear();
                 // typed text is a key only when it starts the way a known key does (a paste is told apart by
                 // the terminal and takes the other road); anything else is dropped, never held or sent
                 if keys::starts_like_key(&typed, 1) && keys::looks_like_key(&typed) {
                     self.key_pasted(typed)
-                } else if typed.contains(char::is_whitespace) {
-                    // no key has a space: it is the first request, and it waits for the model
-                    self.error = Some("Your message is kept. It needs a model first.".into());
+                } else if words {
+                    // the first request: it waits for the model
+                    self.kept = true;
                     SetupOut::Keep(typed)
                 } else {
                     self.error =

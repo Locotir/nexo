@@ -10,8 +10,11 @@ use crate::modal::contains;
 /// How long a permission card that just appeared ignores the keys that answer it.
 pub const PERMISSION_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
 
-/// How long after the last letter of a message a permission or a question still belongs to that message.
+/// How long after a letter the next key still belongs to the same text, and so answers no card.
 pub const TYPING_PAUSE: std::time::Duration = std::time::Duration::from_millis(1000);
+
+/// How long Enter keeps the meaning a message just queued gave it (`Enter again to stop the turn`): it allows nothing.
+pub const QUEUED_PAUSE: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Whether a click with these modifiers opens the link under the pointer: Ctrl everywhere, and Option on a Mac,
 /// where Ctrl+click is a right click that Terminal.app and iTerm2 never pass on.
@@ -108,6 +111,13 @@ pub fn handle(app: &mut App, ev: Event) {
             if app.diffview.is_some() {
                 return;
             }
+            // a card over a draft being written: the paste is the draft's, as the letters are
+            if app.draft_has_the_keys() {
+                app.stop_countdown();
+                app.input.insert_paste(&s);
+                app.dirty = true;
+                return;
+            }
             match &mut app.modal {
                 None => {
                     // the search bar has the keys, so it has the paste too: one line, the words kept apart
@@ -192,7 +202,10 @@ pub fn key(app: &mut App, k: KeyEvent) {
         // a permission card that just appeared does not take the keys that answer it: a key meant for
         // what was on screen a moment ago must not allow or deny
         if matches!(m, crate::modal::Modal::Permission(_))
-            && matches!(k.code, KeyCode::Enter | KeyCode::Esc | KeyCode::Char('y' | 'Y' | 'n' | 'N' | 'a' | 'A'))
+            && matches!(
+                k.code,
+                KeyCode::Enter | KeyCode::Esc | KeyCode::Char('y' | 'Y' | 'n' | 'N' | 'a' | 'A' | '1'..='9')
+            )
             && app.permission_at.is_some_and(|t| now.saturating_duration_since(t) < PERMISSION_WAIT)
         {
             app.flash("a permission just appeared · read it, then answer");
@@ -427,7 +440,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
         }
     }
     if matches!(k.code, KeyCode::Char(_)) && !ctrl && !k.modifiers.contains(KeyModifiers::ALT) {
-        app.typed_at = Some(now);
+        app.card_keys.typed_at = Some(now);
     }
     match app.input.key(k) {
         // a held Enter (kind Repeat) on an empty draft with a request queued never stops the turn: it only renews the
@@ -450,45 +463,75 @@ pub fn key(app: &mut App, k: KeyEvent) {
     }
 }
 
-/// A message being written goes on in the draft when a permission or a question opens over it, and a letter the
-/// card has no use for starts one: no key of a sentence allows, denies or picks anything. Whether the key was taken.
+/// The keys of a text being written while a permission or a question is open. Whether the key was taken.
+///
+/// The draft has the keys when it held text as the card opened, and from the second letter that is no answer on:
+/// then no key allows or sends anything, and `↓` gives them to the card (the card says it). Otherwise the card has
+/// them, except an answer key within a moment of a letter: that is the same text.
 fn typed_over_card(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool {
     use crate::modal::Modal;
-    let foreign = match (&app.modal, k.code) {
-        // vim's normal mode has no text: its letters are commands
-        _ if app.input.vim == Some(crate::input::VimMode::Normal) => return false,
-        (Some(Modal::Question(a)), _) if a.writing() => return false,
-        (Some(Modal::Permission(_)), KeyCode::Char(c)) => !matches!(c, 'y' | 'Y' | 'n' | 'N' | 'a' | 'A' | 'j' | 'k'),
-        (Some(Modal::Question(_)), KeyCode::Char(c)) => !matches!(c, 'j' | 'k'),
-        (Some(Modal::Permission(_) | Modal::Question(_)), _) => false,
+    let question = match &app.modal {
+        Some(Modal::Permission(_)) => false,
+        Some(Modal::Question(a)) if app.card_keys.writing || !a.writing() => true,
         _ => return false,
     };
+    // with Ctrl or Alt it is no text; the card leaves those alone too, and Ctrl+C keeps its use
     if k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
         return false;
     }
-    let draft = !app.input.is_empty();
-    let writing =
-        app.typed_at.is_some_and(|t| now.saturating_duration_since(t) < TYPING_PAUSE) || (draft && app.wrote_over_card);
-    match k.code {
-        KeyCode::Char(c) if writing || (foreign && c.is_alphabetic()) => {
-            app.typed_at = Some(now);
-            app.wrote_over_card = true;
-            app.input.key(k);
+    if app.card_keys.writing {
+        match k.code {
+            KeyCode::Down => app.card_keys = Default::default(),
+            KeyCode::Enter => app.flash("nothing sent · ↓ to answer first"),
+            KeyCode::Char(_)
+            | KeyCode::Backspace
+            | KeyCode::Delete
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::Home
+            | KeyCode::End => {
+                app.stop_countdown();
+                // a list of commands open under the card would be of the draft as it was
+                app.palette = None;
+                app.input.key(k);
+            }
+            KeyCode::Tab | KeyCode::BackTab => {}
+            _ => return false,
         }
-        KeyCode::Backspace if writing => {
-            app.typed_at = Some(now);
-            app.input.key(k);
-        }
-        // the message is sent, the card waits for its own answer
-        KeyCode::Enter if draft && (writing || matches!(app.modal, Some(Modal::Permission(_)))) => {
-            app.wrote_over_card = false;
-            app.typed_at = Some(now);
-            app.submit();
-        }
-        KeyCode::Enter if writing => {}
-        _ => return false,
+        return true;
     }
-    true
+    let queued = app.queued > 0 && app.queued_at.is_some_and(|t| now.saturating_duration_since(t) < QUEUED_PAUSE);
+    let same_text = app.card_keys.typed_at.is_some_and(|t| now.saturating_duration_since(t) < TYPING_PAUSE);
+    if !same_text {
+        app.card_keys.held.clear();
+    }
+    let answers = |c: char| match question {
+        true => matches!(c, '1'..='9' | 'j' | 'k' | ' '),
+        false => matches!(c, 'y' | 'Y' | 'n' | 'N' | 'a' | 'A' | '1'..='9' | 'j' | 'k'),
+    };
+    match k.code {
+        KeyCode::Char(c) if same_text || !answers(c) => {
+            app.card_keys.held.push(c);
+            if answers(c) {
+                app.flash("you were typing · read it, then answer");
+            } else {
+                app.card_keys.typed_at = Some(now);
+            }
+            // one letter can be a slip; two are a message, and it goes on in the draft
+            if app.card_keys.held.chars().filter(|c| !answers(*c)).count() >= 2 {
+                app.stop_countdown();
+                let held = std::mem::take(&mut app.card_keys.held);
+                app.input.insert_paste(&held);
+                app.card_keys.writing = true;
+            }
+            true
+        }
+        KeyCode::Enter if same_text || queued => {
+            app.flash("you were typing · read it, then answer");
+            true
+        }
+        _ => false,
+    }
 }
 
 fn search_key(app: &mut App, k: KeyEvent) {

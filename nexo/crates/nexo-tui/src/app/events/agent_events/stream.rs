@@ -332,7 +332,8 @@ impl App {
             TurnEnd::Interrupted => None,
         };
         self.notify_turn_end(elapsed_ms, how);
-        // the model was asked and wrote nothing, called nothing: without a line the message looks lost
+        // the person's message got no word and no call back: without a line it looks lost (a `/loop` run or a request
+        // nexo started has no stamp of a message sent from here)
         let silent = matches!(reason, TurnEnd::Done)
             && !self.turn_usage.is_empty()
             && matches!(
@@ -341,7 +342,7 @@ impl App {
                     Block::Assistant { text, .. } => !text.trim().is_empty(),
                     _ => true,
                 }),
-                Some(Block::User { .. })
+                Some(Block::User { looped: None, at: Some(_), .. })
             );
         if silent {
             self.notice(Level::Warn, "the model sent an empty reply; send your message again");

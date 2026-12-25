@@ -128,6 +128,7 @@ impl Setup {
             }
             Step::Start => {
                 self.error = None;
+                self.pasted = true;
                 self.field.push_str(&text);
             }
             Step::Address | Step::Key => self.field.push_str(&text),

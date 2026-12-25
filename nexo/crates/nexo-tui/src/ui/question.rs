@@ -106,6 +106,7 @@ pub(super) fn draw_question(f: &mut Frame, app: &mut App, area: Rect) {
     let theme = app.theme.clone();
     let pop = app.modal_pop();
     let key = app.modal.as_ref().map_or(0, crate::dialog_size::modal_key);
+    let draft_keys = app.draft_has_the_keys();
     let Some(Modal::Question(a)) = &mut app.modal else { return };
     if area.width < 20 || area.height < 6 {
         return draw_too_narrow(f, &theme, area, area.width < 20);
@@ -144,6 +145,8 @@ pub(super) fn draw_question(f: &mut Frame, app: &mut App, area: Rect) {
         .border_style(pop_style(&theme, frame_c, pop))
         .title(Span::styled(title, badge(&theme, frame_c)))
         .style(Style::default().bg(theme.modal_bg));
+    // a draft has the keys: the frame names the one that gives them to the question
+    let block = if draft_keys { block.title(Span::styled(" ↓ to answer ", theme.bold(theme.fg))) } else { block };
     let block = if let Some(deadline) = a.q.auto_at_ms {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis();
         let secs = u128::from(deadline).saturating_sub(now).div_ceil(1000);

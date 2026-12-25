@@ -236,6 +236,12 @@ pub struct Ask {
     pub scroll: usize,
 }
 
+/// Whether a key is itself, not a shortcut made with it: no Ctrl, no Alt, and Enter without Shift.
+pub(crate) fn plain(k: &KeyEvent) -> bool {
+    !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        && !(k.code == KeyCode::Enter && k.modifiers.contains(KeyModifiers::SHIFT))
+}
+
 impl Ask {
     pub fn new(q: Question) -> Ask {
         let picked = vec![false; q.options.len()];
@@ -298,6 +304,9 @@ impl Ask {
 
     pub fn key(&mut self, key: KeyEvent) -> ModalOut {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if !plain(&key) && (!self.typing || key.code == KeyCode::Enter) {
+            return ModalOut::Nothing;
+        }
         if self.typing {
             match key.code {
                 KeyCode::Enter => return self.choose(),

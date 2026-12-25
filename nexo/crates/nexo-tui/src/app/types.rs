@@ -156,3 +156,14 @@ pub enum Back {
     /// A window opened from this one (a picker from /settings).
     Window(crate::modal::Modal),
 }
+
+/// Who has the keys while a permission or a question is open (see `event::typed_over_card`).
+#[derive(Debug, Default)]
+pub(crate) struct CardKeys {
+    /// The draft has them: nothing typed answers the card until `↓`.
+    pub writing: bool,
+    /// When a letter that answers nothing was last typed.
+    pub typed_at: Option<std::time::Instant>,
+    /// What was typed over the card so far, until it is plainly a message.
+    pub held: String,
+}

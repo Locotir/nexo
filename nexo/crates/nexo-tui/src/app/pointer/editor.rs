@@ -92,16 +92,7 @@ impl App {
     pub fn paste_text(&mut self, s: &str) {
         let command = self.input.full_text().starts_with('/') || s.trim_start().starts_with('/');
         if self.locked && !command {
-            self.open_setup();
-            // a request waits in the draft for the model; anything else can be a key and is the setup's
-            if s.trim().contains(char::is_whitespace) {
-                self.input.clear();
-                self.input.insert_paste(s);
-            } else if let Some(crate::modal::Modal::Setup(st)) = &mut self.modal {
-                let out = st.paste(s);
-                self.modal_out(out.into());
-            }
-            return;
+            return self.open_setup();
         }
         self.input.insert_paste(s);
         self.refresh_palette();

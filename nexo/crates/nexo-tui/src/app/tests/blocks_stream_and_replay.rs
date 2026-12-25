@@ -646,9 +646,12 @@ fn a_newborn_reply_is_dim_then_settles_and_mono_or_no_animations_never_fade() {
 
 #[test]
 fn a_turn_that_wrote_nothing_says_so() {
-    for text in ["", "Hello"] {
+    let sent = Some("09:41".to_string());
+    let turns = [("", sent.clone(), None), ("Hello", sent, None), ("", None, Some(1)), ("", None, None)];
+    for (text, at, looped) in turns {
+        let mine = at.is_some();
         let (mut a, _rx) = bare();
-        a.push(Block::User { text: "hi".into(), at: None, looped: None });
+        a.push(Block::User { text: "hi".into(), at, looped });
         a.handle_agent(AgentEvent::TurnStart { turn: 1 });
         a.handle_agent(AgentEvent::AssistantStart);
         if !text.is_empty() {
@@ -659,6 +662,6 @@ fn a_turn_that_wrote_nothing_says_so() {
         a.handle_agent(AgentEvent::Usage { turn: u, call: u, session: u, cost_usd: 0.0 });
         a.handle_agent(AgentEvent::TurnEnd { reason: TurnEnd::Done });
         let said = a.blocks.iter().any(|b| matches!(b, Block::Notice { text, .. } if text.contains("empty reply")));
-        assert_eq!(said, text.is_empty(), "{text:?}: {:?}", a.blocks);
+        assert_eq!(said, mine && text.is_empty(), "{text:?}: {:?}", a.blocks);
     }
 }

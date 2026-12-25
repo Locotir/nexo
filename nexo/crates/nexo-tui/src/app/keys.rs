@@ -538,8 +538,9 @@ impl App {
                 self.dirty = true;
             }
             ModalOut::Keep(text) => {
-                self.input.clear();
-                self.input.insert_paste(&text);
+                // one more message goes under the one that already waits
+                let gap = if self.input.is_empty() { "" } else { "\n" };
+                self.input.insert_paste(&format!("{gap}{text}"));
             }
             ModalOut::Copy(text) => match crate::clipboard::copy(&text) {
                 Ok(how) => self.flash_toast(&format!("copied ({how})")),

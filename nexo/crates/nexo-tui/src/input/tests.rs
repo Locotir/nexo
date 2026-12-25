@@ -563,3 +563,15 @@ fn undo_brings_a_deleted_chip_back_with_its_text() {
         assert_eq!(i.full_text(), whole, "the text goes with the label, not the label alone");
     }
 }
+
+#[test]
+fn the_vim_undo_brings_a_deleted_chip_back_with_its_text() {
+    let mut i = chip_draft();
+    let whole = i.full_text();
+    i.vim = Some(VimMode::Normal);
+    at(&mut i, 2);
+    i.key(k(KeyCode::Char('x'), KeyModifiers::NONE));
+    assert_eq!(i.full_text(), "abcd");
+    i.key(k(KeyCode::Char('u'), KeyModifiers::NONE));
+    assert_eq!(i.full_text(), whole);
+}

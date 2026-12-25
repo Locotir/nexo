@@ -589,7 +589,14 @@ fn a_refused_request_shows_the_reason_the_provider_gave() {
     let p = of(400, r#"{"error":{"message":"Unsupported parameter: 'foo'","type":"invalid_request_error"}}"#, &c);
     sane(&p);
     assert_eq!(p.why, "Unsupported parameter: 'foo'");
-    let long = format!(r#"{{"message":"{}"}}"#, "a long reason ".repeat(20));
-    sane(&of(400, &long, &c));
+    // as the clients hand it over: the sentence after its type
+    let p = of(400, "invalid_request_error: Unsupported parameter: 'foo'", &c);
+    assert_eq!(p.why, "Unsupported parameter: 'foo'");
+    // a body too long to be kept whole is no JSON any more
+    let long = format!(r#"{{"error":{{"message":"a \"long\" {}"}}}}"#, "reason ".repeat(200));
+    let p = of(400, &long, &c);
+    sane(&p);
+    assert!(p.why.starts_with("a \"long\" reason reason"), "{p:?}");
+    assert_eq!(of(400, "", &c).why, "It answered 400.");
     assert_eq!(of(400, "<html>nope</html>", &c).why, "It answered 400.", "no reason to read");
 }

@@ -37,6 +37,13 @@ pub fn permission_buttons(avail: usize) -> (Vec<(String, char)>, usize) {
     (vec![("[y]".to_string(), 'y'), ("[a]".to_string(), 'a'), ("[n]".to_string(), 'n')], 1)
 }
 
+/// The buttons while a draft has the keys: no letters, for the letters are text now, and the key that gives them back.
+pub fn permission_buttons_waiting(avail: usize) -> (Vec<(String, char)>, usize) {
+    let all = [("↓ to answer", ' '), ("allow", 'y'), ("always", 'a'), ("deny", 'n')];
+    let n = if avail >= 35 { all.len() } else { 1 };
+    (all[..n].iter().map(|(l, k)| (l.to_string(), *k)).collect(), 3)
+}
+
 /// Whether `path` names a markdown file.
 pub(super) fn is_markdown_path(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
