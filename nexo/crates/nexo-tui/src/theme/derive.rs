@@ -378,13 +378,26 @@ impl Theme {
     }
 }
 
-/// `c` moved as little as it takes to read on black and on white. `Reset`, the terminal's own ink, when no step does.
+/// The entry of the 256-colour palette nearest in hue to a colour that reads on black and on white. Only these and 98,
+/// a purple, do.
+fn either_entry((r, g, b): Rgb) -> Color {
+    let most = r.max(g).max(b);
+    Color::Indexed(match most {
+        _ if most - r.min(g).min(b) <= 30 => 243, // grey
+        _ if g == most => 29,                     // green
+        _ if b == most => 63,                     // blue
+        _ if b > g => 163,                        // red
+        _ => 131,                                 // orange
+    })
+}
+
+/// `c` moved as little as it takes to read on black and on white. When no step does, 256 colours keep the hue, and
+/// else it is `Reset`, the terminal's own ink.
 fn on_either(c: Color, shown: fn(Color) -> Color) -> Color {
-    if shown_rgb(c).is_none() {
-        return c;
-    }
+    let Some(drawn) = shown_rgb(c) else { return c };
+    let none = if matches!(shown(c), Color::Indexed(_)) { either_entry(drawn) } else { Color::Reset };
     let mut steps = (0..=100).flat_map(|n| [BLACK, WHITE].map(|ink| mix(c, ink, n as f32 / 100.0)));
-    steps.find(|c| [BLACK, WHITE].iter().all(|on| ratio(shown(*c), *on) >= READS)).unwrap_or(Color::Reset)
+    steps.find(|c| [BLACK, WHITE].iter().all(|on| ratio(shown(*c), *on) >= READS)).unwrap_or(none)
 }
 
 /// `c` moved towards `ink` until it reads on `worst`.

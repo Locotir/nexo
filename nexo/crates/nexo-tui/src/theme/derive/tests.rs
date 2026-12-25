@@ -234,6 +234,17 @@ fn without_an_answer_every_text_reads_on_black_and_on_white() {
     assert!([t.accent, t.error, t.success].iter().all(|c| matches!(c, Color::Rgb(..))), "24-bit colour keeps the hues");
 }
 
+/// A diff has no fill there: its two sides are told apart by their colour.
+#[test]
+fn without_an_answer_256_colours_keep_the_hues() {
+    let t = Theme::nexo_on(None, false).downsampled_to(Depth::Indexed256);
+    let hues = [t.diff_add, t.diff_del, t.accent, t.warn, t.success, t.error];
+    assert_eq!(hues, [29, 163, 63, 131, 29, 163].map(Color::Indexed));
+    let t = Theme::nexo_on(None, true).downsampled_to(Depth::Indexed256);
+    assert!([t.diff_add, t.diff_del, t.accent, t.warn, t.info].iter().all(|c| matches!(c, Color::Indexed(_))));
+    assert_ne!(t.diff_add, t.diff_del);
+}
+
 #[test]
 fn a_light_ground_gets_dark_text_and_stays_nexo() {
     for hex in [0xffffff, 0xfdf6e3, 0xeee8d5] {
