@@ -597,6 +597,20 @@ fn a_refused_request_shows_the_reason_the_provider_gave() {
     let p = of(400, &long, &c);
     sane(&p);
     assert!(p.why.starts_with("a \"long\" reason reason"), "{p:?}");
+    // its escapes are read as characters, wherever the cut falls
+    let long =
+        format!(r#"{{"error":{{"message":"el modelo no est\u00e1 \ud83d\ude00 {}"}}}}"#, "aqu\\u00ed ".repeat(200));
+    let p = of(400, &long, &c);
+    assert!(p.why.starts_with("el modelo no está 😀 aquí aquí"), "{p:?}");
+    for pad in 541..=564 {
+        let head = format!(r#"{{"error":{{"type":"{}","message":"#, "t".repeat(pad));
+        let p = of(400, &format!(r#"{head}"Caf\u00e9 \ud83d\ude00 {}"}}}}"#, "x".repeat(100)), &c);
+        let odd = |s: &str| p.why.contains(s);
+        assert!(
+            p.why.starts_with("Caf") && !odd("00") && !odd("\\") && !odd("d83d") && !odd("\u{fffd}"),
+            "{pad}: {p:?}"
+        );
+    }
     assert_eq!(of(400, "", &c).why, "It answered 400.");
     assert_eq!(of(400, "<html>nope</html>", &c).why, "It answered 400.", "no reason to read");
 }

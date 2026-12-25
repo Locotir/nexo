@@ -148,7 +148,8 @@ impl App {
     pub(super) fn on_session_tree(&mut self, entries: Vec<(usize, String, String)>) {
         if entries.len() < 2 {
             self.notice(Level::Info, "no forks yet: /fork starts one");
-        } else {
+        // a list that comes late never takes the place of a card the agent waits on
+        } else if !self.card_open() {
             let here = self.session_id.clone().unwrap_or_default();
             let n = entries.len();
             let items = entries
@@ -167,7 +168,7 @@ impl App {
     pub(super) fn on_trash(&mut self, sessions: Vec<(String, String)>) {
         if sessions.is_empty() {
             self.notice(Level::Info, "the trash is empty");
-        } else {
+        } else if !self.card_open() {
             let n = sessions.len();
             let items = sessions
                 .into_iter()

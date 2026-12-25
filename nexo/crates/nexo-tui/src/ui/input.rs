@@ -91,9 +91,10 @@ pub(super) fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 /// Requests wait and the box is empty: say how to take one back (the short form when the long does not fit). Enter
-/// sends them on only while a turn runs; idle (an Esc kept them) they join the next message.
+/// sends them on only while a turn runs; idle (an Esc kept them) they join the next message. Over a permission or a
+/// question neither key does that, and Enter would answer it: nothing is said.
 fn queued_hint(app: &App, room: usize) -> Option<String> {
-    if !app.opts.hints || app.queued_msgs.is_empty() {
+    if !app.opts.hints || app.queued_msgs.is_empty() || app.card_open() {
         return None;
     }
     let long = if app.busy {

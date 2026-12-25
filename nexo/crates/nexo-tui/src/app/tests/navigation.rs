@@ -153,14 +153,18 @@ fn ctrl_c(a: &mut App) {
 }
 
 fn permission(a: &mut App) {
+    permission_with(a, "p1", &[]);
+}
+
+fn permission_with(a: &mut App, id: &str, rules: &[&str]) {
     a.handle_agent(AgentEvent::PermissionAsk {
         request: nexo_core::permission::PermissionRequest {
-            id: "p1".into(),
+            id: id.into(),
             tool: "bash".into(),
             kind: nexo_core::tool::ToolKind::Exec,
             summary: "rm -rf build".into(),
             detail: nexo_core::tool::ToolDisplay::Plain,
-            suggested_rules: vec![],
+            suggested_rules: rules.iter().map(|r| r.to_string()).collect(),
             agent: None,
         },
     });
@@ -446,6 +450,7 @@ fn a_draft_keeps_the_keys_when_a_permission_opens_until_the_down_key() {
     assert!(!cmds.iter().any(|c| matches!(c, AgentCommand::Permission { .. } | AgentCommand::Submit { .. })));
     press(&mut a, KeyCode::Down);
     assert!(frame(&mut a, 100, 30).join("\n").contains("[y] allow"));
+    a.fx.clock = Some(t0 + Duration::from_millis(ms + 9400));
     press(&mut a, KeyCode::Char('y'));
     assert!(a.modal.is_none() && permission_sent(&mut rx), "then the card answers as always");
     assert_eq!(a.input.text(), "please say yes, any test 1 2");
@@ -461,9 +466,21 @@ fn a_command_in_the_draft_never_replaces_an_open_card() {
     a.fx.clock = Some(t0 + Duration::from_millis(ms + 3000));
     press(&mut a, KeyCode::Enter);
     assert!(card(&a) && !permission_sent(&mut rx));
-    // nor does the late answer to a command sent before it
-    a.handle_agent(AgentEvent::Sent { model: "m".into(), sections: vec![] });
-    assert!(card(&a));
+    // nor does the late answer to a command sent before it, whichever card is open
+    for permit in [true, false] {
+        let (mut a, _rx) = with_run();
+        match permit {
+            true => permission(&mut a),
+            false => a.handle_agent(AgentEvent::Question { question: question("q1", false, None) }),
+        }
+        a.handle_agent(AgentEvent::Sent { model: "m".into(), sections: vec![] });
+        assert!(a.card_open(), "/sent");
+        let entries = vec![(0, "s1".into(), "root".into()), (1, "s2".into(), "fork".into())];
+        a.handle_agent(AgentEvent::SessionTree { entries });
+        assert!(a.card_open(), "/tree");
+        a.handle_agent(AgentEvent::Trash { sessions: vec![("old".into(), "an old one".into())] });
+        assert!(a.card_open(), "/trash");
+    }
 }
 
 #[test]
@@ -515,7 +532,7 @@ fn a_key_with_a_modifier_answers_no_card() {
     for (code, m) in keys {
         let (mut a, mut rx) = with_run();
         a.fx.clock = Some(t0);
-        permission(&mut a);
+        permission_with(&mut a, "p1", &["bash(rm:*)"]);
         a.fx.clock = Some(t0 + Duration::from_secs(3));
         crate::event::key(&mut a, KeyEvent::new(code, m));
         assert!(card(&a) && !permission_sent(&mut rx), "{m:?} {code:?}");
@@ -546,4 +563,151 @@ fn a_question_takes_no_half_sentence_and_its_time_limit_stops_while_the_person_w
     write_at(&mut a, t0, ms + 5000, "both");
     press(&mut a, KeyCode::Enter);
     assert_eq!(answer_of(&mut rx), Some(("q1".into(), Some("both".into()))));
+}
+
+#[test]
+fn any_key_over_a_question_stops_its_time_limit() {
+    let first =
+        [("a draft", KeyCode::Down), ("a draft", KeyCode::Enter), ("", KeyCode::Char('x')), ("", KeyCode::Down)];
+    for (draft, code) in first {
+        let (mut a, mut rx) = with_run();
+        a.input.set_text(draft);
+        let mut q = question("q1", false, None);
+        q.auto_at_ms = Some(u64::MAX);
+        a.handle_agent(AgentEvent::Question { question: q });
+        drain(&mut rx);
+        press(&mut a, code);
+        press(&mut a, code);
+        let sent = drain(&mut rx);
+        assert!(
+            matches!(sent.as_slice(), [AgentCommand::QuestionInteracted { id }] if id == "q1"),
+            "{code:?}: {sent:?}"
+        );
+        assert!(matches!(&a.modal, Some(Modal::Question(q)) if q.q.auto_at_ms.is_none()), "{code:?}");
+    }
+}
+
+#[test]
+fn no_key_answers_a_card_in_its_first_moment_and_a_word_typed_on_never_does() {
+    let t0 = Instant::now();
+    let at = |a: &mut App, ms: u64, code| {
+        a.fx.clock = Some(t0 + Duration::from_millis(ms));
+        press(a, code);
+    };
+    let rules = ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9"];
+    let fresh = || {
+        let (mut a, rx) = with_run();
+        a.fx.clock = Some(t0);
+        permission_with(&mut a, "p1", &rules);
+        (a, rx)
+    };
+    for code in "yYnNaA123456789".chars().map(KeyCode::Char).chain([KeyCode::Enter]) {
+        let (mut a, mut rx) = fresh();
+        at(&mut a, 399, code);
+        assert!(card(&a) && !permission_sent(&mut rx), "{code:?}");
+        at(&mut a, 799, code);
+        assert!(a.modal.is_none() && permission_sent(&mut rx), "{code:?} answers after the wait, and no later");
+    }
+    let (mut a, mut rx) = fresh();
+    for (i, c) in "any".chars().enumerate() {
+        at(&mut a, 250 * (i as u64 + 1), KeyCode::Char(c));
+    }
+    assert!(card(&a) && !permission_sent(&mut rx), "the y of any");
+    // Esc again and again is a no: it does not put its own answer off
+    let (mut a, mut rx) = fresh();
+    for ms in [150, 300, 450] {
+        at(&mut a, ms, KeyCode::Esc);
+    }
+    assert!(a.modal.is_none() && permission_sent(&mut rx));
+}
+
+#[test]
+fn the_arrows_and_enter_meant_for_an_open_list_do_not_allow() {
+    let (mut a, mut rx) = with_run();
+    let t0 = Instant::now();
+    a.fx.clock = Some(t0);
+    a.input.set_text("/");
+    a.refresh_palette();
+    assert!(a.palette.is_some());
+    permission(&mut a);
+    for (ms, code) in [(1000, KeyCode::Down), (1250, KeyCode::Down), (1500, KeyCode::Enter)] {
+        a.fx.clock = Some(t0 + Duration::from_millis(ms));
+        press(&mut a, code);
+    }
+    assert!(card(&a) && !permission_sent(&mut rx));
+    a.fx.clock = Some(t0 + Duration::from_millis(1900));
+    press(&mut a, KeyCode::Enter);
+    assert!(a.modal.is_none() && permission_sent(&mut rx));
+}
+
+#[test]
+fn the_box_does_not_say_enter_sends_while_enter_would_allow() {
+    let (mut a, mut rx) = with_run();
+    queue_two(&mut a, &mut rx);
+    let says = |a: &mut App| frame(a, 100, 30).join("\n").contains("Enter sends now");
+    assert!(says(&mut a));
+    permission(&mut a);
+    assert!(!says(&mut a));
+    a.modal_out(ModalOut::Permission { id: "p1".into(), decision: nexo_core::permission::PermissionDecision::Allow });
+    assert!(says(&mut a), "it is true again");
+}
+
+#[test]
+fn one_down_key_is_enough_for_all_the_cards_that_wait() {
+    let (mut a, mut rx) = with_run();
+    let t0 = Instant::now();
+    let at = |a: &mut App, ms: u64, code| {
+        a.fx.clock = Some(t0 + Duration::from_millis(ms));
+        press(a, code);
+    };
+    a.fx.clock = Some(t0);
+    a.input.set_text("look at this");
+    for id in ["p1", "p2", "p3"] {
+        permission_with(&mut a, id, &[]);
+    }
+    let on = |a: &App, id: &str| matches!(&a.modal, Some(Modal::Permission(p)) if p.req.id == id);
+    at(&mut a, 1000, KeyCode::Down);
+    at(&mut a, 1500, KeyCode::Char('y'));
+    assert!(on(&a, "p2") && permission_sent(&mut rx));
+    at(&mut a, 1600, KeyCode::Char('y'));
+    assert!(on(&a, "p2") && !permission_sent(&mut rx), "each card still has its first moment");
+    at(&mut a, 2100, KeyCode::Char('y'));
+    assert!(on(&a, "p3") && permission_sent(&mut rx));
+    at(&mut a, 2600, KeyCode::Char('y'));
+    assert!(a.modal.is_none() && permission_sent(&mut rx));
+    assert_eq!(a.input.text(), "look at this", "no answer lands in the draft");
+    // one that goes on writing after `↓` has not answered yet: the card behind this one asks again
+    a.fx.clock = Some(t0 + Duration::from_secs(10));
+    permission_with(&mut a, "q1", &[]);
+    permission_with(&mut a, "q2", &[]);
+    at(&mut a, 11_000, KeyCode::Down);
+    at(&mut a, 12_000, KeyCode::Char('w'));
+    at(&mut a, 12_100, KeyCode::Char('e'));
+    at(&mut a, 13_000, KeyCode::Esc);
+    assert!(on(&a, "q2") && a.draft_has_the_keys());
+    a.modal = None;
+    // a card that opens later finds a draft being written, and so does one that waited behind a window
+    permission_with(&mut a, "p4", &[]);
+    assert!(a.draft_has_the_keys());
+    a.modal = None;
+    a.open_jobs();
+    permission_with(&mut a, "p5", &[]);
+    assert!(!on(&a, "p5"));
+    press(&mut a, KeyCode::Esc);
+    assert!(on(&a, "p5") && a.draft_has_the_keys());
+}
+
+#[test]
+fn a_paste_over_a_card_joins_the_draft_and_answers_nothing() {
+    let t0 = Instant::now();
+    for (draft, after) in [("see ", "see yes\nno"), ("", "")] {
+        let (mut a, mut rx) = with_run();
+        a.fx.clock = Some(t0);
+        a.input.set_text(draft);
+        permission(&mut a);
+        a.fx.clock = Some(t0 + Duration::from_secs(3));
+        crate::event::handle(&mut a, crossterm::event::Event::Paste("yes\nno".into()));
+        assert!(card(&a) && !permission_sent(&mut rx), "{draft:?}");
+        assert_eq!(a.input.full_text(), after);
+    }
 }

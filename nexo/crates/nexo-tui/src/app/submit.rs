@@ -138,15 +138,22 @@ impl App {
         }
     }
 
-    /// A permission or a question opened: a text being written keeps the keys.
-    pub(super) fn card_opened(&mut self) {
-        self.card_keys.writing = !self.input.is_empty();
+    /// A permission or a question opened: a text being written keeps the keys, unless the person was `answering`
+    /// the card before this one.
+    pub(super) fn card_opened(&mut self, answering: bool) {
+        self.card_keys.answering = answering;
+        self.card_keys.writing = !answering && !self.input.is_empty();
         self.card_keys.held.clear();
+    }
+
+    /// Whether a permission or a question is on show: the agent waits for its answer, so nothing may replace it.
+    pub(crate) fn card_open(&self) -> bool {
+        matches!(self.modal, Some(Modal::Permission(_) | Modal::Question(_)))
     }
 
     /// Whether what is typed goes to the draft although a permission or a question is open.
     pub(crate) fn draft_has_the_keys(&self) -> bool {
-        self.card_keys.writing && matches!(self.modal, Some(Modal::Permission(_) | Modal::Question(_)))
+        self.card_keys.writing && self.card_open()
     }
 
     /// The person is there, writing: a question with a time limit does not answer itself meanwhile.
@@ -159,14 +166,15 @@ impl App {
     }
 
     pub(super) fn next_permission(&mut self) {
+        let answering = std::mem::take(&mut self.card_keys.answering);
         if self.modal.is_none() {
             if let Some(r) = self.pending_permissions.pop_front() {
                 self.modal = Some(Modal::permission(r));
                 self.permission_at = Some(self.now());
-                self.card_opened();
+                self.card_opened(answering);
             } else if let Some(q) = self.pending_questions.pop_front() {
                 self.modal = Some(Modal::question(q));
-                self.card_opened();
+                self.card_opened(answering);
             }
         }
     }
@@ -448,7 +456,7 @@ impl App {
     /// While the agent works (it said it took a request, or holds some in its queue) the work line says what
     /// it does: that is no silence, and the message joins when the agent gets to it.
     pub(super) fn check_unechoed(&mut self) {
-        let open = matches!(self.modal, Some(Modal::Permission(_) | Modal::Question(_)));
+        let open = self.card_open();
         if !open && (self.busy || self.queued > 0 || self.replay_remaining > 0) {
             return;
         }

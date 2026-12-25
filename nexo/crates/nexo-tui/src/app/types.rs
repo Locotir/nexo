@@ -162,6 +162,8 @@ pub enum Back {
 pub(crate) struct CardKeys {
     /// The draft has them: nothing typed answers the card until `↓`.
     pub writing: bool,
+    /// The person took them from the draft with `↓`: the cards that wait behind this one have them too.
+    pub answering: bool,
     /// When a letter that answers nothing was last typed.
     pub typed_at: Option<std::time::Instant>,
     /// What was typed over the card so far, until it is plainly a message.

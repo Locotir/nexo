@@ -202,14 +202,21 @@ pub fn key(app: &mut App, k: KeyEvent) {
         // a permission card that just appeared does not take the keys that answer it: a key meant for
         // what was on screen a moment ago must not allow or deny
         if matches!(m, crate::modal::Modal::Permission(_))
-            && matches!(
-                k.code,
-                KeyCode::Enter | KeyCode::Esc | KeyCode::Char('y' | 'Y' | 'n' | 'N' | 'a' | 'A' | '1'..='9')
-            )
             && app.permission_at.is_some_and(|t| now.saturating_duration_since(t) < PERMISSION_WAIT)
         {
-            app.flash("a permission just appeared · read it, then answer");
-            return;
+            match k.code {
+                KeyCode::Enter | KeyCode::Esc | KeyCode::Char('y' | 'Y' | 'n' | 'N' | 'a' | 'A' | '1'..='9') => {
+                    // the next letter of the same word is no answer either ("any"); Esc is no letter and only denies
+                    if k.code != KeyCode::Esc {
+                        app.permission_at = Some(now);
+                    }
+                    app.flash("a permission just appeared · read it, then answer");
+                    return;
+                }
+                // the arrows were meant for the list or the lines of the draft, and so is the Enter after them
+                KeyCode::Up | KeyCode::Down if !app.input.is_empty() => app.permission_at = Some(now),
+                _ => {}
+            }
         }
         // Ctrl+C where text is typed in a window acts as Esc there: the text and the window stay
         let typing = match m {
@@ -479,9 +486,15 @@ fn typed_over_card(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool 
     if k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
         return false;
     }
+    // whatever the key does, the person is there
+    app.stop_countdown();
     if app.card_keys.writing {
         match k.code {
-            KeyCode::Down => app.card_keys = Default::default(),
+            KeyCode::Down => {
+                app.card_keys = Default::default();
+                app.card_keys.answering = true;
+                app.permission_at = Some(now);
+            }
             KeyCode::Enter => app.flash("nothing sent · ↓ to answer first"),
             KeyCode::Char(_)
             | KeyCode::Backspace
@@ -490,7 +503,6 @@ fn typed_over_card(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool 
             | KeyCode::Right
             | KeyCode::Home
             | KeyCode::End => {
-                app.stop_countdown();
                 // a list of commands open under the card would be of the draft as it was
                 app.palette = None;
                 app.input.key(k);
@@ -519,10 +531,10 @@ fn typed_over_card(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool 
             }
             // one letter can be a slip; two are a message, and it goes on in the draft
             if app.card_keys.held.chars().filter(|c| !answers(*c)).count() >= 2 {
-                app.stop_countdown();
                 let held = std::mem::take(&mut app.card_keys.held);
                 app.input.insert_paste(&held);
                 app.card_keys.writing = true;
+                app.card_keys.answering = false;
             }
             true
         }

@@ -386,15 +386,30 @@ fn reason_of(e: &ProviderError) -> Option<String> {
 fn cut_message(json: &str) -> Option<String> {
     let after = json.split_once("\"message\"")?.1.trim_start().strip_prefix(':')?;
     let mut chars = after.trim_start().strip_prefix('"')?.chars();
-    let mut said = String::new();
+    // in UTF-16, as `\u` escapes are: an emoji is two of them
+    let mut said: Vec<u16> = vec![];
     while let Some(c) = chars.next() {
-        match c {
+        let c = match c {
             '"' => break,
-            '\\' => said.push(chars.next().filter(|c| !matches!(c, 'n' | 'r' | 't' | 'u')).unwrap_or(' ')),
-            c => said.push(c),
-        }
+            '\\' => match chars.next() {
+                Some('u') => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    match u16::from_str_radix(&hex, 16) {
+                        Ok(unit) => said.push(unit),
+                        // the text was cut inside it
+                        Err(_) => break,
+                    }
+                    continue;
+                }
+                None | Some('n' | 'r' | 't') => ' ',
+                Some(c) => c,
+            },
+            c => c,
+        };
+        said.extend_from_slice(c.encode_utf16(&mut [0; 2]));
     }
-    Some(said)
+    // half an emoji at the cut is nothing
+    Some(String::from_utf16_lossy(&said).replace('\u{fffd}', ""))
 }
 
 /// The raw words: status and address first, then what the provider said. Secrets are taken out.

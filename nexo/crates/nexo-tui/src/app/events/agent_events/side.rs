@@ -3,7 +3,7 @@ use super::*;
 impl App {
     pub(super) fn on_sent(&mut self, model: String, sections: Vec<nexo_core::agent::SentSection>) {
         // an answer that comes late never takes the place of a card the agent waits on
-        if matches!(self.modal, Some(Modal::Permission(_) | Modal::Question(_))) {
+        if self.card_open() {
             return;
         }
         self.modal = Some(Modal::Sent(Box::new(crate::sent_view::SentView::new(model, sections))));
@@ -13,7 +13,7 @@ impl App {
         if self.modal.is_none() {
             self.modal = Some(Modal::permission(request));
             self.permission_at = Some(self.now());
-            self.card_opened();
+            self.card_opened(false);
             self.notify_away("Waiting for your answer");
         } else {
             self.pending_permissions.push_back(request);
@@ -23,7 +23,7 @@ impl App {
     pub(super) fn on_question(&mut self, question: nexo_core::permission::Question) {
         if self.modal.is_none() {
             self.modal = Some(Modal::question(question));
-            self.card_opened();
+            self.card_opened(false);
             self.notify_away("Waiting for your answer");
         } else {
             self.pending_questions.push_back(question);
