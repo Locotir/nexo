@@ -424,10 +424,8 @@ impl AtifRecorder {
                 let results = &mut step.observation.get_or_insert_with(|| Observation { results: Vec::new() }).results;
                 for c in calls {
                     if !results.iter().any(|r| r.source_call_id.as_deref() == Some(c.tool_call_id.as_str())) {
-                        results.push(ObservationResult {
-                            source_call_id: Some(c.tool_call_id.clone()),
-                            ..no_result(end)
-                        });
+                        results
+                            .push(ObservationResult { source_call_id: Some(c.tool_call_id.clone()), ..no_result(end) });
                     }
                 }
             }
