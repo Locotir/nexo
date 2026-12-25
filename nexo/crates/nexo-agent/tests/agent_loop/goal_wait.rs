@@ -163,15 +163,19 @@ async fn a_request_that_may_be_billed_again_is_not_repeated_by_the_goal() {
     // an error inside a reply: the provider had taken the request
     let inside = || Reply::Events(vec![StreamEvent::Error(ProviderError::new(ErrorKind::Overloaded, "overloaded"))]);
     let refused = || Reply::Err(ProviderError::new(ErrorKind::Overloaded, "overloaded").with_status(529));
+    // a gateway gave up waiting: the server behind it may have answered
+    let gateway = || Reply::Err(ProviderError::new(ErrorKind::Server, "gateway timeout").with_status(504));
     // how the request fails, how it is billed, how often it is asked
     type Case = (fn() -> Reply, Billing, usize);
-    let cases: [Case; 6] = [
+    let cases: [Case; 8] = [
         (silent, Billing::Api, 1),
         (silent, Billing::Plan, 2),
         (silent, Billing::Local, 2),
         (inside, Billing::Api, 1),
         (inside, Billing::Plan, 2),
         (refused, Billing::Api, 2),
+        (gateway, Billing::Api, 1),
+        (gateway, Billing::Plan, 2),
     ];
     for (failure, billing, asked) in cases {
         let d = test_tmpdir().unwrap();

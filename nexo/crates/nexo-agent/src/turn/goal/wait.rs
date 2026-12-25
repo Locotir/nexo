@@ -147,8 +147,8 @@ pub(in crate::turn) async fn turn_failed(
         None
     };
     // no answer, a reply cut off or an error inside one: the server had taken the request. One it refused with a status
-    // is not billed
-    let sent = e.status.is_none() && !e.unsent();
+    // is not billed, but a gateway that gave up waiting (408, 502, 504, 524) does not know what the server did
+    let sent = !e.unsent() && e.status.is_none_or(|s| matches!(s, 408 | 502 | 504 | 524));
     let billed = sent && client.per_token(&provider, &cfg).await;
     let f = Failure { kind: e.kind, asked: e.retry_after, renews, billed };
     let told = may && tries.last == Some(e.kind) && f.fate() != Fate::Ends;
