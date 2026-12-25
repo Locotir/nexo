@@ -2,15 +2,13 @@
 
 /// The simple commands of a shell line, split on `;`, `&&`, `||`, `|`, `&`, newlines and parentheses
 /// outside quotes, and whether it is more than the parser can vouch for: a substitution (`$(..)`,
-/// backticks, `<(..)`) that runs something else, an ANSI-C or locale string (`$'..'`, `$".."`), a quote
-/// left open or inside a `"${..}"`, an expansion that evaluates or has an `@` operator (`${x@P}` runs what
-/// it expands), or a redirection that writes a file other than `/dev/null`. With `subst` the substitutions
-/// are split out as commands too (for deny rules).
+/// backticks, `<(..)`) that runs something else, a `$'..'`, a word it cannot know (`$".."`, `${x@P}`), a quote
+/// left open or inside a `"${..}"`, an expansion that evaluates, or a redirection that writes a file other than
+/// `/dev/null`. With `subst` the substitutions are split out as commands too (for deny rules).
 pub(super) fn simple_commands(cmd: &str, subst: bool) -> (Vec<String>, bool) {
     use nexo_core::shell::{lex, End, Redirect};
     let lx = lex(cmd, false);
-    // a locale string (`$".."`) is a different word in bash and in `sh`, and an open quote is no line a shell runs
-    let mut complex = !lx.substs.is_empty() || lx.ansi || lx.braced_at || lx.evaluates || lx.locale || lx.open_quote;
+    let mut complex = !lx.substs.is_empty() || lx.ansi || lx.unknown || lx.evaluates || lx.open_quote;
     let mut parts: Vec<String> = Vec::new();
     let push = |parts: &mut Vec<String>, text: String| {
         let t = text.trim();
@@ -34,11 +32,17 @@ pub(super) fn simple_commands(cmd: &str, subst: bool) -> (Vec<String>, bool) {
         }
         if let Some(h) = &c.heredoc {
             if let Some(b) = &h.body {
-                bodies.push((b.clone(), h.delim.clone()));
+                // inside a `"$(..)"` it is most often the text of a message: only its substitutions are commands
+                let text = if h.quoted { format!(": \"{}\"", b.replace('"', "")) } else { b.clone() };
+                bodies.push((text, h.delim.clone()));
             }
         }
         let start = from.take().unwrap_or(c.span.start);
-        if c.end == End::Subst {
+        if subst && c.before.is_some() {
+            // the text starts inside a quote, so the words are written out again
+            s += usize::from(c.end == End::Subst);
+            push(&mut parts, join_quoted(&c.whole()));
+        } else if c.end == End::Subst {
             let sub = lx.substs[s];
             s += 1;
             if subst {
@@ -112,10 +116,10 @@ fn join_quoted(ws: &[String]) -> String {
 
 fn forms(cmd: &str, depth: usize, out: &mut Vec<String>, quote: bool) -> bool {
     // A word the lexer cannot know (a locale string `$"rm"`, which bash may even translate through a catalog, a
-    // `${x@P}` expansion, a quote left open, a broken heredoc) can be any program. The line is reported as
+    // `${x@P}`, a `$'rm\0'`, a quote left open, a broken heredoc) can be any program. The line is reported as
     // unknowable and a deny rule takes it as a match: it denies, it never lets the line through by default.
     let lx = nexo_core::shell::lex(cmd, false);
-    let mut unknown = lx.locale || lx.braced_at || lx.open_quote || lx.bad_heredoc;
+    let mut unknown = lx.unknown || lx.open_quote || lx.bad_heredoc;
     let (parts, _) = simple_commands(cmd, true);
     for p in parts {
         let (ws, scripts, hidden) = unwrap_command(words(&p));
@@ -216,15 +220,18 @@ pub(super) fn unwrap_command(ws: Vec<String>) -> (Vec<String>, Vec<String>, bool
 
 /// A simple command whose options make its program run other code or delete what it finds, so an
 /// allow rule for the program does not cover it: `git -c alias.x='!sh'`, `find -exec`, `xargs`,
-/// `env -S`, or for `git`, `find` and `env` an option that a variable may hide (`find . $e-delete`).
+/// `env -S`. For `git`, `find` and `env` that is judged with every variable unset too (`find . $e-delete`), and
+/// an expansion that is no plain variable counts as such an option.
 pub(super) fn runs_code(part: &str) -> bool {
-    let hidden = nexo_core::shell::lex(part, false).cmds.iter().any(|c| c.hides_option());
-    let ws = words(part);
+    nexo_core::shell::lex(part, false).cmds.iter().any(|c| code_in(&c.words, c.odd) || code_in(&c.words_unset(), c.odd))
+}
+
+fn code_in(ws: &[String], odd: bool) -> bool {
     let mut it = ws.iter().map(String::as_str).skip_while(|w| is_assignment(w));
     let Some(prog) = it.next() else { return false };
     let rest: Vec<&str> = it.collect();
     match basename(prog) {
-        "git" | "find" | "env" if hidden => true,
+        "git" | "find" | "env" if odd => true,
         "git" => {
             // options before the subcommand: `-c` and `--config-env` set config, which can name programs
             let mut global = rest.iter();

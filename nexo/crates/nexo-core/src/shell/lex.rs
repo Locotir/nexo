@@ -2,7 +2,7 @@
 //! its words (quotes, backslashes and `$'..'` taken out), its redirections and its heredoc.
 //!
 //! Nothing here runs, expands or opens anything, and it makes no decision: whether a command is allowed, asked or
-//! hinted is the caller's. It reports what it saw instead (a substitution, an open quote, a `${x@P}`), so each
+//! hinted is the caller's. It reports what it saw instead (a substitution, an open quote, an odd expansion), so each
 //! caller can be as strict as its purpose needs. It never fails: a line it cannot read to the end still gives the
 //! commands up to there, with the fact that it was cut short.
 
@@ -65,6 +65,8 @@ pub struct Heredoc {
     pub strip: bool,
     /// The lines up to the delimiter, each ended by a newline; `None` while the text ended before them.
     pub body: Option<String>,
+    /// It stands inside a `"$(..)"`.
+    pub quoted: bool,
 }
 
 /// One command: what lies between two of the separators of [`End`].
@@ -79,21 +81,22 @@ pub struct Cmd {
     pub end: End,
     /// Where it lies in the text, in characters, up to the character that ended it.
     pub span: Range<usize>,
-    /// The expansions in its words, in order.
+    /// It holds an expansion that is not a plain variable ([`Var`]), or a `$'..'` with another escape than `\n`, `\t`,
+    /// `\\`, `\'` and `\"`.
+    pub odd: bool,
+    /// When it goes on after a `"$(..)"`: the words of the command in front of that, the one it cut last.
+    pub before: Option<Vec<String>>,
     vars: Vec<Var>,
 }
 
-/// An expansion in a word of a command: `$NAME`, `${..}`, `$1`. A `$` in single quotes or after a backslash is none.
+/// A plain variable in a word: `$NAME`, `${NAME}`, `${NAME:-src}` or `${NAME:0:7}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Var {
-    /// Which word of the command, and the byte in it where the `$` is.
+    /// Which word of the command, and its bytes there.
     word: usize,
-    at: usize,
-    /// The byte after it when it is `$NAME`, `${NAME}` or `${NAME:-plain}`; `None` for any other form.
-    end: Option<usize>,
-    quoted: bool,
-    /// The shell sets it from the line itself (`$_`, `$BASH_COMMAND`), so it may hold any text of the line.
-    from_line: bool,
+    at: Range<usize>,
+    /// What the shell puts there when the variable is not set.
+    unset: String,
 }
 
 /// A substitution found: something else would run, or expand, inside the text.
@@ -119,13 +122,12 @@ pub struct Lexed {
     pub substs: Vec<Subst>,
     /// A `$'..'` string.
     pub ansi: bool,
-    /// A `$".."` string: bash drops the `$` (and may put a translation in place of the text), a plain `sh`
-    /// keeps it, so the word it gives depends on the shell.
-    pub locale: bool,
-    /// A `${..}` with an `@` operator inside (`${x@P}` runs what it expands) or left open.
-    pub braced_at: bool,
-    /// An expansion that assigns or evaluates: `$[..]`, `${x:=..}`, `${x:1}`, `${a[i]}`, `${!x}`, `${ cmd; }`. The shell runs
-    /// a `$(..)` in the text it evaluates, even one that was quoted.
+    /// A word the text does not tell: a `$".."` (bash drops the `$` and may translate the text, a plain `sh` keeps it),
+    /// a `${..}` with an `@` operator (`${x@P}` runs what it expands) or left open, a `$'..'` that shells cut or read
+    /// in their own way (`\0`, `\455`, `\x{`).
+    pub unknown: bool,
+    /// An expansion that assigns or evaluates: `$[..]`, `${x:=..}`, `${x:i}`, `${a[i]}`, `${!x}`, `${ cmd; }`. The shell
+    /// runs a `$(..)` in the text it evaluates, even one that was quoted.
     pub evaluates: bool,
     /// An unquoted `{` or `}`: a group, or a brace expansion.
     pub braces: bool,
@@ -148,6 +150,7 @@ pub fn lex(text: &str, comments: bool) -> Lexed {
         src: text.chars().collect(),
         i: 0,
         comments,
+        depth: 0,
         out: Lexed::default(),
         cur: Cmd::empty(),
         start: 0,
@@ -172,46 +175,49 @@ impl Cmd {
             comment: None,
             end: End::Input,
             span: 0..0,
+            odd: false,
+            before: None,
             vars: Vec::new(),
         }
     }
 
-    /// Whether the shell expands something in word `i`.
+    /// Whether word `i` holds a plain variable.
     pub fn expands(&self, i: usize) -> bool {
         self.vars.iter().any(|v| v.word == i)
     }
 
-    /// Whether an expansion may leave an option that the words do not show: `$e-delete` is `-delete` when `e` is
-    /// empty. What cannot do that is `$NAME`, `${NAME}` or `${NAME:-plain}` with no `-` right after it, one in
-    /// double quotes after other text of its word, and the value of an option (`-A$N`, `--since=$D`).
-    pub fn hides_option(&self) -> bool {
-        (0..self.vars.len()).any(|k| self.may_be_option(k))
+    /// Whether everything in it is plain: text, quotes, and plain variables where none can make an option appear
+    /// (`$e-delete` is `-delete` when `e` is empty), which is inside a word that starts with other text than `-`, or at
+    /// the start of a word when nothing or `/` follows.
+    pub fn plain(&self) -> bool {
+        let shows = |v: &Var| match (&self.words[v.word], v.at.start) {
+            (w, 0) => matches!(w.as_bytes().get(v.at.end), None | Some(b'/')),
+            (w, _) => !w.starts_with('-'),
+        };
+        !self.odd && self.vars.iter().all(shows)
     }
 
-    fn may_be_option(&self, k: usize) -> bool {
-        let v = &self.vars[k];
-        let word = self.words[v.word].as_str();
-        if v.from_line {
-            return true;
+    /// Its words with those of [`Cmd::before`], the word that was cut in one piece.
+    pub fn whole(&self) -> Vec<String> {
+        let Some(mut words) = self.before.clone() else { return self.words.clone() };
+        let mut rest = self.words.iter().cloned();
+        let cut = rest.next().unwrap_or_default();
+        // no word in front: the one that was cut is where a redirection points
+        if let Some(w) = words.last_mut() {
+            w.push_str(&cut);
         }
-        if word.starts_with('-') {
-            let option = &word[..v.at];
-            let value = v.end == Some(word.len()) && !word.contains(":-");
-            return !(value && option != "--" && (option.len() == 2 || option.contains('=')));
+        words.extend(rest);
+        words
+    }
+
+    /// The words as they are when no plain variable is set (`$e-delete` is `-delete`), the empty ones left out.
+    pub fn words_unset(&self) -> Vec<String> {
+        let mut words = self.words.clone();
+        for v in self.vars.iter().rev() {
+            words[v.word].replace_range(v.at.clone(), &v.unset);
         }
-        if v.quoted && v.at > 0 {
-            // it starts no word; one in front of it that may be empty or split is judged with what follows it
-            return false;
-        }
-        let Some(mut end) = v.end else { return true };
-        // the ones that follow at once may be empty too
-        for next in self.vars[k + 1..].iter().take_while(|n| n.word == v.word) {
-            if next.at == end {
-                let Some(e) = next.end else { return true };
-                end = e;
-            }
-        }
-        word[end..].starts_with('-')
+        words.retain(|w| !w.is_empty());
+        words
     }
 }
 
@@ -219,6 +225,8 @@ struct Lx {
     src: Vec<char>,
     i: usize,
     comments: bool,
+    /// How many `"$(` are open.
+    depth: usize,
     out: Lexed,
     cur: Cmd,
     start: usize,
@@ -258,6 +266,14 @@ impl Lx {
     }
 
     fn run(&mut self) {
+        self.commands();
+        let at = self.src.len();
+        self.end(End::Input, at);
+    }
+
+    /// The commands up to the end of the text or, inside a `"$(`, up to its `)`.
+    fn commands(&mut self) {
+        let (mut groups, from) = (0, self.out.cmds.len());
         while let Some(c) = self.peek() {
             let at = self.i;
             self.i += 1;
@@ -281,14 +297,18 @@ impl Lx {
                 }
                 '"' => self.double_quoted(at),
                 '$' if self.peek() == Some('\'') => self.ansi_quoted(at),
-                '$' if self.peek() == Some('(') => self.subst(at, false, false, true),
-                '$' if self.peek() == Some('"') => {
-                    self.out.locale = true;
-                    self.dollar(at);
+                '$' | '<' | '>' if self.peek() == Some('(') => {
+                    groups += 1;
+                    self.subst(at, false, false, true);
                 }
-                '$' => self.dollar(at),
+                '$' => {
+                    if self.peek() == Some('"') {
+                        self.out.unknown = true;
+                        self.cur.odd = true;
+                    }
+                    self.expansion(at);
+                }
                 '`' => self.subst(at, false, true, false),
-                '<' | '>' if self.peek() == Some('(') => self.subst(at, false, false, true),
                 '\\' => match self.next() {
                     Some('\n') | None => {}
                     Some(ch) => self.put(at, ch),
@@ -334,8 +354,15 @@ impl Lx {
                 }
                 '>' => self.redirect_out(),
                 '<' => self.redirect_in(),
-                '(' => self.end(End::Open, at),
-                ')' => self.end(End::Close, at),
+                '(' => {
+                    groups += 1;
+                    self.end(End::Open, at);
+                }
+                ')' if self.depth > 0 && groups == 0 && !self.in_case(from) => return self.end(End::Close, at),
+                ')' => {
+                    groups = groups.max(1) - 1;
+                    self.end(End::Close, at);
+                }
                 '{' | '}' => {
                     self.out.braces = true;
                     self.put(at, c);
@@ -344,12 +371,22 @@ impl Lx {
                 c => self.put(at, c),
             }
         }
-        let at = self.src.len();
-        self.end(End::Input, at);
+    }
+
+    /// Whether a `case` is open since command `from`: the `)` closes one of its patterns.
+    fn in_case(&mut self, from: usize) -> bool {
+        self.word_end();
+        let first =
+            |c: &Cmd| c.words.iter().find(|w| !matches!(w.as_str(), "do" | "then" | "else" | "{" | "!")).cloned();
+        let firsts: Vec<_> = self.out.cmds[from..].iter().chain([&self.cur]).filter_map(first).collect();
+        let count = |name: &str| firsts.iter().filter(|w| *w == name).count();
+        count("case") > count("esac")
     }
 
     fn double_quoted(&mut self, at: usize) {
         self.begin(at);
+        // how many `${` are open: shells differ on a quote in one, and it may keep the outer quote open
+        let mut braces = 0;
         loop {
             let here = self.i;
             let Some(ch) = self.next() else {
@@ -360,22 +397,33 @@ impl Lx {
                 self.join_lines();
             }
             match ch {
+                '"' | '\'' if braces > 0 => self.out.open_quote = true,
                 '"' => break,
                 '`' => {
+                    braces = 0;
                     self.subst(here, true, true, false);
                     self.begin(self.i);
                 }
                 '$' if self.peek() == Some('(') => {
                     self.subst(here, true, false, true);
+                    // `$((..))` is a number: its `<<` opens no heredoc
+                    if self.depth == 64 {
+                        self.out.open_quote = true;
+                    } else if self.peek() != Some('(') {
+                        let before = self.out.cmds.last().map(Cmd::whole);
+                        let comments = std::mem::replace(&mut self.comments, true);
+                        self.depth += 1;
+                        self.commands();
+                        self.depth -= 1;
+                        self.comments = comments;
+                        self.cur.before = before;
+                    }
                     self.begin(self.i);
                 }
-                '$' => {
-                    self.note_expansion(true);
-                    self.word.push('$');
-                    if self.peek() == Some('$') {
-                        self.i += 1;
-                        self.word.push('$');
-                    }
+                '$' => braces += usize::from(self.expansion(here)),
+                '}' if braces > 0 => {
+                    braces -= 1;
+                    self.word.push('}');
                 }
                 '\\' => match self.next() {
                     Some(n @ ('"' | '\\' | '$' | '`')) => self.word.push(n),
@@ -419,24 +467,47 @@ impl Lx {
         let mut k = 0;
         while k < inside.len() {
             if inside[k] == '\\' && k + 1 < inside.len() {
+                self.cur.odd |= !"nt\\'\"".contains(inside[k + 1]);
                 k = ansi_escape(inside, k + 1, &mut self.word);
             } else {
                 self.word.push(inside[k]);
                 k += 1;
             }
         }
+        self.out.unknown |= self.word.contains('\0');
         self.wlast = self.i;
     }
 
-    /// A `$` that opens neither a substitution nor `$'..'`: a character of the word. `$$` is one expansion: its second
-    /// `$` opens nothing.
-    fn dollar(&mut self, at: usize) {
-        self.note_expansion(false);
+    /// A `$` that opens neither a substitution nor `$'..'`. A plain variable joins the word whole; before anything else
+    /// the `$` is a character of the word (both of `$$`, whose second one opens nothing). True when it opened a `${`
+    /// that is still to be read.
+    fn expansion(&mut self, at: usize) -> bool {
+        let start = self.word.len();
         self.put(at, '$');
+        let braced = self.peek() == Some('{');
+        let s = &self.src[self.i + usize::from(braced)..];
+        let name: String = s.iter().take_while(|c| c.is_ascii_alphanumeric() || **c == '_').collect();
+        let rest = &s[name.len()..];
+        // these hold spaces, or text of the line itself (`$_`, `$BASH_COMMAND`)
+        let own = matches!(name.as_str(), "_" | "IFS" | "PS1" | "PS2" | "PS4") || name.starts_with("BASH");
+        let named = name.starts_with(|c: char| !c.is_ascii_digit()) && !own && !rest.starts_with(&['\\', '\n']);
+        let tail = if braced { plain_tail(rest) } else { Some((0, String::new())) };
+        if let Some((len, unset)) = tail.filter(|_| named) {
+            let to = self.i + usize::from(braced) + name.len() + len;
+            self.word.extend(&self.src[self.i..to]);
+            self.i = to;
+            self.wlast = to;
+            self.cur.vars.push(Var { word: self.cur.words.len(), at: start..self.word.len(), unset });
+            return false;
+        }
+        self.cur.odd |= !name.is_empty() || self.peek().is_some_and(|c| "{[?#!$@*-".contains(c));
+        self.out.unknown |= braced && braced_has_at(s);
+        self.out.evaluates |= self.peek() == Some('[') || (braced && braced_evaluates(s));
         if self.peek() == Some('$') {
             self.i += 1;
             self.put(at, '$');
         }
+        braced
     }
 
     /// A `$` whose next character stands on the next line (`$\` and a line end): the shell joins the two first.
@@ -444,36 +515,6 @@ impl Lx {
         while self.src[self.i..].starts_with(&['\\', '\n']) {
             self.i += 2;
         }
-    }
-
-    /// What follows a `$`, before it joins the word: whether a `${..}` holds an `@` operator or a quote, whether the
-    /// expansion evaluates something, and where in the word it is.
-    fn note_expansion(&mut self, quoted: bool) {
-        let braced = self.peek() == Some('{');
-        if braced {
-            self.out.braced_at |= braced_has_at(&self.src, self.i + 1);
-            self.out.evaluates |= braced_evaluates(&self.src[self.i + 1..]);
-            self.out.open_quote |= quoted && braced_has_quote(&self.src[self.i + 1..]);
-        }
-        self.out.evaluates |= self.peek() == Some('[');
-        let s = &self.src[self.i + usize::from(braced)..];
-        let named = s.iter().take_while(|c| c.is_ascii_alphanumeric() || **c == '_').count();
-        let name = match s.first() {
-            Some(c) if c.is_ascii_digit() || "?#!$@*".contains(*c) => 1,
-            _ => named,
-        };
-        if name == 0 && !braced && s.first() != Some(&'-') {
-            return;
-        }
-        let (text, rest) = (s[..name].iter().collect::<String>(), &s[name..]);
-        let from_line = text == "_" || text.starts_with("BASH") || rest.starts_with(&['\\', '\n']);
-        let at = self.word.len();
-        let end = match braced {
-            _ if name == 0 => None,
-            false => Some(at + 1 + name),
-            true => plain_default(rest).map(|n| at + 2 + name + n),
-        };
-        self.cur.vars.push(Var { word: self.cur.words.len(), at, end, quoted, from_line });
     }
 
     /// A substitution opens at `at`: the word and the command in front of it end there; what is inside is lexed as
@@ -592,7 +633,7 @@ impl Lx {
             self.out.bad_heredoc = true;
             return;
         }
-        self.cur.heredoc.get_or_insert(Heredoc { delim, strip, body: None });
+        self.cur.heredoc.get_or_insert(Heredoc { delim, strip, body: None, quoted: self.depth > 0 });
     }
 
     /// At a line end: the bodies of the heredocs the line opened, in the order they were opened.
@@ -639,11 +680,10 @@ impl Lx {
     }
 }
 
-/// Whether the `${` whose inside starts at `from` holds an `@` operator (`${x@P}`, `${a[@]}`);
-/// unclosed counts as holding one.
-fn braced_has_at(chars: &[char], from: usize) -> bool {
+/// Whether the `${` whose inside is `s` holds an `@` operator (`${x@P}`, `${a[@]}`); unclosed counts as holding one.
+fn braced_has_at(s: &[char]) -> bool {
     let mut depth = 1;
-    for &c in chars.iter().skip(from) {
+    for c in s {
         match c {
             '{' => depth += 1,
             '}' => {
@@ -659,69 +699,29 @@ fn braced_has_at(chars: &[char], from: usize) -> bool {
     true
 }
 
-/// Whether the `${` whose inside is `s` may assign or evaluate. A name, all of an array (`[@]`, `[*]`), a length, a
-/// default (`:-`, `:+`, `:?`) and a cut or replaced text do not; anything not named here counts as evaluating.
+/// Whether the `${` whose inside is `s` may assign or evaluate: what is not a name, or its length, with nothing, a
+/// default (`:-`, `:+`, `:?`) or a cut or replaced text after it.
 fn braced_evaluates(s: &[char]) -> bool {
     let named = |c: &char| c.is_ascii_alphanumeric() || *c == '_';
-    let s = if s.first() == Some(&'#') && s.get(1).is_some_and(named) { &s[1..] } else { s };
-    let mut end = s.iter().take_while(|c| named(c)).count();
-    if end == 0 {
-        if !s.first().is_some_and(|c| "?@*#-$".contains(*c)) {
-            return true;
-        }
-        end = 1;
-    }
-    let mut rest = &s[end..];
-    if rest.first() == Some(&'[') {
-        if !(rest.starts_with(&['[', '@', ']']) || rest.starts_with(&['[', '*', ']'])) {
-            return true;
-        }
-        rest = &rest[3..];
-    }
-    match rest.first() {
-        Some('}' | '-' | '+' | '?' | '#' | '%' | '/' | '^' | ',') => false,
-        Some(':') => !matches!(rest.get(1), Some('-' | '+' | '?')),
-        _ => true,
-    }
+    let s = s.strip_prefix(&['#']).filter(|s| s.first().is_some_and(named)).unwrap_or(s);
+    let end = s.iter().take_while(|c| named(c)).count();
+    !matches!(s[end..], ['}' | '-' | '+' | '?' | '#' | '%' | '/' | '^' | ',', ..] | [':', '-' | '+' | '?', ..])
 }
 
-/// Whether a quote stands inside the `"${` whose inside is `s`. Shells differ on what it does there, and it may keep the
-/// outer quote open. A substitution ends the look: it is reported on its own.
-fn braced_has_quote(s: &[char]) -> bool {
-    let (mut depth, mut i) = (1, 0);
-    while let Some(c) = s.get(i) {
-        match (c, s.get(i + 1)) {
-            ('"' | '\'', _) | ('\\', Some('\n')) => return true,
-            ('`', _) | ('$', Some('(')) => return false,
-            ('\\', _) => i += 1,
-            ('$', Some('{')) => {
-                depth += 1;
-                i += 1;
-            }
-            ('}', _) => {
-                depth -= 1;
-                if depth == 0 {
-                    return false;
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
-    true
+/// The rest of the `${NAME` of a plain variable, given what follows the name: how long it is, and what it gives when
+/// the variable is not set. It is `}`, or a default or the first characters: `:-src}`, `:0:7}`.
+fn plain_tail(rest: &[char]) -> Option<(usize, String)> {
+    let text: String = rest[..rest.iter().position(|c| *c == '}')?].iter().collect();
+    let word = |t: &str| t.chars().all(|c| c.is_ascii_alphanumeric() || "_./".contains(c));
+    let default = text.strip_prefix(":-");
+    let plain = text.is_empty()
+        || default.is_some_and(word)
+        || text.strip_prefix(":0:").is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()));
+    plain.then(|| (text.len() + 1, default.unwrap_or_default().to_string()))
 }
 
-/// How long the rest of a `${NAME` is, up to its `}`, when it is only that or a default of plain text (`:-src/a.rs}`).
-fn plain_default(rest: &[char]) -> Option<usize> {
-    if rest.first() == Some(&'}') {
-        return Some(1);
-    }
-    let text = rest.strip_prefix(&[':', '-'])?;
-    let n = text.iter().take_while(|c| c.is_ascii_alphanumeric() || "_./-".contains(**c)).count();
-    (text.get(n) == Some(&'}') && text[0] != '-').then_some(n + 3)
-}
-
-/// Decodes the escape of `$'..'` whose letter is at `at` into `out`; the index after it.
+/// Decodes the escape of `$'..'` whose letter is at `at` into `out`; the index after it. An octal above `\377` and
+/// `\x{`, which shells read in their own way, give a `\0`, where bash ends the string.
 pub fn ansi_escape(chars: &[char], at: usize, out: &mut String) -> usize {
     let radix_run = |from: usize, radix: u32, max: usize| {
         let digits: String = chars[from..].iter().take(max).take_while(|c| c.is_digit(radix)).collect();
@@ -745,12 +745,13 @@ pub fn ansi_escape(chars: &[char], at: usize, out: &mut String) -> usize {
         return at + 1;
     }
     let (decoded, used) = match chars[at] {
+        'x' if chars.get(at + 1) == Some(&'{') => (Some('\0'), 1),
         'x' => radix_run(at + 1, 16, 2),
         'u' => radix_run(at + 1, 16, 4),
         'U' => radix_run(at + 1, 16, 8),
         '0'..='7' => {
             let (c, n) = radix_run(at, 8, 3);
-            (c, n.saturating_sub(1))
+            (c.map(|c| if c > '\u{ff}' { '\0' } else { c }), n.saturating_sub(1))
         }
         'c' if at + 1 < chars.len() => (char::from_u32(chars[at + 1] as u32 & 0x1f), 1),
         _ => (None, 0),
@@ -827,8 +828,8 @@ mod tests {
 
     #[test]
     fn a_locale_string_is_flagged_because_bash_drops_its_dollar_and_a_plain_sh_keeps_it() {
-        assert!(lex(r#"rg x $"--pre" sh f"#, false).locale);
-        assert!(!lex(r#"echo "$" "a$" \$"x" '$"y'"#, false).locale);
+        assert!(lex(r#"rg x $"--pre" sh f"#, false).unknown);
+        assert!(!lex(r#"echo "$" "a$" \$"x" '$"y'"#, false).unknown);
     }
 
     #[test]
@@ -838,7 +839,7 @@ mod tests {
             vec![vec!["cat", r"$$\"], vec!["touch", "y"], vec!["cat", r"\"]]
         );
         let l = lex(r#"echo "$$(a)" $$"b" $$$'c'"#, false);
-        assert!(l.substs.is_empty() && !l.locale && l.ansi);
+        assert!(l.substs.is_empty() && !l.unknown && l.ansi);
         assert_eq!(l.cmds[0].words, vec!["echo", "$$(a)", "$$b", "$$c"]);
     }
 
@@ -849,6 +850,7 @@ mod tests {
             r#"cat "${x:-\}"'"}" ; touch y ; cat "'""#,
             r#"cat "${x:-${y}"'"}" ; touch y ; cat "'""#,
             r#"echo "${x:-don't}""#,
+            r#"cat "${x:-$(:)"'"}" ; rm y ; cat \'"#,
         ] {
             assert!(lex(c, false).open_quote, "{c}");
         }
@@ -858,11 +860,31 @@ mod tests {
     }
 
     #[test]
+    fn a_substitution_in_double_quotes_has_quotes_of_its_own() {
+        for (line, inner) in [
+            (r#"echo "$(echo "'")" ; rm y ; echo \'"#, vec!["echo", "'"]),
+            (r#"echo "a $(echo ")" "b c")" ; rm y ; echo \'"#, vec!["echo", ")", "b c"]),
+            (r#"echo "${x:-$(echo "'")}" ; rm y ; echo \'"#, vec!["echo", "'"]),
+            ("echo \"$(cat <<'E'\nit's \"x\nE\n)\" ; rm y", vec!["cat"]),
+            ("echo \"$(ls # it's\n)\" ; rm y", vec!["ls"]),
+            (r#"echo "$(case x in x) echo "'";; esac)" ; rm y ; echo \'"#, vec!["echo", "'"]),
+        ] {
+            let found = words(line);
+            assert!(found.contains(&inner.iter().map(|w| w.to_string()).collect()), "{line}: {found:?}");
+            assert!(found.contains(&vec!["rm".into(), "y".into()]), "{line}: {found:?}");
+            assert!(!lex(line, false).open_quote, "{line}");
+        }
+        // the `<<` of a number opens no heredoc, and a `"$(` left open is an open quote, however deep
+        assert_eq!(words("echo \"$((1<<2))\"\nrm y").last().unwrap(), &vec!["rm", "y"]);
+        assert!(lex("echo \"$(ls", false).open_quote && lex(&"\"$(".repeat(100_000), false).open_quote);
+    }
+
+    #[test]
     fn a_redirection_target_with_a_variable_says_nothing_of_the_next_word() {
         let l = lex("cat >$x -n '$y' $z", false);
         let found: Vec<bool> = (0..4).map(|i| l.cmds[0].expands(i)).collect();
         assert_eq!(found, vec![false, false, false, true]);
-        assert!(!l.cmds[0].hides_option());
+        assert!(l.cmds[0].plain());
     }
 
     #[test]
@@ -909,8 +931,8 @@ mod tests {
         // a backtick pair is two marks: the opening one and the closing one
         assert_eq!(lex("a $(b) `c` <(d) \"$(e)\"", false).substs.len(), 5);
         assert!(lex("echo 'open", false).open_quote);
-        assert!(lex("echo ${x@P}", false).braced_at);
-        assert!(!lex("echo ${x}", false).braced_at);
+        assert!(lex("echo ${x@P}", false).unknown);
+        assert!(!lex("echo ${x}", false).unknown);
         assert!(lex("{ a; }", false).braces);
         assert_eq!(lex("(a)", false).cmds[0].end, End::Open);
     }

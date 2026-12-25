@@ -81,6 +81,10 @@ fn allow_rules_ask_for_what_the_parser_cannot_vouch_for() {
         ("bash(find *)", "find . ${e}-delete"),
         ("bash(find *)", "find . -name x$PS4-delete"),
         ("bash(env *)", "env $e-S 'rm x'"),
+        ("bash(find *)", "find . -d${x:-elete}"),
+        ("bash(find *)", "find . \"${x:1:1}delete\""),
+        ("bash(find *)", "find . \"${x/a/-}delete\""),
+        ("bash(find *)", r"find . $'-delete\0x'"),
         ("bash(xargs *)", "xargs rm"),
         ("bash(env *)", "env -S 'rm -rf x'"),
         ("bash(env *)", "env -iS'rm x'"),
@@ -102,6 +106,7 @@ fn allow_rules_ask_for_what_the_parser_cannot_vouch_for() {
         ("bash(find *)", "find . -name '*.rs'"),
         ("bash(find *)", "find \"$HOME/a\" ${DIR:-src} -name \"*$x-*\""),
         ("bash(git *)", "git commit -m \"fix $a-$b\" --author=\"$who\""),
+        ("bash(git *)", "git log -A$N --since=\"$D\" \"${x:0:7}\""),
         ("bash(env *)", "env FOO=S cargo"),
     ] {
         assert_eq!(decide_bash(rule, "bash(nothing)", cmd), Decision::Allow, "{rule} {cmd}");
@@ -716,12 +721,37 @@ fn deny_rules_hold_for_words_the_lexer_cannot_know() {
         "bash -c '$\"ls\" x'",
         r#"cat "${x:-"'"}" ; rm y ; cat "${x:-"'"}""#,
         r"cat $$'\' ; rm y ; cat '\'",
+        // where bash ends the string, or what it decodes, the text does not tell
+        r"$'rm\0x' y",
+        r"$'rm\x00x' y",
+        r"$'rm\c@x' y",
+        r"$'\562m' y",
+        r"$'\x{72}m' y",
+        // a quote inside a `"$(..)"` does not close the outer one, and one inside `"${..}"` may
+        r#"echo "$(echo "'")" ; rm y ; echo \'"#,
+        r#"echo "$(echo "a $(echo "'")")" ; rm y ; echo \'"#,
+        r#"cat "${x:-$(:)"'"}" ; rm y ; cat \'"#,
+        r#"echo "$(ls; rm y)""#,
+        r#"A="$(date)" B="$(date)$(date)" rm y"#,
+        r#""$(:)"rm y"#,
+        r#"> "$(echo out)" rm y"#,
     ] {
         assert!(matches!(decide_bash("bash", "bash(rm *)", cmd), Decision::Deny(_)), "{cmd}");
     }
     assert_eq!(decide_bash("bash", "bash(rm *)", "echo \"\\$\" ; ls y"), Decision::Allow);
     // a quote in a substitution inside `"${..}"` is an everyday line, not an unknown word
     assert_eq!(decide_bash("bash", "bash(rm *)", "cd \"${D:-$(dirname \"$0\")}\""), Decision::Allow);
+    for cmd in [
+        r#"echo "$(git log -1 --format="%h")""#,
+        r#"echo "a $(basename "$(pwd)") b" "$((1<<2))" ; ls y"#,
+        r#"echo "$(echo "; rm y")""#,
+        r#"echo "$(date)" rm y"#,
+        r#"echo "$(case "$x" in a) echo "b";; *) echo "c";; esac)""#,
+        "git commit -m \"$(cat <<'EOF'\nit's a \"fix\"\nrm y no more\nEOF\n)\"",
+        r"echo $'\x41\101\n'",
+    ] {
+        assert_eq!(decide_bash("bash", "bash(rm *)", cmd), Decision::Allow, "{cmd}");
+    }
 }
 
 #[test]

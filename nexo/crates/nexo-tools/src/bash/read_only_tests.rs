@@ -63,8 +63,7 @@ fn an_expansion_that_evaluates_or_assigns_is_not_a_read() {
         "cat \"$\\\n\\\n{x:=y}\"",
     ]);
     all_read(&[
-        r#"cat "$HOME/a" "${HOME}/b" "${x:-c}" "${x%.rs}" "${#x}""#,
-        r#"grep x "${a[@]}""#,
+        r#"cat "$HOME/a" "${HOME}/b" "${x:-c}" "${x:0:7}""#,
         "grep '${x:=y}' f",
         r"grep '$[' f",
         r#"grep "\${x:=y}" f"#,
@@ -78,7 +77,7 @@ fn a_command_behind_a_quote_the_shell_reads_another_way_is_not_a_read() {
         r#"cat "${x:-\}"'"}" ; touch y ; cat "'""#,
         r"cat $$'\' ; touch y ; cat '\'",
     ]);
-    all_read(&[r#"cat "${x:-a}" "it's" /tmp/$$"#, r#"cat "${x//\"/}""#]);
+    all_read(&[r#"cat "${x:-a}" "it's" /tmp/a"#]);
 }
 
 #[test]
@@ -130,15 +129,16 @@ fn an_option_that_a_variable_hides_is_not_a_read() {
         r#"rg "-i${x:-z}" x a.gz"#,
         r#"git log "--format=%${x:-GS}""#,
         r#"git log --format=%$e'GS'"#,
+        "nexo dbg -s $x regs attach 1",
+        "find . x$PS2-delete",
     ]);
     all_read(&[
         r#"rg x "${DIR:-src}" "${T:-}""#,
-        "rg -A$N x src",
         "rg '$foo->bar' src",
         "rg '^a$|^-b$' src",
         r#"rg "a$|b$" src"#,
-        r#"git log --since="$D" -n$N "$a..$b" origin/$c"#,
-        r#"find "$HOME/log-$n-old" "src/${f%.rs}.ts" $DIR/src"#,
+        r#"git log -n 5 origin/$c "v$a..$b""#,
+        r#"find "$HOME/log-$n-old" "src/$f.ts" $DIR/src"#,
         r#"find "$HOME" -name x"#,
         r#"find "$HOME/src" "${PWD}/a-b" -type f"#,
         "rg 'x$' src",
@@ -311,7 +311,49 @@ fn a_locale_string_is_not_a_read_because_its_word_depends_on_the_shell() {
 #[test]
 fn a_control_escape_in_an_ansi_c_string_does_not_hide_the_command_after_it() {
     all_ask(&[r"cat $'\c' ; touch pwned ; '\'"]);
-    all_read(&[r"grep $'\c\'x' f"]);
+    // only `\n \t \\ \' \"` are plain in a `$'..'`
+    all_ask(&[r"grep $'\c\'x' f"]);
+    all_read(&[r#"grep $'a\tb\n\\\'\"' f"#]);
+}
+
+#[test]
+fn a_line_is_a_read_only_when_every_word_is_plain() {
+    all_read(&[
+        r#"cat "$HOME/a""#,
+        "cat src/$f.rs",
+        r#"cat "$D/$f.txt""#,
+        r#"grep x "$f""#,
+        "ls $DIR/src ${DIR}/src",
+        "rg -n '$HOME' src",
+        r#"rg "foo$" src"#,
+        "rg '$foo->bar'",
+        "sed -n '5,$p' f",
+        r#"find "$HOME" -name x"#,
+        r#"[ -e "$f" ]"#,
+        r#"rg x "${DIR:-src}" "${x:0:7}""#,
+    ]);
+    all_ask(&[
+        // bash ends the string at a `\0` and reads `\455` as `-`: both delete the file
+        r"find f -name victim $'-delete\0x'",
+        r"find f -name victim $'\455delete'",
+        r"cat $'\x61'",
+        r#"cat "$x-b""#,
+        r#"cat "$x$y""#,
+        "rg -A$N x src",
+        r#"git log --since="$D""#,
+        r#"cat "${a[@]}""#,
+        r#"cat "${#x}" "#,
+        r#"cat "${x//a/b}""#,
+        r#"cat "${x%.rs}""#,
+        r#"cat "${x:y:7}""#,
+        "cat $1",
+        "cat /tmp/$$",
+        r#"cat "$@""#,
+        "ls $_",
+        "ls a$IFS",
+        "ls a$PS4",
+        "ls a$BASH_COMMAND",
+    ]);
 }
 
 #[test]
