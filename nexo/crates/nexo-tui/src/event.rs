@@ -195,7 +195,7 @@ pub fn key(app: &mut App, k: KeyEvent) {
     let k = if app.keymap.action(&k).is_none() { altgr_char(k) } else { k };
     let now = app.now();
     // a permission or question dialog takes the keys first; the diff viewer waits under it
-    if typed_over_card(app, k, now) {
+    if typed_over_card(app, k, now) || typed_over_trust(app, k, now) {
         return;
     }
     if let Some(m) = &mut app.modal {
@@ -544,6 +544,33 @@ fn typed_over_card(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool 
         }
         _ => false,
     }
+}
+
+/// A key typed before the question about trusting the folder could be read, or in the middle of a word: it answers
+/// nothing. Whether the key was taken.
+fn typed_over_trust(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool {
+    if !matches!(app.modal, Some(crate::modal::Modal::Trust(_))) || k.modifiers.contains(KeyModifiers::CONTROL) {
+        return false;
+    }
+    let within = |t: Option<std::time::Instant>, d| t.is_some_and(|t| now.saturating_duration_since(t) < d);
+    let new = within(app.permission_at, PERMISSION_WAIT);
+    let same_text = within(app.card_keys.typed_at, TYPING_PAUSE);
+    let taken = match k.code {
+        KeyCode::Char(c) if k.modifiers.contains(KeyModifiers::ALT) || !"yYnN12jk".contains(c) => {
+            app.card_keys.typed_at = Some(now);
+            return true;
+        }
+        KeyCode::Char(_) | KeyCode::Enter => new || same_text,
+        KeyCode::Esc => new,
+        _ => false,
+    };
+    if taken {
+        if new {
+            app.permission_at = Some(now);
+        }
+        app.flash("a question just appeared · read it, then answer");
+    }
+    taken
 }
 
 fn search_key(app: &mut App, k: KeyEvent) {
