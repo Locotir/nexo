@@ -238,7 +238,8 @@ impl Glide {
 pub fn lit_style(theme: &Theme, base: Style, level: f32) -> Style {
     let sel = theme.selection().bg.unwrap_or(theme.border);
     let from = base.bg.unwrap_or(theme.bg);
-    base.bg(fade(theme, from, sel, level))
+    // at rest the terminal's own ground stays unpainted
+    base.bg(if level <= 0.0 { from } else { fade(theme, theme.under(from), sel, level) })
 }
 
 /// What a tool card is doing, for its rail and mark.

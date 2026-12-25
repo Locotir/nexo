@@ -64,6 +64,8 @@ pub struct Theme {
     pub syntax: Option<&'static str>,
     /// The values were mapped to the 256-colour cube (no 24-bit colour here).
     pub degraded: bool,
+    /// The ground `nexo` was fitted to.
+    pub place: Place,
 }
 
 pub const NAMES: &[&str] = &[
@@ -124,7 +126,7 @@ fn rgb(hex: u32) -> Color {
 impl Theme {
     pub fn by_name(name: &str) -> Option<Theme> {
         match name.trim().to_ascii_lowercase().replace('_', "-").as_str() {
-            "nexo" | "default" | "" => Some(Theme::nexo()),
+            "nexo" | "default" | "" => Some(Theme::nexo_here()),
             "dark" | "ansi" => Some(Theme::dark()),
             "light" => Some(Theme::light()),
             "mono" | "none" | "plain" => Some(Theme::mono()),
@@ -136,6 +138,11 @@ impl Theme {
             "tokyo-night" | "tokyonight" => Some(Theme::tokyo_night()),
             _ => None,
         }
+    }
+
+    /// `nexo` for this terminal: on the background it said it has, else on what `COLORFGBG` hints.
+    fn nexo_here() -> Theme {
+        Theme::nexo_on(crate::ground::known(), light_background(std::env::var("COLORFGBG").ok().as_deref()))
     }
 
     /// The theme asked for (`auto`: `light` on a light terminal background, else `nexo`;
@@ -156,15 +163,21 @@ impl Theme {
         }
         let t = if name.trim().eq_ignore_ascii_case("auto") {
             let v = std::env::var("COLORFGBG").ok();
-            let light = light_background(v.as_deref())
-                || (v.is_none() && if fresh { system_appearance_is_light_now() } else { system_appearance_is_light() });
+            // what the terminal says about itself comes before what its environment hints
+            let light = match crate::ground::known() {
+                Some(ground) => derive::light_ground(ground),
+                None => {
+                    let system = if fresh { system_appearance_is_light_now } else { system_appearance_is_light };
+                    light_background(v.as_deref()) || (v.is_none() && system())
+                }
+            };
             if light {
                 Theme::light()
             } else {
-                Theme::nexo()
+                Theme::nexo_here()
             }
         } else {
-            Theme::by_name(name).unwrap_or_else(Theme::nexo)
+            Theme::by_name(name).unwrap_or_else(Theme::nexo_here)
         };
         if truecolor_terminal() {
             t
@@ -201,11 +214,15 @@ impl Theme {
         sets(self).nth(best.map_or(0, |b| b.0)).unwrap_or([self.user, self.assistant, self.warn, self.info])
     }
     /// Every colour mapped to the nearest of the 256-colour cube (for a terminal without 24-bit colour).
-    pub fn downsampled(mut self) -> Theme {
+    pub fn downsampled(self) -> Theme {
+        self.downsampled_to(colour_depth())
+    }
+
+    fn downsampled_to(mut self, depth: Depth) -> Theme {
         if self.mono {
             return self;
         }
-        let depth = colour_depth();
+        self.fit_palette(depth);
         for c in self.colours_mut() {
             *c = if depth == Depth::Ansi16 { to_ansi16(*c) } else { to_indexed(*c) };
         }
@@ -217,7 +234,7 @@ impl Theme {
     pub fn is_light(&self) -> bool {
         match self.bg {
             Color::Rgb(r, g, b) => (r as u32 * 299 + g as u32 * 587 + b as u32 * 114) > 128_000,
-            _ => self.name == "light",
+            _ => self.place.light || self.name == "light",
         }
     }
 
@@ -374,7 +391,7 @@ impl Theme {
             },
         };
         match hue {
-            Color::Rgb(..) => Some(self.adapt(mix(base, hue, amount))),
+            Color::Rgb(..) => Some(self.adapt(self.wash(base, hue, amount, &self.clone().inks_mut().map(|c| *c)))),
             _ => None,
         }
     }
@@ -385,10 +402,7 @@ impl Theme {
             Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
         } else {
             // the accent when it reads on the band, else the plain text colour
-            let fg = match contrast_ratio(self.accent, self.selection_bg) {
-                Some(r) if r < 4.5 => self.chosen_text(),
-                _ => self.accent,
-            };
+            let fg = if self.reads(self.accent, self.selection_bg) { self.accent } else { self.chosen_text() };
             Style::default().fg(fg).bg(self.selection_bg).add_modifier(Modifier::BOLD)
         }
     }
@@ -404,16 +418,17 @@ impl Theme {
 
     /// The text colour for the band of a chosen row: `fg`, or black or white when `fg` does not reach 4.5:1 on it.
     fn chosen_text(&self) -> Color {
-        match contrast_ratio(self.fg, self.selection_bg) {
-            Some(r) if r < 4.5 => {
-                let (w, b) = (Color::Rgb(255, 255, 255), Color::Rgb(0, 0, 0));
-                if contrast_ratio(w, self.selection_bg) >= contrast_ratio(b, self.selection_bg) {
-                    w
-                } else {
-                    b
-                }
-            }
-            _ => self.fg,
+        if self.fg == Color::Reset {
+            return self.on_row(self.fg, self.selection_bg);
+        }
+        if self.reads(self.fg, self.selection_bg) {
+            return self.fg;
+        }
+        let (w, b) = (Color::Rgb(255, 255, 255), Color::Rgb(0, 0, 0));
+        if contrast_ratio(w, self.selection_bg) >= contrast_ratio(b, self.selection_bg) {
+            w
+        } else {
+            b
         }
     }
 
@@ -448,7 +463,8 @@ impl Theme {
 
     /// What is under the pointer and answers a click: lighter than the selection.
     pub fn hover(&self) -> Style {
-        if self.mono {
+        // with no card to lift (a terminal whose ground is not known) the pointer underlines
+        if self.mono || self.bg_alt == Color::Reset {
             Style::default().add_modifier(Modifier::UNDERLINED)
         } else {
             Style::default().bg(mix(self.bg_alt, self.selection_bg, 0.5))
@@ -478,6 +494,8 @@ impl Theme {
             return Style::default().add_modifier(Modifier::BOLD);
         }
         let c = match level {
+            // on a ground nobody knows a title has the terminal's own ink
+            _ if self.fg == Color::Reset => self.fg,
             1 => self.h1,
             2 => self.h2,
             _ => self.strong,
@@ -533,7 +551,7 @@ impl Theme {
         if self.mono {
             return Style::default();
         }
-        Style::default().bg(crate::motion::fade(self, self.modal_bg, self.accent, 0.10 + 0.08 * t))
+        Style::default().bg(self.wash(self.modal_bg, self.accent, 0.10 + 0.08 * t, &[self.accent, self.fg, self.dim]))
     }
 
     /// The small header over a group of tasks.
@@ -758,7 +776,11 @@ pub fn light_background(colorfgbg: Option<&str>) -> bool {
     colorfgbg.and_then(|v| v.rsplit(';').next()).is_some_and(|bg| matches!(bg.trim(), "7" | "15"))
 }
 
+mod derive;
 mod palettes;
+
+pub(crate) use derive::shown_rgb;
+pub use derive::Place;
 
 #[cfg(test)]
 mod tests;

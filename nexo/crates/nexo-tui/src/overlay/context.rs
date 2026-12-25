@@ -8,7 +8,7 @@ pub(super) fn composition_kinds(theme: &Theme) -> [(&'static str, &'static str, 
     let light = theme.is_light();
     let pick = |dark_rgb: (u8, u8, u8), light_rgb: (u8, u8, u8)| {
         let (r, g, b) = if light { light_rgb } else { dark_rgb };
-        theme.adapt(Color::Rgb(r, g, b))
+        theme.readable(Color::Rgb(r, g, b))
     };
     [
         ("◆", "built-in prompt", pick((56, 189, 248), (2, 132, 199))),

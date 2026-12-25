@@ -5,6 +5,7 @@ use super::*;
 impl Theme {
     /// nexo's own Monokai colours over the terminal's own ground: the window and the status bar
     /// paint no background, so a transparent or Monokai terminal (e.g. `#272822`) shows through.
+    /// As drawn for `#272822`; [`Theme::nexo_on`] fits them to any other ground.
     /// Markdown hierarchy stays 100% inside classic Monokai: warm bone prose, bright `#f8f8f2`
     /// bold and `###`, yellow `#e6db74` `#`, purple `#ae81ff` `##` and table heads, orange
     /// `#fd971f` inline code, cyan `#66d9ef` links/emphasis, green `#a6e22e` success/done.
@@ -77,6 +78,7 @@ impl Theme {
             modal_bg: rgb(0x151d2e),
             syntax: Some("Monokai Extended"),
             degraded: false,
+            place: Place::default(),
         }
     }
 
@@ -120,6 +122,7 @@ impl Theme {
             modal_bg: rgb(0xf8fafc),
             syntax: Some("InspiredGitHub"),
             degraded: false,
+            place: Place::default(),
         }
     }
 
@@ -165,6 +168,7 @@ impl Theme {
             modal_bg: Color::Reset,
             syntax: None,
             degraded: false,
+            place: Place::default(),
         }
     }
 
@@ -208,6 +212,7 @@ impl Theme {
             modal_bg: rgb(0x181825),
             syntax: Some("Catppuccin Mocha"),
             degraded: false,
+            place: Place::default(),
         }
     }
 
@@ -251,6 +256,7 @@ impl Theme {
             modal_bg: rgb(0x1d2021),
             syntax: Some("gruvbox-dark"),
             degraded: false,
+            place: Place::default(),
         }
     }
 
@@ -294,6 +300,7 @@ impl Theme {
             modal_bg: rgb(0x3b4252),
             syntax: Some("Nord"),
             degraded: false,
+            place: Place::default(),
         }
     }
 
@@ -337,6 +344,7 @@ impl Theme {
             modal_bg: rgb(0x21222c),
             syntax: Some("Dracula"),
             degraded: false,
+            place: Place::default(),
         }
     }
 
@@ -380,6 +388,7 @@ impl Theme {
             modal_bg: rgb(0x073642),
             syntax: Some("Solarized (dark)"),
             degraded: false,
+            place: Place::default(),
         }
     }
 
@@ -423,6 +432,7 @@ impl Theme {
             modal_bg: rgb(0x16161e),
             syntax: Some("base16-ocean.dark"),
             degraded: false,
+            place: Place::default(),
         }
     }
 }

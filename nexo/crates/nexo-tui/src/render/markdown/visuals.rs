@@ -8,7 +8,7 @@ use similar::{ChangeTag, TextDiff};
 
 use crate::render::code;
 use crate::render::wrap::{truncate, width};
-use crate::theme::{mix, Theme};
+use crate::theme::Theme;
 
 /// Splits a Markdown fence info string into `(language_token, optional_title_or_path)`.
 /// Handles `rust title="src/main.rs"`, `ts:src/api.ts`, `python app.py`, and bare `rust`.
@@ -267,7 +267,7 @@ pub fn emph_diff_style(theme: &Theme, base: Style, bg: Color, fg: Color) -> Styl
         return base.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
     }
     let bg = match (bg, fg) {
-        (Color::Rgb(..), Color::Rgb(..)) => theme.adapt(mix(bg, fg, 0.28)),
+        (Color::Rgb(..), Color::Rgb(..)) => theme.wash(bg, fg, 0.28, &[fg]),
         _ => bg,
     };
     base.bg(bg).add_modifier(Modifier::BOLD)

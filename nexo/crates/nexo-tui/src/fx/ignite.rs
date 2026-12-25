@@ -427,8 +427,9 @@ impl Ink {
         }
         // a ground of another kind than the accent (the terminal's own, mostly) is taken as black, as the
         // stars take it
-        Some(match (theme.accent, theme.bg) {
-            (Color::Rgb(..), Color::Rgb(..)) | (Color::Indexed(_), Color::Indexed(_)) => Ink::Blend(theme.bg),
+        let sky = theme.sky();
+        Some(match (theme.accent, sky) {
+            (Color::Rgb(..), Color::Rgb(..)) | (Color::Indexed(_), Color::Indexed(_)) => Ink::Blend(sky),
             (Color::Rgb(..), _) => Ink::Blend(Color::Rgb(0, 0, 0)),
             (Color::Indexed(_), _) => Ink::Blend(Color::Indexed(16)),
             _ => Ink::Steps,

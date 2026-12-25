@@ -1,0 +1,349 @@
+//! nexo asks the terminal for its background once, at the start: the real binary on a terminal played by the test, which
+//! answers whole, in pieces, late or never while a person types.
+#![cfg(target_os = "linux")]
+
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::process::{Child, Command};
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+const KEYBOARD: &str = "\x1b[?u\x1b[c";
+const QUESTION: &str = "\x1b]11;?\x07\x1b[c";
+/// What a terminal answers to `CSI c`.
+const END: &str = "\x1b[?62;22c";
+const COLOUR: &str = "\x1b]11;rgb:0000/2b2b/3636\x07";
+const BLUE: Option<(u8, u8, u8)> = Some((0x00, 0x2b, 0x36));
+
+struct Screen {
+    child: Child,
+    keys: std::fs::File,
+    rx: Receiver<Vec<u8>>,
+    seen: String,
+    started: Instant,
+    /// The side the shell would read once nexo has ended.
+    shell: std::fs::File,
+    home: tempfile::TempDir,
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Screen {
+    fn start(vars: &[(&str, &str)], args: &[&str]) -> Screen {
+        let home = tempfile::tempdir().unwrap();
+        let script = home.path().join("script.json");
+        let config =
+            "provider = \"mock\"\nmodel = \"mock\"\n[providers.mock]\nprotocol = \"mock\"\nmodels = [\"mock\"]\n\
+                      [permissions]\nmode = \"ask\"\n[ui]\nanimations = false\n";
+        // with a request on the command line the model asks for a command at once
+        let extra = format!("[providers.mock.extra]\nscript = \"{}\"\n", script.display());
+        let config = if args.is_empty() { config.to_string() } else { format!("{config}{extra}") };
+        std::fs::write(home.path().join("config.toml"), config).unwrap();
+        let ask =
+            r#"[[{"tool": {"id": "t1", "name": "bash", "args": {"command": "touch allowed"}}}], [{"text": "ok"}]]"#;
+        std::fs::write(&script, ask).unwrap();
+        let (mut master, mut slave) = (0, 0);
+        let size = libc::winsize { ws_row: 40, ws_col: 120, ws_xpixel: 0, ws_ypixel: 0 };
+        // SAFETY: openpty fills two descriptors; the null name and termios pointers are allowed
+        let opened = unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), &size) };
+        assert_eq!(opened, 0, "openpty: {}", std::io::Error::last_os_error());
+        // SAFETY: both were just opened and belong to nothing else
+        let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+        let shell = std::fs::File::from(slave.try_clone().unwrap());
+        let started = Instant::now();
+        let child = Command::new(env!("CARGO_BIN_EXE_nexo"))
+            .args(args)
+            .current_dir(home.path())
+            .env_clear()
+            .envs([("PATH", "/usr/bin:/bin"), ("TERM", "xterm-256color"), ("COLORTERM", "truecolor")])
+            .envs([("LANG", "C.UTF-8"), ("NEXO_NO_UPDATE_CHECK", "1")])
+            .env("HOME", home.path())
+            .env("NEXO_CONFIG_DIR", home.path())
+            .env("NEXO_DATA_DIR", home.path().join("data"))
+            .env("NEXO_CACHE_DIR", home.path().join("cache"))
+            .envs(vars.iter().copied())
+            .stdin(slave.try_clone().unwrap())
+            .stdout(slave.try_clone().unwrap())
+            .stderr(slave)
+            .spawn()
+            .expect("nexo runs");
+        let keys = std::fs::File::from(master.try_clone().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut tty, mut buf) = (std::fs::File::from(master), [0u8; 4096]);
+            while let Ok(n @ 1..) = tty.read(&mut buf) {
+                let _ = tx.send(buf[..n].to_vec());
+            }
+        });
+        Screen { child, keys, rx, seen: String::new(), started, shell, home }
+    }
+
+    /// A terminal that has answered the first question and was asked the second one.
+    fn asked() -> Screen {
+        let mut s = Screen::start(&[], &[]);
+        s.until("the first question", |s| s.contains(KEYBOARD));
+        s.send(END);
+        s.until("the question about the background", |s| s.contains(QUESTION));
+        s
+    }
+
+    fn send(&mut self, bytes: &str) {
+        self.keys.write_all(bytes.as_bytes()).unwrap();
+    }
+
+    /// Keys at a hand's pace: a burst of them is taken for a paste.
+    fn types(&mut self, keys: &[&str]) {
+        for k in keys {
+            self.send(k);
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    /// Reads until what nexo wrote passes `done`.
+    fn until(&mut self, what: &str, done: impl Fn(&str) -> bool) {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            for piece in self.rx.try_iter() {
+                self.seen.push_str(&String::from_utf8_lossy(&piece));
+            }
+            if done(&self.seen) {
+                return;
+            }
+            assert!(Instant::now() < end, "never came: {what}\n{}", self.words());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn words(&self) -> String {
+        squeezed(&self.seen)
+    }
+
+    fn shows(&mut self, what: &str) {
+        self.until(what, |s| squeezed(s).contains(what));
+    }
+
+    /// Sends what is typed after `typed` with Enter: the reply repeats all of it, so nothing was lost or added.
+    fn draft_is(&mut self, typed: &str) {
+        self.until("the first frame", |s| s.contains("nexo"));
+        std::thread::sleep(Duration::from_millis(400));
+        self.types(&["z", "\r"]);
+        self.shows(&format!("echo:{typed}z"));
+    }
+
+    /// Opens a panel: it is painted as on `ground`, and with no colour of its own when that is not known.
+    fn panel_is_on(&mut self, ground: Option<(u8, u8, u8)>) {
+        self.until("the first frame", |s| s.contains("nexo"));
+        std::thread::sleep(Duration::from_millis(400));
+        self.types(&["/", "h", "e", "l", "p", "\r"]);
+        self.shows("searchpastrequests");
+        let olive = "48;2;43;44;38";
+        assert!(!self.seen.contains(olive), "a drawn colour that is not the terminal's");
+        // written `#RRGGBB`, or `Reset`
+        let fill = nexo_tui::theme::Theme::nexo_on(ground, false).modal_bg.to_string();
+        match u32::from_str_radix(fill.trim_start_matches('#'), 16) {
+            Ok(n) => {
+                let fill = format!("48;2;{};{};{}", n >> 16, n >> 8 & 0xff, n & 0xff);
+                self.until(&fill, |s| s.contains(&fill));
+            }
+            Err(_) => assert!(ground.is_none(), "{ground:?} gives {fill}"),
+        }
+        self.no_answer_was_typed();
+    }
+
+    fn no_answer_was_typed(&self) {
+        let words = self.words();
+        for piece in ["rgb:", "11;", "2b2b", "3636", "62;22c"] {
+            assert!(!words.contains(piece), "{piece} was typed: {words}");
+        }
+    }
+
+    /// Ends nexo: what it left unread, which the shell would get.
+    fn left_for_the_shell(&mut self) -> String {
+        self.send("\x04");
+        let end = Instant::now() + Duration::from_secs(30);
+        while self.child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < end, "nexo did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let fd = self.shell.as_raw_fd();
+        // SAFETY: a zeroed termios filled by tcgetattr; all calls act on a descriptor this test owns
+        unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            assert_eq!(libc::tcgetattr(fd, &mut t), 0);
+            libc::cfmakeraw(&mut t);
+            assert_eq!(libc::tcsetattr(fd, libc::TCSANOW, &t), 0);
+            libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK);
+        }
+        let mut buf = [0u8; 4096];
+        let n = self.shell.read(&mut buf).unwrap_or(0);
+        String::from_utf8_lossy(&buf[..n]).into_owned()
+    }
+}
+
+fn squeezed(s: &str) -> String {
+    nexo_tui::render::wrap::strip_escapes(s).split_whitespace().collect()
+}
+
+#[test]
+fn panels_take_the_background_the_terminal_says_and_it_is_asked_once() {
+    for (rgb, answer) in [
+        ((0, 0, 0), "\x1b]11;rgb:0000/0000/0000\x07"),
+        ((0x00, 0x2b, 0x36), "\x1b]11;rgb:00/2b/36\x1b\\"),
+        ((255, 255, 255), "\x1b]11;rgb:ffff/ffff/ffff\x07"),
+    ] {
+        let mut s = Screen::asked();
+        assert!(!s.seen.contains("nexo"), "nothing is drawn before the answer");
+        s.send(&format!("{answer}{END}"));
+        s.panel_is_on(Some(rgb));
+        s.types(&["\x1b[O", "\x1b[I"]);
+        std::thread::sleep(Duration::from_millis(300));
+        s.until("anything", |_| true);
+        assert_eq!(s.seen.matches("\x1b]11;?").count(), 1, "not again when the window has the focus back");
+    }
+}
+
+#[test]
+fn an_answer_cut_at_any_byte_is_whole_again_and_types_nothing() {
+    let answer = format!("{COLOUR}{END}");
+    for at in 1..answer.len() {
+        let mut s = Screen::asked();
+        s.send(&answer[..at]);
+        std::thread::sleep(Duration::from_millis(120));
+        s.send(&answer[at..]);
+        s.panel_is_on(BLUE);
+    }
+}
+
+#[test]
+fn an_answer_cut_by_a_long_pause_types_nothing_either() {
+    let answer = format!("{COLOUR}{END}");
+    // after Esc, after `ESC ]`, in the colour, before the end and in it
+    for at in [1, 2, 12, COLOUR.len(), COLOUR.len() + 1, COLOUR.len() + 4] {
+        let mut s = Screen::asked();
+        s.send(&answer[..at]);
+        std::thread::sleep(Duration::from_millis(1600));
+        s.send(&answer[at..]);
+        // whole before the wait was over, it is used
+        s.panel_is_on(if at >= COLOUR.len() { BLUE } else { None });
+        // Ctrl+D ends nexo only with the panel closed
+        s.types(&["\x1b"]);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(s.left_for_the_shell(), "");
+    }
+}
+
+#[test]
+fn a_late_answer_is_taken_out_and_the_keys_around_it_stay() {
+    let mut s = Screen::asked();
+    s.until("the first frame", |s| s.contains("nexo"));
+    s.types(&["a", "b"]);
+    s.send(COLOUR);
+    s.types(&["c"]);
+    s.send(END);
+    s.types(&["d"]);
+    s.draft_is("abcd");
+    s.no_answer_was_typed();
+    assert!(!s.seen.contains("48;2;43;44;38"));
+}
+
+#[test]
+fn an_answer_on_its_way_when_nexo_ends_does_not_reach_the_shell() {
+    let mut s = Screen::asked();
+    s.until("the first frame", |s| s.contains("nexo"));
+    let mut keys = s.keys.try_clone().unwrap();
+    let late = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        keys.write_all(format!("{COLOUR}{END}").as_bytes()).unwrap();
+    });
+    let left = s.left_for_the_shell();
+    late.join().unwrap();
+    assert_eq!(left, "");
+}
+
+#[test]
+fn a_silent_terminal_is_asked_one_thing_and_starts_soon() {
+    let mut s = Screen::start(&[], &[]);
+    s.until("the first question", |s| s.contains(KEYBOARD));
+    let asked = Instant::now();
+    s.until("the first frame", |s| s.contains("nexo"));
+    assert!(asked.elapsed() < Duration::from_secs(3), "{:?}, {:?} in all", asked.elapsed(), s.started.elapsed());
+    s.panel_is_on(None);
+    assert!(!s.seen.contains("]11;?"), "no answer to the first question, so no second one");
+}
+
+#[test]
+fn a_terminal_that_answers_only_the_end_has_no_invented_fill() {
+    let mut s = Screen::asked();
+    s.send(END);
+    s.panel_is_on(None);
+}
+
+#[test]
+fn what_is_typed_before_the_answer_is_in_the_draft_in_order() {
+    let mut s = Screen::asked();
+    // letters, an arrow, a paste with a line end, and a letter after them
+    s.types(&["a", "b", "\x1b[D", "\u{e9}", "\x1b[200~x y\x1b[201~", "\x1b[C", "c"]);
+    s.send(&format!("{COLOUR}{END}"));
+    s.draft_is("a\u{e9}xybc");
+    // and Enter sends, though the letters before it came while nobody read them
+    let mut s = Screen::asked();
+    s.types(&["o", "n", "e", "\r", "t", "w", "o"]);
+    s.send(&format!("{COLOUR}{END}"));
+    s.shows("echo:one");
+    s.draft_is("two");
+}
+
+#[test]
+fn keys_between_two_answers_are_keys() {
+    let mut s = Screen::start(&[], &[]);
+    s.until("the first question", |s| s.contains(KEYBOARD));
+    s.send(&format!("q{END}w"));
+    s.until("the question about the background", |s| s.contains(QUESTION));
+    s.send(&format!("e{COLOUR}r{END}t"));
+    s.draft_is("qwert");
+    s.no_answer_was_typed();
+}
+
+#[test]
+fn tmux_is_asked_and_screen_which_answers_out_of_order_is_not() {
+    let mut s = Screen::start(&[("TERM", "tmux-256color"), ("TMUX", "/tmp/tmux-1/default,1,0")], &[]);
+    s.until("the first question", |s| s.contains(KEYBOARD));
+    s.send("\x1b[?1;2;4c");
+    s.until("the question about the background", |s| s.contains(QUESTION));
+    s.send(&format!("{COLOUR}\x1b[?1;2;4c"));
+    s.panel_is_on(BLUE);
+    let mut s = Screen::start(&[("TERM", "screen.xterm-256color"), ("STY", "1.pts-1.host")], &[]);
+    s.until("the first question", |s| s.contains(KEYBOARD));
+    s.send("\x1b[?1;2c");
+    s.panel_is_on(None);
+    assert!(!s.seen.contains("]11;?"));
+}
+
+/// The digits and the `a` of an answer are the keys that allow.
+#[test]
+fn an_answer_never_answers_a_permission_card() {
+    let answer = format!("{COLOUR}{END}");
+    for at in [0, 1, 2, 5, 16] {
+        let mut s = Screen::start(&[], &["make a file"]);
+        s.until("the first question", |s| s.contains(KEYBOARD));
+        s.send(END);
+        s.until("the question about the background", |s| s.contains(QUESTION));
+        s.send(&answer[..at]);
+        s.shows("[y]allow");
+        // longer than a card that has just opened refuses keys
+        std::thread::sleep(Duration::from_millis(700));
+        s.send(&answer[at..]);
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!s.home.path().join("allowed").exists(), "cut at {at}: the card was answered");
+        s.no_answer_was_typed();
+        // it was open all the time: now a person allows it
+        s.types(&["y"]);
+        let file = s.home.path().join("allowed");
+        s.until("the command", |_| file.exists());
+    }
+}

@@ -174,7 +174,7 @@ pub(crate) fn taken_row(theme: &Theme, text: &str, ms: u64, width: usize) -> Lin
             } else {
                 (c, fade(theme, theme.dim, theme.fg, lit), false)
             };
-            let mut st = Style::default().fg(fade(theme, base, theme.bg, gone));
+            let mut st = Style::default().fg(fade(theme, base, theme.ground(), gone));
             if bold || theme.mono {
                 st = st.add_modifier(Modifier::BOLD);
             }
@@ -236,7 +236,8 @@ pub(super) fn draw_queue(f: &mut Frame, app: &mut App, area: Rect) {
             let k = crate::anim::progress(seen, now, crate::motion::LIT_MS) as f32;
             if k < 1.0 && !app.theme.mono {
                 // The row is already dim: fade from the background, not from dim to dim.
-                let ink = crate::motion::fade(&app.theme, app.theme.bg, app.theme.dim, crate::motion::ARRIVE.level(k));
+                let from = app.theme.ground();
+                let ink = crate::motion::fade(&app.theme, from, app.theme.dim, crate::motion::ARRIVE.level(k));
                 row.spans[0].style = row.spans[0].style.fg(ink);
             }
         }

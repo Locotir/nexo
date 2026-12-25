@@ -249,6 +249,7 @@ impl AgentsView {
                 for x in at.x..at.x + at.width {
                     if let Some(cell) = buf.cell_mut((x, y)) {
                         let base = if cell.bg == ratatui::style::Color::Reset { theme.modal_bg } else { cell.bg };
+                        let base = theme.under(base);
                         cell.set_bg(fade(theme, base, c, 0.45 * s));
                     }
                 }

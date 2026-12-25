@@ -156,7 +156,7 @@ pub(super) fn welcome(
     let want = (width(place).max(width(model) + width(permissions) + 3) + width(LOGO[0]) + 3).clamp(72, 104);
     let inner = w.saturating_sub(4).clamp(1, want);
     let border = match intro_ms {
-        Some(ms) if ms < BORDER_MS => theme.style(mix(theme.bg, theme.border, ms as f32 / BORDER_MS as f32)),
+        Some(ms) if ms < BORDER_MS => theme.style(mix(theme.ground(), theme.border, ms as f32 / BORDER_MS as f32)),
         _ => theme.style(theme.border),
     };
     let type_in = |spans: Vec<Span<'static>>, (start, per): (u64, u64)| match intro_ms {

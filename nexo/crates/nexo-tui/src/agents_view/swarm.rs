@@ -199,7 +199,7 @@ impl AgentsView {
             return;
         }
         let target = (lo as f32, hi as f32);
-        let ground = theme.modal_bg;
+        let ground = theme.under(theme.modal_bg);
         let ascii = self.ascii;
         // (layer, depth, mark): trails and pulses under the heads, the heads behind the orbit under those in front
         let mut marks: Vec<(u8, f32, px::Mark)> = Vec::new();

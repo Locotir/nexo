@@ -189,10 +189,16 @@ pub(super) fn draw_transcript(f: &mut Frame, app: &mut App, area: Rect) {
                 let end = text_end(&l);
                 if from < end {
                     let p = now_fx.saturating_duration_since(*at).as_millis() as f32 / COPY_GLOW_MS as f32;
-                    let amber = Color::Rgb(255, 184, 77);
+                    // the amber between the theme's two warm colours
+                    let amber = crate::theme::mix(theme.warn, theme.warn2, 0.5);
                     let warm = crate::motion::fade(&theme, amber, theme.accent, 0.3);
-                    let c = crate::motion::fade(&theme, warm, theme.bg, p);
-                    l = style_cols(l, from, to.min(end), Style::default().bg(c));
+                    // over the terminal's own ink, which nobody knows, the glow brings one that reads
+                    let own = theme.fg == Color::Reset && !theme.mono;
+                    let text = [theme.fg, theme.dim];
+                    let c = theme.wash(theme.ground(), warm, 1.0 - p, if own { &[] } else { &text });
+                    let glow = Style::default().bg(c);
+                    let glow = if own && c != Color::Reset { glow.fg(theme.ink_on(c)) } else { glow };
+                    l = style_cols(l, from, to.min(end), glow);
                 }
             }
         }
@@ -303,9 +309,13 @@ fn pill_style(theme: &Theme, hot: bool, pulse: f32) -> Style {
         return if hot { s.add_modifier(Modifier::UNDERLINED) } else { s };
     }
     if hot {
-        return s.bg(theme.accent).fg(theme.bg);
+        return s.bg(theme.accent).fg(theme.ink_on(theme.accent));
     }
-    s.bg(mix(theme.bar_bg, theme.accent, pulse * 0.6))
+    if pulse <= 0.0 {
+        return s;
+    }
+    let from = theme.under(theme.bar_bg);
+    s.bg(theme.wash(from, mix(from, theme.accent, pulse * 0.6), 1.0, &[theme.bar_fg]))
 }
 
 /// Use the block's actual endpoints, not the viewport's, when it is scrolled.

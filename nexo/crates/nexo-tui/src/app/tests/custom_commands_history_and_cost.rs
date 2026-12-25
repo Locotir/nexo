@@ -21,6 +21,35 @@ fn the_theme_picker_previews_and_restores() {
 }
 
 #[test]
+fn nexo_follows_the_ground_of_the_terminal_from_the_menu_and_after_esc() {
+    let ground = |g| crate::ground::KNOWN.set(Some(g));
+    let on = |g| {
+        let t = Theme::nexo_on(Some(g), false);
+        if crate::theme::truecolor_terminal() {
+            t
+        } else {
+            t.downsampled()
+        }
+    };
+    let (mut a, _rx) = app();
+    ground((0, 0, 0));
+    a.set_theme("nexo", false);
+    assert_eq!(a.theme, on((0, 0, 0)));
+    // the menu: another theme under the cursor, then nexo again, has the same colours
+    a.run_command(Command::Theme(None));
+    for (name, colours) in [("nord", None), ("nexo", Some(on((0, 0, 0))))] {
+        if let Some(Modal::Picker(p)) = &mut a.modal {
+            p.selected = crate::theme::NAMES.iter().position(|n| *n == name).unwrap();
+        }
+        a.modal_out(ModalOut::Nothing);
+        assert_eq!(a.theme.name, name);
+        assert!(colours.is_none_or(|t| t == a.theme), "{name}");
+    }
+    a.modal_out(ModalOut::Close);
+    assert_eq!(a.theme, on((0, 0, 0)), "Esc comes back to them");
+}
+
+#[test]
 fn undo_init_status_tools_and_the_editor_key() {
     let (mut a, mut rx) = app();
     a.input.set_text("/undo");

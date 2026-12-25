@@ -430,15 +430,20 @@ the first in the project); model picker; session picker; rewind picker; theme
 picker (previews as you move, restores on Esc); help. A modal takes the keys
 and the mouse until it closes.
 
-Themes: forced colours. Every theme is a complete set of explicit RGB values,
-background included, and the interface paints its own ground on every cell
-(the transcript, the editor, the bars, the panel, the palette, the modals),
-so nexo looks the same whatever the terminal's palette; on a terminal
+Themes. `nexo`, the default, paints no window: it asks the terminal for its background (OSC 11, `ground.rs`) and
+derives the fills of panels, cards, code, diffs and the chosen row, the border and the text from the answer
+(`theme/derive.rs`), so black, light, Monokai and transparent terminals each keep their own look. It asks once,
+before anything is drawn and before a thread reads keys, together with the kitty keyboard protocol: each question ends
+with one that every terminal answers (`CSI c`), so the end of the answers is known, and `ground/reader.rs` takes them out
+of what the person types. A terminal that answers nothing within 200 ms, GNU screen, the Linux console and a Windows
+console are not asked for the colour. Without an answer nothing is filled: borders and rails
+separate the parts and plain text has the terminal's own ink. The other named themes are complete sets of explicit RGB
+values and paint their own ground on every cell; on a terminal
 without 24-bit colour (`COLORTERM` not `truecolor`/`24bit` and `TERM`
 without `256color`, or `NEXO_COLORS=256`/`16`) each value is mapped to the
 nearest of the 256-colour cube, or to the standard colour of the same hue on
-16 colours, and `/theme` says so. `nexo` (default: Monokai colours over the terminal's
-own ground with `"Monokai Extended"` syntax highlighting and a distinct Monokai Markdown
+16 colours, and `/theme` says so. `nexo` (default: Monokai colours, fitted to the terminal's
+own ground, with `"Monokai Extended"` syntax highlighting and a distinct Monokai Markdown
 hierarchy: yellow `#e6db74` H1, purple `#ae81ff` H2/table heads, `#f8f8f2` bold/H3, warm
 bone `#d8d8d0` prose, orange `#fd971f` inline code), `dark` (Monokai hues on deep
 blue-slate, WCAG AA 4.5:1 on every ground), `light`, `catppuccin-mocha`, `gruvbox`, `nord`,

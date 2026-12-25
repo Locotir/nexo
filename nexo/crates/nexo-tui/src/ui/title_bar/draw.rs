@@ -305,7 +305,7 @@ fn draw_title_rest(f: &mut Frame, app: &mut App, area: Rect, label: Option<Strin
         spans.push(Span::raw(" "));
         spans.push(Span::styled(
             UPDATE_MARK[1..].to_string(),
-            Style::default().bg(theme.accent2).fg(theme.bg).add_modifier(Modifier::BOLD),
+            Style::default().bg(theme.accent2).fg(theme.ink_on(theme.accent2)).add_modifier(Modifier::BOLD),
         ));
     }
     let mut used = brand_width(app);

@@ -81,7 +81,7 @@ impl Look {
     /// and a cell with the default ground rises from black (the default theme paints no ground of its own).
     /// None where the field is not drawn: a theme without true colour (mono, indexed) has no stars.
     pub(crate) fn on(theme: &Theme, time: f32, visibility: f32) -> Option<Look> {
-        let ground = match theme.bg {
+        let ground = match theme.sky() {
             Color::Rgb(r, g, b) => (r, g, b),
             Color::Reset => (0, 0, 0),
             _ => return None,

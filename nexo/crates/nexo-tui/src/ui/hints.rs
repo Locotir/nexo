@@ -104,7 +104,7 @@ pub(super) fn hint_pieces(app: &App, status_room: usize) -> Vec<Piece> {
             Level::Warn => theme.warn,
             Level::Error => theme.error,
         };
-        let colour = if app.opts.animations { mix(tint, theme.bar_bg, fade) } else { tint };
+        let colour = if app.opts.animations { mix(tint, theme.under(theme.bar_bg), fade) } else { tint };
         // the room the bar really has, less the two spaces around it
         let text = truncate(msg, status_room.saturating_sub(2).max(1));
         out.push((5, None, vec![Span::styled(format!(" {} ", text), base.fg(colour).add_modifier(Modifier::BOLD))]));
@@ -327,7 +327,7 @@ pub(super) fn draw_hints(f: &mut Frame, app: &mut App, area: Rect) {
         }
     }
     if hint_k < 1.0 {
-        let ground = base.bg.unwrap_or(theme.bg);
+        let ground = theme.under(base.bg.unwrap_or(theme.bg));
         for s in spans.iter_mut() {
             if let Some(fg) = s.style.fg {
                 s.style.fg = Some(crate::motion::fade(theme, ground, fg, hint_k));

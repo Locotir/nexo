@@ -165,7 +165,7 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                     let style = if armed {
                         // the row about to go: it turns to the error colour and breathes
                         let on = !app.opts.animations || (app.spinner / 3).is_multiple_of(2);
-                        Style::default().fg(theme.bg).bg(theme.error).add_modifier(if on {
+                        Style::default().fg(theme.ink_on(theme.error)).bg(theme.error).add_modifier(if on {
                             Modifier::BOLD
                         } else {
                             Modifier::empty()
@@ -553,7 +553,7 @@ pub(super) fn pop_style(theme: &Theme, colour: ratatui::style::Color, t: f64) ->
     if t >= 1.0 || theme.mono {
         return theme.style(colour);
     }
-    theme.style(mix(theme.modal_bg, colour, t as f32))
+    theme.style(mix(theme.under(theme.modal_bg), colour, t as f32))
 }
 
 /// The scrollbar of a dialog, on its right border beside the `len` rows of its body

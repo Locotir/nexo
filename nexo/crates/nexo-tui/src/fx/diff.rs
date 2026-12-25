@@ -51,7 +51,7 @@ pub fn glide_style(theme: &Theme, settled: Style, level: f32) -> Style {
     }
     let mut s = Style::default();
     if let Some(bg) = settled.bg {
-        s = s.bg(fade(theme, theme.bg, bg, level));
+        s = s.bg(fade(theme, theme.ground(), bg, level));
     }
     if level > 0.5 {
         s.fg = settled.fg;
@@ -76,7 +76,7 @@ fn fade_cells(buf: &mut Buffer, area: Rect, theme: &Theme, row_k: impl Fn(u16) -
             let c = &mut buf[(x, y)];
             let (fg, bg) = (if c.fg == Color::Reset { theme.fg } else { c.fg }, c.bg);
             let bg = if bg == Color::Reset { theme.bg } else { bg };
-            c.fg = fade(theme, bg, fg, k);
+            c.fg = fade(theme, theme.under(bg), fg, k);
             c.bg = bg;
         }
     }

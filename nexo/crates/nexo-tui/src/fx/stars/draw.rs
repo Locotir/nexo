@@ -87,7 +87,7 @@ fn draw_figure(f: &mut Frame, app: &App, area: Rect, top: u16, slide: u16, away:
                 theme.accent
             };
             let k = if c.soft { soft_k(level) } else { 0.18 + 0.82 * level };
-            let s = Style::default().fg(fade(theme, theme.bg, to, k));
+            let s = Style::default().fg(fade(theme, theme.ground(), to, k));
             if level > 0.9 {
                 s.add_modifier(Modifier::BOLD)
             } else {
