@@ -132,7 +132,7 @@ impl Line {
 impl Drop for Line {
     fn drop(&mut self) {
         // SAFETY: closes the test's own pipe
-        self.0.iter().for_each(|fd| unsafe { drop(libc::close(*fd)) });
+        self.0.iter().for_each(|fd| _ = unsafe { libc::close(*fd) });
     }
 }
 
