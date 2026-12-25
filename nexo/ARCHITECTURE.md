@@ -435,8 +435,8 @@ derives the fills of panels, cards, code, diffs and the chosen row, the border a
 (`theme/derive.rs`), so black, light, Monokai and transparent terminals each keep their own look. It asks once,
 before anything is drawn and before a thread reads keys, together with the kitty keyboard protocol: each question ends
 with one that every terminal answers (`CSI c`), so the end of the answers is known, and `ground/reader.rs` takes them out
-of what the person types. A terminal that answers nothing within 200 ms, GNU screen, the Linux console and a Windows
-console are not asked for the colour. Without an answer nothing is filled: borders and rails
+of what the person types. A terminal that answers nothing within 200 ms, GNU screen, the Linux console and Windows
+(Windows Terminal too) are not asked for the colour. An answer that comes later is still taken out, for 5 s (`LATE`). Without an answer nothing is filled: borders and rails
 separate the parts and plain text has the terminal's own ink. The other named themes are complete sets of explicit RGB
 values and paint their own ground on every cell; on a terminal
 without 24-bit colour (`COLORTERM` not `truecolor`/`24bit` and `TERM`

@@ -1,7 +1,7 @@
 //! The terminal's own background. nexo asks for it once, when it first takes the terminal: before a thread reads keys
 //! and before anything is drawn. The answer comes back among what the person types, so the descriptor is read here byte
-//! by byte ([`reader`]) up to the end of the last answer: no byte of an answer is ever a key, and what was typed
-//! meanwhile goes to the interface first, in order.
+//! by byte ([`reader`]) until every answer has come, in any order, or none can come any more (`LATE`): no byte of an
+//! answer is a key, and what was typed meanwhile goes to the interface first, in order.
 
 #[cfg(unix)]
 mod reader;
@@ -69,8 +69,12 @@ mod asking {
     const FIRST: Duration = Duration::from_millis(200);
     /// How long the start waits for the second one, on a terminal that has just answered.
     const SECOND: Duration = Duration::from_secs(1);
-    /// An answer that has not come by then never will: the keys go back to crossterm.
-    const NEVER: Duration = Duration::from_secs(10);
+    /// How long after the question an answer may still come, in any order. Until then what is typed is read here, after that by
+    /// crossterm, which would type an answer. An Esc may be the first byte of one: it waits for the next key or for the
+    /// end of this time.
+    const LATE: Duration = Duration::from_secs(5);
+    /// A nexo that ends this long after the question does not wait for an answer.
+    const ENDING: Duration = Duration::from_secs(3);
     /// Keys closer than this are one burst, as for the run loop (`Keys::paste_batch`).
     const BURST: Duration = Duration::from_millis(8);
 
@@ -109,14 +113,14 @@ mod asking {
         out.write_all(KEYBOARD)?;
         out.flush()?;
         let mut end = hear(&mut reader, FIRST);
-        let mut owed = end == Heard::Quiet && reader.in_answer();
         let var = |k: &str| std::env::var(k).unwrap_or_default();
         if end == Heard::End && !nexo_core::env::no_color() && answers_in_order(var) {
             out.write_all(BACKGROUND)?;
             out.flush()?;
+            reader.ends += 1;
             end = hear(&mut reader, SECOND);
-            owed = end == Heard::Quiet;
         }
+        let owed = end != Heard::Gone && !reader.done();
         *lock(&TYPED) = typed;
         *lock(&READER) = owed.then_some(reader);
         OWED.store(owed, Ordering::Release);
@@ -163,7 +167,9 @@ mod asking {
             }
             wanted
         };
-        let until = Instant::now() + NEVER;
+        // crossterm tells a new size of the window only while it reads
+        let size = || crossterm::terminal::window_size().ok().map(|s| (s.columns, s.rows));
+        let mut seen = size();
         while owed() {
             if paused.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(50));
@@ -172,18 +178,22 @@ mod asking {
             let mut held = lock(&READER);
             let Some(reader) = held.as_mut() else { break };
             let mut keys = take_left();
-            let end = match reader.next(Instant::now() + Duration::from_millis(250)) {
-                Heard::Typed(e) => {
-                    keys.push(e);
-                    false
-                }
-                Heard::Quiet => Instant::now() >= until,
-                Heard::End | Heard::Gone => true,
-                Heard::Keyboard | Heard::Ground(_) => false,
-            };
+            let heard = reader.next(Instant::now() + Duration::from_millis(250));
+            // never in the middle of a paste or of an answer, unless it stopped there
+            let stops = heard == Heard::Quiet || !reader.in_answer();
+            let end = heard == Heard::Gone || reader.done() || (stops && reader.asked.elapsed() >= LATE);
+            if let Heard::Typed(e) = heard {
+                keys.push(e);
+            }
             if end {
                 keys.extend(reader.give_up());
+                keys.extend(reader.rest());
             }
+            let now = size();
+            if let Some((columns, rows)) = now.filter(|_| now != seen) {
+                keys.push(Event::Resize(columns, rows));
+            }
+            seen = now;
             let wanted = hand_on(keys);
             if end {
                 *held = None;
@@ -211,15 +221,67 @@ mod asking {
                 continue;
             };
             let Some(reader) = held.as_mut() else { return };
-            match reader.next(until) {
-                Heard::Typed(e) => lock(&LEFT).push(e),
-                Heard::End | Heard::Gone => {
-                    *held = None;
-                    OWED.store(false, Ordering::Release);
-                }
-                Heard::Quiet | Heard::Keyboard | Heard::Ground(_) => {}
+            let until = until.min(reader.asked + ENDING);
+            if Instant::now() >= until {
+                return;
+            }
+            let heard = reader.next(until);
+            let end = heard == Heard::Gone || reader.done();
+            if let Heard::Typed(e) = heard {
+                lock(&LEFT).push(e);
+            }
+            if end {
+                *held = None;
+                OWED.store(false, Ordering::Release);
             }
         }
+    }
+
+    #[cfg(test)]
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+    /// Over a slow connection the answer comes when the keys are read already: nothing of it is typed, and the keys, a
+    /// paste and the mouse around it all arrive.
+    #[cfg(test)]
+    #[test]
+    fn a_late_answer_takes_no_key_no_paste_and_no_mouse_with_it() {
+        use std::os::fd::AsRawFd;
+        let _one = lock(&ONE_AT_A_TIME);
+        let (mut terminal, nexo) = std::os::unix::net::UnixStream::pair().unwrap();
+        *lock(&READER) = Some(Reader::on(nexo.as_raw_fd(), None));
+        OWED.store(true, Ordering::Release);
+        let sent = "a\x1b[200~1 y\x1b[201~\x1b[<0;3;4M\x1b[?1ub\x1b[?62;22cc";
+        terminal.write_all(sent.as_bytes()).unwrap();
+        let mut got = Vec::new();
+        assert!(finish(&AtomicBool::new(false), |e| {
+            got.push(e);
+            true
+        }));
+        let key = |c: char| Event::Key(crossterm::event::KeyCode::Char(c).into());
+        assert_eq!(got.len(), 4, "{got:?}");
+        assert_eq!((&got[0], &got[1], &got[3]), (&key('a'), &Event::Paste("1 y".into()), &key('b')));
+        assert!(matches!(&got[2], Event::Mouse(m) if (m.column, m.row) == (2, 3)), "{got:?}");
+    }
+
+    /// Nothing answers: after `LATE` crossterm reads again, and what was half typed is handed on.
+    #[cfg(test)]
+    #[test]
+    fn a_terminal_that_never_answers_is_not_read_here_for_ever() {
+        use std::os::fd::AsRawFd;
+        let _one = lock(&ONE_AT_A_TIME);
+        let (mut terminal, nexo) = std::os::unix::net::UnixStream::pair().unwrap();
+        let mut reader = Reader::on(nexo.as_raw_fd(), None);
+        reader.asked -= LATE;
+        *lock(&READER) = Some(reader);
+        OWED.store(true, Ordering::Release);
+        terminal.write_all(b"\x1b").unwrap();
+        let mut got = Vec::new();
+        assert!(finish(&AtomicBool::new(false), |e| {
+            got.push(e);
+            true
+        }));
+        assert_eq!(got, [Event::Key(crossterm::event::KeyCode::Esc.into())]);
+        assert!(!owed());
     }
 
     /// The one who asked about trust is gone when these keys come: the interface gets all of them, in order.
@@ -227,6 +289,7 @@ mod asking {
     #[test]
     fn keys_nobody_wants_any_more_wait_for_the_next_one() {
         use std::os::fd::AsRawFd;
+        let _one = lock(&ONE_AT_A_TIME);
         let (mut terminal, nexo) = std::os::unix::net::UnixStream::pair().unwrap();
         *lock(&READER) = Some(Reader::on(nexo.as_raw_fd(), None));
         OWED.store(true, Ordering::Release);
