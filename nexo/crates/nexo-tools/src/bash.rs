@@ -94,6 +94,12 @@ impl Tool for Bash {
         let Some(command) = str_arg(&args, "command") else {
             return ToolOutput::error("bash: `command` is required");
         };
+        if bool_arg(&args, "background") && str_arg(&args, "wait_until").is_some() {
+            return ToolOutput::error(
+                "bash: not run. `wait_until` does not work with `background: true`. Leave `background` out, or put the \
+                 wait in the command itself: `until CONDITION; do sleep 1; done; COMMAND`",
+            );
+        }
         if bool_arg(&args, "detach") {
             if !bool_arg(&args, "background") {
                 return ToolOutput::error("bash: `detach` needs `background: true`");

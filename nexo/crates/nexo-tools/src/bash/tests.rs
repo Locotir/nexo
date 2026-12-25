@@ -482,6 +482,21 @@ async fn a_wait_shows_and_says_what_the_condition_answered() {
 }
 
 #[tokio::test]
+async fn a_background_command_with_a_condition_is_refused_not_started_at_once() {
+    let d = tempfile::tempdir().unwrap();
+    let c = ToolContext::new(d.path().to_path_buf());
+    for detach in [false, true] {
+        let args = json!({"command": "echo x > ran.txt", "wait_until": "false", "background": true, "detach": detach});
+        let out = Bash.run(args, &c).await;
+        assert!(out.is_error && out.content.contains("`wait_until` does not work with"), "{}", out.content);
+    }
+    assert!(c.jobs.list().is_empty(), "no job was started");
+    // an empty condition, as some models write for every optional argument, is none
+    let out = Bash.run(json!({"command": "echo x", "wait_until": "", "background": true}), &c).await;
+    assert!(!out.is_error, "{}", out.content);
+}
+
+#[tokio::test]
 async fn a_message_of_the_person_releases_the_wait() {
     if !posix() {
         return;
