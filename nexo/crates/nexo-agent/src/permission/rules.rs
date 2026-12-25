@@ -115,6 +115,10 @@ pub fn rule_matches_as(rule: &str, tool: &str, kind: ToolKind, args: &Value, cwd
                 let unknown = deny_forms(cmd, 0, &mut forms);
                 return unknown || one(cmd) || forms.iter().any(|p| one(p));
             }
+            // the line word for word, whatever the parser makes of it: the person saw all of it
+            if pattern == spelled(cmd) {
+                return true;
+            }
             let (parts, complex) = simple_commands(cmd, false);
             if pattern.contains([';', '&', '|', '\n', '`', '$']) {
                 // the rule spells the compound out itself; a line break read as a space could hide a second command

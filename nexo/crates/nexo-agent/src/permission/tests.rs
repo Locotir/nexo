@@ -472,6 +472,24 @@ fn the_rule_offered_first_for_a_line_covers_that_line() {
     assert_eq!(decide_bash(rule, "bash(nothing)", "cd a; ls #\nrm -rf x"), Decision::Ask, "{rule}");
 }
 
+/// The patterns offered for a line the parser cannot vouch for: none of the kind that would be asked again, only the
+/// line itself.
+#[test]
+fn a_line_no_pattern_can_cover_is_offered_only_as_it_stands() {
+    for cmd in ["git log > out.txt", "find . -name x -delete", "ls | xargs rm", "cd a; echo x >> b"] {
+        assert_eq!(offered(cmd), [format!("bash({cmd})"), "bash".into()], "{cmd}");
+        let rule = format!("bash({cmd})");
+        assert_eq!(decide_bash(&rule, "bash(nothing)", cmd), Decision::Allow, "{cmd}");
+        for other in [format!("{cmd}2"), format!("{cmd}; rm x"), format!("{cmd}\nrm x"), cmd.replace('x', "y")] {
+            if other != cmd {
+                assert_eq!(decide_bash(&rule, "bash(nothing)", &other), Decision::Ask, "{other}");
+            }
+        }
+    }
+    // a line that holds a secret is not written into a rule
+    assert_eq!(offered("cd a && curl https://user:pass@example.com"), ["bash"]);
+}
+
 #[test]
 fn persists_a_rule_keeping_the_file() {
     let d = tempfile::tempdir().unwrap();

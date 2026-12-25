@@ -366,7 +366,7 @@ sees both the path as written and where its links lead, and an allow rule must m
 without asking only inside the project, never in `.git`, `.nexo`, `.claude`, `.codex`, `.vscode`, `.idea`, `.husky`, shell start-up files, `.mcp.json`, `.envrc` or `.gitconfig`.
 An allow rule for `bash` covers a command only when it is plainly that command: a redirection to a
 file, `$'..'`, `${..@..}`, a substitution or an option that runs code (`git -c`, `find -exec`,
-`xargs`) is asked about. Deny rules for `bash` are a guard against mistakes, not a security boundary; if you want process or filesystem isolation, run nexo itself inside your own container, VM or OS sandbox. A `bash` call with `detach: true` always asks: no allow rule and no remembered answer covers it (only `yolo` or a hook answering allow skips the question).
+`xargs`) is asked about, unless the rule is that line word for word. Deny rules for `bash` are a guard against mistakes, not a security boundary; if you want process or filesystem isolation, run nexo itself inside your own container, VM or OS sandbox. A `bash` call with `detach: true` always asks: no allow rule and no remembered answer covers it (only `yolo` or a hook answering allow skips the question).
 
 `read` returns at most 64,000 characters per call (`offset` and `limit` page through a file). Reading and searching are not asked about, except for files that hold keys or credentials: `.env` and
 `.env.*`, anything under `.ssh`, `.gnupg`, `.aws`, `.kube` or `.docker`, private keys and certificates
