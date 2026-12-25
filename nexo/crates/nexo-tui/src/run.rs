@@ -339,7 +339,7 @@ pub async fn run_with_configured_providers(
         }
         let step = if app.busy { crate::fx::spinner::THOUGHT.on_beat(app.spinner, crate::ascii::wanted()) } else { "" };
         if !title_key.as_ref().is_some_and(|(b, st, t)| *b == app.busy && *st == step && *t == app.session_title) {
-            let _ = crossterm::execute!(std::io::stdout(), crossterm::terminal::SetTitle(&app.terminal_title()));
+            let _ = crossterm::execute!(std::io::stdout().lock(), crossterm::terminal::SetTitle(&app.terminal_title()));
             title_key = Some((app.busy, step, app.session_title.clone()));
         }
         // the tab's progress, once nothing waits to be drawn; written only when the state changes

@@ -3,6 +3,7 @@
 //! bytes back.
 
 use std::collections::VecDeque;
+use std::io::Write;
 use std::os::fd::{AsRawFd, RawFd};
 use std::time::{Duration, Instant};
 
@@ -51,23 +52,32 @@ pub(super) struct Reader {
     pub(super) colour: bool,
     /// No reading after this, whatever keeps coming.
     pub(super) limit: Option<Instant>,
+    /// Asks for one more end mark. Not when there is a limit: nobody would be there to read the answer.
+    pub(super) ask_end: Option<Box<dyn FnMut() + Send>>,
 }
 
 impl Reader {
     /// On the descriptor crossterm reads (`use-dev-tty`): stdin when it is a terminal, else `/dev/tty`.
     pub(super) fn of_the_terminal() -> Option<Reader> {
         // SAFETY: isatty only looks at the descriptor
-        if unsafe { libc::isatty(libc::STDIN_FILENO) } == 1 {
-            return Some(Reader::on(libc::STDIN_FILENO, None));
-        }
-        let tty = std::fs::File::open("/dev/tty").ok()?;
-        Some(Reader::on(tty.as_raw_fd(), Some(tty)))
+        let mut reader = if unsafe { libc::isatty(libc::STDIN_FILENO) } == 1 {
+            Reader::on(libc::STDIN_FILENO, None)
+        } else {
+            let tty = std::fs::File::open("/dev/tty").ok()?;
+            Reader::on(tty.as_raw_fd(), Some(tty))
+        };
+        reader.ask_end = Some(Box::new(|| {
+            // a frame holds this lock (`frame::draw_synced`): the question is never inside one of its sequences
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(b"\x1b[c").and_then(|()| out.flush());
+        }));
+        Some(reader)
     }
 
     pub(super) fn on(fd: RawFd, tty: Option<std::fs::File>) -> Reader {
         let now = Instant::now();
         let (got, ready) = (Vec::new(), VecDeque::new());
-        Reader { fd, _tty: tty, got, last: now, ready, asked: now, ends: 1, colour: false, limit: None }
+        Reader { fd, _tty: tty, got, last: now, ready, asked: now, ends: 1, colour: false, limit: None, ask_end: None }
     }
 
     /// Whether every answer has come, and all that was read is handed on.
@@ -119,6 +129,19 @@ impl Reader {
             let mut left = until.saturating_duration_since(Instant::now());
             if self.in_answer() {
                 left = left.max(PAUSE.saturating_sub(self.last.elapsed()));
+            }
+            // a key, or the first byte of a colour that comes late? The rest of the colour comes before the answer to
+            // a new question; when that answer comes first, it was the key
+            if self.got == [ESC] && self.ends == 0 && self.colour && self.limit.is_none() {
+                if let Some(ask) = &mut self.ask_end {
+                    let wait = TOGETHER.saturating_sub(self.last.elapsed());
+                    left = left.min(wait);
+                    if wait.is_zero() {
+                        ask();
+                        self.ends = 1;
+                        continue;
+                    }
+                }
             }
             if let Some(limit) = self.limit {
                 left = left.min(limit.saturating_duration_since(Instant::now()));
