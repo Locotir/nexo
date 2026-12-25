@@ -267,7 +267,7 @@ pub fn emph_diff_style(theme: &Theme, base: Style, bg: Color, fg: Color) -> Styl
         return base.add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
     }
     let bg = match (bg, fg) {
-        (Color::Rgb(..), Color::Rgb(..)) => theme.wash(bg, fg, 0.28, &[fg]),
+        (Color::Rgb(..), Color::Rgb(..)) => crate::theme::mix(bg, fg, 0.28),
         _ => bg,
     };
     base.bg(bg).add_modifier(Modifier::BOLD)

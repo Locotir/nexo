@@ -7,17 +7,18 @@ fn on(hex: u32) -> Theme {
     Theme::nexo_on(Some(((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)), false)
 }
 
-/// The surfaces all text is fitted to, the terminal's ground included.
+/// The surfaces that carry text, the terminal's ground included.
 fn surfaces(t: &Theme) -> [Color; 7] {
     let (r, g, b) = t.place.ground.unwrap();
     [Color::Rgb(r, g, b), t.modal_bg, t.bg_alt, t.code_bg, t.diff_add_bg, t.diff_del_bg, t.user_band().bg.unwrap()]
 }
 
-/// Every text colour of `t` on every surface that carries text, and on the two rows as they are drawn.
+/// Every text colour of `t` on every surface that carries text, and on a diff and the two rows as they are drawn.
 fn all_read(t: &Theme, what: &str) {
     let mut inks = t.clone();
     for ink in inks.inks_mut() {
-        for s in surfaces(t) {
+        // on a diff the text is fitted as the frame is drawn: `on_rows`
+        for s in surfaces(t).into_iter().filter(|s| ![t.diff_add_bg, t.diff_del_bg].contains(s)) {
             let r = ratio(*ink, s);
             assert!(r >= READS, "{what}: {ink:?} on {s:?} is {r:.2}");
         }
@@ -27,20 +28,23 @@ fn all_read(t: &Theme, what: &str) {
     assert!(r >= READS, "{what}: the search mark is {r:.2}");
 }
 
-/// `ink` in a cell of the chosen row and of the one under the pointer, through what a frame does last.
+/// `ink` in a cell of the chosen row, of the one under the pointer and of a diff, through what a frame does last.
 fn on_rows(t: &Theme, ink: Color, what: &str) {
-    let area = ratatui::layout::Rect::new(0, 0, 3, 1);
+    let rows = [t.selection_bg, t.hover().bg.unwrap_or(Color::Reset), t.diff_add_bg, t.diff_del_bg];
+    on_fills(t, ink, &rows, what);
+}
+
+fn on_fills(t: &Theme, ink: Color, rows: &[Color], what: &str) {
+    let area = ratatui::layout::Rect::new(0, 0, rows.len() as u16 + 1, 1);
     let mut buf = ratatui::buffer::Buffer::empty(area);
-    buf.set_string(0, 0, "abc", Style::default().fg(ink));
-    let rows = [t.selection_bg, t.hover().bg.unwrap_or(Color::Reset)];
-    buf[(0, 0)].bg = rows[0];
-    buf[(1, 0)].bg = rows[1];
+    buf.set_string(0, 0, "a".repeat(area.width as usize), Style::default().fg(ink));
+    (0..).zip(rows).for_each(|(x, row)| buf[(x, 0)].bg = *row);
     t.fit_rows(&mut buf);
-    for (x, row) in rows.into_iter().enumerate() {
-        let r = ratio(buf[(x as u16, 0)].fg, row);
+    for (x, row) in rows.iter().enumerate() {
+        let r = ratio(buf[(x as u16, 0)].fg, *row);
         assert!(r >= READS, "{what}: {ink:?} is {r:.2} on the row {row:?}");
     }
-    assert_eq!(buf[(2, 0)].fg, ink, "{what}: off the rows a colour is left alone");
+    assert_eq!(buf[(area.width - 1, 0)].fg, ink, "{what}: off the rows a colour is left alone");
 }
 
 /// A grid of the whole cube, dark to light.
@@ -67,8 +71,20 @@ fn on_the_ground_it_was_drawn_on_the_surfaces_are_the_drawn_ones_and_text_moves_
         let read = surfaces(&t).iter().all(|s| ratio(*was, *s) >= READS);
         assert!(!read || now == was, "{was:?} read already and is {now:?}");
     }
+    assert!((SOFT_STEP..1.2).contains(&ratio(t.dim, t.dim2)), "{:?} moves no further than the step", t.dim);
     assert_eq!((t.fg, t.accent, t.success, t.warn), (drawn.fg, drawn.accent, drawn.success, drawn.warn));
     assert_eq!(on(0x262921).colours(), t.colours(), "a ground the eye takes for it is the same one");
+}
+
+/// The green fill of a diff asks for a red as light as `#fb72b7`: only the red written on it moves that far.
+#[test]
+fn a_diff_does_not_decide_the_red_of_all_the_text() {
+    let t = on(0x272822);
+    for red in [t.error, t.assistant, t.diff_del] {
+        assert!(ratio(red, t.diff_add_bg) < READS, "{red:?} is fitted to the diff");
+        assert!((READS..READS + 0.35).contains(&ratio(red, t.bg_alt)), "{red:?} moves only as a card asks");
+    }
+    assert_eq!(t.accent2, Theme::nexo().accent2, "the purple reads on a card as it was drawn");
 }
 
 #[test]
@@ -146,7 +162,8 @@ fn washes_and_foreign_colours_read_too() {
         for hue in [t.accent, t.accent2, t.success, t.warn, t.error, t.info] {
             for amount in [0.07, 0.09, 0.14] {
                 let wash = t.surface_tint(hue, amount).unwrap();
-                assert!(ratio(hue, wash) >= READS && ratio(t.dim2, wash) >= READS, "#{hex:06x}: {hue:?} on {wash:?}");
+                assert_ne!(wash, t.bg_alt, "#{hex:06x}: the tint of {hue:?} shows");
+                [hue, t.dim2].iter().for_each(|ink| on_fills(&t, *ink, &[wash], &format!("#{hex:06x}")));
             }
         }
         assert!(ratio(t.accent, t.todo_now_bg(1.0).bg.unwrap()) >= READS, "#{hex:06x}: the task being done");
