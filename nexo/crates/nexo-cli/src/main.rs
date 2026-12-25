@@ -136,7 +136,15 @@ fn main() {
                     return 1;
                 }
             };
-            rt.block_on(cli::main())
+            rt.block_on(async {
+                let code = cli::main().await;
+                let mut over = std::pin::pin!(nexo_providers::login::renewals_over());
+                if tokio::time::timeout(std::time::Duration::from_secs(1), over.as_mut()).await.is_err() {
+                    eprintln!("nexo: a login is being renewed, one moment");
+                    over.await;
+                }
+                code
+            })
         })
         .map_err(|e| eprintln!("nexo: cannot start the main thread: {e}"))
         .map_or(1, |main| main.join().unwrap_or_else(|_| crash::after_main_panic()));

@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -157,6 +158,35 @@ const MOMENT: Duration = if cfg!(test) { Duration::from_millis(200) } else { Dur
 /// lock is let go within it, well before the others give up waiting for it (`Lock::WAIT`, 60s).
 pub(super) const RENEWAL_LIMIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(40) };
 
+/// How many renewals run. One goes on when the request that asked for it stopped waiting, and the server may
+/// have spent the old refresh token by then.
+static RENEWING: AtomicUsize = AtomicUsize::new(0);
+
+struct Running;
+
+impl Running {
+    fn start() -> Running {
+        RENEWING.fetch_add(1, Ordering::SeqCst);
+        Running
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RENEWING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Waits until no renewal runs: the program ends after it, or the new login would be lost with it.
+pub async fn renewals_over() {
+    let over = async {
+        while RENEWING.load(Ordering::SeqCst) > 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let _ = tokio::time::timeout(RENEWAL_LIMIT, over).await;
+}
+
 /// Renews the entry `name` holding the store's lock from the read to the write, so two sessions never
 /// spend the same refresh token: after the lock is taken the entry is read again, and one another
 /// process renewed meanwhile is used as it is. None when the entry is gone.
@@ -193,7 +223,9 @@ pub(super) async fn renew_locked(
     // the server may spend the old refresh token before it answers: the renewal and its save go on
     // in a task of their own, holding the lock, even when this request stops waiting or is dropped
     let (at, file, owned) = (at.clone(), store.to_path_buf(), name.to_string());
+    let running = Running::start();
     let task = tokio::spawn(async move {
+        let _running = running;
         let ask = async {
             match refresh_at(&at, &cred).await {
                 // nobody else writes the store meanwhile, but the Codex CLI writes its own file

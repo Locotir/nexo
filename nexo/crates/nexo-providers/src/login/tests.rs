@@ -436,12 +436,10 @@ async fn a_slow_sign_in_server_does_not_hold_up_a_token_that_still_works() {
     let cfg = stored(&store, "xai", "xai", 60);
     let (_, key) = prepare_in(&store, &at(&s), &cfg).await.unwrap();
     assert_eq!(key.as_deref(), Some("at1"), "the request goes with the token it has");
-    // the renewal went on by itself
+    // the renewal went on by itself, and a program that ends now waits for it
     let kept = || auth::read_from(&store).get("xai").map(|c| c.secret().to_string());
-    let t = std::time::Instant::now();
-    while kept().as_deref() != Some("at2") && t.elapsed() < Duration::from_secs(5) {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    assert_eq!(kept().as_deref(), Some("at1"));
+    renewals_over().await;
     assert_eq!(kept().as_deref(), Some("at2"));
 }
 
