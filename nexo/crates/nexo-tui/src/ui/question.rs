@@ -76,7 +76,9 @@ fn badge(theme: &Theme, colour: ratatui::style::Color) -> Style {
     if theme.mono {
         Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
     } else {
-        Style::default().fg(theme.modal_bg).bg(colour).add_modifier(Modifier::BOLD)
+        let unpainted = theme.modal_bg == ratatui::style::Color::Reset;
+        let ink = if unpainted { theme.ink_on(colour) } else { theme.modal_bg };
+        Style::default().fg(ink).bg(colour).add_modifier(Modifier::BOLD)
     }
 }
 

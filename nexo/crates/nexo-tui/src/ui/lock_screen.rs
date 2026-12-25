@@ -49,7 +49,7 @@ pub(super) fn draw_lock(f: &mut Frame, app: &App, area: Rect, away: f64) {
             Some(at) => {
                 let k = crate::fx_chrome::welcome_level(i, h as usize, at, app.now());
                 let to = style.fg.unwrap_or(theme.fg);
-                style.fg(crate::motion::fade(theme, theme.bg, to, k))
+                style.fg(crate::motion::fade(theme, theme.ground(), to, k))
             }
             None => *style,
         };

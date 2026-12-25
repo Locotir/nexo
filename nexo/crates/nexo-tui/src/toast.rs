@@ -249,13 +249,14 @@ pub fn draw(f: &mut Frame, toasts: &Toasts, theme: &Theme, area: Rect, now: Inst
         // a repeat pulses the colour instead of sliding in again
         let pulse = if t.count > 1 && animate { crate::motion::hump(Some(t.at), now, 300) } else { 0.0 };
         let colour = fade(theme, colour, theme.fg, pulse * 0.6);
-        let style = Style::default().fg(fade(theme, bg, colour, k)).bg(bg).add_modifier(if theme.mono {
+        let from = theme.under(bg);
+        let style = Style::default().fg(fade(theme, from, colour, k)).bg(bg).add_modifier(if theme.mono {
             Modifier::REVERSED
         } else {
             Modifier::empty()
         });
         let right = area.x + area.width;
-        let mark_style = Style::default().fg(fade(theme, bg, mark_colour, k)).bg(bg).add_modifier(if theme.mono {
+        let mark_style = Style::default().fg(fade(theme, from, mark_colour, k)).bg(bg).add_modifier(if theme.mono {
             Modifier::REVERSED | Modifier::BOLD
         } else {
             Modifier::empty()

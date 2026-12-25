@@ -249,7 +249,7 @@ fn fade_in(theme: &Theme, line: &mut Line<'static>, from: usize, k: f32) {
     }
     for s in line.spans.iter_mut().skip(from) {
         let fg = fg_of(theme, s.style);
-        s.style = s.style.fg(fade(theme, theme.bg, fg, k));
+        s.style = s.style.fg(fade(theme, theme.ground(), fg, k));
     }
 }
 

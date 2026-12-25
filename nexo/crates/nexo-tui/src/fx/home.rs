@@ -276,7 +276,7 @@ fn star_style(theme: &Theme, c: &FigCell) -> Style {
         fade(theme, theme.dim, theme.accent, smooth(0.3, 0.5, c.level))
     };
     let k = if c.soft { soft_k(c.level) } else { 0.12 + 0.88 * c.level };
-    let style = Style::default().fg(fade(theme, theme.bg, to, k));
+    let style = Style::default().fg(fade(theme, theme.ground(), to, k));
     if c.core && c.level > 0.8 {
         style.add_modifier(Modifier::BOLD)
     } else {

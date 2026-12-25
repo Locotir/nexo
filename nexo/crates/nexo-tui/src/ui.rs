@@ -61,6 +61,7 @@ type Buttons = (Vec<(String, char)>, usize);
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     draw_all(f, app);
+    app.theme.fit_rows(f.buffer_mut());
     // a highlight noted while drawing (a list row, a block) starts its glide in this frame, after
     // the tick: the loop must know, or at rest the next frame waits for the next key and the
     // list shows the row before the one chosen

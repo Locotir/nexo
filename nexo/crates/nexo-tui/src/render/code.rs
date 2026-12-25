@@ -85,6 +85,8 @@ pub fn highlight(code: &str, lang: &str, theme: &Theme) -> Vec<Line<'static>> {
     let Some(st) = themes().themes.get(theme_name) else { return plain() };
     let mut h = HighlightLines::new(syntax, st);
     let mut out = Vec::new();
+    // fitting a colour costs a search and a file has about ten of them
+    let mut inks: Vec<(Color, Color)> = Vec::new();
     for raw in code.split('\n') {
         let line = detab(raw);
         let mut spans = Vec::new();
@@ -95,7 +97,11 @@ pub fn highlight(code: &str, lang: &str, theme: &Theme) -> Vec<Line<'static>> {
                     if text.is_empty() {
                         continue;
                     }
-                    let fg = theme.adapt(Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b));
+                    let drawn = Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b);
+                    let fg = inks.iter().find(|(c, _)| *c == drawn).map(|(_, fg)| *fg).unwrap_or_else(|| {
+                        inks.push((drawn, theme.readable(drawn)));
+                        inks[inks.len() - 1].1
+                    });
                     let mut s = Style::default().fg(fg);
                     if style.font_style.contains(FontStyle::BOLD) {
                         s = s.add_modifier(Modifier::BOLD);

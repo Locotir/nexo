@@ -61,7 +61,7 @@ pub fn model_tone(theme: &Theme, provider: &str, idx: usize) -> Option<Color> {
     let (h, s) = provider_hue(provider);
     let base = if theme.is_light() { 0.36 } else { 0.68 };
     let l = base + ((idx % 5) as f32 - 2.0) * 0.04;
-    Some(theme.adapt(hsl(h, s, l)))
+    Some(theme.readable(hsl(h, s, l)))
 }
 
 /// The glyph and colour of a permission mode in the picker. The colour is `None` on mono.

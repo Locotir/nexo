@@ -353,7 +353,7 @@ pub fn look(theme: &Theme, kind: Kind, c: &FigCell) -> Style {
     let l = c.level.clamp(0.0, 1.0);
     match kind {
         Kind::Met => {
-            let base = fade(theme, theme.bg, theme.success, 0.2 + 0.8 * l);
+            let base = fade(theme, theme.ground(), theme.success, 0.2 + 0.8 * l);
             let fg = if c.core {
                 theme.fg
             } else if c.node {
@@ -369,7 +369,7 @@ pub fn look(theme: &Theme, kind: Kind, c: &FigCell) -> Style {
             }
         }
         Kind::Failed => {
-            let base = fade(theme, theme.bg, theme.error, 0.25 + 0.7 * l);
+            let base = fade(theme, theme.ground(), theme.error, 0.25 + 0.7 * l);
             let fg = if c.node { fade(theme, base, theme.warn, 0.45 * l) } else { base };
             Style::default().fg(fg)
         }

@@ -83,35 +83,7 @@ fn effort_style(effort: &str, theme: &Theme) -> Style {
 /// customised by the terminal, so their standard RGB values are the best available approximation.
 fn badge_foreground(background: Color, preferred: Color) -> Color {
     fn luminance(c: Color) -> Option<f64> {
-        let (r, g, b) = match c {
-            Color::Rgb(r, g, b) => (r, g, b),
-            Color::Indexed(n @ 16..=231) => {
-                let n = n - 16;
-                let level = |v| if v == 0 { 0 } else { 55 + 40 * v };
-                (level(n / 36), level((n / 6) % 6), level(n % 6))
-            }
-            Color::Indexed(n @ 232..=255) => {
-                let v = 8 + (n - 232) * 10;
-                (v, v, v)
-            }
-            Color::Black | Color::Indexed(0) => (0, 0, 0),
-            Color::Red | Color::Indexed(1) => (128, 0, 0),
-            Color::Green | Color::Indexed(2) => (0, 128, 0),
-            Color::Yellow | Color::Indexed(3) => (128, 128, 0),
-            Color::Blue | Color::Indexed(4) => (0, 0, 128),
-            Color::Magenta | Color::Indexed(5) => (128, 0, 128),
-            Color::Cyan | Color::Indexed(6) => (0, 128, 128),
-            Color::Gray | Color::Indexed(7) => (192, 192, 192),
-            Color::DarkGray | Color::Indexed(8) => (128, 128, 128),
-            Color::LightRed | Color::Indexed(9) => (255, 0, 0),
-            Color::LightGreen | Color::Indexed(10) => (0, 255, 0),
-            Color::LightYellow | Color::Indexed(11) => (255, 255, 0),
-            Color::LightBlue | Color::Indexed(12) => (0, 0, 255),
-            Color::LightMagenta | Color::Indexed(13) => (255, 0, 255),
-            Color::LightCyan | Color::Indexed(14) => (0, 255, 255),
-            Color::White | Color::Indexed(15) => (255, 255, 255),
-            Color::Reset => return None,
-        };
+        let (r, g, b) = crate::theme::shown_rgb(c)?;
         let linear = |v: u8| {
             let v = f64::from(v) / 255.0;
             if v <= 0.04045 {

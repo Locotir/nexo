@@ -186,7 +186,7 @@ pub fn fail_level(since_ms: u64) -> f32 {
 
 /// The mark of a failed card `since_ms` after it failed.
 pub fn fail_colour(theme: &Theme, since_ms: u64) -> Color {
-    let dim = fade(theme, theme.bg, theme.error, 0.35);
+    let dim = fade(theme, theme.ground(), theme.error, 0.35);
     fade(theme, dim, theme.error, fail_level(since_ms))
 }
 
@@ -224,7 +224,7 @@ pub fn band_in(mut line: Line<'static>, theme: &Theme, t: f32) -> Line<'static> 
     let band = theme.user_band().bg;
     let Some(to) = band else { return line };
     let eased = ease_out(t as f64) as f32;
-    let now = fade(theme, theme.bg, to, eased);
+    let now = fade(theme, theme.ground(), to, eased);
     if line.style.bg == Some(to) {
         line.style.bg = Some(now);
     }

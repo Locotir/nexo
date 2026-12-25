@@ -160,7 +160,7 @@ pub(super) fn draw_panel(f: &mut Frame, app: &App, area: Rect) {
         let tint = |col: ratatui::style::Color| {
             let s = theme.style(col);
             if glow > 0.0 {
-                s.bg(crate::motion::fade(theme, theme.bg, col, 0.4 * glow)).add_modifier(Modifier::BOLD)
+                s.bg(crate::motion::fade(theme, theme.ground(), col, 0.4 * glow)).add_modifier(Modifier::BOLD)
             } else {
                 s
             }

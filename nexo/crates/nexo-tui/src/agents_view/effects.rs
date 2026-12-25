@@ -736,7 +736,7 @@ impl AgentsView {
         };
         let t = ease_in_out(progress(Some(*at), now, FLIGHT_MS)) as f32;
         let (head, behind) = route((x, rule.y), to, t, TRAIL);
-        let ground = theme.modal_bg;
+        let ground = theme.under(theme.modal_bg);
         for (k, ((cx, cy), across)) in behind.iter().enumerate() {
             let strength = 1.0 - (k as f32 + 1.0) / (TRAIL as f32 + 1.0);
             put(f, (*cx, *cy), if *across { "━" } else { "┃" }, fade(theme, ground, theme.accent2, strength), false);
