@@ -130,7 +130,15 @@ pub(crate) struct Hangup {
     )>,
 }
 
+/// The signal came while the trust question was open: the interface that starts after it ends at once.
+static ENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl Hangup {
+    /// The next one sees the signal too.
+    pub(crate) fn pass_on() {
+        ENDING.store(true, std::sync::atomic::Ordering::Release);
+    }
+
     pub(crate) fn new() -> Self {
         #[cfg(unix)]
         {
@@ -153,6 +161,9 @@ impl Hangup {
     }
 
     pub(crate) async fn wait(&mut self) {
+        if ENDING.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
         #[cfg(unix)]
         if let Some((term, hup)) = self.signals.as_mut() {
             let got = tokio::select! { t = term.recv() => t, h = hup.recv() => h };

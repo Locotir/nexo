@@ -121,6 +121,8 @@ pub async fn run_with_configured_providers(
     let mouse = opts.mouse;
     // off the UI thread, before a replay asks for its first highlighted line
     drop(crate::render::code::warm());
+    // before raw mode: a SIGTERM while the terminal is asked must end by giving it back
+    let mut hangup = Hangup::new();
     let mut term = terminal::Term::enter(mouse)?;
     let mut app = App::new(opts, handle.commands.clone());
     app.quota.configured = configured;
@@ -143,7 +145,6 @@ pub async fn run_with_configured_providers(
         app.dirty = true;
     }
     let mut events = Keys::spawn(crate::ground::take_typed());
-    let mut hangup = Hangup::new();
     let mut pacer = frame::Pacer::new(Instant::now(), app.opts.animations || app.opts.reduced_motion);
     frame_report.draw(|| frame::draw_synced(&mut term.terminal, &mut app))?;
     app.dirty = false;

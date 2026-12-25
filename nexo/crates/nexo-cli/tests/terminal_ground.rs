@@ -375,6 +375,28 @@ fn tmux_is_asked_and_screen_which_answers_out_of_order_is_not() {
     assert!(!s.seen.contains("]11;?"));
 }
 
+#[test]
+fn a_sigterm_while_the_terminal_is_asked_gives_it_back() {
+    for project in ["", "work"] {
+        let mut s = Screen::start_in(project, &[], &[]);
+        s.until("the first question", |s| s.contains(KEYBOARD));
+        // SAFETY: a signal to the child this test started
+        assert_eq!(unsafe { libc::kill(s.child.id() as libc::pid_t, libc::SIGTERM) }, 0);
+        let end = Instant::now() + Duration::from_secs(30);
+        while s.child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < end, "nexo did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // SAFETY: a zeroed termios filled by tcgetattr on a descriptor this test owns
+        let mode = unsafe {
+            let mut t: libc::termios = std::mem::zeroed();
+            assert_eq!(libc::tcgetattr(s.shell.as_raw_fd(), &mut t), 0);
+            t.c_lflag
+        };
+        assert_eq!(mode & (libc::ICANON | libc::ECHO), libc::ICANON | libc::ECHO, "{project:?}: still in raw mode");
+    }
+}
+
 /// `1` is a yes, and a colour has many. It comes after the end mark, long after the question was drawn.
 #[test]
 fn an_answer_in_the_other_order_never_trusts_a_folder() {
