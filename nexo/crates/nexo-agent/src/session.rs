@@ -336,6 +336,9 @@ pub struct Session {
     /// Lines of the file that could not be read when it was opened (a cut or garbled line): their
     /// content is not in this session.
     skipped: usize,
+    /// Those lines as they are in the file (without a last line cut by a crash): a rewrite keeps them, since a
+    /// newer nexo may have written them.
+    unread: Vec<Vec<u8>>,
     /// A failed append may have left a gap, even if later appends succeeded.
     missed_append: bool,
     /// Saving is failing right now: the person has been told once, and is told again when it works.

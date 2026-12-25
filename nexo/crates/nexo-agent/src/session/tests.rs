@@ -2352,6 +2352,67 @@ fn compressed_displays_round_trip_rewrite_rewind_fork_and_export() {
 }
 
 #[test]
+fn lines_this_version_cannot_read_survive_a_compaction_and_a_rewind() {
+    let d = tempfile::tempdir().unwrap();
+    let path = busy_session(d.path());
+    let good = std::fs::read(&path).unwrap();
+    let mut lines: Vec<&[u8]> = good.split(|b| *b == b'\n').filter(|l| !l.is_empty()).collect();
+    let unread: [&[u8]; 4] = [
+        br#"{"type":"from_the_future","x":[1,2,3]}"#,
+        br#"{"type":"race","ev":"from_the_future"}"#, // read past by the open, so not counted
+        br#"{"type":"usage","usage":"of another shape"}"#,
+        b"{\"type\":\"title\",\"title\":\"\xff\xfe",
+    ];
+    for (i, line) in unread.iter().enumerate() {
+        lines.insert(3 + 2 * i, line);
+    }
+    let mut bytes = lines.join(&b'\n');
+    bytes.extend_from_slice(b"\n{\"type\":\"usage\",\"usage\":{\"inp"); // cut by a crash: this one goes
+    std::fs::write(&path, &bytes).unwrap();
+    let count = |line: &[u8]| {
+        let now = std::fs::read(&path).unwrap();
+        now.split(|b| *b == b'\n').filter(|l| *l == line).count()
+    };
+    let mut s = Session::open_path(&path).unwrap();
+    assert_eq!(s.skipped_lines(), 4);
+    s.reset_with(&[Message::user("the summary")]).unwrap();
+    assert_eq!((unread.map(count), s.skipped_lines()), ([1; 4], 3));
+    s.append(&Message::assistant("on")).unwrap();
+    s.rewind(1).unwrap();
+    assert_eq!((unread.map(count), s.skipped_lines()), ([1; 4], 3));
+    drop(s);
+    assert!(!std::fs::read(&path).unwrap().ends_with(b"\"inp"));
+    let back = Session::open_path(&path).unwrap();
+    assert_eq!((back.messages(), back.skipped_lines()), (&[Message::user("the summary")][..], 3));
+    assert_eq!(back.usage().input, 21, "what was spent is as it was");
+}
+
+#[test]
+fn a_session_saved_by_0_3_3_opens_as_it_did() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("20261220-101112-ab12.jsonl");
+    let file = [
+        r#"{"type":"meta","schema_version":1,"id":"20261220-101112-ab12","cwd":"/p","created":"2026-12-20T10:11:12Z","updated":"2026-12-20T10:11:12Z","provider":"mock","model":"m1","title":"","messages":0}"#,
+        r#"{"type":"message","index":0,"ts":"2026-12-20T10:11:13Z","message":{"role":"user","content":[{"type":"text","text":"run both"}]}}"#,
+        r#"{"type":"title","title":"run both"}"#,
+        r#"{"type":"message","index":1,"ts":"2026-12-20T10:11:14Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"c1","name":"bash","input":{"command":"ls"}}]}}"#,
+        r#"{"type":"message","index":2,"ts":"2026-12-20T10:11:15Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c1","name":"bash","content":[{"type":"text","text":"files"}],"is_error":false}]}}"#,
+        r#"{"type":"tool_output","call_id":"c1","output":{"content":"","is_error":false,"display":{"kind":"plain"}},"result_chars":5}"#,
+        r#"{"type":"message","index":3,"ts":"2026-12-20T10:11:16Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"c2","name":"bash","input":{"command":"make"}}]}}"#,
+        r#"{"type":"message","index":4,"ts":"2026-12-20T10:11:17Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"c2","name":"bash","content":[{"type":"text","text":"The call did not run: the session ended before the tools ran."}],"is_error":true}]}}"#,
+        "",
+    ]
+    .join("\n");
+    std::fs::write(&path, &file).unwrap();
+    let s = Session::open_path(&path).unwrap();
+    assert_eq!((s.messages().len(), s.skipped_lines(), s.meta().title.as_str()), (5, 0, "run both"));
+    assert_eq!(s.outputs()["c1"].content, "files");
+    assert!(nexo_core::message::is_well_formed(s.messages()));
+    drop(s);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), file, "opening it changes nothing");
+}
+
+#[test]
 fn a_damaged_display_copy_does_not_stop_the_session_from_opening() {
     let d = tempfile::tempdir().unwrap();
     let text = "synthetic output line\n".repeat(2000);

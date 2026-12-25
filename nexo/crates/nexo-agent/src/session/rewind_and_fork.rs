@@ -48,7 +48,8 @@ impl Session {
     }
 
     /// Writes the whole file again from memory, except the usage, model and context lines, which are copied from
-    /// the file as it stands: to a temporary file next to it, renamed over it.
+    /// the file as it stands, and the lines this nexo could not read, which go as they were: to a temporary file next
+    /// to it, renamed over it.
     pub(super) fn rewrite(&mut self) -> anyhow::Result<()> {
         self.meta.messages = self.messages.len();
         self.meta.updated = now();
@@ -72,6 +73,11 @@ impl Session {
             // the calls already paid keep their line (time, model, kind, held tokens), so what was spent
             // before a compaction or a rewind can still be told call by call, and each setup stays before them
             let (copied, copied_cost, last_ctx) = copy_detail(&self.path, &mut f)?;
+            // what this nexo could not read stays, before the messages: a line that changed them has done so already
+            for line in &self.unread {
+                f.write_all(line)?;
+                f.write_all(b"\n")?;
+            }
             let mut written = std::collections::BTreeSet::new();
             for (index, m) in self.messages.iter().enumerate() {
                 writeln!(
@@ -185,7 +191,7 @@ impl Session {
                 self.held.clear();
                 self.open_tail = false;
                 self.cut_tail = None;
-                self.skipped = 0;
+                self.skipped = self.unread.len();
                 self.size = size;
                 self.revision = std::fs::metadata(&self.path).and_then(|m| m.modified()).ok();
                 self.file = Some(reopened.map_err(NotReopened)?);
@@ -273,7 +279,8 @@ fn copy_todo(dir: &Path, from: &str, to: &str) {
 /// Copies the `usage`, `model` and `context` lines of the file as it stands to `out`, trimmed of surrounding
 /// whitespace and in order, and returns what the usage lines add up to and the last context line copied. A line is
 /// told by how it starts (the writer puts `type` first, as `read_meta` relies on) and kept only when it still
-/// parses, so a line cut by a crash is not carried along. Lines of an earlier `sum` are copied like the others, so
+/// parses, so a line cut by a crash is not carried along (a `race` line, which the open does not read, needs only be
+/// whole: a newer nexo may have written it). Lines of an earlier `sum` are copied like the others, so
 /// a second rewrite folds nothing. A file that cannot be read copies nothing: the caller then sums from memory.
 fn copy_detail(path: &Path, out: &mut impl Write) -> anyhow::Result<(Usage, f64, Option<ContextRecord>)> {
     const USAGE: &[u8] = br#"{"type":"usage""#;
@@ -295,6 +302,7 @@ fn copy_detail(path: &Path, out: &mut impl Write) -> anyhow::Result<(Usage, f64,
             }
             Ok(Line::Model { .. }) | Ok(Line::Race(_)) => {}
             Ok(Line::Context(c)) => context = Some(c),
+            Err(_) if line.starts_with(RACE) && serde_json::from_slice::<serde::de::IgnoredAny>(line).is_ok() => {}
             _ => continue,
         }
         out.write_all(line)?;

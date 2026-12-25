@@ -82,6 +82,7 @@ impl Session {
             revision,
             size,
             skipped: 0,
+            unread: Vec::new(),
             missed_append: false,
             unsaved: false,
             news: None,
@@ -139,6 +140,7 @@ impl Session {
             size: 0,
             revision: None,
             skipped: 0,
+            unread: Vec::new(),
             missed_append: false,
             unsaved: false,
             news: None,
@@ -289,9 +291,12 @@ impl Session {
                 }
             });
         }
-        drop(rest);
         let open_tail = bytes.last().is_some_and(|b| *b != b'\n');
         let cut_tail = cut_tail_start(&bytes);
+        let whole = rest.len() - usize::from(cut_tail.is_some());
+        let bad = rest.iter().zip(&parsed).take(whole).filter(|(_, p)| matches!(p, Parsed::Bad));
+        let unread: Vec<Vec<u8>> = bad.map(|(line, _)| line.to_vec()).collect();
+        drop(rest);
         let size = bytes.len() as u64;
         drop(bytes);
         skipped += parsed.iter().filter(|p| matches!(p, Parsed::Line(_, true))).count();
@@ -441,6 +446,7 @@ impl Session {
             size,
             revision: std::fs::metadata(path).and_then(|m| m.modified()).ok(),
             skipped,
+            unread,
             missed_append: false,
             unsaved: false,
             news: None,
