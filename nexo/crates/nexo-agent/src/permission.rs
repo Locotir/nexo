@@ -57,6 +57,12 @@ pub use suggest::{flag_words, persist_rule, suggested_rules, with_flags};
 /// scripts and macros): asked about like a command, never run where only reads may.
 pub const RUNS_PROJECT_CODE: &[&str] = &["diagnostics"];
 
+/// A command no allow rule and no mode covers, so none is offered for it: one that outlives nexo, and one that
+/// writes into a program under the debugger or attaches to a process.
+pub fn asks_every_time(tool: &str, kind: ToolKind, args: &Value) -> bool {
+    kind == ToolKind::Exec && (is_flag(args, "detach") || nexo_tools::bash::changes_a_program(tool, args))
+}
+
 impl Policy {
     pub fn from_config(cfg: &PermissionsConfig) -> Policy {
         Policy { mode: cfg.mode, allow: cfg.allow.clone(), deny: cfg.deny.clone() }
@@ -157,16 +163,8 @@ impl Policy {
                 return Decision::Ask;
             }
         }
-        // a command that outlives nexo is never covered by an allow rule or a mode: each one asks
-        // (yolo, which asks about nothing, keeps its meaning)
-        if kind == ToolKind::Exec && self.mode != PermissionMode::Auto && is_flag(args, "detach") {
-            return Decision::Ask;
-        }
-        // writing into a program under the debugger, or attaching to a process, asks every time
-        if kind == ToolKind::Exec
-            && self.mode != PermissionMode::Auto
-            && nexo_tools::bash::changes_a_program(tool, args)
-        {
+        // yolo, which asks about nothing, keeps its meaning
+        if self.mode != PermissionMode::Auto && asks_every_time(tool, kind, args) {
             return Decision::Ask;
         }
         // keys and credentials are read only when asked, or by a rule that names their path

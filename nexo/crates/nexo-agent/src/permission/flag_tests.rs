@@ -45,6 +45,19 @@ fn a_detached_command_is_never_covered_by_a_rule_or_a_remembered_answer() {
 }
 
 #[test]
+fn a_call_that_asks_every_time_is_offered_no_rule() {
+    let c = Path::new("/work/proj");
+    for (tool, args) in [
+        ("bash", json!({"command": "nexo dbg attach 12"})),
+        ("bash", json!({"command": "cargo x", "background": true, "detach": true})),
+        ("debug", json!({"command": "attach 12"})),
+    ] {
+        assert!(suggested_rules(tool, ToolKind::Exec, &args, c).is_empty(), "{tool} {args}");
+    }
+    assert!(!suggested_rules("bash", ToolKind::Exec, &json!({"command": "nexo dbg regs"}), c).is_empty());
+}
+
+#[test]
 fn the_request_says_what_the_flags_do() {
     let detached = json!({"command": "cargo x", "background": true, "detach": true});
     let words = flag_words(ToolKind::Exec, &detached);

@@ -458,12 +458,7 @@ pub(super) async fn permit_why(
                 kind,
                 summary,
                 detail: detail_of(name, kind, args, cwd),
-                // a flagged call asks every time: no rule is offered for it
-                suggested_rules: if words.is_empty() {
-                    permission::suggested_rules(name, kind, args, cwd)
-                } else {
-                    Vec::new()
-                },
+                suggested_rules: permission::suggested_rules(name, kind, args, cwd),
             };
             let d = tokio::select! {
                 d = gate.ask(req) => d,
@@ -472,8 +467,10 @@ pub(super) async fn permit_why(
             emit(events, AgentEvent::PermissionResolved { id: id.to_string(), decision: d.clone() });
             match d {
                 PermissionDecision::Allow => (Verdict::Run, ASKED),
-                // a flagged call is allowed this once, whatever the answer says: nothing is remembered for it
-                PermissionDecision::AllowAlways { .. } if !words.is_empty() => (Verdict::Run, ASKED),
+                // allowed this once, whatever the answer says: nothing is remembered for it
+                PermissionDecision::AllowAlways { .. } if permission::asks_every_time(name, kind, args) => {
+                    (Verdict::Run, ASKED)
+                }
                 PermissionDecision::AllowAlways { rule, persist } => {
                     // the conversation was replaced while the question was open: this call still runs, but the
                     // rule belongs to the conversation that was asked, not to the new one

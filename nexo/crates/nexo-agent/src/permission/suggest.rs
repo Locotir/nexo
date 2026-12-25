@@ -58,6 +58,9 @@ fn command_starts(cmd: &str) -> Vec<String> {
 /// Rules the person may adopt instead of being asked again for this call.
 pub fn suggested_rules(tool: &str, kind: ToolKind, args: &Value, cwd: &Path) -> Vec<String> {
     let mut out = Vec::new();
+    if super::asks_every_time(tool, kind, args) {
+        return out;
+    }
     if tool == "workflow" {
         // for one saved file as it is now (name and hash); none for text the model wrote, and none when the
         // name does not load
