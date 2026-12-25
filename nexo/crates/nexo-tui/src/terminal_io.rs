@@ -42,13 +42,14 @@ impl Keys {
         tx: &tokio::sync::mpsc::UnboundedSender<std::io::Result<crossterm::event::Event>>,
     ) {
         use std::sync::atomic::Ordering;
-        loop {
+        // once nobody listens the next key is for another reader, and stays unread
+        while !tx.is_closed() {
             if flag.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
             }
             let read = match crossterm::event::poll(IDLE_POLL) {
-                Ok(true) if !flag.load(Ordering::Acquire) => crossterm::event::read(),
+                Ok(true) if !flag.load(Ordering::Acquire) && !tx.is_closed() => crossterm::event::read(),
                 Ok(_) => continue,
                 Err(e) => Err(e),
             };
