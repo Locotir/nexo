@@ -148,7 +148,8 @@ impl Policy {
     }
 
     /// The rules to offer for a call this policy asks about. Where only the command or only the condition it waits
-    /// for is not allowed yet, the rules for that one: with it the call is not asked about again.
+    /// for is not allowed yet, the rules for that one: with it the call is not asked about again. Where both are not
+    /// and no rule covers the two, those for the command: the next question is about the condition alone.
     pub fn rules_to_offer(&self, tool: &str, kind: ToolKind, args: &Value, cwd: &Path) -> Vec<String> {
         if let Some(c) = wait_condition(tool, args) {
             match self.decide_wait(tool, args, c, cwd) {
@@ -157,6 +158,17 @@ impl Policy {
                 }
                 (Decision::Allow, Decision::Ask) => {
                     return suggested_rules(tool, ToolKind::Exec, &serde_json::json!({ "command": c }), cwd)
+                }
+                (Decision::Ask, Decision::Ask) => {
+                    let mut rules = suggested_rules(tool, kind, args, cwd);
+                    let condition = suggested_rules(tool, ToolKind::Exec, &serde_json::json!({ "command": c }), cwd);
+                    // without a rule for the condition the same question would come back all the same
+                    if rules.is_empty() && !condition.is_empty() {
+                        rules = suggested_rules(tool, ToolKind::Exec, &without_wait(args).1, cwd);
+                        // every command is more than either of the two asks for
+                        rules.retain(|r| r != tool);
+                    }
+                    return rules;
                 }
                 _ => {}
             }

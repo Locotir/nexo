@@ -564,9 +564,23 @@ fn a_wait_asks_only_for_what_is_not_allowed_yet_and_offers_the_rule_for_it() {
     assert!(matches!(decide(&no, &call("cargo test", "test -s out.log")), Decision::Deny(_)));
     let alone = no.decide("bash", ToolKind::Read, &json!({"command": "test -s out.log"}), &cwd());
     assert!(matches!(alone, Decision::Deny(_)));
-    // both missing and no rule for the two: none is offered, as one alone would be followed by the same question
+    // both missing and no rule for the two: first the one for the command, then the one for the condition
     let both = call("cargo test", url);
-    assert!(policy(&[]).rules_to_offer("bash", ToolKind::Exec, &both, &cwd()).is_empty());
+    let mut p = policy(&[]);
+    for first in ["bash(cargo *)", "bash(curl *)"] {
+        assert_eq!(decide(&p, &both), Decision::Ask);
+        let rules = p.rules_to_offer("bash", ToolKind::Exec, &both, &cwd());
+        assert_eq!(rules.first().map(String::as_str), Some(first), "{rules:?}");
+        // every command is not offered while two rules are missing
+        assert_eq!(rules.contains(&"bash".to_string()), first == "bash(curl *)", "{rules:?}");
+        p.add_allow(&rules[0]);
+    }
+    assert_eq!(decide(&p, &both), Decision::Allow);
+    // one of the two can have no rule (it holds a secret): the question would come back, so none is offered
+    let secret = "curl https://user:pass@example.com && true";
+    for args in [call("cargo test", secret), call(secret, "mkdir b")] {
+        assert!(policy(&[]).rules_to_offer("bash", ToolKind::Exec, &args, &cwd()).is_empty(), "{args}");
+    }
     // what is asked about every time stays so
     let kept = json!({"command": "cargo test", "wait_until": url, "background": true, "detach": true});
     assert!(policy(&["bash(curl *)"]).rules_to_offer("bash", ToolKind::Exec, &kept, &cwd()).is_empty());

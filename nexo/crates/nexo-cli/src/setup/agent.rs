@@ -190,7 +190,7 @@ impl PermissionGate for HeadlessGate {
                     "{} not allowed in a non-interactive run; use --permission-mode yolo or an allow rule such as {rule}",
                     req.summary
                 ),
-                // a call that is always asked about (e.g. detached), or a command and a condition that need a rule each
+                // a call that is always asked about (e.g. detached), or a wait with a part no rule can name
                 None => format!(
                     "{} not allowed in a non-interactive run; no single allow rule covers it (a command and its \
                      `wait_until` are judged apart), use --permission-mode yolo",

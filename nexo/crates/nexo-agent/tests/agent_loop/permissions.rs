@@ -5,7 +5,8 @@ use super::*;
 #[tokio::test]
 async fn always_on_a_card_that_offered_no_rule_allows_that_call_only() {
     let d = test_tmpdir().unwrap();
-    let args = json!({"command": "touch a.txt", "wait_until": "mkdir -p b"});
+    // a line that holds a secret is not written into a rule
+    let args = json!({"command": "touch a.txt && echo https://user:pass@example.com"});
     let client = Scripted::new(vec![
         Reply::Events(call("b1", "bash", args)),
         Reply::Events(call("b2", "bash", json!({"command": "touch c.txt"}))),
