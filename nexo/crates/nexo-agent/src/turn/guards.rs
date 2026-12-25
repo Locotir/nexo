@@ -381,9 +381,10 @@ mod line_tests {
         check("an append while a turn holds them", &mut lines, &h);
         assert!(turn.before.len() < lines.plain.lines.len());
         h.truncate(3);
-        check("a rewind", &mut lines, &h);
         (20..28).for_each(|n| h.push(out(n)));
         check("a rewind and more messages than before it", &mut lines, &h);
+        h.truncate(2);
+        check("a rewind", &mut lines, &h);
         h.edit(|m| m[1] = out(300));
         check("an edit of the same length", &mut lines, &h);
         h.replace(vec![Message::user("summary"), out(27)]);

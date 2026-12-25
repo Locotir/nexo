@@ -355,3 +355,132 @@ async fn a_message_that_joins_after_a_guard_stop_is_answered_with_tools_on() {
     assert!(read.as_ref().is_some_and(|o| !o.is_error), "the new message's call runs: {read:?}");
     r.stop().await;
 }
+
+/// A `read` of a file whose lines are its own: `b` is longer than the others.
+struct OwnLines;
+
+#[async_trait]
+impl Tool for OwnLines {
+    fn name(&self) -> &str {
+        "read"
+    }
+    fn spec(&self) -> ToolSpec {
+        ToolSpec { name: "read".into(), description: "fake".into(), parameters: json!({"type": "object"}) }
+    }
+    fn kind(&self) -> ToolKind {
+        ToolKind::Read
+    }
+    fn summary(&self, args: &Value) -> String {
+        format!("read {}", args.get("path").and_then(Value::as_str).unwrap_or(""))
+    }
+    async fn run(&self, args: Value, _ctx: &ToolContext) -> ToolOutput {
+        let name = args.get("path").and_then(Value::as_str).unwrap_or("");
+        let lines = if name == "b" { 40 } else { 5 };
+        ToolOutput::ok((0..lines).map(|k| format!("line {k} of the file {name}\n")).collect::<String>())
+    }
+}
+
+/// The replies of one turn: a read of each of `paths`, then the answer "done".
+fn reads(paths: &[&str]) -> Vec<Reply> {
+    let mut replies: Vec<Reply> = paths
+        .iter()
+        .enumerate()
+        .map(|(i, path)| Reply::Events(call(&format!("{path}{i}"), "read", json!({ "path": path }))))
+        .collect();
+    replies.push(Reply::Events(text("done")));
+    replies
+}
+
+/// An agent with the stale guard at three rounds, in a folder with a picture and a file to name.
+async fn own_lines_agent(client: Arc<Scripted>, d: &std::path::Path) -> (Running, String) {
+    std::fs::write(d.join("shot.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    std::fs::write(d.join("notes.md"), "the notes of the person\n").unwrap();
+    let mut cfg = config(PermissionMode::Ask);
+    cfg.agent.attach_budget = 4000;
+    cfg.agent.max_turns = 20;
+    cfg.agent.loop_guard = 0;
+    cfg.agent.stale_guard = 3;
+    cfg.agent.guard_answer = false;
+    let mut r = start_with(client, cfg, None, d, ToolSet::new().with(Arc::new(OwnLines))).await;
+    let id = match r.next().await {
+        AgentEvent::Ready { session_id, .. } => session_id,
+        ev => panic!("{ev:?}"),
+    };
+    (r, id)
+}
+
+/// A request with a picture and a named file, answered with signed reasoning.
+async fn first_request(r: &mut Running, client: &Scripted) {
+    let mut evs = text("seen");
+    evs.insert(1, StreamEvent::ReasoningDelta("a picture and notes".into()));
+    evs.insert(2, StreamEvent::ReasoningMeta { signature: Some("signed".into()), encrypted: None });
+    client.push(vec![Reply::Events(evs)]);
+    r.send(AgentCommand::Submit {
+        text: "what is in shot.png and notes.md".into(),
+        attachments: vec![nexo_core::agent::Attachment { path: PathBuf::from("shot.png") }],
+    });
+    r.turn().await;
+}
+
+async fn request(r: &mut Running, client: &Scripted, words: &str, replies: Vec<Reply>) -> Vec<AgentEvent> {
+    client.push(replies);
+    r.send(AgentCommand::Submit { text: words.into(), attachments: vec![] });
+    r.turn().await
+}
+
+/// Reads `b`, which the history does not hold, then `a` over and over: the second read of the turn brings the lines of
+/// `a`, which the history no longer holds either, so the guard stops after the third read of `a` that follows it. The
+/// requests of the turn start with `before` messages and the person's.
+async fn read_until_stale(r: &mut Running, client: &Scripted, before: usize) {
+    let sent = client.requests().len();
+    let evs = request(r, client, "read b, then a", reads(&["b", "a", "a", "a", "a", "a", "a"])).await;
+    let reqs = client.requests().split_off(sent);
+    assert_eq!(reqs.len(), 5, "b and a brought news, three more reads of a did not: {:?}", notices(&evs));
+    assert_eq!(end_of(&evs), TurnEnd::MaxTurns);
+    assert!(notices(&evs).iter().any(|n| n.contains("agent.stale_guard")), "{:?}", notices(&evs));
+    for (i, q) in reqs.iter().enumerate() {
+        assert_eq!(q.messages.len(), before + 1 + 2 * i, "request {i}");
+    }
+    let first = &reqs[0].messages;
+    assert!(first[0].content.iter().any(|p| matches!(p, Part::Image { .. })), "{:?}", first[0]);
+    assert!(first[0].text().contains("the notes of the person"), "{:?}", first[0]);
+    assert!(
+        first[1].content.iter().any(|p| matches!(p, Part::Reasoning { signature: Some(s), .. } if s == "signed")),
+        "{:?}",
+        first[1]
+    );
+}
+
+#[tokio::test]
+async fn after_a_rewind_the_stale_guard_forgets_the_outputs_that_were_dropped() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![]);
+    let (mut r, _) = own_lines_agent(client.clone(), d.path()).await;
+    first_request(&mut r, &client).await;
+    request(&mut r, &client, "read a", reads(&["a"])).await;
+    // a turn takes in the output lines of the history as it starts: this one has those of `a`
+    request(&mut r, &client, "thanks", vec![Reply::Events(text("welcome"))]).await;
+    r.send(AgentCommand::Rewind { index: 2 });
+    r.until(|e| matches!(e, AgentEvent::Notice { text, .. } if text.starts_with("rewound"))).await;
+    read_until_stale(&mut r, &client, 2).await;
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn after_a_resume_of_a_longer_session_the_stale_guard_forgets_the_outputs_of_the_one_before() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![]);
+    let (mut r, longer) = own_lines_agent(client.clone(), d.path()).await;
+    first_request(&mut r, &client).await;
+    request(&mut r, &client, "read them", reads(&["c", "d", "e"])).await;
+    r.stop().await;
+    let client = Scripted::new(vec![]);
+    let (mut r, _) = own_lines_agent(client.clone(), d.path()).await;
+    request(&mut r, &client, "read a", reads(&["a"])).await;
+    request(&mut r, &client, "thanks", vec![Reply::Events(text("welcome"))]).await;
+    r.send(AgentCommand::Resume { id: longer });
+    r.until(|e| matches!(e, AgentEvent::Monitors { .. })).await;
+    // more messages than the last turn here had, so only the change of history tells that its lines are gone
+    read_until_stale(&mut r, &client, 10).await;
+    r.stop().await;
+}

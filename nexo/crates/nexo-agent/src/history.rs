@@ -235,13 +235,39 @@ mod tests {
         Message::user("x".repeat(i % 37 + i))
     }
 
+    /// A message with a picture, one with signed reasoning and one whose output is masked: what is not plain text.
+    fn not_text() -> [Message; 3] {
+        use nexo_core::{ImageSource, Part, Role};
+        let mut picture = Message::user("what is this");
+        picture.content.push(Part::Image {
+            source: ImageSource::Base64 { media_type: "image/png".into(), data: "AAAA".repeat(4096).into() },
+        });
+        let thought = Message::new(
+            Role::Assistant,
+            vec![
+                Part::Reasoning {
+                    text: "look at it".into(),
+                    signature: Some("sig".repeat(400)),
+                    encrypted: None,
+                    model: Some("m1".into()),
+                },
+                Part::RedactedReasoning { data: "data".repeat(400), model: Some("m1".into()) },
+                Part::ToolCall { id: "c1".into(), name: "read".into(), args: serde_json::json!({"path": "a"}) },
+            ],
+        );
+        let stub = "[curator] m00002 (read a, ~1200t, older tool output; recall m00002)";
+        let masked = Message::tool_results(vec![Part::tool_result("c1", stub, false)]);
+        assert!(reasoning_tokens(&thought) > 0, "the reasoning counts apart");
+        [picture, thought, masked]
+    }
+
     fn exact(h: &History) {
         assert_eq!(h.tokens(), estimate_tokens(h));
         assert_eq!(h.bytes(), h.iter().map(size_of).sum::<u64>());
         for (i, m) in h.iter().enumerate() {
             assert_eq!(h.message_tokens_at(i), message_tokens(m));
         }
-        for from in [0, 1, h.len() / 2, h.len(), h.len() + 3] {
+        for from in 0..=h.len() + 3 {
             assert_eq!(h.tokens_from(from), estimate_tokens(&h[from.min(h.len())..]));
         }
     }
@@ -253,6 +279,12 @@ mod tests {
         let v = h.version();
         h.push(msg(11));
         assert_eq!(h.version(), v, "an append keeps the version");
+        exact(&h);
+        not_text().into_iter().for_each(|m| h.push(m));
+        exact(&h);
+        h.truncate(h.len() - 1);
+        exact(&h);
+        h.replace(not_text().into_iter().chain((0..10).map(msg)).chain(not_text()).collect());
         exact(&h);
         h.truncate(4);
         assert_ne!(h.version(), v);
