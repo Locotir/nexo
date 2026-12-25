@@ -23,7 +23,7 @@ impl Scan {
     pub(super) fn run(mut self) -> Option<Vec<Seg>> {
         use nexo_core::shell::{lex, End};
         let lx = lex(&self.src, true);
-        if lx.open_quote || !lx.substs.is_empty() || lx.bad_heredoc {
+        if lx.open_quote || lx.braced_quote || !lx.substs.is_empty() || lx.bad_heredoc {
             return None;
         }
         for c in &lx.cmds {

@@ -13,7 +13,8 @@ pub(super) fn simple_commands(cmd: &str, subst: bool) -> (Vec<String>, bool) {
 fn split(cmd: &str, subst: bool, lex: fn(&str, bool) -> nexo_core::shell::Lexed) -> (Vec<String>, bool) {
     use nexo_core::shell::{End, Redirect};
     let lx = lex(cmd, false);
-    let mut complex = !lx.substs.is_empty() || lx.ansi || lx.unknown || lx.evaluates || lx.open_quote;
+    let mut complex =
+        !lx.substs.is_empty() || lx.ansi || lx.unknown || lx.evaluates || lx.open_quote || lx.braced_quote;
     let mut parts: Vec<String> = Vec::new();
     let push = |parts: &mut Vec<String>, text: String| {
         let t = text.trim();
@@ -129,18 +130,26 @@ fn forms(cmd: &str, depth: usize, out: &mut Vec<String>, quote: bool) -> bool {
     let seen: std::collections::HashSet<String> = parts.iter().cloned().collect();
     parts.extend(split(cmd, true, lex_flat).0.into_iter().filter(|p| !seen.contains(p)));
     for p in parts {
-        let (ws, scripts, hidden) = unwrap_command(words(&p));
-        unknown |= hidden;
-        out.push(p);
-        if !ws.is_empty() {
-            out.push(if quote { join_quoted(&ws) } else { ws.join(" ") });
+        // and it would hide the program among the words of its own command
+        let mut views = vec![words(&p)];
+        let flat: Vec<String> = lex_flat(&p, false).cmds.into_iter().flat_map(|c| c.words).collect();
+        if flat != views[0] {
+            views.push(flat);
         }
-        if depth < 4 {
-            for s in scripts {
-                unknown |= forms(&s, depth + 1, out, quote);
+        out.push(p);
+        for ws in views {
+            let (ws, scripts, hidden) = unwrap_command(ws);
+            unknown |= hidden;
+            if !ws.is_empty() {
+                out.push(if quote { join_quoted(&ws) } else { ws.join(" ") });
             }
-        } else {
-            unknown |= !scripts.is_empty();
+            if depth < 4 {
+                for s in scripts {
+                    unknown |= forms(&s, depth + 1, out, quote);
+                }
+            } else {
+                unknown |= !scripts.is_empty();
+            }
         }
     }
     unknown

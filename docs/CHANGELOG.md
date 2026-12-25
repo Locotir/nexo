@@ -57,9 +57,9 @@ dates; newest first.
 ### Fixed
 - The rule offered with "allow always" covers the command it is offered for: a command without arguments and a line of several commands were asked about again. A line no pattern can cover is offered word for word, and its rule tells spaces inside quotes apart.
 - A deny rule such as `bash(cat *)` also holds for a command that only reads; it was passed over.
-- A `bash` command runs without a question only when it reads and every word of it is plain: text, quotes, and variables that cannot make an option appear. Anything else, such as `find . $e-delete`, `$'-delete\0x'` or a variable in a `sed` script, is asked about like any other command.
+- A `bash` command runs without a question only when it reads and every word of it is plain: text, quotes, and a variable that stands alone, before a `/` or inside a word (`$f`, `$D/a`, `src/$f.rs`). Anything else, such as `find . $e-delete`, `$'-delete\0x'` or a variable in a `sed` script, is asked about like any other command.
 - Saved allow rules no longer cover an expansion that evaluates (`${x:=..}`, `$[..]`), a quote inside `"${..}"`, or, for `git`, `find` and `env`, an option that an empty variable leaves (`find . $e-delete`) and any expansion that is not a plain variable (`"$@"`, `${x/a/b}`).
-- Deny rules see a command that follows a quote inside `"$(..)"` (`echo "$(echo "'")" ; rm y`), and refuse a line with a `$'..'` that shells read in different ways (`\0`, an octal above `\377`, `\x{`).
+- Deny rules see a command that follows a quote inside `"$(..)"` (`echo "$(echo "'")" ; rm y`), and refuse a line that shells read in different ways: a `$'..'` with `\0` inside a word, an octal above `\377` or `\x{`, or a lone `'` inside `"${..}"`.
 - A `wait_until` shows what its condition answered, and a message of yours ends the wait.
 - A background command that ends and leaves a process running says under which job it goes on, and that process is shown as `ended`, not as failed, when it stops.
 - A stored login (Claude, ChatGPT, xAI) whose renewal fails for a moment no longer ends the turn, pauses the goal or stops the sub-agents: nexo waits, says so and asks again, within the usual retries. The login is renewed five minutes before its token expires, and the token is used while it still works.

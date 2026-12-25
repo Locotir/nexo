@@ -610,6 +610,7 @@ fn the_hard_floor_sees_past_a_quote_inside_an_expansion() {
         r#"cat "${x:-"}"}" > /dev/sda ; echo "a""#,
         r#"echo "$('case' x)" ; rm -rf / ; echo "; esac)""#,
         "echo \"$(bash <<'E'\nrm -rf /\nE\n)\"",
+        r#"A="${x:-"{}"}" sudo -u root rm -rf /"#,
     ] {
         assert!(matches!(decide_bash("bash", "bash(nothing)", cmd), Decision::Deny(_)), "{cmd}");
     }
@@ -749,6 +750,8 @@ fn deny_rules_hold_for_words_the_lexer_cannot_know() {
         r#"> "$(echo out)" rm y"#,
         // the body of a heredoc may be a script
         "echo \"$(bash <<'E'\nrm y\nE\n)\"",
+        "bash <<'E'\nA=\"${x:-\"{}\"}\" rm y\nE",
+        r"$'\0'rm y",
         // where the `)` that closes is easily mistaken
         r#"echo "$('case' x)" ; rm y ; echo "; esac)""#,
         r#"echo "$('case' "'")" ; rm y ; echo "; esac)""#,
@@ -769,6 +772,8 @@ fn deny_rules_hold_for_words_the_lexer_cannot_know() {
         r#"echo "$(case "$x" in a) echo "b";; *) echo "c";; esac)""#,
         "git commit -m \"$(cat <<'EOF'\nit's a \"fix\"\nEOF\n)\"",
         r"echo $'\x41\101\n'",
+        r#"echo "${f#"$d"/}""#,
+        "find . -print0 | while read -r -d $'\\0' f; do echo \"$f\"; done",
     ] {
         assert_eq!(decide_bash("bash", "bash(rm *)", cmd), Decision::Allow, "{cmd}");
     }

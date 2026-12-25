@@ -314,9 +314,9 @@ fn a_locale_string_is_not_a_read_because_its_word_depends_on_the_shell() {
 #[test]
 fn a_control_escape_in_an_ansi_c_string_does_not_hide_the_command_after_it() {
     all_ask(&[r"cat $'\c' ; touch pwned ; '\'"]);
-    // only `\n \t \\ \' \"` are plain in a `$'..'`
+    // only `\n \r \t \\ \' \"` are plain in a `$'..'`
     all_ask(&[r"grep $'\c\'x' f"]);
-    all_read(&[r#"grep $'a\tb\n\\\'\"' f"#]);
+    all_read(&[r#"grep $'a\tb\n\\\'\"' f"#, r"grep -c $'\r' f"]);
 }
 
 #[test]
@@ -348,6 +348,7 @@ fn a_line_is_a_read_only_when_every_word_is_plain() {
         r#"cat "${#x}" "#,
         r#"cat "${x//a/b}""#,
         r#"cat "${x%.rs}""#,
+        r#"cat "${f#"$d"/}""#,
         r#"cat "${x:y:7}""#,
         "cat $1",
         "cat /tmp/$$",

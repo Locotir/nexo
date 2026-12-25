@@ -29,7 +29,8 @@ fn known_words(c: &Cmd) -> Vec<String> {
 
 /// The words of each part of the pipeline or list of `command`, split the way a shell would for plain
 /// text, and nothing run or expanded. `None` for a command that redirects to a file, groups, or
-/// substitutes (`$(...)`, backticks) or leaves a quote open: its words say too little to judge.
+/// substitutes (`$(...)`, backticks), leaves a quote open or has one inside a `"${..}"`: its words say too
+/// little to judge.
 /// A `2>&1` or a write into `/dev/null` after the last word writes no file, so it is left out.
 pub fn command_words(command: &str) -> Option<Vec<Vec<String>>> {
     Some(commands(command)?.into_iter().map(|c| c.words).collect())
@@ -39,7 +40,7 @@ pub fn command_words(command: &str) -> Option<Vec<Vec<String>>> {
 fn commands(command: &str) -> Option<Vec<Cmd>> {
     use nexo_core::shell::{lex, End};
     let lx = lex(command, true);
-    if lx.open_quote || !lx.substs.is_empty() || lx.braces || lx.bad_heredoc {
+    if lx.open_quote || lx.braced_quote || !lx.substs.is_empty() || lx.braces || lx.bad_heredoc {
         return None;
     }
     let mut found = Vec::new();

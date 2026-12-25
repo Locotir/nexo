@@ -127,6 +127,8 @@ pub struct Lexed {
     /// An expansion that assigns or evaluates: `$[..]`, `${x:=..}`, `${x:i}`, `${a[i]}`, `${!x}`, `${ cmd; }`. The shell
     /// runs a `$(..)` in the text it evaluates, even one that was quoted.
     pub evaluates: bool,
+    /// A quote inside a `"${..}"`: shells differ on some of them, so a line with one is not plain.
+    pub braced_quote: bool,
     /// An unquoted `{` or `}`: a group, or a brace expansion.
     pub braces: bool,
     /// A `<<` without a delimiter.
@@ -396,8 +398,8 @@ impl Lx {
 
     fn double_quoted(&mut self, at: usize) {
         self.begin(at);
-        // how many `${` are open: shells differ on a quote in one, and it may keep the outer quote open
-        let mut braces = 0;
+        // the `${` that are open, each with whether a `"` is open inside it: `"${f#"$d"/}"` is one string
+        let mut braces: Vec<bool> = Vec::new();
         loop {
             let here = self.i;
             let Some(ch) = self.next() else {
@@ -408,10 +410,20 @@ impl Lx {
                 self.join_lines();
             }
             match ch {
-                '"' | '\'' if self.pair && braces > 0 => self.out.open_quote = true,
+                '"' if self.pair && !braces.is_empty() => {
+                    self.out.braced_quote = true;
+                    if let Some(open) = braces.last_mut() {
+                        *open = !*open;
+                    }
+                }
+                // with no `"` of its own around it: whether it quotes depends on the shell and on the operator
+                '\'' if self.pair && braces.last() == Some(&false) => {
+                    self.out.braced_quote = true;
+                    self.out.open_quote = true;
+                }
                 '"' => break,
                 '`' => {
-                    braces = 0;
+                    braces.clear();
                     self.subst(here, true, true, false);
                     self.begin(self.i);
                 }
@@ -431,9 +443,13 @@ impl Lx {
                     }
                     self.begin(self.i);
                 }
-                '$' => braces += usize::from(self.expansion(here)),
-                '}' if braces > 0 => {
-                    braces -= 1;
+                '$' => {
+                    if self.expansion(here) {
+                        braces.push(false);
+                    }
+                }
+                '}' if braces.last() == Some(&false) => {
+                    braces.pop();
                     self.word.push('}');
                 }
                 '\\' => match self.next() {
@@ -478,14 +494,15 @@ impl Lx {
         let mut k = 0;
         while k < inside.len() {
             if inside[k] == '\\' && k + 1 < inside.len() {
-                self.cur.odd |= !"nt\\'\"".contains(inside[k + 1]);
+                self.cur.odd |= !"nrt\\'\"".contains(inside[k + 1]);
                 k = ansi_escape(inside, k + 1, &mut self.word);
             } else {
                 self.word.push(inside[k]);
                 k += 1;
             }
         }
-        self.out.unknown |= self.word.contains('\0');
+        // `$'\0'` alone is an empty word (`read -d $'\0'`); `word_end` looks at one that is a part of a word
+        self.out.unknown |= self.word.contains('\0') && inside != ['\\', '0'];
         self.wlast = self.i;
     }
 
@@ -544,6 +561,7 @@ impl Lx {
             return;
         }
         let w = std::mem::take(&mut self.word);
+        self.out.unknown |= w.contains('\0') && w != "\0";
         let raw: String = self.src[self.wstart..self.wlast.max(self.wstart)].iter().collect();
         self.has = false;
         match self.pending.take() {
@@ -855,18 +873,37 @@ mod tests {
     }
 
     #[test]
-    fn a_quote_inside_a_quoted_expansion_leaves_the_end_of_the_outer_one_unknown() {
+    fn a_quote_inside_a_quoted_expansion_is_paired_and_marked() {
         for c in [
             r#"cat "${x:-"'"}" ; touch y ; cat "${x:-"'"}""#,
             r#"cat "${x:-\}"'"}" ; touch y ; cat "'""#,
             r#"cat "${x:-${y}"'"}" ; touch y ; cat "'""#,
-            r#"echo "${x:-don't}""#,
-            r#"cat "${x:-$(:)"'"}" ; rm y ; cat \'"#,
+            r#"cat "${x:-$(:)"'"}" ; touch y ; cat \'"#,
+            r#"cat "${x:-"}"}" ; touch y ; cat "a""#,
+            r#"cat "${a:-"${b:-"'"}"}" ; touch y"#,
+            r#"A="${x:-"{}"}" ; touch y"#,
         ] {
-            assert!(lex(c, false).open_quote, "{c}");
+            let l = lex(c, false);
+            assert!(l.braced_quote && !l.open_quote, "{c}");
+            assert!(l.cmds.iter().any(|c| c.words == ["touch", "y"]), "{c}");
+        }
+        assert_eq!(lex(r#"echo "${f#"$d"/}" b"#, false).cmds[0].words.len(), 3);
+        // a `'` with no `"` of its own around it: where the string ends is not known
+        for c in [r#"echo "${x:-don't}""#, r#"echo "${a:-"${b:-don't}"}""#] {
+            let l = lex(c, false);
+            assert!(l.braced_quote && l.open_quote, "{c}");
         }
         for c in [r#"a "${x:-b}" "${x//\"/}" "${x:-${y}}" "it's""#, r#"a ${x:-"b c"} '${x:-"b"}'"#] {
-            assert!(!lex(c, false).open_quote, "{c}");
+            let l = lex(c, false);
+            assert!(!l.open_quote && !l.braced_quote, "{c}");
+        }
+    }
+
+    #[test]
+    fn a_nul_is_known_only_as_a_word_of_its_own() {
+        assert!(!lex(r"read -r -d $'\0' f", false).unknown);
+        for c in [r"$'\0'rm y", r"rm$'\0' y", r"$'rm\0' y", r"$'\0'$'\0'rm y"] {
+            assert!(lex(c, false).unknown, "{c}");
         }
     }
 
