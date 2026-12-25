@@ -80,6 +80,8 @@ mod asking {
     /// An answer that is still to come: the thread of the keys reads through it, and crossterm not before its end.
     static OWED: AtomicBool = AtomicBool::new(false);
     static READER: Mutex<Option<Reader>> = Mutex::new(None);
+    /// Typed when the one who asked for the keys had gone (the question about trust): for the next one.
+    static LEFT: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 
     fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
         m.lock().unwrap_or_else(|e| e.into_inner())
@@ -139,7 +141,7 @@ mod asking {
 
     /// Whether crossterm must not read the terminal yet, or keys wait that come before what it would read.
     pub(crate) fn has_input() -> bool {
-        owed() || !lock(&TYPED).is_empty()
+        owed() || !lock(&TYPED).is_empty() || !lock(&LEFT).is_empty()
     }
 
     /// Whether an answer is still to come.
@@ -150,9 +152,18 @@ mod asking {
     /// On the thread that reads keys: hands them to `forward` up to the end of an answer that is still to come. A
     /// background that comes this late is not used. False when `forward` wants no more; no reading while `paused`.
     pub(crate) fn finish(paused: &AtomicBool, mut forward: impl FnMut(Event) -> bool) -> bool {
+        // what is not wanted any more stays for the next one, in order
+        let mut hand_on = |keys: Vec<Event>| {
+            let mut wanted = true;
+            for e in keys {
+                wanted = wanted && forward(e.clone());
+                if !wanted {
+                    lock(&LEFT).push(e);
+                }
+            }
+            wanted
+        };
         let until = Instant::now() + NEVER;
-        // once nobody wants the keys the answer is still taken out: the shell would get it
-        let mut wanted = true;
         while owed() {
             if paused.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(50));
@@ -160,27 +171,79 @@ mod asking {
             }
             let mut held = lock(&READER);
             let Some(reader) = held.as_mut() else { break };
-            match reader.next(Instant::now() + Duration::from_millis(250)) {
-                Heard::Typed(e) => wanted = wanted && forward(e),
-                Heard::Quiet if Instant::now() < until => {}
-                Heard::End | Heard::Gone | Heard::Quiet => {
-                    let key = reader.give_up();
-                    *held = None;
-                    OWED.store(false, Ordering::Release);
-                    wanted = wanted && key.is_none_or(&mut forward);
+            let mut keys = take_left();
+            let end = match reader.next(Instant::now() + Duration::from_millis(250)) {
+                Heard::Typed(e) => {
+                    keys.push(e);
+                    false
                 }
-                Heard::Keyboard | Heard::Ground(_) => {}
+                Heard::Quiet => Instant::now() >= until,
+                Heard::End | Heard::Gone => true,
+                Heard::Keyboard | Heard::Ground(_) => false,
+            };
+            if end {
+                keys.extend(reader.give_up());
+            }
+            let wanted = hand_on(keys);
+            if end {
+                *held = None;
+                OWED.store(false, Ordering::Release);
+            }
+            if !wanted {
+                return false;
             }
         }
-        wanted
+        let left = take_left();
+        hand_on(left)
+    }
+
+    fn take_left() -> Vec<Event> {
+        std::mem::take(&mut lock(&LEFT))
     }
 
     /// Before the terminal goes back to the shell: a moment for an answer still to come, or the shell would get it.
+    /// It reads by itself when the thread of the keys does not.
     pub(crate) fn settle() {
         let until = Instant::now() + SECOND;
         while owed() && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(10));
+            let Ok(mut held) = READER.try_lock() else {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            };
+            let Some(reader) = held.as_mut() else { return };
+            match reader.next(until) {
+                Heard::Typed(e) => lock(&LEFT).push(e),
+                Heard::End | Heard::Gone => {
+                    *held = None;
+                    OWED.store(false, Ordering::Release);
+                }
+                Heard::Quiet | Heard::Keyboard | Heard::Ground(_) => {}
+            }
         }
+    }
+
+    /// The one who asked about trust is gone when these keys come: the interface gets all of them, in order.
+    #[cfg(test)]
+    #[test]
+    fn keys_nobody_wants_any_more_wait_for_the_next_one() {
+        use std::os::fd::AsRawFd;
+        let (mut terminal, nexo) = std::os::unix::net::UnixStream::pair().unwrap();
+        *lock(&READER) = Some(Reader::on(nexo.as_raw_fd(), None));
+        OWED.store(true, Ordering::Release);
+        let go = AtomicBool::new(false);
+        let key = |c: char| Event::Key(crossterm::event::KeyCode::Char(c).into());
+        terminal.write_all(b"a").unwrap();
+        assert!(!finish(&go, |_| false));
+        terminal.write_all(b"b").unwrap();
+        assert!(!finish(&go, |_| false), "the key that was left and the new one are both kept");
+        terminal.write_all(b"c\x1b]11;rgb:00/2b/36\x07\x1b[?62cd").unwrap();
+        let mut got = Vec::new();
+        let kept = |e| {
+            got.push(e);
+            true
+        };
+        assert!(finish(&go, kept) && !owed());
+        assert_eq!(got, ['a', 'b', 'c'].map(key), "and `d`, after the end, is for crossterm");
     }
 
     #[cfg(test)]
