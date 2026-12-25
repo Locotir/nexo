@@ -484,6 +484,10 @@ fn typed_over_card(app: &mut App, k: KeyEvent, now: std::time::Instant) -> bool 
     };
     // with Ctrl or Alt it is no text; the card leaves those alone too, and Ctrl+C keeps its use
     if k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+        // Alt+] begins an answer of the terminal that nobody waits for any more: the digits after it allow nothing
+        if matches!(k.code, KeyCode::Char(_)) && k.modifiers.contains(KeyModifiers::ALT) {
+            app.card_keys.typed_at = Some(now);
+        }
         return false;
     }
     // whatever the key does, the person is there

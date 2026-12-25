@@ -37,7 +37,7 @@ pub fn known() -> Option<Rgb> {
 pub(crate) type Early = (Event, bool);
 
 #[cfg(unix)]
-pub(crate) use asking::{ask, finish, has_input, owed, settle, take_typed};
+pub(crate) use asking::{ask, finish, has_input, let_go, owed, settle, take_typed};
 
 #[cfg(not(unix))]
 pub(crate) fn take_typed() -> Vec<Early> {
@@ -223,6 +223,18 @@ mod asking {
         }
         let left = take_left();
         hand_on(left)
+    }
+
+    /// The inline mode asks where the cursor is, and that answer is for crossterm: a reader that the question about trust
+    /// left behind reads no more, and what it held back is the first key.
+    pub(crate) fn let_go() {
+        let mut held = lock(&READER);
+        if let Some(mut reader) = held.take() {
+            let mut left = lock(&LEFT);
+            left.extend(reader.give_up());
+            left.extend(reader.rest());
+        }
+        OWED.store(false, Ordering::Release);
     }
 
     fn take_left() -> Vec<Event> {
