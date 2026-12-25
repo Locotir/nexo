@@ -39,6 +39,9 @@ fn a_test_of_a_file_or_a_value_is_a_read_unless_it_could_run_something() {
         "[ \"${x@P}\" = a ]",
         "[ a > b ]",
         "[ -e a ] && rm a",
+        // a file named `-v` and one named `a[$(touch x)]`
+        "[ -* a* ]",
+        "test ?v a*",
         r#"[ "${o:=-v}" "a[\$${e}(touch x)]" ]"#,
         r#"[ $e-v "a[\$$e(touch x)]" ]"#,
         r#"ls 'a[$(touch y)]'; [ "$e-v" "$_" ]"#,

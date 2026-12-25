@@ -65,8 +65,6 @@ pub struct Heredoc {
     pub strip: bool,
     /// The lines up to the delimiter, each ended by a newline; `None` while the text ended before them.
     pub body: Option<String>,
-    /// It stands inside a `"$(..)"`.
-    pub quoted: bool,
 }
 
 /// One command: what lies between two of the separators of [`End`].
@@ -146,10 +144,21 @@ impl Lexed {
 /// it is an ordinary character (a reader that must still see every word of the line, as the supervisor's
 /// path check does).
 pub fn lex(text: &str, comments: bool) -> Lexed {
+    read(text, comments, true)
+}
+
+/// [`lex`] where the next `"` always closes a double quote, inside a `"$(..)"` or a `"${..}"` too. A check that must
+/// miss no command looks at this reading too, since where those end can be mistaken (`case`, a comment, a heredoc).
+pub fn lex_flat(text: &str, comments: bool) -> Lexed {
+    read(text, comments, false)
+}
+
+fn read(text: &str, comments: bool, pair: bool) -> Lexed {
     let mut lx = Lx {
         src: text.chars().collect(),
         i: 0,
         comments,
+        pair,
         depth: 0,
         out: Lexed::default(),
         cur: Cmd::empty(),
@@ -225,6 +234,8 @@ struct Lx {
     src: Vec<char>,
     i: usize,
     comments: bool,
+    /// A `"$(` or `"${` has quotes of its own; if not, the next `"` closes.
+    pair: bool,
     /// How many `"$(` are open.
     depth: usize,
     out: Lexed,
@@ -273,7 +284,7 @@ impl Lx {
 
     /// The commands up to the end of the text or, inside a `"$(`, up to its `)`.
     fn commands(&mut self) {
-        let (mut groups, from) = (0, self.out.cmds.len());
+        let (mut groups, from) = (0_usize, self.out.cmds.len());
         while let Some(c) = self.peek() {
             let at = self.i;
             self.i += 1;
@@ -397,7 +408,7 @@ impl Lx {
                 self.join_lines();
             }
             match ch {
-                '"' | '\'' if braces > 0 => self.out.open_quote = true,
+                '"' | '\'' if self.pair && braces > 0 => self.out.open_quote = true,
                 '"' => break,
                 '`' => {
                     braces = 0;
@@ -409,7 +420,7 @@ impl Lx {
                     // `$((..))` is a number: its `<<` opens no heredoc
                     if self.depth == 64 {
                         self.out.open_quote = true;
-                    } else if self.peek() != Some('(') {
+                    } else if self.pair && self.peek() != Some('(') {
                         let before = self.out.cmds.last().map(Cmd::whole);
                         let comments = std::mem::replace(&mut self.comments, true);
                         self.depth += 1;
@@ -633,7 +644,7 @@ impl Lx {
             self.out.bad_heredoc = true;
             return;
         }
-        self.cur.heredoc.get_or_insert(Heredoc { delim, strip, body: None, quoted: self.depth > 0 });
+        self.cur.heredoc.get_or_insert(Heredoc { delim, strip, body: None });
     }
 
     /// At a line end: the bodies of the heredocs the line opened, in the order they were opened.
@@ -876,6 +887,8 @@ mod tests {
         }
         // the `<<` of a number opens no heredoc, and a `"$(` left open is an open quote, however deep
         assert_eq!(words("echo \"$((1<<2))\"\nrm y").last().unwrap(), &vec!["rm", "y"]);
+        // flat, a quote inside closes the one around it
+        assert!(lex_flat(r#"echo "$(echo "; rm y")""#, false).cmds.iter().any(|c| c.words == ["rm", "y)"]));
         assert!(lex("echo \"$(ls", false).open_quote && lex(&"\"$(".repeat(100_000), false).open_quote);
     }
 

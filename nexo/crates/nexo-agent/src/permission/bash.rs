@@ -6,7 +6,12 @@
 /// left open or inside a `"${..}"`, an expansion that evaluates, or a redirection that writes a file other than
 /// `/dev/null`. With `subst` the substitutions are split out as commands too (for deny rules).
 pub(super) fn simple_commands(cmd: &str, subst: bool) -> (Vec<String>, bool) {
-    use nexo_core::shell::{lex, End, Redirect};
+    split(cmd, subst, nexo_core::shell::lex)
+}
+
+/// [`simple_commands`] as `lex` reads the line.
+fn split(cmd: &str, subst: bool, lex: fn(&str, bool) -> nexo_core::shell::Lexed) -> (Vec<String>, bool) {
+    use nexo_core::shell::{End, Redirect};
     let lx = lex(cmd, false);
     let mut complex = !lx.substs.is_empty() || lx.ansi || lx.unknown || lx.evaluates || lx.open_quote;
     let mut parts: Vec<String> = Vec::new();
@@ -32,9 +37,7 @@ pub(super) fn simple_commands(cmd: &str, subst: bool) -> (Vec<String>, bool) {
         }
         if let Some(h) = &c.heredoc {
             if let Some(b) = &h.body {
-                // inside a `"$(..)"` it is most often the text of a message: only its substitutions are commands
-                let text = if h.quoted { format!(": \"{}\"", b.replace('"', "")) } else { b.clone() };
-                bodies.push((text, h.delim.clone()));
+                bodies.push((b.clone(), h.delim.clone()));
             }
         }
         let start = from.take().unwrap_or(c.span.start);
@@ -58,7 +61,7 @@ pub(super) fn simple_commands(cmd: &str, subst: bool) -> (Vec<String>, bool) {
         }
         if c.end == End::Newline {
             for (b, d) in bodies.drain(..) {
-                let (p, cx) = simple_commands(&b, subst);
+                let (p, cx) = split(&b, subst, lex);
                 parts.extend(p);
                 complex |= cx;
                 parts.push(d);
@@ -118,9 +121,13 @@ fn forms(cmd: &str, depth: usize, out: &mut Vec<String>, quote: bool) -> bool {
     // A word the lexer cannot know (a locale string `$"rm"`, which bash may even translate through a catalog, a
     // `${x@P}`, a `$'rm\0'`, a quote left open, a broken heredoc) can be any program. The line is reported as
     // unknowable and a deny rule takes it as a match: it denies, it never lets the line through by default.
-    let lx = nexo_core::shell::lex(cmd, false);
-    let mut unknown = lx.unknown || lx.open_quote || lx.bad_heredoc;
-    let (parts, _) = simple_commands(cmd, true);
+    use nexo_core::shell::{lex, lex_flat};
+    let readings = [lex(cmd, false), lex_flat(cmd, false)];
+    let mut unknown = readings.iter().any(|l| l.unknown || l.open_quote || l.bad_heredoc);
+    let (mut parts, _) = simple_commands(cmd, true);
+    // a `"$(..)"` or `"${..}"` whose end is mistaken would hide what follows it
+    let seen: std::collections::HashSet<String> = parts.iter().cloned().collect();
+    parts.extend(split(cmd, true, lex_flat).0.into_iter().filter(|p| !seen.contains(p)));
     for p in parts {
         let (ws, scripts, hidden) = unwrap_command(words(&p));
         unknown |= hidden;

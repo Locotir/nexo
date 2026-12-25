@@ -67,7 +67,8 @@ use nexo_dbg::{dbg_class, DbgClass};
 /// Whether a command line holds a `nexo dbg` command that writes into a program or attaches to a process.
 /// Every command of the line is read, whatever it redirects or substitutes: such a line still writes.
 pub fn dbg_changes(command: &str) -> bool {
-    nexo_core::shell::lex(command, true).cmds.iter().any(|c| {
+    use nexo_core::shell::{lex, lex_flat};
+    [lex(command, true), lex_flat(command, true)].iter().flat_map(|l| &l.cmds).any(|c| {
         let s = &c.words;
         s.len() > 1 && s[0] == "nexo" && (s[1] == "dbg" || s[1] == "re") && dbg_class(&s[2..]) == DbgClass::Change
     })
@@ -89,8 +90,8 @@ fn reads_only(words: &[String]) -> bool {
     match words[0].as_str() {
         "cat" | "head" | "tail" | "grep" | "egrep" | "fgrep" | "ls" | "wc" | "stat" => true,
         // bash runs a `$(..)` inside the subscript `-v` is given (some shells inside any number), quoted or not: no
-        // subscript and no parenthesis in the words
-        "[" | "test" => !args.iter().any(|w| w == "-v" || (w != "]" && w.contains(['[', '(', '`']))),
+        // subscript and no parenthesis in the words, and no `*` or `?`, which a file named `-v` could match
+        "[" | "test" => !args.iter().any(|w| w == "-v" || (w != "]" && w.contains(['[', '(', '`', '*', '?']))),
         // `--pre` and `--hostname-bin` run the program they name (`--pre-glob` picks the files `--pre` gets),
         // and `-z` runs the decompressors (`gzip`, `xz`, ...)
         "rg" => !args.iter().any(|w| {

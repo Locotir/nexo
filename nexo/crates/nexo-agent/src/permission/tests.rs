@@ -603,6 +603,18 @@ fn a_wait_asks_only_for_what_is_not_allowed_yet_and_offers_the_rule_for_it() {
     assert!(policy(&["bash(curl *)"]).rules_to_offer("bash", ToolKind::Exec, &kept, &cwd()).is_empty());
 }
 
+#[test]
+fn the_hard_floor_sees_past_a_quote_inside_an_expansion() {
+    for cmd in [
+        r#"cat "${x:-"}"}" ; rm -rf / ; echo "a""#,
+        r#"cat "${x:-"}"}" > /dev/sda ; echo "a""#,
+        r#"echo "$('case' x)" ; rm -rf / ; echo "; esac)""#,
+        "echo \"$(bash <<'E'\nrm -rf /\nE\n)\"",
+    ] {
+        assert!(matches!(decide_bash("bash", "bash(nothing)", cmd), Decision::Deny(_)), "{cmd}");
+    }
+}
+
 /// What a policy with this one deny rule decides on a command of this kind, in the asking mode and in yolo.
 fn denied(deny: &str, kind: ToolKind, command: &str) -> [bool; 2] {
     [PermissionMode::Ask, PermissionMode::Auto].map(|mode| {
@@ -735,6 +747,15 @@ fn deny_rules_hold_for_words_the_lexer_cannot_know() {
         r#"A="$(date)" B="$(date)$(date)" rm y"#,
         r#""$(:)"rm y"#,
         r#"> "$(echo out)" rm y"#,
+        // the body of a heredoc may be a script
+        "echo \"$(bash <<'E'\nrm y\nE\n)\"",
+        // where the `)` that closes is easily mistaken
+        r#"echo "$('case' x)" ; rm y ; echo "; esac)""#,
+        r#"echo "$('case' "'")" ; rm y ; echo "; esac)""#,
+        "echo \"$(echo $(:)# \")\")\" ; rm y\necho \")\"",
+        "echo \"$(echo $((1<<2))\necho a)\" ; rm y ; echo \"\n2\n)\"",
+        // harmless, refused all the same
+        r#"echo "$(echo "; rm y")""#,
     ] {
         assert!(matches!(decide_bash("bash", "bash(rm *)", cmd), Decision::Deny(_)), "{cmd}");
     }
@@ -744,10 +765,9 @@ fn deny_rules_hold_for_words_the_lexer_cannot_know() {
     for cmd in [
         r#"echo "$(git log -1 --format="%h")""#,
         r#"echo "a $(basename "$(pwd)") b" "$((1<<2))" ; ls y"#,
-        r#"echo "$(echo "; rm y")""#,
         r#"echo "$(date)" rm y"#,
         r#"echo "$(case "$x" in a) echo "b";; *) echo "c";; esac)""#,
-        "git commit -m \"$(cat <<'EOF'\nit's a \"fix\"\nrm y no more\nEOF\n)\"",
+        "git commit -m \"$(cat <<'EOF'\nit's a \"fix\"\nEOF\n)\"",
         r"echo $'\x41\101\n'",
     ] {
         assert_eq!(decide_bash("bash", "bash(rm *)", cmd), Decision::Allow, "{cmd}");
