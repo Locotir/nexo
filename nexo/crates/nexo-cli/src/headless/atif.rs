@@ -222,18 +222,27 @@ fn metrics(s: &Spent) -> Metrics {
     }
 }
 
-/// Why a call that never got a result did not run, for a run that ended with `code`.
-fn not_run(end: &End) -> String {
-    let why = match end.code {
-        EXIT_MAX_TURNS => "the run stopped at the turn limit".to_string(),
-        EXIT_BUDGET => "the run stopped at the spend limit".to_string(),
-        EXIT_INTERRUPTED => "the run was interrupted".to_string(),
-        _ => match &end.error {
-            Some(e) => format!("the run ended before the call ran ({e})"),
-            None => "the run ended before the call ran".to_string(),
-        },
+/// The result of a call that never got one, for a run that ended with `code`. A limit stops the run before its calls
+/// start; any other end (a second Ctrl+C, an error) can come while one runs.
+fn no_result(end: &End) -> ObservationResult {
+    let limit = match end.code {
+        EXIT_MAX_TURNS => Some("turn"),
+        EXIT_BUDGET => Some("spend"),
+        _ => None,
     };
-    format!("not run: {why}")
+    let content = match (limit, &end.error) {
+        (Some(limit), _) => format!("not run: the run stopped at the {limit} limit"),
+        (None, _) if end.code == EXIT_INTERRUPTED => {
+            "no result was saved: the run was interrupted; the call may have run".to_string()
+        }
+        (None, Some(e)) => format!("no result was saved: the run ended ({e}); the call may have run"),
+        (None, None) => "no result was saved: the run ended; the call may have run".to_string(),
+    };
+    ObservationResult {
+        source_call_id: None,
+        content: Some(content),
+        extra: limit.map(|_| obj([("not_run", true.into())])),
+    }
 }
 
 impl AtifRecorder {
@@ -390,8 +399,8 @@ impl AtifRecorder {
         self.write();
     }
 
-    /// The trajectory as it stands. Once the run has ended, every call left without a result gets one that says it
-    /// did not run. Spend that came after the last agent step (a call that answered nothing) is counted in that step.
+    /// The trajectory as it stands. Once the run has ended, every call left without a result gets one that says
+    /// so (`no_result`). Spend that came after the last agent step (a call that answered nothing) is counted in that step.
     pub(super) fn snapshot(&self) -> Trajectory {
         let mut steps = self.steps.clone();
         let mut spent = self.spent.clone();
@@ -417,8 +426,7 @@ impl AtifRecorder {
                     if !results.iter().any(|r| r.source_call_id.as_deref() == Some(c.tool_call_id.as_str())) {
                         results.push(ObservationResult {
                             source_call_id: Some(c.tool_call_id.clone()),
-                            content: Some(not_run(end)),
-                            extra: Some(obj([("not_run", true.into())])),
+                            ..no_result(end)
                         });
                     }
                 }
@@ -618,6 +626,7 @@ mod tests {
             (EXIT_MAX_TURNS, "error_max_turns", "turn limit"),
             (EXIT_BUDGET, "error_max_budget", "spend limit"),
             (EXIT_INTERRUPTED, "interrupted", "interrupted"),
+            (EXIT_FAILED, "error", "the run ended"),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let mut rec = recorder(dir.path());
@@ -631,7 +640,12 @@ mod tests {
             let results = &t.steps[1].observation.as_ref().unwrap().results;
             assert_eq!(results.len(), 2);
             let left = results[1].content.as_deref().unwrap();
-            assert!(left.starts_with("not run: ") && left.contains(why), "{left}");
+            assert!(left.contains(why), "{left}");
+            // only a limit stops the run before the call: an interruption can come while it runs
+            let limit = matches!(code, EXIT_MAX_TURNS | EXIT_BUDGET);
+            assert_eq!(left.starts_with("not run: "), limit, "{left}");
+            assert_eq!(left.contains("may have run"), !limit, "{left}");
+            assert_eq!(results[1].extra.as_ref().is_some_and(|e| e.contains_key("not_run")), limit);
             let extra = t.final_metrics.unwrap().extra.unwrap();
             assert_eq!(extra["subtype"], subtype);
             assert_eq!(extra["exit_code"], code);

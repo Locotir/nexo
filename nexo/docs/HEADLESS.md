@@ -129,7 +129,7 @@ A request does not end while a background job (`bash` with `background: true`, o
 
 - Step 1 is the request. Each later message the run sends (an input-stream line, the schema retry) is a `user` step too.
 - Each model reply is one `agent` step: its text, its reasoning when the provider returns it, and its tool calls with their ids and arguments.
-- The results of those calls go in the same step's `observation`. A result over 256 KiB is cut, and `extra.truncated_bytes` says how much was left out. A call that never ran (turn limit, spend limit, Ctrl+C, an error) gets the result `not run: <reason>`.
+- The results of those calls go in the same step's `observation`. A result over 256 KiB is cut, and `extra.truncated_bytes` says how much was left out. A call that a turn or spend limit kept from running gets the result `not run: <reason>` and `extra.not_run`; one left without a result by Ctrl+C or an error gets `no result was saved: <reason>; the call may have run`.
 - `metrics` on agent steps: `prompt_tokens` counts all input tokens, cached ones included; `cached_tokens` is the cache read; `cost_usd` is what that step's model calls cost. Reasoning tokens are in `metrics.extra.reasoning_tokens`.
 - `final_metrics` totals this run, excluding any spending replayed from a resumed session. Its `extra` has the result's `subtype`, `stop_reason` and `exit_code`.
 - A context compaction is a `system` step with `extra.context_management.type = "compaction"`.
