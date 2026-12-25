@@ -34,6 +34,8 @@ pub(super) fn parse_job_row(line: &str) -> Option<JobRow<'_>> {
         (w, "stopped".to_string(), false)
     } else if let Some(w) = rest.strip_suffix(" failed") {
         (w, "failed".to_string(), false)
+    } else if let Some(w) = rest.strip_suffix(&format!(" ended ({})", nexo_core::jobs::END_UNKNOWN)) {
+        (w, nexo_core::jobs::END_UNKNOWN.to_string(), false)
     } else {
         let (d, f) = (rest.rfind(" done ("), rest.rfind(" failed ("));
         if f > d {
@@ -52,7 +54,7 @@ pub(super) fn parse_job_row(line: &str) -> Option<JobRow<'_>> {
         && n == "0"
         && dur.strip_suffix(" ms").and_then(|n| n.parse::<u64>().ok()).is_some_and(|ms| ms < 1000);
     // A held command's pipes closed. Neither the old nor the new status says the command failed.
-    let unknown = how == "its output closed; the exit status of what the command left running is not known";
+    let unknown = how == nexo_core::jobs::END_UNKNOWN;
     let what = what.strip_prefix('`').and_then(|w| w.strip_suffix('`')).unwrap_or(what);
     let unit = if n == "1" { "line" } else { "lines" };
     let how = if ok || unknown || how == "stopped" || how == "failed" || how.starts_with("exit ") {

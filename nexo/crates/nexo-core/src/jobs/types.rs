@@ -22,6 +22,9 @@ pub enum JobStatus {
     Killed,
 }
 
+/// How a job ends whose process nexo did not start itself (what a command left running): only its output was seen to end.
+pub const END_UNKNOWN: &str = "its output closed; the exit status of what the command left running is not known";
+
 impl JobStatus {
     pub fn running(&self) -> bool {
         matches!(self, JobStatus::Running)
@@ -31,6 +34,7 @@ impl JobStatus {
     pub fn plain(&self) -> &'static str {
         match self {
             JobStatus::Running => "running",
+            JobStatus::Done { how, .. } if how == END_UNKNOWN => "ended",
             JobStatus::Done { ok: true, .. } => "finished",
             JobStatus::Done { .. } => "failed",
             JobStatus::Killed => "stopped",
@@ -50,6 +54,7 @@ impl JobStatus {
     pub fn word(&self) -> String {
         match self {
             JobStatus::Running => "running".into(),
+            JobStatus::Done { how, .. } if how == END_UNKNOWN => format!("ended ({how})"),
             JobStatus::Done { how, .. } => format!("done ({how})"),
             JobStatus::Killed => "killed".into(),
         }

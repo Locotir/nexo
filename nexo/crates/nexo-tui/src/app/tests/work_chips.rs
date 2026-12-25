@@ -293,6 +293,18 @@ fn a_narrow_batch_retires_only_the_jobs_that_fit() {
 }
 
 #[test]
+fn a_held_shell_is_not_said_to_be_done_with_full_detail_either() {
+    let (mut a, _rx) = bare();
+    a.opts.detail = nexo_core::config::Detail::Full;
+    let mut j = job(7, JobKind::Shell, "serve &");
+    j.held = true;
+    a.on_jobs(vec![j.clone()]);
+    j.status = JobStatus::Done { ok: true, how: nexo_core::jobs::END_UNKNOWN.into() };
+    a.on_jobs(vec![j]);
+    assert_eq!(a.toasts.texts(), ["job 7 exit unknown · serve &"]);
+}
+
+#[test]
 fn a_held_shell_has_no_exit_code_and_its_command_is_not_an_agent() {
     let (mut a, _rx) = bare();
     a.opts.detail = nexo_core::config::Detail::Quiet;

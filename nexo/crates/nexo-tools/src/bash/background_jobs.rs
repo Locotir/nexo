@@ -85,7 +85,7 @@ pub(super) fn hold_as_job(command: &str, jobs: &nexo_core::jobs::Jobs, held: Hel
                 },
             }
         }
-        job.finish(true, "its output closed; the exit status of what the command left running is not known");
+        job.finish(true, nexo_core::jobs::END_UNKNOWN);
     });
     (id, pgid)
 }

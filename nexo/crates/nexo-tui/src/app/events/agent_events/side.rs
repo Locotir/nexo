@@ -129,6 +129,7 @@ impl App {
             if was_running && !j.status.running() {
                 // A job the person stopped is no failure. Count every end for the away summary.
                 let (kind, word) = match &j.status {
+                    JobStatus::Done { ok: true, .. } if j.held => (crate::toast::Kind::Info, "exit unknown"),
                     JobStatus::Done { ok: true, .. } => (crate::toast::Kind::Success, "done"),
                     JobStatus::Killed => (crate::toast::Kind::Info, "stopped"),
                     _ => (crate::toast::Kind::Error, "failed"),
@@ -148,7 +149,6 @@ impl App {
                     }
                     let (kind, word) = match &j.status {
                         JobStatus::Done { ok: true, how } if how == "reported" => (kind, "report"),
-                        JobStatus::Done { ok: true, .. } if j.held => (crate::toast::Kind::Info, "exit unknown"),
                         _ => (kind, word),
                     };
                     let title = crate::render::wrap::truncate(&self.job_title(j), 40);
