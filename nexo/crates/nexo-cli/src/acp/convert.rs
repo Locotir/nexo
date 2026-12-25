@@ -306,7 +306,7 @@ pub fn parse_slash(text: &str) -> Option<Result<Slash, String>> {
 pub fn permission_options(req: &PermissionRequest) -> Value {
     let mut o = vec![json!({"optionId": "allow", "name": "Allow", "kind": "allow_once"})];
     if let Some(rule) = req.suggested_rules.first() {
-        o.push(json!({"optionId": "always", "name": format!("Always allow {rule}"), "kind": "allow_always"}));
+        o.push(json!({"optionId": "always", "name": format!("Always allow {}", nexo_tools::util::one_line(rule, 200)), "kind": "allow_always"}));
     }
     o.push(json!({"optionId": "reject", "name": "Reject", "kind": "reject_once"}));
     Value::Array(o)

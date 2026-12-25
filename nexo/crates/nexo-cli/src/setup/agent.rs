@@ -184,7 +184,8 @@ pub struct HeadlessGate;
 impl PermissionGate for HeadlessGate {
     async fn ask(&self, req: PermissionRequest) -> PermissionDecision {
         PermissionDecision::Deny {
-            reason: Some(match req.suggested_rules.first() {
+            // a rule that repeats a long command would only say it twice
+            reason: Some(match req.suggested_rules.iter().find(|r| r.len() <= 200) {
                 Some(rule) => format!(
                     "{} not allowed in a non-interactive run; use --permission-mode yolo or an allow rule such as {rule}",
                     req.summary
