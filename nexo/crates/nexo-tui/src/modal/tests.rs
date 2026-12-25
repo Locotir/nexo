@@ -133,6 +133,45 @@ fn the_permission_buttons_shrink_to_fit_and_always_keep_three_keys() {
     assert_eq!(permission_buttons(11).0[1].0, "[a]");
 }
 
+/// `a` holds for the session and only `A` is saved: the card says which is which.
+#[test]
+fn the_card_says_which_key_holds_for_the_session_and_which_is_saved() {
+    for avail in [60usize, 39, 38, 31, 26] {
+        let label = &permission_buttons(avail).0[1].0;
+        assert!(label.contains("session") && !label.contains("always"), "{avail}: {label}");
+    }
+    assert!(permission_buttons_waiting(60).0.iter().any(|(l, k)| *k == 'a' && l == "this session"));
+    let text = |w| {
+        Modal::permission_rules(&req(), w, &Theme::dark(), true)
+            .iter()
+            .map(crate::render::markdown::text_of)
+            .collect::<Vec<_>>()
+    };
+    assert!(text(72)[0].contains("a, 1-9 this session") && text(72)[0].contains("A saves 1 in the project"));
+    assert!(text(52)[0].contains("A saves 1"));
+    for w in [30, 52, 72] {
+        assert!(text(w).iter().all(|l| crate::render::wrap::width(l) <= w), "{w}: {:?}", text(w));
+    }
+    // and that is what the keys do
+    for (key, saved) in [('a', false), ('1', false), ('A', true)] {
+        let out = Modal::permission(req()).key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::NONE));
+        let decision = PermissionDecision::AllowAlways { rule: "bash(git *)".into(), persist: saved };
+        assert_eq!(out, ModalOut::Permission { id: "p1".into(), decision }, "{key}");
+    }
+}
+
+#[test]
+fn a_rule_too_long_for_the_card_keeps_the_end_that_says_how_much_it_covers() {
+    let mut r = req();
+    r.suggested_rules = vec![format!("bash(A={} cargo *)", "x".repeat(80)), format!("bash(cd a\n{})", "y".repeat(80))];
+    let rows: Vec<String> = Modal::permission_rules(&r, 40, &Theme::dark(), false)
+        .iter()
+        .map(crate::render::markdown::text_of)
+        .collect();
+    assert!(rows[0].ends_with("… *)") && rows[1].contains("cd a y") && rows[1].ends_with("…)"), "{rows:?}");
+    assert!(rows.iter().all(|l| crate::render::wrap::width(l) == 40), "{rows:?}");
+}
+
 #[test]
 fn a_diff_permission_says_how_many_lines_it_adds_and_removes() {
     let mut r = req();

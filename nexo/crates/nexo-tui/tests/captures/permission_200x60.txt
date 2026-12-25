@@ -25,10 +25,10 @@
                                              ╭ permission · bash ─────────────────────────────────────────────────────────────────────────────────────────╮
                                              │ $ cargo test                                                                                               │
                                              │                                                                                                            │
-                                             │ Allow always with a rule:                                                                                  │
+                                             │ Allow always with a rule: a, 1-9 this session · A saves 1 in the project                                   │
                                              │   1  bash(cargo *)                                                                                         │
                                              │                                                                                                            │
-                                             │ [y] allow   [a] always   [n] deny                                                                          │
+                                             │ [y] allow   [a] this session   [n] deny                                                                    │
                                              ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 

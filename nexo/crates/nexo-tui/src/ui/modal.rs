@@ -80,7 +80,7 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                 let btn_h: u16 = if max_h < 9 { 1 } else { 2 };
                 // the command or diff keeps at least two lines; the rules take what is left, whole or not at all
                 let room = max_h.saturating_sub(2 + btn_h + 2) as usize;
-                let all = Modal::permission_rules(&p.req, &theme, true);
+                let all = Modal::permission_rules(&p.req, inner_w, &theme, true);
                 let n_rules = all.len().saturating_sub(1);
                 // quiet: the rules wait behind the first `a`; the first screen is the question and the three keys
                 // with no room to show a rule there is nothing to open: `a` then answers at once, as in full
@@ -93,7 +93,7 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                 } else if all.len() == room {
                     all
                 } else {
-                    Modal::permission_rules(&p.req, &theme, false).into_iter().take(room).collect()
+                    Modal::permission_rules(&p.req, inner_w, &theme, false).into_iter().take(room).collect()
                 };
                 p.rules_shown = if pinned.len() > n_rules { n_rules } else { pinned.len() };
                 let mut lines = p.body(inner_w, &theme, false);

@@ -22,10 +22,11 @@ pub fn permission_title(agent: Option<&str>, tool: &str, room: usize) -> String 
 /// The permission buttons that fit `avail` columns: (label, key), and the gap between them.
 /// Full words when there is room, then closer together, then the keys alone.
 pub fn permission_buttons(avail: usize) -> (Vec<(String, char)>, usize) {
-    let sets: [(&[(&str, char)], usize); 4] = [
-        (&[("[y] allow", 'y'), ("[a] always", 'a'), ("[n] deny", 'n')], 3),
-        (&[("[y] allow", 'y'), ("[a] always", 'a'), ("[n] deny", 'n')], 1),
-        (&[("[y] yes", 'y'), ("[a] always", 'a'), ("[n] no", 'n')], 1),
+    let sets: [(&[(&str, char)], usize); 5] = [
+        (&[("[y] allow", 'y'), ("[a] this session", 'a'), ("[n] deny", 'n')], 3),
+        (&[("[y] allow", 'y'), ("[a] this session", 'a'), ("[n] deny", 'n')], 1),
+        (&[("[y] allow", 'y'), ("[a] session", 'a'), ("[n] deny", 'n')], 1),
+        (&[("[y] yes", 'y'), ("[a] session", 'a'), ("[n] no", 'n')], 1),
         (&[("[y]", 'y'), ("[a]", 'a'), ("[n]", 'n')], 1),
     ];
     for (set, gap) in sets {
@@ -39,8 +40,8 @@ pub fn permission_buttons(avail: usize) -> (Vec<(String, char)>, usize) {
 
 /// The buttons while a draft has the keys: no letters, for the letters are text now, and the key that gives them back.
 pub fn permission_buttons_waiting(avail: usize) -> (Vec<(String, char)>, usize) {
-    let all = [("↓ to answer", ' '), ("allow", 'y'), ("always", 'a'), ("deny", 'n')];
-    let n = if avail >= 35 { all.len() } else { 1 };
+    let all = [("↓ to answer", ' '), ("allow", 'y'), ("this session", 'a'), ("deny", 'n')];
+    let n = if avail >= 41 { all.len() } else { 1 };
     (all[..n].iter().map(|(l, k)| (l.to_string(), *k)).collect(), 3)
 }
 

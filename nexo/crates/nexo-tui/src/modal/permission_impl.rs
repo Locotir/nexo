@@ -121,24 +121,31 @@ impl Modal {
         }
         if with_rules {
             gap(&mut lines);
-            lines.extend(Self::permission_rules(req, theme, true));
+            lines.extend(Self::permission_rules(req, w, theme, true));
         }
         lines
     }
 
-    /// The rules the window offers for "allow always": a header (when `header`) and one line each.
-    pub fn permission_rules(req: &PermissionRequest, theme: &Theme, header: bool) -> Vec<Line<'static>> {
+    /// The rules the window offers for "allow always", at `w` columns: a header (when `header`), which says how long
+    /// each key holds, and one line each.
+    pub fn permission_rules(req: &PermissionRequest, w: usize, theme: &Theme, header: bool) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
         if req.suggested_rules.is_empty() {
             return lines;
         }
         if header {
-            lines.push(Line::from(Span::styled("Allow always with a rule:", theme.dim())));
+            let head = [
+                "Allow always with a rule: a, 1-9 this session · A saves 1 in the project",
+                "Allow always with a rule · A saves 1 in the project",
+                "Allow always with a rule",
+            ];
+            let head = head.into_iter().find(|h| crate::render::wrap::width(h) <= w).unwrap_or(head[2]);
+            lines.push(Line::from(Span::styled(head, theme.dim())));
         }
         for (i, r) in req.suggested_rules.iter().take(9).enumerate() {
             lines.push(Line::from(vec![
                 Span::styled(format!("  {}  ", i + 1), theme.style(theme.accent)),
-                Span::raw(crate::render::wrap::clean(r).into_owned()),
+                Span::raw(rule_label(r, w.saturating_sub(5))),
             ]));
         }
         lines
@@ -259,6 +266,18 @@ impl Modal {
         }
         (lines, at)
     }
+}
+
+/// A rule on one row of `room` columns. Cut in the middle: its end says whether it holds for more than one command.
+fn rule_label(rule: &str, room: usize) -> String {
+    use crate::render::wrap::{one_line, width};
+    let rule = one_line(rule);
+    let head = rule.trim_end_matches([' ', '*', ')', '/']);
+    let end = &rule[head.len()..];
+    if width(&rule) <= room {
+        return rule;
+    }
+    format!("{}{end}", truncate(head, room.saturating_sub(width(end))))
 }
 
 impl Permission {

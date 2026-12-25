@@ -359,7 +359,8 @@ rewritten, so the cached prefix holds. `/shared-memory off` drops what waits. Th
 A session reopens (`--resume`, `--continue`, `/resume`) on the provider and model it last used, if that provider is usable and still lists the model; else one line says so and the current model stays. An explicit `--model`, `--provider`, `NEXO_MODEL` or `NEXO_PROVIDER` wins, and neither your default nor your config file changes. `--provider` or `NEXO_PROVIDER` alone means that provider's own default, not the model the session last used.
 
 Before a write or a command the permission dialog shows the diff or the
-command: `y` once, `a` always (a rule is remembered), `n` deny. Rules look
+command: `y` once, `a` or a digit for this session (a rule is remembered), `A` always (the first rule is saved in
+the project's `.nexo/config.toml`), `n` deny. Rules look
 like `bash(git *)` or `edit(src/**)`. `~` and links are resolved before a path rule is checked: a deny rule
 sees both the path as written and where its links lead, and an allow rule must match both, so
 `edit(src/**)` does not reach a link in `src/` that points out of the project. `accept-edits` writes
@@ -470,7 +471,7 @@ rules always do.
 The project's `.nexo/commands/` and `.nexo/agents/` are not loaded either until you trust it.
 `nexo config trust [DIR]` trusts the project (its resolved folder is added to `~/.nexo/trusted-projects`,
 one per line; remove the line to take it back) and `nexo config path` says whether it is trusted.
-An `a` (always) answer saved to the project file applies in later sessions once the project is trusted.
+An `A` (always) answer is saved to the project file and applies in later sessions once the project is trusted.
 
 **The trust question.** Starting the interface in an untrusted project that holds something trust gates (hooks,
 MCP servers, `.claude/settings.json` hooks, commands, agents, the settings above) opens a dialog before the
