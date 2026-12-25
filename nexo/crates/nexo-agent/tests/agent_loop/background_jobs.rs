@@ -163,6 +163,33 @@ async fn a_command_that_waits_in_silence_is_not_put_to_a_review() {
     r.stop().await;
 }
 
+/// One look at what it printed, answered CONTINUE; from then on it is silent, and the STOP that waits is never asked for.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_command_that_falls_silent_after_a_continue_is_not_put_to_a_review_again() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![
+        Reply::Events(call("b1", "bash", json!({"command": "echo up; sleep 6", "background": true}))),
+        Reply::Events(text("started")),
+        Reply::Events(text("CONTINUE")),
+        Reply::Events(text("STOP")),
+        Reply::Events(text("STOP")),
+    ]);
+    let set = tools().with(Arc::new(nexo_tools::bash::Bash));
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.agent.job_review = 1;
+    let mut r = start_with(client.clone(), cfg, None, d.path(), set).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "run it in the background".into(), attachments: vec![] });
+    r.turn().await;
+    r.turn().await;
+    let reqs = client.requests();
+    assert_eq!(reqs.iter().filter(|q| q.system.contains("CONTINUE or STOP")).count(), 1, "looked at once");
+    let told = reqs.last().unwrap().messages.iter().map(|m| m.text()).collect::<Vec<_>>().join("\n");
+    assert!(told.contains("done (exit 0)"), "{told}");
+    r.stop().await;
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn a_review_that_says_continue_leaves_the_command_running() {
