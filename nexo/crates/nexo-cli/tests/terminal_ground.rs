@@ -4,6 +4,7 @@
 
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -13,6 +14,7 @@ const QUESTION: &str = "\x1b]11;?\x07\x1b[c";
 /// What a terminal answers to `CSI c`.
 const END: &str = "\x1b[?62;22c";
 const COLOUR: &str = "\x1b]11;rgb:0000/2b2b/3636\x07";
+const INLINE: (&str, &str) = ("NEXO_INLINE", "1");
 const BLUE: Option<(u8, u8, u8)> = Some((0x00, 0x2b, 0x36));
 
 struct Screen {
@@ -66,7 +68,13 @@ impl Screen {
         let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
         let shell = std::fs::File::from(slave.try_clone().unwrap());
         let started = Instant::now();
-        let child = Command::new(env!("CARGO_BIN_EXE_nexo"))
+        let mut nexo = Command::new(env!("CARGO_BIN_EXE_nexo"));
+        if vars.contains(&INLINE) {
+            // away from the terminal of the tests, whose size it would read
+            // SAFETY: runs in the forked child and only calls `setsid`, which is async-signal-safe
+            unsafe { nexo.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }) };
+        }
+        let child = nexo
             .args(args)
             .current_dir(&folder)
             .env_clear()
@@ -373,6 +381,30 @@ fn tmux_is_asked_and_screen_which_answers_out_of_order_is_not() {
     s.send("\x1b[?1;2c");
     s.panel_is_on(None);
     assert!(!s.seen.contains("]11;?"));
+}
+
+/// The inline mode asks where the cursor is at the start and at each new size. Without that answer nexo ends.
+#[test]
+fn inline_with_no_colour_the_place_of_the_cursor_is_not_taken_for_a_key() {
+    const WHERE: &str = "\x1b[6n";
+    let mut s = Screen::start(&[INLINE], &[]);
+    s.until("the first question", |s| s.contains(KEYBOARD));
+    s.send(END);
+    s.until("the question about the background", |s| s.contains(QUESTION));
+    s.send(END);
+    s.until("the place of the cursor", |s| s.contains(WHERE));
+    s.send("\x1b[24;1R");
+    s.until("the first frame", |s| s.contains("nexo"));
+    // more than once: whoever reads first has the answer
+    for n in 1..=6 {
+        let size = libc::winsize { ws_row: 40, ws_col: 120 - n, ws_xpixel: 0, ws_ypixel: 0 };
+        // SAFETY: sets the size of the terminal this test owns
+        assert_eq!(unsafe { libc::ioctl(s.keys.as_raw_fd(), libc::TIOCSWINSZ, &size) }, 0);
+        s.send("a");
+        s.until("the place of the cursor again", |s| s.matches(WHERE).count() > usize::from(n));
+        s.send("\x1b[24;1R");
+    }
+    s.draft_is("aaaaaa");
 }
 
 #[test]

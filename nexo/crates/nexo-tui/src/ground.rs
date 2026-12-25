@@ -125,7 +125,13 @@ mod asking {
             end = hear(&mut reader, SECOND);
         }
         reader.limit = None;
-        let owed = end != Heard::Gone && !reader.done();
+        // the inline mode asks where the cursor is, now and at each new size: that answer is for crossterm, so nothing
+        // may read beside it. It comes after the ones asked for here, and crossterm drops an end mark by itself
+        let inline = crate::terminal::inline();
+        if inline {
+            typed.extend(reader.give_up().map(|e| (e, true)));
+        }
+        let owed = !inline && end != Heard::Gone && !reader.done();
         *lock(&TYPED) = typed;
         *lock(&READER) = owed.then_some(reader);
         OWED.store(owed, Ordering::Release);
