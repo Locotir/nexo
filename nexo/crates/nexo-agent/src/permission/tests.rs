@@ -423,6 +423,23 @@ fn suggests_prefixes_and_directories() {
     );
 }
 
+/// The rules offered for the command `cmd`.
+fn offered(cmd: &str) -> Vec<String> {
+    suggested_rules("bash", ToolKind::Exec, &json!({ "command": cmd }), &cwd())
+}
+
+#[test]
+fn a_command_without_arguments_is_covered_by_the_rule_offered_for_it() {
+    assert_eq!(offered("ls"), ["bash(ls)", "bash"]);
+    assert_eq!(offered("git status"), ["bash(git *)", "bash(git status)", "bash"]);
+    for cmd in ["ls", "make", "git status"] {
+        for rule in offered(cmd) {
+            assert_eq!(decide_bash(&rule, "bash(nothing)", cmd), Decision::Allow, "{rule} {cmd}");
+        }
+    }
+    assert_eq!(decide_bash("bash(ls)", "bash(nothing)", "ls -R /"), Decision::Ask, "no wider than what it says");
+}
+
 #[test]
 fn persists_a_rule_keeping_the_file() {
     let d = tempfile::tempdir().unwrap();

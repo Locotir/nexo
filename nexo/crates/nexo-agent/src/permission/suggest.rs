@@ -49,11 +49,10 @@ pub fn suggested_rules(tool: &str, kind: ToolKind, args: &Value, cwd: &Path) -> 
     match (kind, target_of(kind, args)) {
         (ToolKind::Exec, Some(cmd)) => {
             let words: Vec<&str> = cmd.split_whitespace().collect();
-            if let Some(w) = words.first() {
-                out.push(format!("{tool}({w} *)"));
-            }
-            if words.len() >= 2 {
-                out.push(format!("{tool}({} {} *)", words[0], words[1]));
+            for n in 1..=words.len().min(2) {
+                // ` *` needs more text after it: nothing follows, so the rule is the command itself
+                let rest = if words.len() > n { " *" } else { "" };
+                out.push(format!("{tool}({}{rest})", words[..n].join(" ")));
             }
         }
         (ToolKind::Read | ToolKind::Write | ToolKind::Search, Some(p)) => {
