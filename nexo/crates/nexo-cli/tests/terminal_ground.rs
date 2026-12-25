@@ -376,6 +376,15 @@ fn tmux_is_asked_and_screen_which_answers_out_of_order_is_not() {
 }
 
 #[test]
+fn the_first_key_after_the_trust_question_is_not_lost() {
+    let mut s = Screen::asks_for_trust(&format!("{COLOUR}{END}"));
+    std::thread::sleep(Duration::from_millis(600));
+    s.trusts();
+    s.until("the interface", |s| s.matches("\x1b[?1049h").count() == 2);
+    s.draft_is("");
+}
+
+#[test]
 fn a_sigterm_while_the_terminal_is_asked_gives_it_back() {
     for project in ["", "work"] {
         let mut s = Screen::start_in(project, &[], &[]);
