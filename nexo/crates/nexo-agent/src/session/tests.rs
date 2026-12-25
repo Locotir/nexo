@@ -2080,6 +2080,27 @@ fn the_output_of_an_older_call_is_not_the_one_of_a_new_call_with_its_id() {
 }
 
 #[test]
+fn a_rewrite_does_not_put_an_older_output_behind_a_new_call_with_its_id() {
+    for printed in [None, Some("second")] {
+        let d = tempfile::tempdir().unwrap();
+        let mut s = answered(d.path(), &ToolOutput::ok("first"), "first");
+        let again = Part::tool_call("c1", "bash", serde_json::json!({"command": "ls"}));
+        // the call cannot be saved, so the close writes the whole file again, with the turn cut before its result
+        FAIL_WRITE.with(|v| v.set(true));
+        let missed = s.append(&Message::new(Role::Assistant, vec![again]));
+        FAIL_WRITE.with(|v| v.set(false));
+        assert!(missed.is_err());
+        if let Some(text) = printed {
+            s.hold_output("c1", &ToolOutput::ok(text));
+        }
+        s.release();
+        let back = Session::open_path(s.path()).unwrap();
+        assert_eq!(back.messages().len(), 4);
+        assert_eq!(back.outputs().get("c1").map(|o| o.content.as_str()), printed);
+    }
+}
+
+#[test]
 fn a_session_file_that_vanished_is_told_when_an_output_is_held_not_when_the_round_ends() {
     let d = tempfile::tempdir().unwrap();
     let mut s = Session::create_in(d.path(), Path::new("/p"), "mock", "m1").unwrap();

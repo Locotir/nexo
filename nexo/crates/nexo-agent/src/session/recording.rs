@@ -191,6 +191,11 @@ impl Session {
         self.stamps.push(ts.clone());
         self.marks.push(looped);
         self.meta.messages = self.messages.len();
+        // a new call with the id of an older one (some servers use an id again) has no output yet: the older one's
+        // must not be written behind it, nor taken for its answer
+        for (id, _, _) in m.tool_calls() {
+            self.outputs.remove(id);
+        }
         // the request that carries the stop line takes it
         if self.stop.as_deref().is_some_and(|l| m.text().starts_with(l)) {
             self.stop = None;
