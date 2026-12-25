@@ -416,39 +416,6 @@ fn chip_spans(
     out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn prefix_width_matches_allocated_unicode_prefixes() {
-        for row in ["ASCII", "世界", "👩‍💻🇪🇸", "e\u{301}", "a\r\nb"] {
-            for n in 0..=row.chars().count() + 1 {
-                assert_eq!(prefix_width(row, n), width(&row.chars().take(n).collect::<String>()));
-            }
-        }
-    }
-
-    #[test]
-    fn a_window_that_holds_the_cursor_row_does_not_scroll() {
-        // 20 rows in an 8-row box, the window on rows 12..20
-        assert_eq!(scroll_top(12, 18, 8, 20), 12, "Up inside the window leaves the text where it is");
-        assert_eq!(scroll_top(12, 12, 8, 20), 12, "the first visible row is inside too");
-        assert_eq!(scroll_top(12, 11, 8, 20), 11, "above the window it scrolls just enough");
-        assert_eq!(scroll_top(0, 8, 8, 20), 1, "below it, the cursor row lands on the last row");
-        assert_eq!(scroll_top(15, 3, 8, 6), 0, "a draft that shrank to fit goes back to the top");
-    }
-
-    #[test]
-    fn a_chip_split_over_two_rows_is_found_on_both() {
-        let label = "[Pasted text #1 +20 lines]";
-        let line = "x [Pasted text #1 +20 lines]".to_string();
-        let rows = vec!["x [Pasted text #1 ".to_string(), "+20 lines]".to_string()];
-        let spans = chip_spans(&[line], &[(0, 0), (0, 18)], &rows, label);
-        assert_eq!(spans, vec![(0, 2, 18), (1, 0, 10)]);
-    }
-}
-
 /// What the slash word a draft starts with is: a real command, one that does not exist, or not
 /// finished being typed (a prefix of a real one).
 #[derive(Debug, PartialEq)]
@@ -521,5 +488,38 @@ fn paint_command(f: &mut Frame, app: &mut App, editor: Rect) {
         if let Some(cell) = f.buffer_mut().cell_mut((editor.x + x as u16, editor.y)) {
             cell.set_style(Style::default().fg(c).add_modifier(Modifier::BOLD));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefix_width_matches_allocated_unicode_prefixes() {
+        for row in ["ASCII", "世界", "👩‍💻🇪🇸", "e\u{301}", "a\r\nb"] {
+            for n in 0..=row.chars().count() + 1 {
+                assert_eq!(prefix_width(row, n), width(&row.chars().take(n).collect::<String>()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_that_holds_the_cursor_row_does_not_scroll() {
+        // 20 rows in an 8-row box, the window on rows 12..20
+        assert_eq!(scroll_top(12, 18, 8, 20), 12, "Up inside the window leaves the text where it is");
+        assert_eq!(scroll_top(12, 12, 8, 20), 12, "the first visible row is inside too");
+        assert_eq!(scroll_top(12, 11, 8, 20), 11, "above the window it scrolls just enough");
+        assert_eq!(scroll_top(0, 8, 8, 20), 1, "below it, the cursor row lands on the last row");
+        assert_eq!(scroll_top(15, 3, 8, 6), 0, "a draft that shrank to fit goes back to the top");
+    }
+
+    #[test]
+    fn a_chip_split_over_two_rows_is_found_on_both() {
+        let label = "[Pasted text #1 +20 lines]";
+        let line = "x [Pasted text #1 +20 lines]".to_string();
+        let rows = vec!["x [Pasted text #1 ".to_string(), "+20 lines]".to_string()];
+        let spans = chip_spans(&[line], &[(0, 0), (0, 18)], &rows, label);
+        assert_eq!(spans, vec![(0, 2, 18), (1, 0, 10)]);
     }
 }

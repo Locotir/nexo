@@ -83,15 +83,15 @@ impl Totals {
     }
     /// Dollars per point of score (a point: 1% of one run); None without points.
     pub fn cost_per_point(&self) -> Option<f64> {
-        (self.score > 0.0).then(|| self.cost / (self.score * 100.0))
+        (self.score > 0.0).then_some(self.cost / (self.score * 100.0))
     }
     /// Dollars per solved run (every check passed), the failed runs' cost included; None without one.
     pub fn cost_per_solved(&self) -> Option<f64> {
-        (self.ok > 0).then(|| self.cost / self.ok as f64)
+        (self.ok > 0).then_some(self.cost / self.ok as f64)
     }
     /// Steps per solved run, the failed runs' steps included; None without one.
     pub fn steps_per_solved(&self) -> Option<f64> {
-        (self.ok > 0).then(|| self.steps as f64 / self.ok as f64)
+        (self.ok > 0).then_some(self.steps as f64 / self.ok as f64)
     }
 }
 
@@ -144,7 +144,7 @@ pub fn savings(records: &[Record], a: &str, b: &str) -> Option<(f64, u64, u64, u
     let common: Vec<&&str> = ta.keys().filter(|k| tb.contains_key(*k)).collect();
     let sa: u64 = common.iter().map(|k| ta[*k]).sum();
     let sb: u64 = common.iter().map(|k| tb[*k]).sum();
-    (sb > 0).then(|| (100.0 * (1.0 - sa as f64 / sb as f64), sa, sb, common.len()))
+    (sb > 0).then_some((100.0 * (1.0 - sa as f64 / sb as f64), sa, sb, common.len()))
 }
 
 /// The runs of `arm` on `task` the budget did not cut.

@@ -97,23 +97,6 @@ pub fn parse_goal_signal(text: &str, kind: Option<GoalSignalKind>) -> Option<Goa
         })
 }
 
-#[cfg(test)]
-mod goal_signal_tests {
-    use super::*;
-
-    #[test]
-    fn goal_signal_ranges_notes_and_hedges() {
-        let text = "Hello\n**GOAL WAIT: código**\nBye";
-        let signal = parse_goal_signal(text, None).unwrap();
-        assert_eq!(signal.kind, GoalSignalKind::Wait);
-        assert_eq!(&text[signal.line], "**GOAL WAIT: código**");
-        assert_eq!(signal.note, Some("código"));
-        assert!(parse_goal_signal("GOAL DONE — once ready", None).is_none());
-        assert!(parse_goal_signal("GOAL DONE\na\nb\nc", None).is_none());
-        assert_eq!(parse_goal_signal("GOAL DONE (42 green)", None).unwrap().note, Some("42 green"));
-    }
-}
-
 /// What the loop sends in the person's place to start a goal; the person's words follow it.
 pub const GOAL_SET_MARK: &str = "[goal set]";
 /// What the loop sends in the person's place to keep a goal going.
@@ -268,5 +251,22 @@ pub enum GoalState {
 impl GoalState {
     pub fn is_active(&self) -> bool {
         *self == GoalState::Active
+    }
+}
+
+#[cfg(test)]
+mod goal_signal_tests {
+    use super::*;
+
+    #[test]
+    fn goal_signal_ranges_notes_and_hedges() {
+        let text = "Hello\n**GOAL WAIT: código**\nBye";
+        let signal = parse_goal_signal(text, None).unwrap();
+        assert_eq!(signal.kind, GoalSignalKind::Wait);
+        assert_eq!(&text[signal.line], "**GOAL WAIT: código**");
+        assert_eq!(signal.note, Some("código"));
+        assert!(parse_goal_signal("GOAL DONE — once ready", None).is_none());
+        assert!(parse_goal_signal("GOAL DONE\na\nb\nc", None).is_none());
+        assert_eq!(parse_goal_signal("GOAL DONE (42 green)", None).unwrap().note, Some("42 green"));
     }
 }

@@ -258,7 +258,7 @@ pub fn spot(free: &[bool], cols: u16, rows: u16, ascii: bool) -> Option<Spot> {
     let (top, band) = (best.0 as f32, best.1 as f32);
     // the mark with its nodes is about 100 units tall for its 240 across
     let fit = ((band - 2.0) * dy * MARK_W / 100.0).min(w as f32 * dx * 0.55).min(MAX_W);
-    (fit >= MIN_W).then(|| Spot { x: w as f32 * dx / 2.0, y: (top + band * 0.45) * dy, w: fit })
+    (fit >= MIN_W).then_some(Spot { x: w as f32 * dx / 2.0, y: (top + band * 0.45) * dy, w: fit })
 }
 
 /// How far the ring goes: from the centre of the large mark to the farthest corner of a room `w` x `h` dots.
