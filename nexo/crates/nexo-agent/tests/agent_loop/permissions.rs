@@ -55,6 +55,27 @@ async fn a_wait_whose_command_is_allowed_offers_the_rule_for_its_condition() {
     r.stop().await;
 }
 
+/// `background` with `wait_until` runs nothing, so the person is not asked about it first.
+#[tokio::test]
+async fn a_background_command_with_a_condition_is_refused_without_a_question() {
+    let d = test_tmpdir().unwrap();
+    let args = json!({"command": "touch a.txt", "wait_until": "mkdir -p b", "background": true});
+    let client = Scripted::new(vec![Reply::Events(call("b1", "bash", args)), Reply::Events(text("done"))]);
+    let set = tools().with(Arc::new(nexo_tools::bash::Bash));
+    let mut r = start_with(client, config(PermissionMode::Ask), None, d.path(), set).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "go".into(), attachments: vec![] });
+    let evs = r.until(|e| matches!(e, AgentEvent::PermissionAsk { .. } | AgentEvent::TurnEnd { .. })).await;
+    assert!(!evs.iter().any(|e| matches!(e, AgentEvent::PermissionAsk { .. })), "asked about a call that never runs");
+    let said = evs.iter().find_map(|e| match e {
+        AgentEvent::ToolDone { output, .. } if output.is_error => Some(output.content.as_str()),
+        _ => None,
+    });
+    assert!(said.is_some_and(|s| s.contains("`wait_until` does not work with")), "{said:?}");
+    assert!(!d.path().join("a.txt").exists() && !d.path().join("b").exists());
+    r.stop().await;
+}
+
 #[tokio::test]
 async fn plan_mode_refuses_writes_until_the_plan_is_approved() {
     let d = test_tmpdir().unwrap();

@@ -131,7 +131,8 @@ impl Policy {
                 }
             }
         }
-        if ask {
+        // a call the tool refuses runs nothing: no question about it
+        if ask && !(tool == "bash" && nexo_tools::bash::refused_unasked(args).is_some()) {
             Decision::Ask
         } else {
             Decision::Allow

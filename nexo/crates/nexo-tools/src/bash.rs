@@ -94,14 +94,8 @@ impl Tool for Bash {
         let Some(command) = str_arg(&args, "command") else {
             return ToolOutput::error("bash: `command` is required");
         };
-        if bool_arg(&args, "background") && str_arg(&args, "wait_until").is_some() {
-            // nothing limits a job, so the wait it is told to make has a limit of its own
-            let cap = int_arg(&args, "timeout").unwrap_or(DEFAULT_TIMEOUT_S).clamp(1, MAX_TIMEOUT_S);
-            return ToolOutput::error(format!(
-                "bash: not run. `wait_until` does not work with `background: true`. Leave `background` out, or put the \
-                 wait in the command itself: `{}`",
-                wait_command(cfg!(target_os = "macos"), cap, "CONDITION", " && COMMAND")
-            ));
+        if let Some(why) = refused_unasked(&args) {
+            return ToolOutput::error(why);
         }
         if bool_arg(&args, "detach") {
             if !bool_arg(&args, "background") {
@@ -283,6 +277,21 @@ impl Tool for Bash {
         };
         ToolOutput { content, is_error, display, images: Vec::new() }
     }
+}
+
+/// Why a call is refused whatever the rules or the person say, so nobody is asked about it: a condition to wait for,
+/// together with a command in the background.
+pub fn refused_unasked(args: &Value) -> Option<String> {
+    if !bool_arg(args, "background") || str_arg(args, "wait_until").is_none() {
+        return None;
+    }
+    // nothing limits a job, so the wait it is told to make has a limit of its own
+    let cap = int_arg(args, "timeout").unwrap_or(DEFAULT_TIMEOUT_S).clamp(1, MAX_TIMEOUT_S);
+    Some(format!(
+        "bash: not run. `wait_until` does not work with `background: true`. Leave `background` out, or put the wait in \
+         the command itself: `{}`",
+        wait_command(cfg!(target_os = "macos"), cap, "CONDITION", " && COMMAND")
+    ))
 }
 
 /// The working folder when it no longer exists: why a command cannot start in it.
