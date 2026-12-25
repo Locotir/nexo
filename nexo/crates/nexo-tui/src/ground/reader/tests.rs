@@ -66,8 +66,36 @@ fn keys_are_the_ones_crossterm_makes() {
 }
 
 #[test]
+fn the_mouse_and_the_focus_are_the_ones_crossterm_makes() {
+    let none = KeyModifiers::NONE;
+    for (bytes, kind, column, row, modifiers) in [
+        ("\x1b[<0;10;12M", MouseEventKind::Down(MouseButton::Left), 9, 11, none),
+        ("\x1b[<0;10;12m", MouseEventKind::Up(MouseButton::Left), 9, 11, none),
+        ("\x1b[<34;1;300M", MouseEventKind::Drag(MouseButton::Right), 0, 299, none),
+        ("\x1b[<35;10;12M", MouseEventKind::Moved, 9, 11, none),
+        ("\x1b[<80;3;4M", MouseEventKind::ScrollUp, 2, 3, KeyModifiers::CONTROL),
+        ("\x1b[97;3;4M", MouseEventKind::ScrollDown, 2, 3, none),
+        ("\x1b[M #$", MouseEventKind::Down(MouseButton::Left), 2, 3, none),
+    ] {
+        let mouse = MouseEvent { kind, column, row, modifiers };
+        assert_eq!(heard(bytes), [Heard::Typed(Event::Mouse(mouse))], "{bytes:?}");
+    }
+    assert_eq!(heard("\x1b[I\x1b[O"), [Heard::Typed(Event::FocusGained), Heard::Typed(Event::FocusLost)]);
+    assert_eq!(heard("\x1b[[B"), [typed(KeyCode::F(2))]);
+}
+
+#[test]
+fn what_was_read_is_handed_on_when_the_reading_stops() {
+    let mut r = Reader::on(-1, None);
+    "\x1b[200~half".bytes().for_each(|b| r.take(b, true));
+    assert_eq!(r.give_up(), Some(Event::Paste("half".into())));
+    r.take(b'a', true);
+    assert_eq!(r.rest(), [Event::Key(KeyCode::Char('a').into())]);
+}
+
+#[test]
 fn a_sequence_nexo_does_not_know_is_never_typed() {
-    for bytes in ["\x1b[<35;10;12M", "\x1b[99;5u", "\x1b[?997;1n", "\x1b[I"] {
+    for bytes in ["\x1b[<35;10M", "\x1b[99;5u", "\x1b[?997;1n", "\x1b[<0;0;4M"] {
         assert_eq!(heard(bytes), [], "{bytes:?}");
     }
     let long = format!("\x1b]11;{}", "1".repeat(LONGEST + 1));

@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::os::fd::{AsRawFd, RawFd};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
 use super::Rgb;
 
@@ -43,6 +43,10 @@ pub(super) struct Reader {
     got: Vec<u8>,
     last: Instant,
     ready: VecDeque<Heard>,
+    /// When the terminal was asked.
+    pub(super) asked: Instant,
+    /// The end marks still to come.
+    pub(super) ends: u8,
 }
 
 impl Reader {
@@ -57,7 +61,14 @@ impl Reader {
     }
 
     pub(super) fn on(fd: RawFd, tty: Option<std::fs::File>) -> Reader {
-        Reader { fd, _tty: tty, got: Vec::new(), last: Instant::now(), ready: VecDeque::new() }
+        let now = Instant::now();
+        let (got, ready) = (Vec::new(), VecDeque::new());
+        Reader { fd, _tty: tty, got, last: now, ready, asked: now, ends: 1 }
+    }
+
+    /// Whether every answer has come, and all that was read is handed on.
+    pub(super) fn done(&self) -> bool {
+        self.ends == 0 && self.ready.is_empty()
     }
 
     /// Whether what came last is not whole: it may be the start of an answer.
@@ -65,11 +76,21 @@ impl Reader {
         !self.got.is_empty()
     }
 
+    /// What was read and not handed on.
+    pub(super) fn rest(&mut self) -> Vec<Event> {
+        let typed = |h| if let Heard::Typed(e) = h { Some(e) } else { None };
+        self.ready.drain(..).filter_map(typed).collect()
+    }
+
     /// No answer comes any more: the key that looked like the start of one.
     pub(super) fn give_up(&mut self) -> Option<Event> {
         let key = match std::mem::take(&mut self.got)[..] {
             [ESC] => KeyCode::Esc.into(),
             [ESC, c @ (b'[' | b']' | b'O')] => KeyEvent::new(KeyCode::Char(c as char), KeyModifiers::ALT),
+            // a paste whose end never came
+            [ESC, b'[', b'2', b'0', b'0', b'~', ref text @ ..] => {
+                return Some(Event::Paste(String::from_utf8_lossy(text).into_owned()));
+            }
             _ => return None,
         };
         Some(Event::Key(key))
@@ -77,12 +98,23 @@ impl Reader {
 
     /// The next thing the terminal sent, one byte at a time: what follows the end of the answers is left for crossterm.
     pub(super) fn next(&mut self, until: Instant) -> Heard {
+        let heard = self.hear(until);
+        if heard == Heard::End {
+            self.ends = self.ends.saturating_sub(1);
+        }
+        heard
+    }
+
+    fn hear(&mut self, until: Instant) -> Heard {
         loop {
             if let Some(h) = self.ready.pop_front() {
                 return h;
             }
-            let left = until.saturating_duration_since(Instant::now());
-            if !crate::terminal::readable_within(self.fd, if self.got.is_empty() { left } else { PAUSE }) {
+            let mut left = until.saturating_duration_since(Instant::now());
+            if self.in_answer() {
+                left = left.max(PAUSE.saturating_sub(self.last.elapsed()));
+            }
+            if !crate::terminal::readable_within(self.fd, left) {
                 return Heard::Quiet;
             }
             let mut byte = 0u8;
@@ -147,7 +179,7 @@ fn parse(got: &[u8]) -> Parsed {
     }
 }
 
-/// `ESC [` and `rest`: an answer, an arrow or another named key, or a paste between its marks.
+/// `ESC [` and `rest`: an answer, an arrow or another named key, the mouse, the focus, or a paste between its marks.
 fn csi(rest: &[u8]) -> Parsed {
     const MARK: &[u8] = b"200~";
     if let Some(text) = rest.strip_prefix(MARK) {
@@ -156,15 +188,65 @@ fn csi(rest: &[u8]) -> Parsed {
             None => Parsed::More,
         };
     }
+    // the oldest way to tell the mouse, and the first function keys of the Linux console: more follows the letter
+    match *rest {
+        [b'M'] | [b'M', _] | [b'M', _, _] | [b'['] => return Parsed::More,
+        [b'M', button, x, y] => {
+            let [button, x, y] = [button, x, y].map(|v| u16::from(v.saturating_sub(32)));
+            return Parsed::Whole(mouse([button, x, y], false).map(Heard::Typed));
+        }
+        [b'[', f @ b'A'..=b'E'] => return Parsed::Whole(Some(typed(KeyCode::F(f - b'A' + 1)))),
+        _ => {}
+    }
     let Some((last, params)) = rest.split_last() else { return Parsed::More };
     match (last, params) {
         (0x20..=0x3f, _) => Parsed::More,
+        (b'M' | b'm', [b'<', p @ ..]) => {
+            Parsed::Whole(numbers(p).and_then(|n| mouse(n, *last == b'm')).map(Heard::Typed))
+        }
+        (b'M', p) => {
+            let sent = numbers(p).and_then(|[b, x, y]| mouse([b.checked_sub(32)?, x, y], false));
+            Parsed::Whole(sent.map(Heard::Typed))
+        }
+        (b'I', []) => Parsed::Whole(Some(Heard::Typed(Event::FocusGained))),
+        (b'O', []) => Parsed::Whole(Some(Heard::Typed(Event::FocusLost))),
         (b'c', [b'?', ..]) => Parsed::Whole(Some(Heard::End)),
         (b'u', [b'?', ..]) => Parsed::Whole(Some(Heard::Keyboard)),
         (0x40..=0x7e, _) => Parsed::Whole(key(params, *last).map(Heard::Typed)),
         // a control character: the sequence was cut off
         _ => Parsed::Then(None, 1),
     }
+}
+
+fn numbers(params: &[u8]) -> Option<[u16; 3]> {
+    let all: Vec<u16> = std::str::from_utf8(params).ok()?.split(';').map_while(|p| p.parse().ok()).collect();
+    all.try_into().ok()
+}
+
+/// The mouse as crossterm tells it: the button with what is held, the column and the row, both from 1.
+fn mouse([button, x, y]: [u16; 3], up: bool) -> Option<Event> {
+    let which = match button & 3 {
+        0 => MouseButton::Left,
+        1 => MouseButton::Middle,
+        _ => MouseButton::Right,
+    };
+    let kind = match ((button & 3) | ((button & 0xc0) >> 4), button & 0x20 != 0) {
+        (0..=2, false) if up => MouseEventKind::Up(which),
+        (0..=2, false) => MouseEventKind::Down(which),
+        (0..=2, true) => MouseEventKind::Drag(which),
+        (3, false) => MouseEventKind::Up(MouseButton::Left),
+        (3..=5, true) => MouseEventKind::Moved,
+        (4, false) => MouseEventKind::ScrollUp,
+        (5, false) => MouseEventKind::ScrollDown,
+        (6, false) => MouseEventKind::ScrollLeft,
+        (7, false) => MouseEventKind::ScrollRight,
+        _ => return None,
+    };
+    let mut modifiers = KeyModifiers::NONE;
+    for (bit, m) in [(4, KeyModifiers::SHIFT), (8, KeyModifiers::ALT), (16, KeyModifiers::CONTROL)] {
+        modifiers.set(m, button & bit != 0);
+    }
+    Some(Event::Mouse(MouseEvent { kind, column: x.checked_sub(1)?, row: y.checked_sub(1)?, modifiers }))
 }
 
 /// `ESC ]` and `rest`: the background, or Alt+] and what was typed after it.

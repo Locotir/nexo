@@ -251,6 +251,24 @@ fn a_late_answer_is_taken_out_and_the_keys_around_it_stay() {
     assert!(!s.seen.contains("48;2;43;44;38"));
 }
 
+/// Over a connection of 300 ms the start does not wait for the answer: it is taken out when it comes.
+#[test]
+fn an_answer_over_a_slow_connection_types_nothing_and_takes_no_key_with_it() {
+    for at in [0, 1, 2, 5] {
+        let mut s = Screen::start(&[], &[]);
+        s.until("the first question", |s| s.contains(KEYBOARD));
+        s.until("the first frame", |s| s.contains("nexo"));
+        s.types(&["a", "\x1b[200~b c\x1b[201~"]);
+        s.send(&END[..at]);
+        std::thread::sleep(Duration::from_millis(120));
+        s.send(&END[at..]);
+        s.types(&["d"]);
+        s.draft_is("abcd");
+        s.no_answer_was_typed();
+        assert!(!s.seen.contains("]11;?"), "cut at {at}: too slow to be asked for its background");
+    }
+}
+
 #[test]
 fn an_answer_on_its_way_when_nexo_ends_does_not_reach_the_shell() {
     let mut s = Screen::asked();
