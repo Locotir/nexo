@@ -30,6 +30,10 @@ dates; newest first.
 - Versioned releases from `vX.Y.Z` tags, with a Homebrew formula, a Scoop manifest, WinGet manifests and `cargo binstall --git` metadata; Windows signing and macOS notarization run when their secrets exist.
 
 ### Changed
+- The permission card says how long each key holds: `[a] this session`, while `A` saves the first rule in the project. The keys do what they did; `[a]` is not shown for a call that no rule can cover, as that is allowed only once.
+- The condition of `bash` with `wait_until` is judged by the permission rules and shown on the card, like the command it holds back. A condition that only looks (`[ -e FILE ]`, `test`, `grep -q`) asks for nothing more; for any other the card offers its rule. A plain `[` or `test` command counts as a read.
+- `bash` refuses `wait_until` together with `background: true`; it used to start the command at once and ignore the condition.
+- The review of background commands (`job_review`) judges a command by its new output and by the request that started it, never by its silence. `nexo -p` therefore waits without end for a job that hangs in silence, and names it on stderr; run it under `timeout` where that matters.
 - An active goal survives a failure that passes by itself: after a network cut, a busy or failing provider or a login not renewed yet it asks the same request again (30 s to 15 min between tries, 12 tries), and after the limit of a subscription login it goes on when the plan renews (3 times in a row at most). The goal shows the reason and the hour; Esc, `/goal pause` or a message ends the wait. A plan that is reset ahead of its hour ends the wait too. With a key billed per token, the goal does not repeat a request the provider may have billed and a limit of more than 15 minutes is not waited for; `nexo -p` is as before, and `[agent] goal_retry = false` turns it off.
 - `/jobs` names each job by what it does: the description of the call that started it, or the useful part of its command. A row says how a job stands with its mark and a word only where the mark is not enough (`exit 1`, `stopped`); the command and the whole reason are under the list. `c` in the list copies the command, `y` the output.
 - Opening a long session whose context has to be counted again is much faster (a 630 MB session on Linux: 18 s instead of 73 s), and the saved count is kept across releases that change neither the curator nor a library.
@@ -51,6 +55,9 @@ dates; newest first.
 - Codex `ultra` effort is used when asked, and an effort the model does not take is reported instead of silently lowered.
 
 ### Fixed
+- The rule offered with "allow always" covers the command it is offered for: a command without arguments and a line of several commands were asked about again. A line no pattern can cover is offered word for word, and its rule tells spaces inside quotes apart.
+- A `wait_until` shows what its condition answered, and a message of yours ends the wait.
+- A background command that ends and leaves a process running says under which job it goes on, and that process is shown as `ended`, not as failed, when it stops.
 - A stored login (Claude, ChatGPT, xAI) whose renewal fails for a moment no longer ends the turn, pauses the goal or stops the sub-agents: nexo waits, says so and asks again, within the usual retries. The login is renewed five minutes before its token expires, and the token is used while it still works.
 - A PC that wakes from sleep before its network no longer loses the request or its sub-agents: nexo asks again for at least 31 s, and for a minute in a sub-agent, when no connection could be made. A login token that ended meanwhile is renewed before the next try.
 - A renewed login that cannot be saved, as on a full disk, is kept and used while nexo runs, with a warning, instead of "the login has ended" at the next request. A login of an MCP server that is renewed while Esc is pressed is saved too.

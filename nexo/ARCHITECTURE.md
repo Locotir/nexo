@@ -424,8 +424,9 @@ beside the name: `/resume  (sessions)`), then fuzzy matches, ties in the
 table's order; Tab completes to the primary name.
 
 Modals (centered, `Esc` closes): permission (summary, the detail scrollable,
-buttons `[y] allow  [a] always  [n] deny`, the suggested rules listed with
-`1..9` to adopt one); model picker; session picker; rewind picker; theme
+buttons `[y] allow  [a] this session  [n] deny`, without `[a]` when there is no
+rule to offer; the suggested rules listed with `1..9` to adopt one, `A` saves
+the first in the project); model picker; session picker; rewind picker; theme
 picker (previews as you move, restores on Esc); help. A modal takes the keys
 and the mouse until it closes.
 
