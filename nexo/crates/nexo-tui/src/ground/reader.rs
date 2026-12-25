@@ -42,7 +42,7 @@ pub(super) struct Reader {
     _tty: Option<std::fs::File>,
     /// A sequence that is not whole yet, and when its last byte came.
     got: Vec<u8>,
-    last: Instant,
+    pub(super) last: Instant,
     ready: VecDeque<Heard>,
     /// When the terminal was asked.
     pub(super) asked: Instant,
@@ -54,6 +54,8 @@ pub(super) struct Reader {
     pub(super) limit: Option<Instant>,
     /// Asks for one more end mark. Not when there is a limit: nobody would be there to read the answer.
     pub(super) ask_end: Option<Box<dyn FnMut() + Send>>,
+    /// It did ask, so the answer comes however long ago the start was.
+    pub(super) asked_again: bool,
 }
 
 impl Reader {
@@ -76,8 +78,9 @@ impl Reader {
 
     pub(super) fn on(fd: RawFd, tty: Option<std::fs::File>) -> Reader {
         let now = Instant::now();
-        let (got, ready) = (Vec::new(), VecDeque::new());
-        Reader { fd, _tty: tty, got, last: now, ready, asked: now, ends: 1, colour: false, limit: None, ask_end: None }
+        let (got, ready, limit, ask_end) = (Vec::new(), VecDeque::new(), None, None);
+        let (ends, colour, asked_again) = (1, false, false);
+        Reader { fd, _tty: tty, got, last: now, ready, asked: now, ends, colour, limit, ask_end, asked_again }
     }
 
     /// Whether every answer has come, and all that was read is handed on.
@@ -138,7 +141,7 @@ impl Reader {
                     left = left.min(wait);
                     if wait.is_zero() {
                         ask();
-                        self.ends = 1;
+                        (self.ends, self.asked_again) = (1, true);
                         continue;
                     }
                 }

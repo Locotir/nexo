@@ -77,6 +77,8 @@ mod asking {
     const LATE: Duration = Duration::from_secs(5);
     /// A nexo that ends this long after the question does not wait for an answer.
     const ENDING: Duration = Duration::from_secs(3);
+    /// Nor longer than this for a colour once the end mark has come: only a few terminals send it after that.
+    const AFTER: Duration = Duration::from_millis(100);
     /// Keys closer than this are one burst, as for the run loop (`Keys::paste_batch`).
     const BURST: Duration = Duration::from_millis(8);
 
@@ -86,6 +88,8 @@ mod asking {
     /// An answer that is still to come: the thread of the keys reads through it, and crossterm not before its end.
     static OWED: AtomicBool = AtomicBool::new(false);
     static READER: Mutex<Option<Reader>> = Mutex::new(None);
+    /// `settle` reads: the thread of the keys stops.
+    static LEAVING: AtomicBool = AtomicBool::new(false);
     /// Typed when the one who asked for the keys had gone (the question about trust): for the next one.
     static LEFT: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 
@@ -182,6 +186,9 @@ mod asking {
         let size = || crossterm::terminal::window_size().ok().map(|s| (s.columns, s.rows));
         let mut seen = size();
         while owed() {
+            if LEAVING.load(Ordering::Acquire) {
+                return false;
+            }
             if paused.load(Ordering::Acquire) {
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
@@ -189,7 +196,7 @@ mod asking {
             let mut held = lock(&READER);
             let Some(reader) = held.as_mut() else { break };
             let mut keys = take_left();
-            let heard = reader.next(Instant::now() + Duration::from_millis(250));
+            let heard = reader.next(Instant::now() + AFTER);
             // never in the middle of a paste or of an answer, unless it stopped there
             let stops = heard == Heard::Quiet || !reader.in_answer();
             let end = heard == Heard::Gone || reader.done() || (stops && reader.asked.elapsed() >= LATE);
@@ -223,16 +230,26 @@ mod asking {
     }
 
     /// Before the terminal goes back to the shell: a moment for an answer still to come, or the shell would get it.
-    /// It reads by itself when the thread of the keys does not.
+    /// It reads by itself, and the thread of the keys no more.
     pub(crate) fn settle() {
-        let until = Instant::now() + SECOND;
+        LEAVING.store(true, Ordering::Release);
+        read_what_comes();
+        LEAVING.store(false, Ordering::Release);
+    }
+
+    fn read_what_comes() {
+        let start = Instant::now();
+        let until = start + SECOND;
         while owed() && Instant::now() < until {
             let Ok(mut held) = READER.try_lock() else {
                 std::thread::sleep(Duration::from_millis(10));
                 continue;
             };
             let Some(reader) = held.as_mut() else { return };
-            let until = until.min(reader.asked + ENDING);
+            let mut until = if reader.asked_again { until } else { until.min(reader.asked + ENDING) };
+            if reader.ends == 0 && !reader.in_answer() {
+                until = until.min(start.max(reader.last) + AFTER);
+            }
             if Instant::now() >= until {
                 return;
             }
@@ -348,6 +365,40 @@ mod asking {
             *lock(&READER) = None;
             OWED.store(false, Ordering::Release);
             lock(&LEFT).clear();
+        }
+    }
+
+    /// Once the end mark has come nexo ends soon, though the thread of the keys reads; before that it waits.
+    #[cfg(test)]
+    #[test]
+    fn the_end_waits_for_the_end_mark_and_hardly_for_a_colour_after_it() {
+        use std::os::fd::AsRawFd;
+        let _one = lock(&ONE_AT_A_TIME);
+        for ends in [0, 1] {
+            let (mut terminal, nexo) = std::os::unix::net::UnixStream::pair().unwrap();
+            let mut reader = Reader::on(nexo.as_raw_fd(), None);
+            (reader.ends, reader.colour) = (ends, true);
+            *lock(&READER) = Some(reader);
+            OWED.store(true, Ordering::Release);
+            let keys = std::thread::spawn(|| finish(&AtomicBool::new(false), |_| true));
+            let answers = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(400));
+                if ends == 1 {
+                    terminal.write_all(b"\x1b]11;rgb:1/1/1\x07\x1b[?62;22c").unwrap();
+                }
+                terminal
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            let start = Instant::now();
+            settle();
+            let took = start.elapsed();
+            assert_eq!(owed(), ends == 0, "the answer was taken when it was to come");
+            assert!(ends == 1 || took < Duration::from_millis(600), "{took:?}");
+            let _terminal = answers.join().unwrap();
+            // a thread that did not see the end of nexo ends here
+            OWED.store(false, Ordering::Release);
+            keys.join().unwrap();
+            *lock(&READER) = None;
         }
     }
 
