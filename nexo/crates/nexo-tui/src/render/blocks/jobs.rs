@@ -42,7 +42,7 @@ pub(super) fn parse_job_row(line: &str) -> Option<JobRow<'_>> {
         } else {
             let i = d?;
             let how = rest[i + 7..].strip_suffix(')')?;
-            (&rest[..i], how.to_string(), how == "exit 0" || how == "reported")
+            (&rest[..i], how.to_string(), how == "exit 0" || how.starts_with("exit 0; ") || how == "reported")
         }
     };
     let shell = what.starts_with('`') && what.ends_with('`');
@@ -270,6 +270,13 @@ pub(super) fn job_card(text: &str, w: usize, theme: &Theme) -> Vec<Line<'static>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_job_that_left_a_process_running_went_well_and_says_so() {
+        let row = "- job 1 `serve & echo up` done (exit 0; what it started runs on as job 2) after 10 ms, 1 lines of output";
+        let r = parse_job_row(row).unwrap();
+        assert!(r.ok && !r.brief && r.facts.contains("runs on as job 2") && !r.facts.contains("failed"), "{}", r.facts);
+    }
 
     #[test]
     fn stopped_job_is_dim_not_failed() {

@@ -799,6 +799,9 @@ async fn what_a_background_command_leaves_running_is_a_job_of_its_own() {
     let said = c.jobs.read(1, Duration::from_secs(5), &CancellationToken::new()).await.unwrap().new;
     let pgid = said.lines().find_map(|l| l.strip_prefix("group ")?.trim().parse().ok()).unwrap();
     assert!(group_alive(pgid) && said.contains("background job 2"), "{said}");
+    // the end of the first job does not read as the end of all of it
+    let note = c.jobs.note_ended(&[c.jobs.get(1).unwrap()]);
+    assert!(note.contains("done (exit 0; what it started runs on as job 2)"), "{note}");
     assert!(c.jobs.kill(held[0]));
     assert!(group_ends(pgid).await);
 }

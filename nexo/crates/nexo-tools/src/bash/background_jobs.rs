@@ -13,17 +13,19 @@ pub(super) fn background(command: &str, ctx: &ToolContext) -> ToolOutput {
             run_command_logged(&line, &cwd, None, &cancel, Some(&tmp), |l| job.line(l), None, started).await;
         job.set_group(0);
         // the shell is over, but not what it started (`server & echo ok`): a job too, so it can be seen and stopped
+        let mut left = String::new();
         match held.map(|h| (h, jobs.upgrade())) {
             Some((held, Some(jobs))) => {
                 let (id, _) = hold_as_job(&line, &jobs, held);
                 job.line(&format!("[a process it started still holds its output; it now runs as background job {id}]"));
+                left = format!("; what it started runs on as job {id}");
             }
             // the session ended meanwhile: nothing would stop it any more
             Some((held, None)) => kill_group(Some(held.pgid)),
             None => {}
         }
         match end {
-            End::Exited(c) => job.finish(c == 0, format!("exit {c}")),
+            End::Exited(c) => job.finish(c == 0, format!("exit {c}{left}")),
             End::Signalled(n) => job.finish(false, signal_words(n)),
             End::Lost(e) => {
                 let said = format!("waiting for it failed: {e}; its exit status is not known");
