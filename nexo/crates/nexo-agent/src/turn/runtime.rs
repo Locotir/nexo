@@ -199,6 +199,7 @@ impl Runtime {
             session,
             prefix,
             history,
+            lines: Default::default(),
             policy,
             fit_view: None,
             last_view: (0, 0),

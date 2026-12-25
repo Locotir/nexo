@@ -4,12 +4,15 @@ use super::*;
 
 pub(in crate::turn) async fn run_turn(state: Shared, cancel: CancellationToken) -> TurnEnd {
     let (events, max_turns, guard, stale_guard, guard_answer, turn_no, mut known, ck_on, mut ck, mut known_ck, alone) = {
-        let st = state.lock().await;
+        let mut guard = state.lock().await;
+        let st = &mut *guard;
         let a = &st.config.agent;
         let ck_on = a.on_limit == OnLimit::Checkpoint && a.max_checkpoints != Some(0);
         // the output lines the session has already brought (`agent.stale_guard`, and the checkpoints' progress)
-        let known = crate::cpu::run(|| if a.stale_guard > 0 { known_lines(&st.history) } else { HashSet::new() });
-        let known_ck = crate::cpu::run(|| if ck_on { known_numberless(&st.history) } else { HashSet::new() });
+        let (history, lines) = (&st.history, &mut st.lines);
+        let known =
+            crate::cpu::run(|| if a.stale_guard > 0 { lines.plain.of(history, false) } else { Known::default() });
+        let known_ck = crate::cpu::run(|| if ck_on { lines.numberless.of(history, true) } else { Known::default() });
         let mark = checkpoint::Mark { writes: st.checkpoints.len(), wrote: 0, fresh: 0, todo: 0 };
         let todo = checkpoint::todo_of(&st.history[st.turn_start.min(st.history.len())..]);
         let mark = checkpoint::Mark { todo: todo.as_ref().map_or(0, |t| t.hash), ..mark };

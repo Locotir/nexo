@@ -18,6 +18,8 @@ pub(super) struct State {
     /// What the session sends before its messages, fixed for its life (see `prefix.rs`).
     pub(super) prefix: crate::session::Prefix,
     pub(super) history: crate::history::History,
+    /// The output lines of `history`, for the guards of a turn (see `guards.rs`).
+    pub(super) lines: SessionLines,
     pub(super) policy: Box<dyn ContextPolicy>,
     /// The curator that builds a request the session's own policy left over the window (see `window_fit.rs`): made
     /// the first time one is, and kept so each later one converts only the messages that changed.

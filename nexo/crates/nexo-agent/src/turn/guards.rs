@@ -204,7 +204,7 @@ pub(super) fn round_hash(asked: &[(String, String)], results: &[Part]) -> u64 {
 /// Puts the output lines of `parts` among the `known` ones and says whether any was not there yet, or None
 /// when there was no line (`agent.stale_guard`). A line counts trimmed and from four characters on: blank
 /// lines, braces and short markers come back in any output and tell nothing of what it brought.
-pub(super) fn fresh_lines(known: &mut HashSet<u64>, parts: &[Part]) -> Option<bool> {
+pub(super) fn fresh_lines(known: &mut Known, parts: &[Part]) -> Option<bool> {
     match fresh_count(known, parts, false) {
         (0, _) => None,
         (_, new) => Some(new > 0),
@@ -213,7 +213,7 @@ pub(super) fn fresh_lines(known: &mut HashSet<u64>, parts: &[Part]) -> Option<bo
 
 /// [`fresh_lines`] as numbers: the lines counted and how many of them were new. With `norm` a line counts
 /// with its digit runs read as one mark, so a clock, a counter or a pid does not make an old line new.
-pub(super) fn fresh_count(known: &mut HashSet<u64>, parts: &[Part], norm: bool) -> (usize, usize) {
+pub(super) fn fresh_count(known: &mut Known, parts: &[Part], norm: bool) -> (usize, usize) {
     fresh_count_in(known, None, parts, norm)
 }
 
@@ -221,13 +221,24 @@ pub(super) fn fresh_count(known: &mut HashSet<u64>, parts: &[Part], norm: bool) 
 /// line the session knows but the view did not hold counts as new, since the model had not seen it. A re-read or
 /// a `recall` of what the curator dropped is the model getting its working set back, not a round that stalled.
 pub(super) fn fresh_count_in(
-    known: &mut HashSet<u64>,
-    mut shown: Option<&mut HashSet<u64>>,
+    known: &mut Known,
+    mut shown: Option<&mut Known>,
     parts: &[Part],
     norm: bool,
 ) -> (usize, usize) {
-    use std::hash::{Hash, Hasher};
     let (mut lines, mut fresh) = (0, 0);
+    each_line(parts, norm, |h| {
+        lines += 1;
+        let new = known.insert(h);
+        let unseen = shown.as_deref_mut().is_some_and(|s| s.insert(h));
+        fresh += usize::from(new || unseen);
+    });
+    (lines, fresh)
+}
+
+/// Calls `f` with the hash of each output line of `parts` that counts.
+fn each_line(parts: &[Part], norm: bool, mut f: impl FnMut(u64)) {
+    use std::hash::{Hash, Hasher};
     for p in parts {
         if let Part::ToolResult { content, .. } = p {
             for line in content.iter().filter_map(Part::as_text).flat_map(str::lines) {
@@ -239,16 +250,63 @@ pub(super) fn fresh_count_in(
                     } else {
                         line.hash(&mut h);
                     }
-                    let h = h.finish();
-                    lines += 1;
-                    let new = known.insert(h);
-                    let unseen = shown.as_deref_mut().is_some_and(|s| s.insert(h));
-                    fresh += usize::from(new || unseen);
+                    f(h.finish());
                 }
             }
         }
     }
-    (lines, fresh)
+}
+
+/// The output lines a turn knows: those the conversation had when it began, shared with the session, and its own.
+#[derive(Default)]
+pub(super) struct Known {
+    before: Arc<HashSet<u64>>,
+    since: HashSet<u64>,
+}
+
+impl Known {
+    /// Whether `line` was not known yet.
+    fn insert(&mut self, line: u64) -> bool {
+        !self.before.contains(&line) && self.since.insert(line)
+    }
+}
+
+/// The output lines of the session's history, kept from one turn to the next: a turn reads only the messages added
+/// since the last. They are read again from the start once the history changed in any way other than appends (a
+/// rewind, a compaction, a repair, another session in its place), which gives it another version. The model in use
+/// has no part in them.
+#[derive(Default)]
+pub(super) struct Lines {
+    version: u64,
+    read: usize,
+    lines: Arc<HashSet<u64>>,
+}
+
+impl Lines {
+    /// The lines of `history` as it is now; `norm` is the same for every call on one `Lines`.
+    pub(super) fn of(&mut self, history: &crate::history::History, norm: bool) -> Known {
+        if self.version != history.version() || self.read > history.len() {
+            *self = Lines { version: history.version(), ..Default::default() };
+        }
+        if self.read < history.len() {
+            // the turn that shared them last is over, so nothing is copied
+            let lines = Arc::make_mut(&mut self.lines);
+            for m in &history[self.read..] {
+                each_line(&m.content, norm, |h| {
+                    lines.insert(h);
+                });
+            }
+            self.read = history.len();
+        }
+        Known { before: Arc::clone(&self.lines), since: HashSet::new() }
+    }
+}
+
+/// What [`Lines`] keeps for the two readers of it: `agent.stale_guard`, and the checkpoints, which leave digits aside.
+#[derive(Default)]
+pub(super) struct SessionLines {
+    pub(super) plain: Lines,
+    pub(super) numberless: Lines,
 }
 
 /// `line` with each run of digits turned into one `#`.
@@ -266,19 +324,10 @@ pub(super) fn numberless(line: &str) -> String {
     out
 }
 
-/// The lines a conversation has brought, digits aside: what the checkpoints call new.
-pub(super) fn known_numberless(history: &[Message]) -> HashSet<u64> {
-    let mut known = HashSet::new();
-    for m in history {
-        let _ = fresh_count(&mut known, &m.content, true);
-    }
-    known
-}
-
-/// The output lines a conversation has already brought, as `fresh_lines` counts them.
-pub(super) fn known_lines(history: &[Message]) -> HashSet<u64> {
-    let mut known = HashSet::new();
-    for m in history {
+/// The output lines of `messages`, as `fresh_lines` counts them.
+pub(super) fn known_lines(messages: &[Message]) -> Known {
+    let mut known = Known::default();
+    for m in messages {
         let _ = fresh_lines(&mut known, &m.content);
     }
     known
@@ -294,4 +343,55 @@ pub(super) fn looping(rounds: &[u64], times: u32) -> Option<usize> {
         return None;
     }
     (1..=n / t).find(|&p| (1..t).all(|k| (0..p).all(|i| rounds[n - 1 - i] == rounds[n - 1 - i - k * p])))
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    /// The lines kept from turn to turn are those a turn that reads the whole history finds, after every change of it.
+    #[test]
+    fn the_lines_of_a_session_are_kept_until_its_history_is_rewritten() {
+        use crate::history::History;
+        let out =
+            |n: usize| Message::tool_results(vec![Part::tool_result("c", format!("line {n}\nrow of {n}"), false)]);
+        let mut lines = SessionLines::default();
+        let check = |what: &str, lines: &mut SessionLines, h: &History| {
+            let mut again = SessionLines::default();
+            for (kept, whole) in [
+                (lines.plain.of(h, false), again.plain.of(h, false)),
+                (lines.numberless.of(h, true), again.numberless.of(h, true)),
+            ] {
+                assert_eq!(kept.before, whole.before, "{what}");
+            }
+            assert_eq!(*lines.plain.lines, known_lines(h).since, "{what}");
+            assert_eq!(lines.plain.read, h.len(), "{what}");
+        };
+        let mut h = History::default();
+        check("a new session", &mut lines, &h);
+        (0..6).for_each(|n| h.push(out(n)));
+        check("appends", &mut lines, &h);
+        // what a turn saw itself stays its own: the session has it only once it is in the history
+        let mut turn = lines.plain.of(&h, false);
+        assert_eq!(fresh_lines(&mut turn, &out(3).content), Some(false));
+        assert_eq!(fresh_lines(&mut turn, &out(77).content), Some(true));
+        assert_eq!(fresh_lines(&mut turn, &out(77).content), Some(false));
+        // a sub-agent or a turn that still holds the old ones is not changed by the next read
+        h.push(out(6));
+        check("an append while a turn holds them", &mut lines, &h);
+        assert!(turn.before.len() < lines.plain.lines.len());
+        h.truncate(3);
+        check("a rewind", &mut lines, &h);
+        (20..28).for_each(|n| h.push(out(n)));
+        check("a rewind and more messages than before it", &mut lines, &h);
+        h.edit(|m| m[1] = out(300));
+        check("an edit of the same length", &mut lines, &h);
+        h.replace(vec![Message::user("summary"), out(27)]);
+        check("a compaction", &mut lines, &h);
+        // a resumed or a forked session comes in as shared messages, here as many as were read
+        h.replace_shared(Arc::new(vec![out(40), out(41)]));
+        check("a resume or a fork", &mut lines, &h);
+        h.clear();
+        check("a cleared session", &mut lines, &h);
+    }
 }
