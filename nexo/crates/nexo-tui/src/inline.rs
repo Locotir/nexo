@@ -84,10 +84,12 @@ pub fn flush<B: Backend>(terminal: &mut Terminal<B>, app: &mut App) -> anyhow::R
     }
     // chunks that fit the part of the terminal above the live zone
     let chunk = size.height.saturating_sub(crate::terminal::live_rows(size.height)).max(1) as usize;
+    let theme = app.theme.clone();
     for part in rows.chunks(chunk) {
         let part = part.to_vec();
         terminal.insert_before(part.len() as u16, |buf| {
             Paragraph::new(part).render(buf.area, buf);
+            theme.fit_rows(buf);
             crate::ui::scrub(buf);
         })?;
     }

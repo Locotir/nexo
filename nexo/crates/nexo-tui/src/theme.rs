@@ -391,7 +391,7 @@ impl Theme {
             },
         };
         match hue {
-            Color::Rgb(..) => Some(self.adapt(self.wash(base, hue, amount, &self.clone().inks_mut().map(|c| *c)))),
+            Color::Rgb(..) => Some(self.adapt(mix(base, hue, amount))),
             _ => None,
         }
     }
@@ -551,7 +551,7 @@ impl Theme {
         if self.mono {
             return Style::default();
         }
-        Style::default().bg(self.wash(self.modal_bg, self.accent, 0.10 + 0.08 * t, &[self.accent, self.fg, self.dim]))
+        Style::default().bg(self.wash(self.modal_bg, self.accent, 0.10 + 0.08 * t, &[self.accent]))
     }
 
     /// The small header over a group of tasks.

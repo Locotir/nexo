@@ -104,13 +104,6 @@ fn moved(c: Color, home: Rgb, g: Rgb, light: bool, grey: bool) -> Color {
     Color::Rgb(channel(0, cr, home.0, g.0), channel(1, cg, home.1, g.1), channel(2, cb, home.2, g.2))
 }
 
-/// `c` with `part` of its light.
-fn dimmed(c: Color, part: f64) -> Color {
-    let Color::Rgb(r, g, b) = c else { return c };
-    let [r, g, b] = [r, g, b].map(|v| encoded(linear(v) * part));
-    Color::Rgb(r, g, b)
-}
-
 impl Theme {
     /// `nexo` on the terminal's `ground`. None: it did not say, and `light` is what the environment hints; panels
     /// then keep the terminal's own ground and stand out by their border, and plain and bold text its own ink.
@@ -169,25 +162,16 @@ impl Theme {
         };
         self.selection_bg = back(self.selection_bg);
         self.panels_mut().into_iter().for_each(|c| *c = back(*c));
-        // on a dark ground a fill of a diff is no lighter than a card, in its own hue: a lighter one would decide the
-        // colours of all the text
-        if !light {
-            let card = self.bg_alt;
-            for c in [&mut self.diff_add_bg, &mut self.diff_del_bg] {
-                let mut steps = (0..20).map(|n| dimmed(*c, 1.0 - f64::from(n) / 20.0));
-                *c = steps.find(|c| ratio(WHITE, *c) >= ratio(WHITE, card)).unwrap_or(card);
-            }
-        }
     }
 
-    /// Moves each text colour towards black or white until it reads on the ground and on every panel, with the colours
-    /// as `shown`. The chosen row and the one under the pointer have no say here: see [`Theme::fit_rows`].
+    /// Moves each text colour towards black or white until it reads on the ground and on the panels, with the colours as
+    /// `shown`. The fills of a diff, the tints and the rows have no say here: see [`Theme::fit_rows`].
     fn fit(&mut self, light: bool, shown: fn(Color) -> Color) {
         let ink = if light { BLACK } else { WHITE };
         // without an answer the ground is taken as black or white
         let ground = self.place.ground.map_or(if light { WHITE } else { BLACK }, |(r, g, b)| Color::Rgb(r, g, b));
         let mut worst = ground;
-        for c in self.panels_mut().map(|c| *c) {
+        for c in [self.modal_bg, self.bg_alt, self.code_bg] {
             let c = shown(c);
             if ratio(ink, c) < ratio(ink, worst) {
                 worst = c;
@@ -328,16 +312,20 @@ impl Theme {
         (0..8).map(|n| at(1.0 - n as f32 / 8.0)).find(reads).unwrap_or(base)
     }
 
-    /// The text of a chosen row and of the one under the pointer, moved until it reads there where `nexo` was fitted to
-    /// the terminal. Only those cells: a row must not decide the colours of all the text.
+    /// The text of a chosen row, of the one under the pointer and of any fill that is not a panel (a diff, a tint), moved
+    /// until it reads there where `nexo` was fitted to the terminal. Only those cells: a fill of a few rows must not
+    /// decide the colours of all the text.
     pub(crate) fn fit_rows(&self, buf: &mut ratatui::buffer::Buffer) {
         if self.place.worst.is_none() {
             return;
         }
         let rows = [self.selection_bg, self.hover().bg.unwrap_or(Color::Reset)];
+        let panels = [Color::Reset, self.modal_bg, self.bg_alt, self.code_bg];
+        let written = |s: &str| s.chars().next().is_some_and(|c| c.is_alphanumeric() || c.is_ascii_graphic());
         let mut done: Vec<([Color; 2], Color)> = Vec::new();
         for cell in &mut buf.content {
-            if cell.bg == Color::Reset || !rows.contains(&cell.bg) || cell.fg == cell.bg {
+            let fitted = !rows.contains(&cell.bg) && (panels.contains(&cell.bg) || !written(cell.symbol()));
+            if fitted || cell.bg == Color::Reset || cell.fg == cell.bg {
                 continue;
             }
             let key = [cell.fg, cell.bg];
