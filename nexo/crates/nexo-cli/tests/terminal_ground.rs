@@ -35,7 +35,17 @@ impl Drop for Screen {
 
 impl Screen {
     fn start(vars: &[(&str, &str)], args: &[&str]) -> Screen {
+        Screen::start_in("", vars, args)
+    }
+
+    /// In the folder `project`, which has something to trust when it is not the home folder.
+    fn start_in(project: &str, vars: &[(&str, &str)], args: &[&str]) -> Screen {
         let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join(project);
+        if !project.is_empty() {
+            std::fs::create_dir_all(folder.join(".nexo/commands")).unwrap();
+            std::fs::write(folder.join(".nexo/commands/check.md"), "check it").unwrap();
+        }
         let script = home.path().join("script.json");
         let config =
             "provider = \"mock\"\nmodel = \"mock\"\n[providers.mock]\nprotocol = \"mock\"\nmodels = [\"mock\"]\n\
@@ -58,7 +68,7 @@ impl Screen {
         let started = Instant::now();
         let child = Command::new(env!("CARGO_BIN_EXE_nexo"))
             .args(args)
-            .current_dir(home.path())
+            .current_dir(&folder)
             .env_clear()
             .envs([("PATH", "/usr/bin:/bin"), ("TERM", "xterm-256color"), ("COLORTERM", "truecolor")])
             .envs([("LANG", "C.UTF-8"), ("NEXO_NO_UPDATE_CHECK", "1")])
@@ -90,6 +100,29 @@ impl Screen {
         s.send(END);
         s.until("the question about the background", |s| s.contains(QUESTION));
         s
+    }
+
+    /// As [`Screen::asked`], in a folder that nexo asks about: `answer` comes, and the question is on screen.
+    fn asks_for_trust(answer: &str) -> Screen {
+        let mut s = Screen::start_in("work", &[], &[]);
+        s.until("the first question", |s| s.contains(KEYBOARD));
+        s.send(END);
+        s.until("the question about the background", |s| s.contains(QUESTION));
+        s.send(answer);
+        s.shows("Yes,trustthisfolder");
+        s
+    }
+
+    fn trusted(&self) -> bool {
+        self.home.path().join("trusted-projects").exists()
+    }
+
+    /// The question about trust is still there, and a person answers it.
+    fn trusts(&mut self) {
+        assert!(!self.trusted(), "it was answered already");
+        self.types(&["y"]);
+        let file = self.home.path().join("trusted-projects");
+        self.until("the folder is trusted", |_| file.exists());
     }
 
     fn send(&mut self, bytes: &str) {
@@ -340,6 +373,38 @@ fn tmux_is_asked_and_screen_which_answers_out_of_order_is_not() {
     s.send("\x1b[?1;2c");
     s.panel_is_on(None);
     assert!(!s.seen.contains("]11;?"));
+}
+
+/// `1` is a yes, and a colour has many. It comes after the end mark, long after the question was drawn.
+#[test]
+fn an_answer_in_the_other_order_never_trusts_a_folder() {
+    for at in [0, 1, 2, 3, 5, 16] {
+        let mut s = Screen::asks_for_trust(END);
+        std::thread::sleep(Duration::from_millis(700));
+        s.send(&COLOUR[..at]);
+        std::thread::sleep(Duration::from_millis(1200));
+        s.send(&COLOUR[at..]);
+        std::thread::sleep(Duration::from_millis(1100));
+        s.no_answer_was_typed();
+        s.trusts();
+    }
+}
+
+#[test]
+fn a_terminal_that_never_stops_sending_does_not_hold_the_start() {
+    let mut s = Screen::start(&[], &[]);
+    s.until("the first question", |s| s.contains(KEYBOARD));
+    let (asked, mut keys) = (Instant::now(), s.keys.try_clone().unwrap());
+    let drip = std::thread::spawn(move || {
+        while asked.elapsed() < Duration::from_secs(6) {
+            let _ = keys.write_all(b"a");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    s.until("the first frame", |s| s.contains("nexo"));
+    let took = asked.elapsed();
+    drip.join().unwrap();
+    assert!(took < Duration::from_secs(4), "{took:?}");
 }
 
 /// The digits and the `a` of an answer are the keys that allow.

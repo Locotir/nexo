@@ -69,6 +69,8 @@ mod asking {
     const FIRST: Duration = Duration::from_millis(200);
     /// How long the start waits for the second one, on a terminal that has just answered.
     const SECOND: Duration = Duration::from_secs(1);
+    /// The longest start in all, even when bytes keep coming in: what comes later is read by the thread of the keys.
+    const WHOLE: Duration = Duration::from_millis(1500);
     /// How long after the question an answer may still come, in any order. Until then what is typed is read here, after that by
     /// crossterm, which would type an answer. An Esc may be the first byte of one: it waits for the next key or for the
     /// end of this time.
@@ -94,6 +96,7 @@ mod asking {
     /// Asks the terminal, in raw mode, and gives back whether it has the kitty keyboard protocol. Called once.
     pub(crate) fn ask(out: &mut impl Write) -> std::io::Result<bool> {
         let Some(mut reader) = Reader::of_the_terminal() else { return Ok(false) };
+        reader.limit = Some(reader.asked + WHOLE);
         let (mut keyboard, mut typed, mut last) = (false, Vec::new(), Instant::now());
         let mut hear = |reader: &mut Reader, wait: Duration| {
             let until = Instant::now() + wait;
@@ -118,8 +121,10 @@ mod asking {
             out.write_all(BACKGROUND)?;
             out.flush()?;
             reader.ends += 1;
+            reader.colour = true;
             end = hear(&mut reader, SECOND);
         }
+        reader.limit = None;
         let owed = end != Heard::Gone && !reader.done();
         *lock(&TYPED) = typed;
         *lock(&READER) = owed.then_some(reader);
@@ -225,7 +230,9 @@ mod asking {
             if Instant::now() >= until {
                 return;
             }
+            reader.limit = Some(until);
             let heard = reader.next(until);
+            reader.limit = None;
             let end = heard == Heard::Gone || reader.done();
             if let Heard::Typed(e) = heard {
                 lock(&LEFT).push(e);
@@ -261,6 +268,36 @@ mod asking {
         assert_eq!(got.len(), 4, "{got:?}");
         assert_eq!((&got[0], &got[1], &got[3]), (&key('a'), &Event::Paste("1 y".into()), &key('b')));
         assert!(matches!(&got[2], Event::Mouse(m) if (m.column, m.row) == (2, 3)), "{got:?}");
+    }
+
+    /// A terminal that answers the end mark first: its colour is an answer too, whole, cut anywhere or after a pause.
+    #[cfg(test)]
+    #[test]
+    fn a_colour_that_comes_after_the_end_mark_is_never_typed() {
+        use std::os::fd::AsRawFd;
+        let _one = lock(&ONE_AT_A_TIME);
+        let colour = "\x1b]11;rgb:1111/1111/1111\x07";
+        for at in 0..colour.len() {
+            let (mut terminal, nexo) = std::os::unix::net::UnixStream::pair().unwrap();
+            let mut reader = Reader::on(nexo.as_raw_fd(), None);
+            reader.colour = true;
+            *lock(&READER) = Some(reader);
+            OWED.store(true, Ordering::Release);
+            terminal.write_all(format!("a\x1b[?62;22cb{}", &colour[..at]).as_bytes()).unwrap();
+            let rest = format!("{}1", &colour[at..]);
+            let late = std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(80));
+                terminal.write_all(rest.as_bytes()).unwrap();
+                terminal
+            });
+            let mut got = Vec::new();
+            assert!(finish(&AtomicBool::new(false), |e| {
+                got.push(e);
+                true
+            }));
+            assert_eq!(got, ['a', 'b'].map(|c| Event::Key(crossterm::event::KeyCode::Char(c).into())), "cut at {at}");
+            late.join().unwrap();
+        }
     }
 
     /// Nothing answers: after `LATE` crossterm reads again, and what was half typed is handed on.
