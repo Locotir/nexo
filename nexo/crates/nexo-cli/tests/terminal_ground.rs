@@ -390,6 +390,21 @@ fn an_answer_in_the_other_order_never_trusts_a_folder() {
     }
 }
 
+/// Typed during the question of the terminal it waits for the draft; after it, before the question about the folder can
+/// be read, it answers nothing.
+#[test]
+fn what_is_typed_early_never_trusts_a_folder() {
+    let mut s = Screen::start_in("work", &[], &[]);
+    s.until("the first question", |s| s.contains(KEYBOARD));
+    s.send(&format!("y{END}"));
+    s.until("the question about the background", |s| s.contains(QUESTION));
+    // right after the answers, in the same moment
+    s.send(&format!("1{COLOUR}{END}y\r"));
+    s.shows("Yes,trustthisfolder");
+    std::thread::sleep(Duration::from_millis(1100));
+    s.trusts();
+}
+
 #[test]
 fn a_terminal_that_never_stops_sending_does_not_hold_the_start() {
     let mut s = Screen::start(&[], &[]);

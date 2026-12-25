@@ -27,6 +27,9 @@ pub async fn ask_trust(ask: TrustAsk, opts: TuiOptions) -> anyhow::Result<bool> 
     // what was typed before the question could be seen is no answer to it: it waits for the interface
     let mut events = Keys::spawn(Vec::new());
     let mut hangup = Hangup::new();
+    frame::draw_synced(&mut term.terminal, &mut app)?;
+    // from here on it can be read
+    app.permission_at = Some(app.now());
     let answer = loop {
         frame::draw_synced(&mut term.terminal, &mut app)?;
         tokio::select! {
