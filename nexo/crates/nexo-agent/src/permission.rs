@@ -62,6 +62,15 @@ pub fn wait_condition<'a>(tool: &str, args: &'a Value) -> Option<&'a str> {
     args.get("wait_until").and_then(Value::as_str).map(str::trim).filter(|c| tool == "bash" && !c.is_empty())
 }
 
+/// A call without its [`wait_condition`], and the kind it is of on its own.
+fn without_wait(args: &Value) -> (ToolKind, Value) {
+    let mut alone = args.clone();
+    if let Some(o) = alone.as_object_mut() {
+        o.remove("wait_until");
+    }
+    (nexo_core::Tool::call_kind(&nexo_tools::bash::Bash, &alone), alone)
+}
+
 /// A command no allow rule and no mode covers, so none is offered for it: one that outlives nexo, and one that
 /// writes into a program under the debugger or attaches to a process.
 pub fn asks_every_time(tool: &str, kind: ToolKind, args: &Value) -> bool {
@@ -82,7 +91,15 @@ impl Policy {
             _ => false,
         };
         let mut ask = false;
-        if many {
+        if let Some(c) = wait_condition(tool, args) {
+            // the command and the condition it waits for, each as if it were asked for alone
+            let (command, condition) = self.decide_wait(tool, args, c, cwd);
+            match (command, condition) {
+                (Decision::Deny(why), _) => return Decision::Deny(why),
+                (_, Decision::Deny(why)) => return Decision::Deny(format!("wait_until: {why}")),
+                (a, b) => ask = a == Decision::Ask || b == Decision::Ask,
+            }
+        } else if many {
             for p in nexo_core::tool::call_paths(args) {
                 let mut one = args.clone();
                 if let Some(o) = one.as_object_mut() {
@@ -104,16 +121,6 @@ impl Policy {
                 Decision::Allow => {}
             }
         }
-        // so is the condition a command waits for
-        if let Some(c) = wait_condition(tool, args) {
-            let one = serde_json::json!({ "command": c });
-            let kind = nexo_core::Tool::call_kind(&nexo_tools::bash::Bash, &one);
-            match self.decide_one(tool, kind, &one, cwd) {
-                Decision::Deny(why) => return Decision::Deny(format!("wait_until: {why}")),
-                Decision::Ask => ask = true,
-                Decision::Allow => {}
-            }
-        }
         // the command an edit or a write asks to run after it is judged as a command of its own
         if kind == ToolKind::Write {
             if let Some(c) = args.get("check").and_then(Value::as_str).filter(|c| !c.trim().is_empty()) {
@@ -131,6 +138,31 @@ impl Policy {
         }
     }
 
+    /// What is decided for a command and for the condition `cond` it waits for.
+    fn decide_wait(&self, tool: &str, args: &Value, cond: &str, cwd: &Path) -> (Decision, Decision) {
+        let (kind, alone) = without_wait(args);
+        let command = self.decide_one(tool, kind, &alone, cwd);
+        let (kind, alone) = without_wait(&serde_json::json!({ "command": cond }));
+        (command, self.decide_one(tool, kind, &alone, cwd))
+    }
+
+    /// The rules to offer for a call this policy asks about. Where only the command or only the condition it waits
+    /// for is not allowed yet, the rules for that one: with it the call is not asked about again.
+    pub fn rules_to_offer(&self, tool: &str, kind: ToolKind, args: &Value, cwd: &Path) -> Vec<String> {
+        if let Some(c) = wait_condition(tool, args) {
+            match self.decide_wait(tool, args, c, cwd) {
+                (Decision::Ask, Decision::Allow) => {
+                    return suggested_rules(tool, ToolKind::Exec, &without_wait(args).1, cwd)
+                }
+                (Decision::Allow, Decision::Ask) => {
+                    return suggested_rules(tool, ToolKind::Exec, &serde_json::json!({ "command": c }), cwd)
+                }
+                _ => {}
+            }
+        }
+        suggested_rules(tool, kind, args, cwd)
+    }
+
     fn decide_one(&self, tool: &str, kind: ToolKind, args: &Value, cwd: &Path) -> Decision {
         // What would wipe the machine beyond doubt runs in no mode and by no rule. Every form of the line is
         // judged (each simple command, what its wrappers run, the scripts it hands a shell), so `sudo -u root
@@ -144,7 +176,9 @@ impl Policy {
                 return Decision::Deny(format!("never run: {why}"));
             }
         }
-        if let Some(r) = self.deny.iter().find(|r| rule_matches_as(r, tool, kind, args, cwd, true)) {
+        // a command that only looks is still a command to the rule that denies it (`bash(cat *)`)
+        let denied_as = if tool == "bash" { ToolKind::Exec } else { kind };
+        if let Some(r) = self.deny.iter().find(|r| rule_matches_as(r, tool, denied_as, args, cwd, true)) {
             return Decision::Deny(format!("denied by rule `{r}`"));
         }
         // a note that saves a rule is a write to the instructions file: decided like one

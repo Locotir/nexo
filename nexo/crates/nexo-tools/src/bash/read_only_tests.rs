@@ -28,6 +28,20 @@ fn a_read_that_waits_on_a_command_that_is_not_one_is_no_read() {
 }
 
 #[test]
+fn a_test_of_a_file_or_a_value_is_a_read_unless_it_could_run_something() {
+    all_read(&["[ -e out.log ]", "test -s a", "[ ! -e a ] && [ a -nt b ]", "[ \"$x\" = y ]"]);
+    all_ask(&[
+        "[ -v 'a[$(touch x)]' ]",
+        "test -v \"$x\"",
+        "[ 'a[$(touch x)]' -eq 1 ]",
+        "[ 'a[`touch x`]' -eq 1 ]",
+        "[ \"$(touch x)\" ]",
+        "[ a > b ]",
+        "[ -e a ] && rm a",
+    ]);
+}
+
+#[test]
 fn a_sed_command_hidden_after_a_regex_address_is_not_a_read() {
     all_ask(&[
         "sed -n '/./e touch pwned #/p' f.txt",

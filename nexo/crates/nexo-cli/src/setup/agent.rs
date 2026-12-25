@@ -190,9 +190,10 @@ impl PermissionGate for HeadlessGate {
                     "{} not allowed in a non-interactive run; use --permission-mode yolo or an allow rule such as {rule}",
                     req.summary
                 ),
-                // a call that is always asked about (e.g. detached): no rule covers it
+                // a call that is always asked about (e.g. detached), or a command and a condition that need a rule each
                 None => format!(
-                    "{} not allowed in a non-interactive run; no allow rule covers it, use --permission-mode yolo",
+                    "{} not allowed in a non-interactive run; no single allow rule covers it (a command and its \
+                     `wait_until` are judged apart), use --permission-mode yolo",
                     req.summary
                 ),
             }),
@@ -219,6 +220,24 @@ mod tests {
             panic!("a run that cannot ask refuses")
         };
         assert!(why.ends_with("an allow rule such as bash") && !why.contains("xxx"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_without_a_rule_does_not_say_that_none_can_cover_the_call() {
+        use nexo_core::permission::{PermissionDecision, PermissionGate, PermissionRequest};
+        let req = PermissionRequest {
+            agent: None,
+            id: "c1".into(),
+            tool: "bash".into(),
+            kind: nexo_core::tool::ToolKind::Exec,
+            summary: "bash: make".into(),
+            detail: nexo_core::tool::ToolDisplay::Plain,
+            suggested_rules: vec![],
+        };
+        let PermissionDecision::Deny { reason: Some(why) } = super::HeadlessGate.ask(req).await else {
+            panic!("a run that cannot ask refuses")
+        };
+        assert!(why.contains("no single allow rule covers it (a command and its `wait_until` are judged"), "{why}");
     }
 
     #[test]

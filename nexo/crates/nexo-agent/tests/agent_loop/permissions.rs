@@ -27,6 +27,34 @@ async fn always_on_a_card_that_offered_no_rule_allows_that_call_only() {
     r.stop().await;
 }
 
+/// The command has its rule already: the card offers the one for the condition, and `a` settles the next call too.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_wait_whose_command_is_allowed_offers_the_rule_for_its_condition() {
+    let d = test_tmpdir().unwrap();
+    let args = |f: &str| json!({"command": format!("touch {f}"), "wait_until": "mkdir -p b"});
+    let client = Scripted::new(vec![
+        Reply::Events(call("b1", "bash", args("a.txt"))),
+        Reply::Events(call("b2", "bash", args("c.txt"))),
+        Reply::Events(text("done")),
+    ]);
+    let set = tools().with(Arc::new(nexo_tools::bash::Bash));
+    let mut cfg = config(PermissionMode::Ask);
+    cfg.permissions.allow = vec!["bash(touch *)".into()];
+    let mut r = start_with(client, cfg, None, d.path(), set).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "go".into(), attachments: vec![] });
+    let evs = r.until(|e| matches!(e, AgentEvent::PermissionAsk { .. } | AgentEvent::TurnEnd { .. })).await;
+    let Some(AgentEvent::PermissionAsk { request }) = evs.last() else { panic!("not asked about") };
+    assert_eq!(request.suggested_rules[0], "bash(mkdir *)");
+    let decision = PermissionDecision::AllowAlways { rule: request.suggested_rules[0].clone(), persist: false };
+    r.send(AgentCommand::Permission { id: "b1".into(), decision });
+    let evs = r.turn().await;
+    assert!(!evs.iter().any(|e| matches!(e, AgentEvent::PermissionAsk { .. })), "asked again");
+    assert!(d.path().join("a.txt").exists() && d.path().join("c.txt").exists());
+    r.stop().await;
+}
+
 #[tokio::test]
 async fn plan_mode_refuses_writes_until_the_plan_is_approved() {
     let d = test_tmpdir().unwrap();

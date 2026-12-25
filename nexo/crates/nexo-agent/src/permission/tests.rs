@@ -511,6 +511,48 @@ fn the_condition_a_command_waits_for_is_judged_and_shown_too() {
     assert_eq!(offered(&call("cargo test", "cargo check"))[0], "bash(cargo *)");
 }
 
+/// A rule saved for the command holds when it waits for a file, and what is missing for another condition is offered:
+/// with it the same call is not asked about again.
+#[test]
+fn a_wait_asks_only_for_what_is_not_allowed_yet_and_offers_the_rule_for_it() {
+    let call = |cmd: &str, cond: &str| json!({"command": cmd, "wait_until": cond});
+    let policy = |allow: &[&str]| Policy {
+        mode: PermissionMode::Ask,
+        allow: allow.iter().map(|s| s.to_string()).collect(),
+        deny: vec![],
+    };
+    let decide = |p: &Policy, args: &Value| p.decide("bash", ToolKind::Exec, args, &cwd());
+    for cond in ["[ -e out.log ]", "test -s out.log", "grep -q READY log"] {
+        assert_eq!(decide(&policy(&["bash(cargo *)"]), &call("cargo test", cond)), Decision::Allow, "{cond}");
+    }
+    let url = "curl -sf http://localhost:8080/";
+    for (saved, args, first) in [
+        (&["bash(cargo *)"][..], call("cargo test", url), "bash(curl *)"),
+        (&["bash(cargo *)"][..], call("cargo test", "rm -rf x"), "bash(rm *)"),
+        (&["bash(curl *)"][..], call("cargo test", url), "bash(cargo *)"),
+        (&[][..], call("cargo test", "[ -e out.log ]"), "bash(cargo *)"),
+        (&[][..], call("tail out.log", url), "bash(curl *)"),
+    ] {
+        let mut p = policy(saved);
+        assert_eq!(decide(&p, &args), Decision::Ask, "{args}");
+        let rules = p.rules_to_offer("bash", ToolKind::Exec, &args, &cwd());
+        assert_eq!(rules.first().map(String::as_str), Some(first), "{args}: {rules:?}");
+        p.add_allow(&rules[0]);
+        assert_eq!(decide(&p, &args), Decision::Allow, "{args}");
+    }
+    // a deny rule holds for a command that only looks, alone or as the condition
+    let no = Policy { mode: PermissionMode::Ask, allow: vec!["bash".into()], deny: vec!["bash(test *)".into()] };
+    assert!(matches!(decide(&no, &call("cargo test", "test -s out.log")), Decision::Deny(_)));
+    let alone = no.decide("bash", ToolKind::Read, &json!({"command": "test -s out.log"}), &cwd());
+    assert!(matches!(alone, Decision::Deny(_)));
+    // both missing and no rule for the two: none is offered, as one alone would be followed by the same question
+    let both = call("cargo test", url);
+    assert!(policy(&[]).rules_to_offer("bash", ToolKind::Exec, &both, &cwd()).is_empty());
+    // what is asked about every time stays so
+    let kept = json!({"command": "cargo test", "wait_until": url, "background": true, "detach": true});
+    assert!(policy(&["bash(curl *)"]).rules_to_offer("bash", ToolKind::Exec, &kept, &cwd()).is_empty());
+}
+
 #[test]
 fn persists_a_rule_keeping_the_file() {
     let d = tempfile::tempdir().unwrap();

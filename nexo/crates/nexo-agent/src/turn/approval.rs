@@ -458,7 +458,7 @@ pub(super) async fn permit_why(
                 return (Verdict::Run, Why { decision: "allowed", by: "hook" });
             }
             notify_hooks(state, "permission_prompt", format!("nexo needs your permission to use {name}: {summary}"));
-            let suggested_rules = permission::suggested_rules(name, kind, args, cwd);
+            let suggested_rules = state.lock().await.perm.rules_to_offer(name, kind, args, cwd);
             let none_offered = suggested_rules.is_empty();
             let req = PermissionRequest {
                 id: id.to_string(),
