@@ -43,6 +43,35 @@ pub(super) fn spelled(text: &str) -> String {
     globset::escape(&if cfg!(windows) { text.to_string() } else { text.replace('\\', r"\\") })
 }
 
+/// `line` with each run of spaces that only sets words apart as one space. One inside quotes or after a backslash is
+/// part of a word and stays: `rm 'x  y'` is not `rm 'x y'`.
+fn spaces_joined(line: &str) -> String {
+    // a `\'` does not close such a string: left as it is
+    if line.contains("$'") {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    let (mut quote, mut gap) = (None, false);
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        if quote.is_none() && c.is_whitespace() {
+            gap = true;
+            continue;
+        }
+        if std::mem::take(&mut gap) {
+            out.push(' ');
+        }
+        out.push(c);
+        match (quote, c) {
+            (None | Some('"'), '\\') => out.extend(chars.next()),
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(q), _) if q == c => quote = None,
+            _ => {}
+        }
+    }
+    out
+}
+
 /// What a call acts on: the command for exec tools, the path for file tools,
 /// the host for network tools, nothing for the rest.
 pub fn target_of(kind: ToolKind, args: &Value) -> Option<String> {
@@ -106,7 +135,11 @@ pub fn rule_matches_as(rule: &str, tool: &str, kind: ToolKind, args: &Value, cwd
     let Some(g) = glob(pattern) else { return false };
     match (kind, target_of(kind, args)) {
         (ToolKind::Exec, Some(cmd)) => {
-            let one = |c: &str| g.is_match(c) || g.is_match(c.split_whitespace().collect::<Vec<_>>().join(" "));
+            let one = |c: &str| {
+                let joined =
+                    if deny { c.split_whitespace().collect::<Vec<_>>().join(" ") } else { spaces_joined(c.trim()) };
+                g.is_match(c) || g.is_match(joined)
+            };
             let cmd = cmd.trim();
             if deny {
                 // each simple command also as the program would see it: quotes gone, wrappers

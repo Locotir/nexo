@@ -511,6 +511,25 @@ fn the_condition_a_command_waits_for_is_judged_and_shown_too() {
     assert_eq!(offered(&call("cargo test", "cargo check"))[0], "bash(cargo *)");
 }
 
+#[test]
+fn an_allow_rule_does_not_take_two_quoted_spaces_for_one() {
+    for (cmd, other) in [
+        ("cd a && rm 'x y'", "cd a && rm 'x  y'"),
+        ("cd a && rm \"x y\"", "cd a && rm \"x\ty\""),
+        ("cd a && rm x\\ y", "cd a && rm x\\  y"),
+        ("A='x y' make", "A='x  y' make"),
+        ("cd a && echo \"a\\\" b\"", "cd a && echo \"a\\\"  b\""),
+    ] {
+        let rule = format!("bash({})", super::rules::spelled(cmd));
+        assert_eq!(decide_bash(&rule, "bash(nothing)", cmd), Decision::Allow, "{cmd}");
+        assert_eq!(decide_bash(&rule, "bash(nothing)", other), Decision::Ask, "{other}");
+    }
+    // spaces that say nothing still do not matter, nor any to a deny rule
+    assert_eq!(decide_bash("bash(cd a && ls b)", "bash(nothing)", "cd a  &&  ls b"), Decision::Allow);
+    assert_eq!(decide_bash("bash(git commit *)", "bash(nothing)", "git  commit -m 'a  b'"), Decision::Allow);
+    assert!(matches!(decide_bash("bash", "bash(rm 'x y')", "rm 'x  y'"), Decision::Deny(_)));
+}
+
 /// A rule saved for the command holds when it waits for a file, and what is missing for another condition is offered:
 /// with it the same call is not asked about again.
 #[test]
