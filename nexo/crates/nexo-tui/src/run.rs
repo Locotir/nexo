@@ -134,13 +134,15 @@ pub async fn run_with_configured_providers(
     let plans = tokio::spawn(refresh_plans(app.opts.providers.clone()));
     // the splash: only with motion on, on a terminal, and not when a session is being resumed
     let resuming = app.opts.session_id.is_some() || app.opts.prompt.is_some();
-    if crate::fx::splash::wanted(app.opts.animations, std::io::IsTerminal::is_terminal(&std::io::stdout()), resuming) {
+    // a key typed already ends it before it starts
+    let on_terminal = std::io::IsTerminal::is_terminal(&std::io::stdout()) && !crate::ground::has_input();
+    if crate::fx::splash::wanted(app.opts.animations, on_terminal, resuming) {
         if let Some(key) = play_splash(&mut term, &app) {
             event::handle(&mut app, key);
         }
         app.dirty = true;
     }
-    let mut events = Keys::spawn();
+    let mut events = Keys::spawn(crate::ground::take_typed());
     let mut hangup = Hangup::new();
     let mut pacer = frame::Pacer::new(Instant::now(), app.opts.animations || app.opts.reduced_motion);
     frame_report.draw(|| frame::draw_synced(&mut term.terminal, &mut app))?;

@@ -27,6 +27,7 @@ pub mod frame;
 pub mod frame_stats;
 pub mod fuzzy;
 pub mod fx;
+pub mod ground;
 pub mod hints;
 pub mod icons;
 pub mod inline;

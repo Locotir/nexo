@@ -24,7 +24,8 @@ pub async fn ask_trust(ask: TrustAsk, opts: TuiOptions) -> anyhow::Result<bool> 
     let (tx, _commands) = tokio::sync::mpsc::unbounded_channel();
     let mut app = App::new(opts, tx);
     app.modal = Some(modal::Modal::Trust(modal::Trust::new(ask.path, ask.enables, ask.warning)));
-    let mut events = Keys::spawn();
+    // what was typed before the question could be seen is no answer to it: it waits for the interface
+    let mut events = Keys::spawn(Vec::new());
     let mut hangup = Hangup::new();
     let answer = loop {
         frame::draw_synced(&mut term.terminal, &mut app)?;
