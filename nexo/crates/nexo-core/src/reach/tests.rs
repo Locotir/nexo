@@ -143,6 +143,8 @@ fn a_tmux_pane_gets_the_text_and_enter() {
         }
     }
     let _server = Server(name.clone());
+    let plain = r.tmux().env("LC_ALL", "C").args(["list-panes", "-a", "-F", "a\tb"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&plain.stdout), "a\tb\n");
     let seen = r.discover();
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert!(seen[0].address.starts_with("tmux:%"), "{seen:?}");

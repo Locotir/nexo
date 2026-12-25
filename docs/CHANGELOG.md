@@ -61,6 +61,7 @@ dates; newest first.
 - Saved allow rules no longer cover an expansion that evaluates (`${x:=..}`, `$[..]`), a quote inside `"${..}"`, or, for `git`, `find` and `env`, an option that an empty variable leaves (`find . $e-delete`) and any expansion that is not a plain variable (`"$@"`, `${x/a/b}`).
 - Deny rules see a command that follows a quote inside `"$(..)"` (`echo "$(echo "'")" ; rm y`), and refuse a line that shells read in different ways: a `$'..'` with `\0` inside a word, an octal above `\377` or `\x{`, or a lone `'` inside `"${..}"`.
 - A `wait_until` shows what its condition answered, and a message of yours ends the wait.
+- Sessions in tmux are found also when nexo runs without a UTF-8 locale.
 - A background command that ends and leaves a process running says under which job it goes on, and that process is shown as `ended`, not as failed, when it stops.
 - A stored login (Claude, ChatGPT, xAI) whose renewal fails for a moment no longer ends the turn, pauses the goal or stops the sub-agents: nexo waits, says so and asks again, within the usual retries. The login is renewed five minutes before its token expires, and the token is used while it still works.
 - A PC that wakes from sleep before its network no longer loses the request or its sub-agents: nexo asks again for at least 31 s, and for a minute in a sub-agent, when no connection could be made. A login token that ended meanwhile is renewed before the next try.

@@ -261,6 +261,8 @@ impl Reach {
 
     fn tmux(&self) -> Command {
         let mut c = Command::new("tmux");
+        // without a UTF-8 locale tmux writes `_` for the tab between two fields
+        c.arg("-u");
         if let Some(n) = &self.tmux_name {
             c.arg("-L").arg(n);
         }
