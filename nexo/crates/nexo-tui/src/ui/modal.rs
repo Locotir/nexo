@@ -100,10 +100,14 @@ pub(super) fn draw_modal(f: &mut Frame, app: &mut App, area: Rect) {
                 if lines.len() as u16 + pinned.len() as u16 + 2 + btn_h > max_h {
                     lines = p.body(inner_w, &theme, true);
                 }
-                let b = match draft_keys {
+                let mut b = match draft_keys {
                     true => crate::modal::permission_buttons_waiting(inner_w.saturating_sub(1)),
                     false => crate::modal::permission_buttons(inner_w.saturating_sub(1)),
                 };
+                // with no rule to offer the agent allows the call only once, whichever key answers
+                if p.req.suggested_rules.is_empty() {
+                    b.0.retain(|(_, key)| *key != 'a');
+                }
                 (crate::modal::permission_title(p.req.agent.as_deref(), &p.req.tool, inner_w), lines, Some(b))
             }
             Modal::Picker(p) => {

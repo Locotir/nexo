@@ -361,7 +361,7 @@ A session reopens (`--resume`, `--continue`, `/resume`) on the provider and mode
 
 Before a write or a command the permission dialog shows the diff or the
 command: `y` once, `a` or a digit for this session (a rule is remembered), `A` always (the first rule is saved in
-the project's `.nexo/config.toml`), `n` deny. Rules look
+the project's `.nexo/config.toml`), `n` deny. When no rule can cover the call, the dialog offers only once or deny. Rules look
 like `bash(git *)` or `edit(src/**)`. `~` and links are resolved before a path rule is checked: a deny rule
 sees both the path as written and where its links lead, and an allow rule must match both, so
 `edit(src/**)` does not reach a link in `src/` that points out of the project. `accept-edits` writes

@@ -323,6 +323,23 @@ fn without_suggested_rules_a_alone_allows_always() {
     ));
 }
 
+/// Without a rule the agent allows such a call only once: no button says that it would hold for the session.
+#[test]
+fn the_card_offers_this_session_only_when_there_is_a_rule_for_it() {
+    for detail in [Detail::Quiet, Detail::Full] {
+        for (rules, w) in [(true, 120), (false, 120), (true, 40), (false, 40)] {
+            let (mut a, _rx) = app(detail);
+            a.modal = Some(Modal::permission(ask(rules)));
+            let text = render(&mut a, w, 36).join("\n");
+            assert!(text.contains("[y] allow") && text.contains("[n] deny"), "{text}");
+            assert_eq!(text.contains("[a]"), rules, "{w}: {text}");
+            assert!(rules || !text.contains("A saves"), "{text}");
+            let Some(Modal::Permission(p)) = &a.modal else { panic!("the card") };
+            assert_eq!(p.buttons.iter().any(|(_, k)| *k == 'a'), rules, "nor is there a place to click it");
+        }
+    }
+}
+
 #[test]
 fn full_shows_the_rules_and_the_key_line_at_once() {
     let (mut a, mut rx) = app(Detail::Full);
