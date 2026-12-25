@@ -26,8 +26,6 @@ const BLACK: Color = Color::Rgb(0, 0, 0);
 const READS: f64 = 4.5;
 /// The least contrast between `dim` and `dim2` (1.16 as drawn).
 const SOFT_STEP: f64 = 1.12;
-/// The least contrast between the ground and a fill of a diff that gives way.
-const SHOWS: f64 = 1.15;
 /// How far, per channel, an entry of the 256-colour palette may be from a surface and still stand for it.
 const CLOSE: u8 = 12;
 
@@ -106,6 +104,13 @@ fn moved(c: Color, home: Rgb, g: Rgb, light: bool, grey: bool) -> Color {
     Color::Rgb(channel(0, cr, home.0, g.0), channel(1, cg, home.1, g.1), channel(2, cb, home.2, g.2))
 }
 
+/// `c` with `part` of its light.
+fn dimmed(c: Color, part: f64) -> Color {
+    let Color::Rgb(r, g, b) = c else { return c };
+    let [r, g, b] = [r, g, b].map(|v| encoded(linear(v) * part));
+    Color::Rgb(r, g, b)
+}
+
 impl Theme {
     /// `nexo` on the terminal's `ground`. None: it did not say, and `light` is what the environment hints; panels
     /// then keep the terminal's own ground and stand out by their border, and plain and bold text its own ink.
@@ -164,11 +169,14 @@ impl Theme {
         };
         self.selection_bg = back(self.selection_bg);
         self.panels_mut().into_iter().for_each(|c| *c = back(*c));
-        // a fill of a diff gives way to red where it still shows after that: else it would change red everywhere
-        for c in [&mut self.diff_add_bg, &mut self.diff_del_bg] {
-            let mut steps =
-                (0..12).map(|n| mix(*c, ground, n as f32 / 16.0)).take_while(|c| ratio(*c, ground) >= SHOWS);
-            *c = steps.find(|c| ratio(self.error, *c) >= READS).unwrap_or(*c);
+        // on a dark ground a fill of a diff is no lighter than a card, in its own hue: a lighter one would decide the
+        // colours of all the text
+        if !light {
+            let card = self.bg_alt;
+            for c in [&mut self.diff_add_bg, &mut self.diff_del_bg] {
+                let mut steps = (0..20).map(|n| dimmed(*c, 1.0 - f64::from(n) / 20.0));
+                *c = steps.find(|c| ratio(WHITE, *c) >= ratio(WHITE, card)).unwrap_or(card);
+            }
         }
     }
 
