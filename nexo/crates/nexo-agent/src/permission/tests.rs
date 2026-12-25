@@ -55,6 +55,8 @@ fn allow_rules_ask_for_what_the_parser_cannot_vouch_for() {
         // expansion that runs what it expands
         "git log ${x@P}",
         "git log \"${x@P}\"",
+        "git log \"${x:=a[\\$(touch y)]}\" \"${HOME:x}\"",
+        "git log \"$\\\n(touch y)\"",
         "git log $(id)",
         "git log \"`id`\"",
         // options that run code

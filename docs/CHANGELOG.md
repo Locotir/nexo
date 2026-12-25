@@ -57,6 +57,7 @@ dates; newest first.
 ### Fixed
 - The rule offered with "allow always" covers the command it is offered for: a command without arguments and a line of several commands were asked about again. A line no pattern can cover is offered word for word, and its rule tells spaces inside quotes apart.
 - A deny rule such as `bash(cat *)` also holds for a command that only reads; it was passed over.
+- A command that reads but holds an expansion that assigns or evaluates (`${x:=..}`, `${x:1}`, `$[..]`), or a variable that may hide an option (`find . $e-delete`), is asked about like any other command.
 - A `wait_until` shows what its condition answered, and a message of yours ends the wait.
 - A background command that ends and leaves a process running says under which job it goes on, and that process is shown as `ended`, not as failed, when it stops.
 - A stored login (Claude, ChatGPT, xAI) whose renewal fails for a moment no longer ends the turn, pauses the goal or stops the sub-agents: nexo waits, says so and asks again, within the usual retries. The login is renewed five minutes before its token expires, and the token is used while it still works.
@@ -86,7 +87,7 @@ dates; newest first.
 - Responses keeps current-turn reasoning after job notices.
 - Responses prices reported cache writes separately.
 - Sub-agents keep your messages separate from tool results.
-- Lines of a kind that only a newer nexo knows, and usage lines it wrote in another shape, are kept when a compaction or a rewind writes the session file again.
+- Lines of a kind that only a newer nexo knows, and usage lines that this one cannot read, are kept when a compaction or a rewind writes the session file again.
 - One damaged display copy of a tool output no longer stops the whole session from opening: the output is kept and only its rich display is lost.
 - A session that was killed between a command and its saved result no longer tells the model, on resume, that the command did not run. It says that no result was saved, that the command may have run and that it must be checked before it is repeated. A result that was saved is given back. A sub-agent's command that you stopped half way is not reported as "did not run" either.
 - `--trajectory`: a command that was running when the run was interrupted or failed is no longer recorded as "not run"; the entry says that no result was saved and that it may have run.

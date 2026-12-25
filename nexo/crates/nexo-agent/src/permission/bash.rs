@@ -9,7 +9,7 @@ pub(super) fn simple_commands(cmd: &str, subst: bool) -> (Vec<String>, bool) {
     use nexo_core::shell::{lex, End, Redirect};
     let lx = lex(cmd, false);
     // a locale string (`$".."`) is a different word in bash and in `sh`, and an open quote is no line a shell runs
-    let mut complex = !lx.substs.is_empty() || lx.ansi || lx.braced_at || lx.locale || lx.open_quote;
+    let mut complex = !lx.substs.is_empty() || lx.ansi || lx.braced_at || lx.evaluates || lx.locale || lx.open_quote;
     let mut parts: Vec<String> = Vec::new();
     let push = |parts: &mut Vec<String>, text: String| {
         let t = text.trim();

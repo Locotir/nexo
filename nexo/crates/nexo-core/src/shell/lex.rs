@@ -109,6 +109,9 @@ pub struct Lexed {
     pub locale: bool,
     /// A `${..}` with an `@` operator inside (`${x@P}` runs what it expands) or left open.
     pub braced_at: bool,
+    /// An expansion that assigns or evaluates: `$[..]`, `${x:=..}`, `${x:1}`, `${a[i]}`, `${!x}`, `${ cmd; }`. The shell runs
+    /// a `$(..)` in the text it evaluates, even one that was quoted.
+    pub evaluates: bool,
     /// An unquoted `{` or `}`: a group, or a brace expansion.
     pub braces: bool,
     /// A `<<` without a delimiter.
@@ -197,6 +200,9 @@ impl Lx {
         while let Some(c) = self.peek() {
             let at = self.i;
             self.i += 1;
+            if c == '$' {
+                self.join_lines();
+            }
             match c {
                 '\'' => {
                     self.begin(at);
@@ -289,6 +295,9 @@ impl Lx {
                 self.out.open_quote = true;
                 break;
             };
+            if ch == '$' {
+                self.join_lines();
+            }
             match ch {
                 '"' => break,
                 '`' => {
@@ -360,11 +369,20 @@ impl Lx {
         self.put(at, '$');
     }
 
-    /// A `${..}` that follows: whether it holds an `@` operator.
+    /// A `$` whose next character stands on the next line (`$\` and a line end): the shell joins the two first.
+    fn join_lines(&mut self) {
+        while self.src[self.i..].starts_with(&['\\', '\n']) {
+            self.i += 2;
+        }
+    }
+
+    /// What follows a `$`: whether a `${..}` holds an `@` operator, and whether the expansion evaluates something.
     fn note_braced(&mut self) {
         if self.peek() == Some('{') {
             self.out.braced_at |= braced_has_at(&self.src, self.i + 1);
+            self.out.evaluates |= braced_evaluates(&self.src[self.i + 1..]);
         }
+        self.out.evaluates |= self.peek() == Some('[');
     }
 
     /// A substitution opens at `at`: the word and the command in front of it end there; what is inside is lexed as
@@ -546,6 +564,32 @@ fn braced_has_at(chars: &[char], from: usize) -> bool {
         }
     }
     true
+}
+
+/// Whether the `${` whose inside is `s` may assign or evaluate. A name, all of an array (`[@]`, `[*]`), a length, a
+/// default (`:-`, `:+`, `:?`) and a cut or replaced text do not; anything not named here counts as evaluating.
+fn braced_evaluates(s: &[char]) -> bool {
+    let named = |c: &char| c.is_ascii_alphanumeric() || *c == '_';
+    let s = if s.first() == Some(&'#') && s.get(1).is_some_and(named) { &s[1..] } else { s };
+    let mut end = s.iter().take_while(|c| named(c)).count();
+    if end == 0 {
+        if !s.first().is_some_and(|c| "?@*#-$".contains(*c)) {
+            return true;
+        }
+        end = 1;
+    }
+    let mut rest = &s[end..];
+    if rest.first() == Some(&'[') {
+        if !(rest.starts_with(&['[', '@', ']']) || rest.starts_with(&['[', '*', ']'])) {
+            return true;
+        }
+        rest = &rest[3..];
+    }
+    match rest.first() {
+        Some('}' | '-' | '+' | '?' | '#' | '%' | '/' | '^' | ',') => false,
+        Some(':') => !matches!(rest.get(1), Some('-' | '+' | '?')),
+        _ => true,
+    }
 }
 
 /// Decodes the escape of `$'..'` whose letter is at `at` into `out`; the index after it.

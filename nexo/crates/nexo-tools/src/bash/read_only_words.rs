@@ -15,13 +15,13 @@ pub(super) fn looks_only_in(kind: &str, command: &str) -> bool {
 
 /// The words of each part of the pipeline or list of `command`, split the way a shell would for plain
 /// text, and nothing run or expanded. `None` for a command that redirects to a file, groups, or
-/// substitutes (`$(...)`, backticks), leaves a quote open, or holds a `$".."` (bash and a plain `sh` give it
+/// substitutes (`$(...)`, backticks) or evaluates (`${x:=..}`, `$[..]`), leaves a quote open, or holds a `$".."` (bash and a plain `sh` give it
 /// different words): its words say too little to judge.
 /// A `2>&1` or a write into `/dev/null` after the last word writes no file, so it is left out.
 pub fn command_words(command: &str) -> Option<Vec<Vec<String>>> {
     use nexo_core::shell::{lex, End};
     let lx = lex(command, true);
-    if lx.open_quote || !lx.substs.is_empty() || lx.braces || lx.bad_heredoc || lx.locale {
+    if lx.open_quote || !lx.substs.is_empty() || lx.evaluates || lx.braces || lx.bad_heredoc || lx.locale {
         return None;
     }
     let mut segs = Vec::new();
@@ -69,11 +69,13 @@ pub(super) fn reads_only(words: &[String]) -> bool {
     let args = &words[1..];
     match words[0].as_str() {
         "cat" | "head" | "tail" | "grep" | "egrep" | "fgrep" | "ls" | "wc" | "stat" => true,
-        // bash runs a `$(..)` inside the subscript `-v` is given (some shells inside any number), quoted or not, and
-        // what `${x@P}` expands
-        "[" | "test" => !args
-            .iter()
-            .any(|w| w == "-v" || w.contains("$(") || w.contains('`') || (w.contains("${") && w.contains('@'))),
+        // bash runs a `$(..)` inside the subscript `-v` is given (some shells inside any number), quoted or not, and a
+        // variable may hold back a part of either: no subscript, no parenthesis
+        "[" | "test" => {
+            !args.iter().any(|w| w == "-v" || w.contains("@P") || (w != "]" && w.contains(['[', '(', '`'])))
+        }
+        // the programs below have options that write or run something
+        _ if args.iter().any(|w| hides_option(w)) => false,
         // `--pre` and `--hostname-bin` run the program they name (`--pre-glob` picks the files `--pre` gets),
         // and `-z` runs the decompressors (`gzip`, `xz`, ...)
         "rg" => !args.iter().any(|w| {
@@ -135,6 +137,31 @@ pub(super) fn reads_only(words: &[String]) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a variable in `word` may leave an option there that the word does not show: `$e-delete` is `-delete` when
+/// `e` is empty, `-del$e` may end in anything, `$_` is the last word of the command before, `$IFS` splits the word. A
+/// quoted `'$x-y'` looks the same here: it asks.
+fn hides_option(word: &str) -> bool {
+    if word.contains("$IFS") || word.contains("${IFS") {
+        return true;
+    }
+    if word.starts_with('-') {
+        return word.split('$').skip(1).any(|after| !after.is_empty());
+    }
+    let named = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut rest = word;
+    while let Some(after) = rest.strip_prefix('$').filter(|a| !a.is_empty()) {
+        let (name, tail) = match after.strip_prefix('{') {
+            Some(inside) => inside.split_once('}').unwrap_or(("", "")),
+            None => after.split_at(after.find(|c| !named(c)).unwrap_or(after.len())),
+        };
+        if name.is_empty() || name == "_" || !name.chars().all(named) {
+            return true;
+        }
+        rest = tail;
+    }
+    rest.len() < word.len() && rest.starts_with('-')
 }
 
 /// Whether `word` is the long option `name`, alone or with its value (`--pre`, `--pre=sh`).

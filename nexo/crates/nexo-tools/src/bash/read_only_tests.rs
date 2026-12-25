@@ -39,6 +39,57 @@ fn a_test_of_a_file_or_a_value_is_a_read_unless_it_could_run_something() {
         "[ \"${x@P}\" = a ]",
         "[ a > b ]",
         "[ -e a ] && rm a",
+        r#"[ "${o:=-v}" "a[\$${e}(touch x)]" ]"#,
+        r#"[ $e-v "a[\$$e(touch x)]" ]"#,
+    ]);
+}
+
+#[test]
+fn an_expansion_that_evaluates_or_assigns_is_not_a_read() {
+    all_ask(&[
+        r#"cat "${x:=a[\$(touch y)]}" "${HOME:x}""#,
+        r#"cat "$[x]""#,
+        "cat $[x]",
+        r#"cat "${a[x]}""#,
+        r#"cat "${!x}""#,
+        r#"cat "${x@P}""#,
+        r#"cat "${ touch y; }""#,
+        "cat \"$\\\n(touch y)\"",
+        "cat $\\\n(touch y)",
+        "cat \"$\\\n\\\n{x:=y}\"",
+    ]);
+    all_read(&[
+        r#"cat "$HOME/a" "${HOME}/b" "${x:-c}" "${x%.rs}" "${#x}""#,
+        r#"grep x "${a[@]}""#,
+        "grep '${x:=y}' f",
+        r"grep '$[' f",
+        r#"grep "\${x:=y}" f"#,
+    ]);
+}
+
+#[test]
+fn an_option_that_a_variable_hides_is_not_a_read() {
+    all_ask(&[
+        "find . $e-delete",
+        "find . ${e}-delete",
+        "find . \"$e\"\"$f\"-delete",
+        "find . -del${e}ete",
+        "find .$IFS-delete",
+        "ls -- -delete; find . $_",
+        "rg $e--pre=sh x",
+        r#"rg "${x:---pre=sh}" f"#,
+        "sed -n p $e-i f",
+        "git log $e--output=f",
+        "file $e-C f",
+    ]);
+    all_read(&[
+        r#"find "$HOME" -name x"#,
+        r#"find "$HOME/src" "${PWD}/a-b" -type f"#,
+        "rg 'x$' src",
+        "rg '$' f",
+        "rg -n '$HOME' src",
+        "sed -n '$p' f",
+        "sed -n '5,$p' f",
     ]);
 }
 
