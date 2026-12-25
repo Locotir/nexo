@@ -621,6 +621,19 @@ fn no_key_answers_a_card_in_its_first_moment_and_a_word_typed_on_never_does() {
     assert!(a.modal.is_none() && permission_sent(&mut rx));
 }
 
+/// An answer of the terminal that came after nobody waits for it any more: Alt+], then its characters.
+#[test]
+fn the_bytes_of_an_answer_read_as_keys_allow_nothing() {
+    let (mut a, mut rx) = with_run();
+    let t0 = Instant::now();
+    a.fx.clock = Some(t0);
+    permission_with(&mut a, "p1", &["r1", "r2"]);
+    a.fx.clock = Some(t0 + Duration::from_millis(1000));
+    crate::event::key(&mut a, KeyEvent::new(KeyCode::Char(']'), KeyModifiers::ALT));
+    "11;rgb:1111/1111/1111".chars().for_each(|c| press(&mut a, KeyCode::Char(c)));
+    assert!(card(&a) && !permission_sent(&mut rx));
+}
+
 #[test]
 fn the_arrows_and_enter_meant_for_an_open_list_do_not_allow() {
     let (mut a, mut rx) = with_run();

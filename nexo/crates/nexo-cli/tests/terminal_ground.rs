@@ -15,6 +15,8 @@ const QUESTION: &str = "\x1b]11;?\x07\x1b[c";
 const END: &str = "\x1b[?62;22c";
 const COLOUR: &str = "\x1b]11;rgb:0000/2b2b/3636\x07";
 const INLINE: (&str, &str) = ("NEXO_INLINE", "1");
+/// The inline mode asks where the cursor is.
+const WHERE: &str = "\x1b[6n";
 const BLUE: Option<(u8, u8, u8)> = Some((0x00, 0x2b, 0x36));
 
 struct Screen {
@@ -54,7 +56,8 @@ impl Screen {
                       [permissions]\nmode = \"ask\"\n[ui]\nanimations = false\n";
         // with a request on the command line the model asks for a command at once
         let extra = format!("[providers.mock.extra]\nscript = \"{}\"\n", script.display());
-        let config = if args.is_empty() { config.to_string() } else { format!("{config}{extra}") };
+        let config =
+            if args.iter().all(|a| a.starts_with('-')) { config.to_string() } else { format!("{config}{extra}") };
         std::fs::write(home.path().join("config.toml"), config).unwrap();
         let ask =
             r#"[[{"tool": {"id": "t1", "name": "bash", "args": {"command": "touch allowed"}}}], [{"text": "ok"}]]"#;
@@ -69,7 +72,7 @@ impl Screen {
         let shell = std::fs::File::from(slave.try_clone().unwrap());
         let started = Instant::now();
         let mut nexo = Command::new(env!("CARGO_BIN_EXE_nexo"));
-        if vars.contains(&INLINE) {
+        if vars.contains(&INLINE) || args.contains(&"--inline") {
             // away from the terminal of the tests, whose size it would read
             // SAFETY: runs in the forked child and only calls `setsid`, which is async-signal-safe
             unsafe { nexo.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }) };
@@ -158,6 +161,23 @@ impl Screen {
             assert!(Instant::now() < end, "never came: {what}\n{}", self.words());
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// The inline mode asks for the place of the cursor at the start and at each new size, and ends without that answer.
+    /// More than once: whoever reads first has it.
+    fn keeps_the_place_of_the_cursor(&mut self) {
+        self.until("the place of the cursor", |s| s.contains(WHERE));
+        self.send("\x1b[24;1R");
+        self.until("the first frame", |s| s.contains("nexo"));
+        for n in 1..=6 {
+            let size = libc::winsize { ws_row: 40, ws_col: 120 - n, ws_xpixel: 0, ws_ypixel: 0 };
+            // SAFETY: sets the size of the terminal this test owns
+            assert_eq!(unsafe { libc::ioctl(self.keys.as_raw_fd(), libc::TIOCSWINSZ, &size) }, 0);
+            self.send("a");
+            self.until("the place of the cursor again", |s| s.matches(WHERE).count() > usize::from(n));
+            self.send("\x1b[24;1R");
+        }
+        self.draft_is("aaaaaa");
     }
 
     fn words(&self) -> String {
@@ -383,28 +403,28 @@ fn tmux_is_asked_and_screen_which_answers_out_of_order_is_not() {
     assert!(!s.seen.contains("]11;?"));
 }
 
-/// The inline mode asks where the cursor is at the start and at each new size. Without that answer nexo ends.
 #[test]
 fn inline_with_no_colour_the_place_of_the_cursor_is_not_taken_for_a_key() {
-    const WHERE: &str = "\x1b[6n";
     let mut s = Screen::start(&[INLINE], &[]);
     s.until("the first question", |s| s.contains(KEYBOARD));
     s.send(END);
     s.until("the question about the background", |s| s.contains(QUESTION));
     s.send(END);
-    s.until("the place of the cursor", |s| s.contains(WHERE));
-    s.send("\x1b[24;1R");
-    s.until("the first frame", |s| s.contains("nexo"));
-    // more than once: whoever reads first has the answer
-    for n in 1..=6 {
-        let size = libc::winsize { ws_row: 40, ws_col: 120 - n, ws_xpixel: 0, ws_ypixel: 0 };
-        // SAFETY: sets the size of the terminal this test owns
-        assert_eq!(unsafe { libc::ioctl(s.keys.as_raw_fd(), libc::TIOCSWINSZ, &size) }, 0);
-        s.send("a");
-        s.until("the place of the cursor again", |s| s.matches(WHERE).count() > usize::from(n));
-        s.send("\x1b[24;1R");
-    }
-    s.draft_is("aaaaaa");
+    s.keeps_the_place_of_the_cursor();
+}
+
+/// The question about trust comes first, on a screen of its own: its reader still waits for the colour.
+#[test]
+fn inline_after_the_trust_question_the_place_of_the_cursor_is_not_taken_for_a_key() {
+    let mut s = Screen::start_in("work", &[], &["--inline"]);
+    s.until("the first question", |s| s.contains(KEYBOARD));
+    s.send(END);
+    s.until("the question about the background", |s| s.contains(QUESTION));
+    s.send(END);
+    s.shows("Yes,trustthisfolder");
+    std::thread::sleep(Duration::from_millis(600));
+    s.trusts();
+    s.keeps_the_place_of_the_cursor();
 }
 
 #[test]

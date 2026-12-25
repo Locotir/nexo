@@ -137,6 +137,11 @@ fn enter_screen(out: &mut Stdout) -> std::io::Result<()> {
         let yes = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
         KEYS_PROBE.store(if yes { PROBE_YES } else { PROBE_NO }, Ordering::Relaxed);
     }
+    // the question about trust has a screen of its own, and was asked before this mode began
+    #[cfg(unix)]
+    if inline() {
+        crate::ground::let_go();
+    }
     if alt_screen() {
         execute!(out, EnterAlternateScreen)?;
     }
