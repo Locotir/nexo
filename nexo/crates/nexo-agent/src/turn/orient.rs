@@ -262,7 +262,7 @@ pub(super) fn first_budget(st: &State, text: &str) -> u64 {
     }
     let tools = serde_json::to_string(&offered(st)).map_or(0, |t| t.len() as u64 / 4);
     let fixed = st.system.len() as u64 / 4 + tools + text.len() as u64 / 4 + CHECK_CHARS as u64 / 4;
-    let room = room::first_call(st).saturating_sub(fixed + nexo_core::message::estimate_tokens(&st.history));
+    let room = room::first_call(st).saturating_sub(fixed + st.history.tokens());
     budget.min(room)
 }
 
