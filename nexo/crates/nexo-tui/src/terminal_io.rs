@@ -13,6 +13,8 @@ use crate::trace;
 pub(crate) struct Keys {
     rx: tokio::sync::mpsc::UnboundedReceiver<std::io::Result<crossterm::event::Event>>,
     paused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Typed before the thread existed: comes first.
+    early: std::collections::VecDeque<crate::ground::Early>,
 }
 
 /// How long the reader sleeps in `poll` when nothing comes. `poll` returns at once for a key, a paste or a
@@ -20,17 +22,19 @@ pub(crate) struct Keys {
 const IDLE_POLL: Duration = Duration::from_millis(1000);
 
 impl Keys {
-    pub(crate) fn spawn() -> Self {
+    pub(crate) fn spawn(early: Vec<crate::ground::Early>) -> Self {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = paused.clone();
         std::thread::spawn(move || {
-            // the keyboard question, from the only thread that reads keys: nothing waits on crossterm's reader
+            // an answer of the terminal that is late: no byte of it may reach crossterm
             #[cfg(unix)]
-            crate::terminal::probe_keys_from_input_thread(|read| Self::send(&tx, read));
+            if !crate::ground::finish(&flag, |e| Self::send(&tx, Ok(e))) {
+                return;
+            }
             Self::read_loop(&flag, &tx);
         });
-        Keys { rx, paused }
+        Keys { rx, paused, early: early.into() }
     }
 
     fn read_loop(
@@ -67,7 +71,18 @@ impl Keys {
     }
 
     pub(crate) async fn next(&mut self) -> Option<std::io::Result<crossterm::event::Event>> {
+        if let Some((e, _)) = self.early.pop_front() {
+            return Some(Ok(e));
+        }
         self.rx.recv().await
+    }
+
+    /// The next one, unless it was typed early and by itself.
+    async fn next_in_burst(&mut self) -> Option<std::io::Result<crossterm::event::Event>> {
+        match self.early.front() {
+            Some((_, true)) => None,
+            _ => self.next().await,
+        }
     }
 
     /// Probe raw-key pastes without holding the UI until the input goes quiet. Startup
@@ -82,7 +97,7 @@ impl Keys {
         let first_wait = if cfg!(windows) { Duration::from_millis(8) } else { Duration::from_millis(2) };
         let mut wait = if after_paste { crate::event::PASTE_GAP } else { first_wait };
         while let Ok(Some(Ok(next))) =
-            tokio::time::timeout_at(until.min(tokio::time::Instant::now() + wait), self.next()).await
+            tokio::time::timeout_at(until.min(tokio::time::Instant::now() + wait), self.next_in_burst()).await
         {
             let stop = matches!(&next, crossterm::event::Event::Key(_)) && !crate::event::may_start_paste(&next);
             batch.push(next);
@@ -258,7 +273,7 @@ mod tests {
     fn keys() -> (tokio::sync::mpsc::UnboundedSender<std::io::Result<Event>>, super::Keys) {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let paused = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        (tx, super::Keys { rx, paused })
+        (tx, super::Keys { rx, paused, early: Default::default() })
     }
 
     #[tokio::test]

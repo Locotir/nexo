@@ -1,0 +1,214 @@
+//! The terminal's own background. nexo asks for it once, when it first takes the terminal: before a thread reads keys
+//! and before anything is drawn. The answer comes back among what the person types, so the descriptor is read here byte
+//! by byte ([`reader`]) up to the end of the last answer: no byte of an answer is ever a key, and what was typed
+//! meanwhile goes to the interface first, in order.
+
+#[cfg(unix)]
+mod reader;
+
+use crossterm::event::Event;
+
+type Rgb = (u8, u8, u8);
+
+/// The background the terminal said it has.
+#[cfg(all(unix, not(test)))]
+pub fn known() -> Option<Rgb> {
+    asking::GROUND.get().copied()
+}
+
+/// A Windows console is not asked.
+#[cfg(all(not(unix), not(test)))]
+pub fn known() -> Option<Rgb> {
+    None
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests share the process, so each has the ground of its own thread: the one `nexo` was drawn on, or what it sets.
+    pub(crate) static KNOWN: std::cell::Cell<Option<Rgb>> = const { std::cell::Cell::new(Some((0x27, 0x28, 0x22))) };
+}
+
+#[cfg(test)]
+pub fn known() -> Option<Rgb> {
+    KNOWN.get()
+}
+
+/// A key or a paste typed while the terminal was asked, and whether it came by itself: a hand's pace, not a paste's.
+pub(crate) type Early = (Event, bool);
+
+#[cfg(unix)]
+pub(crate) use asking::{ask, finish, has_input, owed, settle, take_typed};
+
+#[cfg(not(unix))]
+pub(crate) fn take_typed() -> Vec<Early> {
+    Vec::new()
+}
+
+#[cfg(not(unix))]
+pub(crate) fn has_input() -> bool {
+    false
+}
+
+#[cfg(unix)]
+mod asking {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+    use std::time::{Duration, Instant};
+
+    use super::reader::{Heard, Reader};
+    use super::{Early, Event, Rgb};
+
+    /// Whether the terminal has the kitty keyboard protocol, then its attributes. Every terminal answers the second one,
+    /// so that answer is the end of the first.
+    const KEYBOARD: &[u8] = b"\x1b[?u\x1b[c";
+    /// The background, with the same end. BEL and not `ESC \`: a terminal answers with the end it was asked with, and
+    /// rxvt-unicode 9.31 cuts the other one short.
+    const BACKGROUND: &[u8] = b"\x1b]11;?\x07\x1b[c";
+    /// How long the first answer may take: a terminal that says nothing is not asked for its background.
+    const FIRST: Duration = Duration::from_millis(200);
+    /// How long the start waits for the second one, on a terminal that has just answered.
+    const SECOND: Duration = Duration::from_secs(1);
+    /// An answer that has not come by then never will: the keys go back to crossterm.
+    const NEVER: Duration = Duration::from_secs(10);
+    /// Keys closer than this are one burst, as for the run loop (`Keys::paste_batch`).
+    const BURST: Duration = Duration::from_millis(8);
+
+    pub(super) static GROUND: OnceLock<Rgb> = OnceLock::new();
+    /// What the person typed while the terminal was asked.
+    static TYPED: Mutex<Vec<Early>> = Mutex::new(Vec::new());
+    /// An answer that is still to come: the thread of the keys reads through it, and crossterm not before its end.
+    static OWED: AtomicBool = AtomicBool::new(false);
+    static READER: Mutex<Option<Reader>> = Mutex::new(None);
+
+    fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+        m.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Asks the terminal, in raw mode, and gives back whether it has the kitty keyboard protocol. Called once.
+    pub(crate) fn ask(out: &mut impl Write) -> std::io::Result<bool> {
+        let Some(mut reader) = Reader::of_the_terminal() else { return Ok(false) };
+        let (mut keyboard, mut typed, mut last) = (false, Vec::new(), Instant::now());
+        let mut hear = |reader: &mut Reader, wait: Duration| {
+            let until = Instant::now() + wait;
+            loop {
+                match reader.next(until) {
+                    Heard::Typed(e) => {
+                        typed.push((e, last.elapsed() > BURST));
+                        last = Instant::now();
+                    }
+                    Heard::Keyboard => keyboard = true,
+                    Heard::Ground(None) => {}
+                    Heard::Ground(Some(g)) => _ = GROUND.set(g),
+                    end => return end,
+                }
+            }
+        };
+        out.write_all(KEYBOARD)?;
+        out.flush()?;
+        let mut end = hear(&mut reader, FIRST);
+        let mut owed = end == Heard::Quiet && reader.in_answer();
+        let var = |k: &str| std::env::var(k).unwrap_or_default();
+        if end == Heard::End && !nexo_core::env::no_color() && answers_in_order(var) {
+            out.write_all(BACKGROUND)?;
+            out.flush()?;
+            end = hear(&mut reader, SECOND);
+            owed = end == Heard::Quiet;
+        }
+        *lock(&TYPED) = typed;
+        *lock(&READER) = owed.then_some(reader);
+        OWED.store(owed, Ordering::Release);
+        Ok(keyboard)
+    }
+
+    /// Whether the question about the background is safe here: its answer must come before the end mark. The Linux
+    /// console prints what it does not know. GNU screen answers the end mark itself and hands the question on, so the
+    /// answer comes after it; so may a Windows console under a terminal other than its own.
+    fn answers_in_order(var: impl Fn(&str) -> String) -> bool {
+        let (term, is_set) = (var("TERM"), |k: &str| !var(k).is_empty());
+        let screen =
+            if is_set("STY") { !term.starts_with("tmux") } else { term.starts_with("screen") && !is_set("TMUX") };
+        let foreign_console = is_set("WSL_DISTRO_NAME") && !is_set("WT_SESSION") && !is_set("TMUX");
+        !matches!(term.as_str(), "" | "linux" | "dumb") && !screen && !foreign_console
+    }
+
+    /// What was typed while the terminal was asked, in order.
+    pub(crate) fn take_typed() -> Vec<Early> {
+        std::mem::take(&mut lock(&TYPED))
+    }
+
+    /// Whether crossterm must not read the terminal yet, or keys wait that come before what it would read.
+    pub(crate) fn has_input() -> bool {
+        owed() || !lock(&TYPED).is_empty()
+    }
+
+    /// Whether an answer is still to come.
+    pub(crate) fn owed() -> bool {
+        OWED.load(Ordering::Acquire)
+    }
+
+    /// On the thread that reads keys: hands them to `forward` up to the end of an answer that is still to come. A
+    /// background that comes this late is not used. False when `forward` wants no more; no reading while `paused`.
+    pub(crate) fn finish(paused: &AtomicBool, mut forward: impl FnMut(Event) -> bool) -> bool {
+        let until = Instant::now() + NEVER;
+        // once nobody wants the keys the answer is still taken out: the shell would get it
+        let mut wanted = true;
+        while owed() {
+            if paused.load(Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            let mut held = lock(&READER);
+            let Some(reader) = held.as_mut() else { break };
+            match reader.next(Instant::now() + Duration::from_millis(250)) {
+                Heard::Typed(e) => wanted = wanted && forward(e),
+                Heard::Quiet if Instant::now() < until => {}
+                Heard::End | Heard::Gone | Heard::Quiet => {
+                    let key = reader.give_up();
+                    *held = None;
+                    OWED.store(false, Ordering::Release);
+                    wanted = wanted && key.is_none_or(&mut forward);
+                }
+                Heard::Keyboard | Heard::Ground(_) => {}
+            }
+        }
+        wanted
+    }
+
+    /// Before the terminal goes back to the shell: a moment for an answer still to come, or the shell would get it.
+    pub(crate) fn settle() {
+        let until = Instant::now() + SECOND;
+        while owed() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn only_a_terminal_that_answers_in_order_is_asked() {
+        let asked = |vars: &[(&str, &str)]| {
+            answers_in_order(|k| vars.iter().find(|(n, _)| *n == k).map_or(String::new(), |(_, v)| v.to_string()))
+        };
+        let tmux = ("TMUX", "/tmp/tmux-1/default,1,0");
+        for vars in [
+            &[("TERM", "xterm-256color")][..],
+            &[("TERM", "tmux-256color"), tmux],
+            &[("TERM", "screen-256color"), tmux],
+            &[("TERM", "tmux-256color"), tmux, ("STY", "1.pts")],
+            &[("TERM", "xterm-256color"), ("WSL_DISTRO_NAME", "u"), ("WT_SESSION", "g")],
+        ] {
+            assert!(asked(vars), "{vars:?}");
+        }
+        for vars in [
+            &[][..],
+            &[("TERM", "linux")],
+            &[("TERM", "dumb")],
+            &[("TERM", "xterm-256color"), ("STY", "1.pts")],
+            &[("TERM", "screen.xterm-256color"), tmux, ("STY", "1.pts")],
+            &[("TERM", "screen.xterm-256color")],
+            &[("TERM", "xterm-256color"), ("WSL_DISTRO_NAME", "u")],
+        ] {
+            assert!(!asked(vars), "{vars:?}");
+        }
+    }
+}

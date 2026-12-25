@@ -31,10 +31,6 @@ static KEYS_PROBE: AtomicU8 = AtomicU8::new(PROBE_UNKNOWN);
 const PROBE_UNKNOWN: u8 = 0;
 const PROBE_YES: u8 = 1;
 const PROBE_NO: u8 = 2;
-#[cfg(unix)]
-static REASK_KEYS: AtomicBool = AtomicBool::new(false);
-#[cfg(unix)]
-const KEY_QUERY: &[u8] = b"\x1b[?u\x1b[c";
 
 /// The thread that drives the interface while it holds the terminal. The process-wide panic hook (in `nexo-cli`)
 /// leaves raw mode only for a panic on this thread: tokio catches a panic in a spawned task and the interface keeps
@@ -126,39 +122,30 @@ pub fn live_rows(rows: u16) -> u16 {
 }
 
 fn enter_screen(out: &mut Stdout) -> std::io::Result<()> {
+    // a terminal with the kitty keyboard protocol tells Shift+Enter from Enter (a new line, not a send). It is asked
+    // once, with its background, before anything is drawn and before a thread reads keys (`ground`)
+    if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_UNKNOWN {
+        #[cfg(unix)]
+        let yes = crate::ground::ask(out)?;
+        #[cfg(not(unix))]
+        let yes = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
+        KEYS_PROBE.store(if yes { PROBE_YES } else { PROBE_NO }, Ordering::Relaxed);
+    }
     if alt_screen() {
         execute!(out, EnterAlternateScreen)?;
     }
     execute!(out, EnableBracketedPaste)?;
     // the terminal says when the window gains or loses the focus (`notify`, `away_summary`)
     execute!(out, EnableFocusChange)?;
-    // a terminal with the kitty keyboard protocol tells Shift+Enter from Enter (a new line, not a send);
-    // on Unix the input thread asks it before its first read (`probe_keys_from_input_thread`), with a
-    // 200 ms bound, since crossterm waits 2 s for a terminal that never answers it
-    if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_UNKNOWN && !cfg!(unix) {
-        probe_keys();
-    }
-    // the question goes out here, on the thread that draws, so it never lands inside a frame's escape codes
-    #[cfg(unix)]
-    if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_UNKNOWN {
-        out.write_all(KEY_QUERY)?;
-        out.flush()?;
-    }
     push_keys(out)
-}
-
-/// Asks the terminal whether it speaks the kitty keyboard protocol and keeps the answer.
-fn probe_keys() {
-    let yes = crossterm::terminal::supports_keyboard_enhancement().unwrap_or(false);
-    KEYS_PROBE.store(if yes { PROBE_YES } else { PROBE_NO }, Ordering::Relaxed);
 }
 
 /// Pushes the kitty keyboard flags once the terminal said it takes them.
 fn push_keys(out: &mut impl Write) -> std::io::Result<()> {
+    // an answer still to come is read by `ground`, which knows the plain form of the keys only
     #[cfg(unix)]
-    if REASK_KEYS.swap(false, Ordering::Relaxed) && KEYS_PROBE.load(Ordering::Relaxed) == PROBE_UNKNOWN {
-        out.write_all(KEY_QUERY)?;
-        out.flush()?;
+    if crate::ground::owed() {
+        return Ok(());
     }
     if KEYS_PROBE.load(Ordering::Relaxed) == PROBE_YES && !KEYS.load(Ordering::Relaxed) {
         execute!(out, PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
@@ -167,95 +154,9 @@ fn push_keys(out: &mut impl Write) -> std::io::Result<()> {
     Ok(())
 }
 
-/// How long the input thread waits for any answer to its keyboard question before it reads keys.
-#[cfg(unix)]
-const PROBE_BOUND: std::time::Duration = std::time::Duration::from_millis(200);
-
-/// Asks about the kitty keyboard protocol from the input thread, before its read loop, so no other
-/// thread holds crossterm's reader. crossterm alone would wait 2 s for a terminal that never answers:
-/// here the question goes out first and, for at most [`PROBE_BOUND`], keys are read and handed to
-/// `forward` as usual. Bytes that came in but made no event are the answer (crossterm keeps it as an
-/// internal event); only then is crossterm asked, and it finds that answer at once. A silent terminal is a
-/// no after 200 ms, and no key waits meanwhile. The interface thread pushes the flags with
-/// [`Term::apply_keys`] once the answer is in. `forward` returning false stops the wait.
-#[cfg(unix)]
-pub(crate) fn probe_keys_from_input_thread(mut forward: impl FnMut(std::io::Result<crossterm::event::Event>) -> bool) {
-    use std::os::fd::AsRawFd;
-    if KEYS_PROBE.load(Ordering::Relaxed) != PROBE_UNKNOWN {
-        return;
-    }
-    // the descriptor crossterm reads (`use-dev-tty`: stdin when it is a terminal, else /dev/tty): watched here
-    // for bytes, read by crossterm
-    // SAFETY: isatty only looks at the descriptor
-    let tty = match unsafe { libc::isatty(libc::STDIN_FILENO) } == 1 {
-        true => Ok(None),
-        false => std::fs::File::open("/dev/tty").map(Some),
-    };
-    // the question itself went out from `enter_screen`, before the first frame
-    let Ok(tty) = tty else {
-        KEYS_PROBE.store(PROBE_NO, Ordering::Relaxed);
-        return;
-    };
-    let fd = tty.as_ref().map_or(libc::STDIN_FILENO, |f| f.as_raw_fd());
-    let mut retried = false;
-    let answered = wait_answer(fd, PROBE_BOUND, || {
-        let mut took_key = false;
-        loop {
-            // Drain the burst crossterm already took off the descriptor, not just its first key.
-            let timeout = std::time::Duration::from_millis(if took_key { 1 } else { 10 });
-            match crossterm::event::poll(timeout) {
-                Ok(true) => {
-                    if !forward(crossterm::event::read()) {
-                        return Some(false);
-                    }
-                    took_key = true;
-                }
-                Ok(false) if !took_key => return None,
-                Ok(false) => {
-                    // A reply may have come with a key. Ask once more between frames rather
-                    // than treating a key as proof of a reply: that stalls a silent tty for 2 s.
-                    if !retried {
-                        retried = true;
-                        REASK_KEYS.store(true, Ordering::Relaxed);
-                    }
-                    return Some(true);
-                }
-                Err(e) => {
-                    forward(Err(e));
-                    return Some(false);
-                }
-            }
-        }
-    });
-    if answered {
-        probe_keys();
-    } else {
-        KEYS_PROBE.store(PROBE_NO, Ordering::Relaxed);
-    }
-}
-
-/// Waits at most `bound` for bytes on `fd` that `take` reads without making an event (`None`): the answer.
-/// `take` gives crossterm a few ms to read: a zero wait can miss bytes that are there.
-/// `take` gives `Some(keep_going)` for an event it handled.
-#[cfg(unix)]
-fn wait_answer(fd: i32, bound: std::time::Duration, mut take: impl FnMut() -> Option<bool>) -> bool {
-    let deadline = std::time::Instant::now() + bound;
-    loop {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        if !readable_within(fd, left) {
-            return false;
-        }
-        match take() {
-            None => return true,
-            Some(false) => return false,
-            Some(true) => {}
-        }
-    }
-}
-
 /// Whether `fd` has bytes to read within `bound`, without reading them (they stay for crossterm).
 #[cfg(unix)]
-fn readable_within(fd: i32, bound: std::time::Duration) -> bool {
+pub(crate) fn readable_within(fd: i32, bound: std::time::Duration) -> bool {
     let deadline = std::time::Instant::now() + bound;
     loop {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -346,7 +247,7 @@ impl Term {
 }
 
 impl Term {
-    /// Pushes the kitty keyboard flags when the background question came back yes (a no-op otherwise).
+    /// Pushes the kitty keyboard flags where they had to wait for a late answer (a no-op otherwise).
     pub fn apply_keys(&mut self) {
         let _ = push_keys(self.terminal.backend_mut());
     }
@@ -388,6 +289,8 @@ impl Term {
 
 impl Drop for Term {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        crate::ground::settle();
         release_thread();
         restore();
         let _ = self.terminal.show_cursor();
@@ -438,48 +341,6 @@ mod tests {
         // SAFETY: closes the test's own pipe
         unsafe { libc::close(fds[0]) };
         unsafe { libc::close(fds[1]) };
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn keys_before_the_answer_are_handed_on_and_silence_ends_the_wait_in_time() {
-        use std::time::{Duration, Instant};
-        let mut fds = [0; 2];
-        // SAFETY: a fresh pipe for the test
-        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-        let take_one = |fd: i32| {
-            let mut b = [0u8; 1];
-            // SAFETY: reads one byte into a valid buffer
-            unsafe { libc::read(fd, b.as_mut_ptr().cast(), 1) };
-            b[0]
-        };
-        let put = |fd: i32, b: &[u8]| {
-            // SAFETY: writes from a valid buffer
-            assert_eq!(unsafe { libc::write(fd, b.as_ptr().cast(), b.len()) }, b.len() as isize);
-        };
-        // two keys then the answer: both keys go on, the answer ends the wait at once
-        put(fds[1], b"ab?");
-        let mut keys = Vec::new();
-        let t = Instant::now();
-        let answered = super::wait_answer(fds[0], Duration::from_secs(5), || match take_one(fds[0]) {
-            b'?' => None,
-            k => {
-                keys.push(k);
-                Some(true)
-            }
-        });
-        assert!(answered && keys == b"ab" && t.elapsed() < Duration::from_millis(500), "{keys:?}");
-        // a key, then silence: the key goes on and the wait ends at the bound, not later
-        put(fds[1], b"x");
-        let t = Instant::now();
-        let answered = super::wait_answer(fds[0], Duration::from_millis(80), || Some(take_one(fds[0]) == b'x'));
-        let waited = t.elapsed();
-        assert!(!answered && waited >= Duration::from_millis(70) && waited < Duration::from_millis(1000), "{waited:?}");
-        // SAFETY: closes the test's own pipe
-        unsafe {
-            libc::close(fds[0]);
-            libc::close(fds[1]);
-        }
     }
 
     /// On a terminal device, not a pipe: macOS poll() fails on those, so a pipe alone would not show it.
