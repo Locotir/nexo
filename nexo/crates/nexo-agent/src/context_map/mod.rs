@@ -237,6 +237,15 @@ pub fn map(history: &History, view: &[Message]) -> Vec<ContextCell> {
     cells
 }
 
+/// The first message of each role and key in `messages`, and whether there are more.
+fn places(messages: &[Message]) -> std::collections::HashMap<(Role, Vec<String>), (usize, bool)> {
+    let mut out = std::collections::HashMap::with_capacity(messages.len());
+    for (i, m) in messages.iter().enumerate() {
+        out.entry((m.role, key(m))).and_modify(|p: &mut (usize, bool)| p.1 = true).or_insert((i, false));
+    }
+    out
+}
+
 /// Where the output of each tool call in `history` stands, from its message's cell: sent whole within
 /// the first `same` messages of `view` (messages equal to the request before) is `Cached`, sent whole
 /// after it `Sent`. `Cached` is a legacy name for a repeated-prefix candidate, not evidence of a
@@ -252,6 +261,10 @@ pub fn calls(history: &[Message], cells: &[ContextCell], view: &[Message], same:
             .collect()
     };
     let repeated: std::collections::HashSet<String> = view[..same.min(view.len())].iter().flat_map(ids).collect();
+    // where each key stands, read once and only when an output was cut: a long session has thousands of those
+    let cut = cells.iter().any(|c| c.state == CellState::Shrunk);
+    let in_history = if cut { places(history) } else { Default::default() };
+    let in_view = if cut { places(view) } else { Default::default() };
     history
         .iter()
         .zip(cells)
@@ -264,14 +277,12 @@ pub fn calls(history: &[Message], cells: &[ContextCell], view: &[Message], same:
                     CellState::Shrunk => {
                         // The cell doesn't retain its alignment. Only infer a per-result
                         // state when its message and ID have unambiguous counterparts.
-                        let k = key(h);
-                        let mut hs = history.iter().filter(|x| x.role == h.role && key(x) == k);
-                        let mut vs = view.iter().enumerate().filter(|(_, x)| x.role == h.role && key(x) == k);
-                        let unique_history = hs.next().is_some() && hs.next().is_none();
-                        let candidate = vs.next();
-                        if !unique_history || vs.next().is_some() {
+                        let k = (h.role, key(h));
+                        let found = in_view.get(&k).copied();
+                        if in_history.get(&k).is_none_or(|p| p.1) || found.is_some_and(|p| p.1) {
                             CallMark::Unknown
-                        } else if let Some((j, v)) = candidate {
+                        } else if let Some((j, _)) = found {
+                            let v = &view[j];
                             let mut originals = h
                                 .content
                                 .iter()

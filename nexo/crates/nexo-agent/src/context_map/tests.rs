@@ -280,3 +280,82 @@ fn each_call_says_where_its_output_stands() {
     assert_eq!(tokens.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["c1", "c2", "c3"]);
     assert!(tokens.iter().all(|t| t.1 > 0));
 }
+
+/// `calls` as it was when it looked for each cut output in the whole history.
+fn legacy_calls(history: &[Message], cells: &[ContextCell], view: &[Message], same: usize) -> Vec<(String, CallMark)> {
+    let same = same.min(view.len());
+    let results = |m: &Message, id: &str| -> Vec<Part> {
+        let of = |p: &&Part| matches!(p, Part::ToolResult { call_id, .. } if call_id == id);
+        m.content.iter().filter(of).cloned().collect()
+    };
+    let mut out = Vec::new();
+    for (h, c) in history.iter().zip(cells) {
+        for part in &h.content {
+            let Part::ToolResult { call_id: id, .. } = part else { continue };
+            let mark = match c.state {
+                CellState::Whole if view[..same].iter().any(|m| !results(m, id).is_empty()) => CallMark::Cached,
+                CellState::Whole => CallMark::Sent,
+                CellState::Shrunk => {
+                    let alike = |x: &Message| x.role == h.role && key(x) == key(h);
+                    let vs: Vec<usize> = (0..view.len()).filter(|&j| alike(&view[j])).collect();
+                    let hs = history.iter().filter(|x| alike(x)).count();
+                    match (hs, vs.as_slice()) {
+                        (1, &[j]) => match (results(h, id).as_slice(), results(&view[j], id).as_slice()) {
+                            ([a], [b]) if a == b && j < same => CallMark::Cached,
+                            ([a], [b]) if a == b => CallMark::Sent,
+                            ([_], [_]) => CallMark::Cut,
+                            _ => CallMark::Unknown,
+                        },
+                        _ => CallMark::Unknown,
+                    }
+                }
+                CellState::Dropped => CallMark::Out,
+                CellState::Recalled => CallMark::Back,
+                CellState::Unknown => CallMark::Unknown,
+            };
+            out.push((id.clone(), mark));
+        }
+    }
+    out
+}
+
+#[test]
+fn cut_outputs_are_marked_as_when_each_one_searched_the_whole_history() {
+    let mut s = 11u64;
+    let mut next = |n: u64| {
+        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (s >> 33) % n
+    };
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..400 {
+        // few ids, so that some come twice, in one message or in two
+        let mut message = |_| {
+            let count = next(3) + 1;
+            let parts: Vec<Part> = (0..count)
+                .map(|_| Part::tool_result(format!("c{}", next(9)), format!("out {}", next(3)), false))
+                .collect();
+            match next(4) {
+                0 => Message::user(format!("ask {}", next(3))),
+                _ => Message::tool_results(parts),
+            }
+        };
+        let history: Vec<Message> = (0..8).map(&mut message).collect();
+        let view: Vec<Message> = (0..6).map(&mut message).collect();
+        let cells: Vec<ContextCell> = history
+            .iter()
+            .map(|h| {
+                let state = match next(4) {
+                    0 => CellState::Whole,
+                    1 => CellState::Dropped,
+                    _ => CellState::Shrunk,
+                };
+                ContextCell { kind: kind(h), tokens: 1, state, zone: 0 }
+            })
+            .collect();
+        let same = next(8) as usize;
+        let got = calls(&history, &cells, &view, same);
+        assert_eq!(got, legacy_calls(&history, &cells, &view, same));
+        seen.extend(got.into_iter().map(|(_, m)| format!("{m:?}")));
+    }
+    assert_eq!(seen.len(), 5, "every mark but Back was met: {seen:?}");
+}
