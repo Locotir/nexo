@@ -111,7 +111,8 @@ fn is_server(words: &[String]) -> bool {
     let mut rest = words.iter().copied();
     let mut program = rest.next().map_or("", file);
     // `python3 -m http.server`, `node /w/node_modules/.bin/vite`
-    if program.starts_with("python") || matches!(program, "node" | "ruby") {
+    // the Python of a macOS framework runs as `.../MacOS/Python`
+    if program.to_ascii_lowercase().starts_with("python") || matches!(program, "node" | "ruby") {
         // what follows `-c` or `-e` is code, not the name of a program
         program = rest.find(|w| !w.starts_with('-') || matches!(*w, "-c" | "-e")).map_or("", file);
     }
@@ -244,6 +245,7 @@ mod tests {
         let one = |line: &str| only_a_server(&[proc(7, 1, line, &[8080])]);
         for server in [
             "/usr/bin/python3 -u -m http.server 8080",
+            "/opt/homebrew/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python -m http.server",
             "python3 manage.py runserver",
             "uvicorn app:api",
             "node /w/node_modules/.bin/vite --port 3000",
