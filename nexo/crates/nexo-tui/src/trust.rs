@@ -20,13 +20,14 @@ pub struct TrustAsk {
 /// theme, the mouse and the motion. True only for a yes; No, Esc, Ctrl+C, a closed window or a
 /// terminal that stops answering are a no.
 pub async fn ask_trust(ask: TrustAsk, opts: TuiOptions) -> anyhow::Result<bool> {
+    // before raw mode: a SIGTERM while the terminal is asked must end by giving it back
+    let mut hangup = Hangup::new();
     let mut term = terminal::Term::enter(opts.mouse)?;
     let (tx, _commands) = tokio::sync::mpsc::unbounded_channel();
     let mut app = App::new(opts, tx);
     app.modal = Some(modal::Modal::Trust(modal::Trust::new(ask.path, ask.enables, ask.warning)));
     // what was typed before the question could be seen is no answer to it: it waits for the interface
     let mut events = Keys::spawn(Vec::new());
-    let mut hangup = Hangup::new();
     frame::draw_synced(&mut term.terminal, &mut app)?;
     // from here on it can be read
     app.permission_at = Some(app.now());
@@ -37,7 +38,10 @@ pub async fn ask_trust(ask: TrustAsk, opts: TuiOptions) -> anyhow::Result<bool> 
                 Some(Ok(e)) => event::handle(&mut app, e),
                 Some(Err(_)) | None => break false,
             },
-            _ = hangup.wait() => break false,
+            _ = hangup.wait() => {
+                Hangup::pass_on();
+                break false;
+            }
             // the dialog pops open over a few frames
             _ = tokio::time::sleep(Duration::from_millis(33)) => {}
         }

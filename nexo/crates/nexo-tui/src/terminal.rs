@@ -48,6 +48,12 @@ fn release_thread() {
     *TUI_THREAD.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
+/// Runs `enter` as the thread that holds the terminal, so a panic in it gives the terminal back too.
+fn claimed<T>(enter: impl FnOnce() -> std::io::Result<T>) -> std::io::Result<T> {
+    claim_thread();
+    enter().inspect_err(|_| release_thread())
+}
+
 /// Whether the calling thread is the one that holds the terminal right now.
 pub fn on_tui_thread() -> bool {
     *TUI_THREAD.lock().unwrap_or_else(|e| e.into_inner()) == Some(std::thread::current().id())
@@ -223,9 +229,12 @@ impl Term {
         enable_raw_mode()?;
         let mut out = stdout();
         // a failure after raw mode is on must not leave the shell in it
-        let entered = enter_screen(&mut out).and_then(|()| match mouse {
-            true => execute!(out, EnableMouseCapture),
-            false => Ok(()),
+        let entered = claimed(|| {
+            enter_screen(&mut out)?;
+            match mouse {
+                true => execute!(out, EnableMouseCapture),
+                false => Ok(()),
+            }
         });
         if let Err(e) = entered {
             MOUSE.store(mouse, Ordering::Relaxed);
@@ -233,7 +242,6 @@ impl Term {
             return Err(e.into());
         }
         MOUSE.store(mouse, Ordering::Relaxed);
-        claim_thread();
         let backend = CrosstermBackend::new(out);
         let terminal = if inline() {
             let rows = crossterm::terminal::size().map(|(_, h)| h).unwrap_or(24);
@@ -457,6 +465,10 @@ mod tests {
         assert!(!std::thread::spawn(super::on_tui_thread).join().unwrap());
         super::release_thread();
         assert!(!super::on_tui_thread(), "a released terminal has no interface thread");
+        // it holds the terminal while it takes it, and not when it could not
+        assert!(super::claimed(|| Ok(super::on_tui_thread())).unwrap());
+        assert!(super::claimed::<()>(|| Err(std::io::Error::other("closed"))).is_err());
+        assert!(!super::on_tui_thread());
     }
 
     #[test]
