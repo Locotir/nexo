@@ -5,8 +5,9 @@ use std::path::Path;
 use nexo_core::tool::ToolKind;
 use serde_json::Value;
 
+use super::bash::{is_assignment, simple_commands};
 use super::paths::path_forms;
-use super::rules::target_of;
+use super::rules::{rule_matches, spelled, target_of};
 
 /// A flag of a call as the bash tool reads it (`true`, or the text `true`, `yes`, `1`).
 pub(super) fn is_flag(args: &Value, key: &str) -> bool {
@@ -33,6 +34,27 @@ pub fn with_flags(summary: String, tool: &str, words: &[&str]) -> String {
     format!("{tool} ({}): {rest}", words.join(", "))
 }
 
+/// The patterns for how the first simple command of `cmd` starts: its program (with the variables set before it),
+/// then its program and next word. A rule must match every command of a line, so no other start could cover it.
+fn command_starts(cmd: &str) -> Vec<String> {
+    let (parts, _) = simple_commands(cmd, false);
+    let words: Vec<&str> = parts.first().map(|p| p.split_whitespace().collect()).unwrap_or_default();
+    let program = words.iter().take_while(|w| is_assignment(w)).count() + 1;
+    let mut out = Vec::new();
+    for n in program..=words.len().min(program + 1) {
+        let start = words[..n].join(" ");
+        // a pattern with one of these is matched against the whole line, and its `*` would run on past a `;`; a quote
+        // or a backslash may have been cut in the middle
+        if start.contains([';', '&', '|', '`', '$', '\'', '"', '\\']) {
+            break;
+        }
+        // ` *` needs more text after it: where nothing follows, the rule is the command itself
+        let rest = if words.len() > n { " *" } else { "" };
+        out.push(format!("{}{rest}", spelled(&start)));
+    }
+    out
+}
+
 /// Rules the person may adopt instead of being asked again for this call.
 pub fn suggested_rules(tool: &str, kind: ToolKind, args: &Value, cwd: &Path) -> Vec<String> {
     let mut out = Vec::new();
@@ -48,11 +70,12 @@ pub fn suggested_rules(tool: &str, kind: ToolKind, args: &Value, cwd: &Path) -> 
     }
     match (kind, target_of(kind, args)) {
         (ToolKind::Exec, Some(cmd)) => {
-            let words: Vec<&str> = cmd.split_whitespace().collect();
-            for n in 1..=words.len().min(2) {
-                // ` *` needs more text after it: nothing follows, so the rule is the command itself
-                let rest = if words.len() > n { " *" } else { "" };
-                out.push(format!("{tool}({}{rest})", words[..n].join(" ")));
+            out = command_starts(&cmd).into_iter().map(|p| format!("{tool}({p})")).collect();
+            out.retain(|r| rule_matches(r, tool, kind, args, cwd));
+            // no start covers every command of the line: the line itself, or the same question comes back
+            if out.is_empty() {
+                out.push(format!("{tool}({})", spelled(cmd.trim())));
+                out.retain(|r| rule_matches(r, tool, kind, args, cwd));
             }
         }
         (ToolKind::Read | ToolKind::Write | ToolKind::Search, Some(p)) => {

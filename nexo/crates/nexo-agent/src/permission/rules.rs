@@ -37,6 +37,12 @@ pub(super) fn build_glob(pattern: &str, fold: bool) -> Option<GlobMatcher> {
         .map(|g: Glob| g.compile_matcher())
 }
 
+/// The pattern that matches `text` and nothing else.
+pub(super) fn spelled(text: &str) -> String {
+    // a backslash escapes in a pattern, but not on Windows
+    globset::escape(&if cfg!(windows) { text.to_string() } else { text.replace('\\', r"\\") })
+}
+
 /// What a call acts on: the command for exec tools, the path for file tools,
 /// the host for network tools, nothing for the rest.
 pub fn target_of(kind: ToolKind, args: &Value) -> Option<String> {
@@ -111,8 +117,9 @@ pub fn rule_matches_as(rule: &str, tool: &str, kind: ToolKind, args: &Value, cwd
             }
             let (parts, complex) = simple_commands(cmd, false);
             if pattern.contains([';', '&', '|', '\n', '`', '$']) {
-                // the rule spells the compound out itself
-                one(cmd)
+                // the rule spells the compound out itself; a line break read as a space could hide a second command
+                // (`a; b # c` is not `a; b #`, then `c`)
+                g.is_match(cmd) || (!cmd.contains('\n') && one(cmd))
             } else {
                 !complex && !parts.is_empty() && parts.iter().all(|p| one(p) && !runs_code(p))
             }

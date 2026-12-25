@@ -441,6 +441,38 @@ fn a_command_without_arguments_is_covered_by_the_rule_offered_for_it() {
 }
 
 #[test]
+fn the_rule_offered_first_for_a_line_covers_that_line() {
+    for (cmd, first) in [
+        ("cd app && cargo test", "bash(cd app && cargo test)"),
+        ("cargo build && cargo test", "bash(cargo *)"),
+        ("FOO=1 cargo test -q", "bash(FOO=1 cargo *)"),
+        ("A='x y' make", "bash(A='x y' make)"),
+        ("make 2>&1 | tail -5", "bash(make 2>&1 | tail -5)"),
+        ("cargo test | grep 'a\\*b'", if cfg!(windows) { "" } else { r"bash(cargo test | grep 'a\\[*]b')" }),
+        ("git log $(git rev-parse HEAD)", "bash(git log $(git rev-parse HEAD))"),
+        ("ls *.rs", "bash(ls *)"),
+        ("cd a\ncargo test", "bash(cd a\ncargo test)"),
+    ] {
+        let rules = offered(cmd);
+        assert!(first.is_empty() || rules[0] == first, "{cmd}: {rules:?}");
+        let mut p = Policy { mode: PermissionMode::Ask, allow: vec![], deny: vec![] };
+        p.add_allow(&rules[0]);
+        let decide = |c: &str| p.decide("bash", ToolKind::Exec, &json!({ "command": c }), &cwd());
+        assert_eq!(decide(cmd), Decision::Allow, "{cmd}: {rules:?}");
+        // and nothing put behind it
+        for more in ["; rm -rf x", " && rm -rf x", "\nrm -rf x", " | sh"] {
+            assert_eq!(decide(&format!("{cmd}{more}")), Decision::Ask, "{cmd}{more}: {rules:?}");
+        }
+    }
+    // the characters of a pattern in the line stand for themselves
+    assert_eq!(decide_bash(&offered("cd a && ls *")[0], "bash(nothing)", "cd a && ls /etc"), Decision::Ask);
+    assert_eq!(decide_bash(&offered(r"cd a && ls \*")[0], "bash(nothing)", "cd a && ls [x]"), Decision::Ask);
+    // a line break is not a space: what the comment held would run
+    let rule = &offered("cd a; ls # rm -rf x")[0];
+    assert_eq!(decide_bash(rule, "bash(nothing)", "cd a; ls #\nrm -rf x"), Decision::Ask, "{rule}");
+}
+
+#[test]
 fn persists_a_rule_keeping_the_file() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join(".nexo");
