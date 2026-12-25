@@ -77,6 +77,12 @@ dates; newest first.
 - Warn when a provider cuts or stops a reply due to `FinishReason::ContentFilter`.
 - RACE on small windows: recent tool results under 2,000 characters, images and bursts of long results could overflow a tight budget; they are now paged and evicted within it.
 - A session that holds only loops is no longer deleted when released.
+- A permission or a question that opens while you type no longer takes your letters as its answer. The draft keeps the keys, the card says `↓ to answer`, and nothing is sent or allowed until then. A key with Ctrl or Alt answers nothing either, and a late `/tree` or `/trash` no longer replaces an open card.
+- Undo brings a deleted `[Pasted text]` back with its text, not only its label.
+- A request typed before there is a model waits in the draft instead of being refused as a key. What may be a key stays hidden and is not kept.
+- `/jobs`, `/mcp`, `/export` and other commands typed whole run with Enter instead of opening the folder they are listed under.
+- `--resume` and `--continue` say why a session cannot be opened and end with exit code 1, instead of opening a window that answers nothing.
+- A message copied with the mouse leaves its clock out, an empty reply says so, and the card of a refused request shows the provider's reason.
 
 ## 2026-11-27
 
