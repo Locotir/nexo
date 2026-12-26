@@ -37,6 +37,20 @@ impl Drop for Screen {
     }
 }
 
+/// What the person sent in the one session below `folder`, in order, without the time nexo puts before it.
+fn requests(folder: &std::path::Path) -> Vec<String> {
+    let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path());
+    let session =
+        files.filter(|p| p.extension().is_some_and(|e| e == "jsonl")).find_map(|p| std::fs::read_to_string(p).ok());
+    let lines = session.unwrap_or_default();
+    let texts = lines.lines().filter_map(|l| {
+        let entry: serde_json::Value = serde_json::from_str(l).ok()?;
+        let message = entry.get("message").filter(|m| m["role"] == "user")?;
+        message["content"][0]["text"].as_str().map(str::to_string)
+    });
+    texts.map(|t| t.rsplit_once("[the person's message]\n").map_or(t.clone(), |(_, sent)| sent.to_string())).collect()
+}
+
 impl Screen {
     fn start(vars: &[(&str, &str)], args: &[&str]) -> Screen {
         Screen::start_in("", vars, args)
@@ -188,12 +202,19 @@ impl Screen {
         self.until(what, |s| squeezed(s).contains(what));
     }
 
-    /// Sends what is typed after `typed` with Enter: the reply repeats all of it, so nothing was lost or added.
+    /// The last request is `text`, as the session keeps it. The reply that repeats it is no proof: a frame drawn between
+    /// two of its words parts them on the screen.
+    fn has_sent(&mut self, text: &str) {
+        let sessions = self.home.path().join("data/sessions");
+        self.until(&format!("the request {text:?}"), |_| requests(&sessions).last().is_some_and(|r| r == text));
+    }
+
+    /// Sends what is typed after `typed` with Enter: nothing was lost or added.
     fn draft_is(&mut self, typed: &str) {
         self.until("the first frame", |s| s.contains("nexo"));
         std::thread::sleep(Duration::from_millis(400));
         self.types(&["z", "\r"]);
-        self.shows(&format!("echo:{typed}z"));
+        self.has_sent(&format!("{typed}z"));
     }
 
     /// Opens a panel: it is painted as on `ground`, and with no colour of its own when that is not known.
@@ -330,7 +351,7 @@ fn an_answer_over_a_slow_connection_types_nothing_and_takes_no_key_with_it() {
         std::thread::sleep(Duration::from_millis(120));
         s.send(&END[at..]);
         s.types(&["d"]);
-        s.draft_is("abcd");
+        s.draft_is("ab cd");
         s.no_answer_was_typed();
         assert!(!s.seen.contains("]11;?"), "cut at {at}: too slow to be asked for its background");
     }
@@ -377,12 +398,12 @@ fn what_is_typed_before_the_answer_is_in_the_draft_in_order() {
     // letters, an arrow, a paste with a line end, and a letter after them
     s.types(&["a", "b", "\x1b[D", "\u{e9}", "\x1b[200~x y\x1b[201~", "\x1b[C", "c"]);
     s.send(&format!("{COLOUR}{END}"));
-    s.draft_is("a\u{e9}xybc");
+    s.draft_is("a\u{e9}x ybc");
     // and Enter sends, though the letters before it came while nobody read them
     let mut s = Screen::asked();
     s.types(&["o", "n", "e", "\r", "t", "w", "o"]);
     s.send(&format!("{COLOUR}{END}"));
-    s.shows("echo:one");
+    s.has_sent("one");
     s.draft_is("two");
 }
 
