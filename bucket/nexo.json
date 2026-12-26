@@ -1,16 +1,16 @@
 {
-    "version": "0.3.3",
+    "version": "0.3.5",
     "description": "Terminal coding harness",
     "homepage": "https://github.com/Locotir/nexo",
     "license": "Apache-2.0",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/Locotir/nexo/releases/download/v0.3.3/nexo-windows-x86_64.exe#/nexo.exe",
-            "hash": "10b89e4d2b173b87fa044454eaf4a1aa1c1b08c924c8e9349330a95075334d21"
+            "url": "https://github.com/Locotir/nexo/releases/download/v0.3.5/nexo-windows-x86_64.exe#/nexo.exe",
+            "hash": "53e636ce84c12f32d7e7cb5dd4d52a741b673b5bb18317cbcd6bfae790b6aeb6"
         },
         "arm64": {
-            "url": "https://github.com/Locotir/nexo/releases/download/v0.3.3/nexo-windows-aarch64.exe#/nexo.exe",
-            "hash": "969ca57c139432b42ad84c5b5cb29d5b40c2b48d974267c98b9ad70fa558dcf2"
+            "url": "https://github.com/Locotir/nexo/releases/download/v0.3.5/nexo-windows-aarch64.exe#/nexo.exe",
+            "hash": "cff369306b22fc0d04233e1edd2fa94e0ce4d749dee4284c195e25b0a5368963"
         }
     },
     "bin": "nexo.exe",
