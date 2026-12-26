@@ -86,7 +86,7 @@ pub(crate) fn plain_tokens(m: &Message) -> u64 {
         .filter(|p| !matches!(p, Part::Reasoning { .. } | Part::RedactedReasoning { .. }))
         .cloned()
         .collect();
-    nexo_core::message::message_tokens(&Message { role: m.role, content })
+    nexo_core::message::message_tokens(&Message::new(m.role, content))
 }
 
 /// The provider counted `total` input tokens for `req`, sent as `cfg` sends it: the meter keeps the count for the

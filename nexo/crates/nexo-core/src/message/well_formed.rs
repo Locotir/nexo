@@ -79,7 +79,7 @@ pub fn well_formed(messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
                     _ => keep.push(p),
                 }
             }
-            um.content = keep;
+            um.content = keep.into();
         }
         for (id, name) in calls.iter().zip(&found).filter(|(_, f)| !**f).map(|(c, _)| c) {
             fixes.push(format!("the call {id} ({name}) had no result; it may have run, and its answer says so"));
@@ -93,7 +93,7 @@ pub fn well_formed(messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
         let first = if run > 0 { src.pop_front().map(|m| orphans_to_text(m, &mut fixes)) } else { None };
         let mut content = taken;
         content.extend(first.map(|m| m.content).unwrap_or_default());
-        out.push(Message { role: Role::User, content });
+        out.push(Message::new(Role::User, content));
     }
     // a user message left empty by a move says nothing: it goes
     out.retain(|m| m.role == Role::Assistant || !m.content.is_empty());
@@ -118,7 +118,7 @@ fn orphans_to_text(mut m: Message, fixes: &mut Vec<String>) -> Message {
             other => parts.push(other),
         }
     }
-    m.content = parts;
+    m.content = parts.into();
     m
 }
 

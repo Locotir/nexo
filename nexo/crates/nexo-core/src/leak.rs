@@ -217,7 +217,7 @@ mod tests {
     }
 
     fn reply(text: &str) -> Message {
-        Message { role: Role::Assistant, content: vec![Part::text(text)] }
+        Message::new(Role::Assistant, vec![Part::text(text)])
     }
 
     fn calls(m: &Message) -> Vec<(String, String, Value)> {

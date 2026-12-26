@@ -157,7 +157,8 @@ fn reasoning_is_counted_where_the_body_carries_it_and_only_there() {
         content: vec![
             Part::Reasoning { text: prose(3_000), signature: None, encrypted: None, model: None },
             Part::tool_call("c1", "read", json!({"path": "a"})),
-        ],
+        ]
+        .into(),
     };
     let history = vec![Message::user("go"), thought, Message::tool_results(vec![Part::tool_result("c1", "ok", false)])];
     let req = ModelRequest::new("deepseek-v4-flash", "", history.clone());

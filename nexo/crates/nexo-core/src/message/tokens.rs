@@ -41,7 +41,7 @@ pub fn message_tokens(m: &Message) -> u64 {
     let mut media = 0;
     let light;
     let m = if m.content.iter().any(heavy) {
-        light = Message { role: m.role, content: m.content.iter().map(|p| lighten(p, &mut media)).collect() };
+        light = Message::new(m.role, m.content.iter().map(|p| lighten(p, &mut media)).collect());
         &light
     } else {
         m

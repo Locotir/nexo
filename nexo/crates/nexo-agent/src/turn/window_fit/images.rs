@@ -98,7 +98,10 @@ pub(super) fn historical_image_view(st: &State, notes: Option<&str>) -> Option<V
     }
     let mut changed = false;
     for message in &mut messages[..st.turn_start] {
-        changed |= remove_images(&mut message.content);
+        // only a message with pictures is changed: the others stay shared with the history
+        if contains_images(&message.content) {
+            changed |= remove_images(&mut message.content);
+        }
         // Pre-existing empty messages are not repaired by this image-only recovery.
         if message.content.is_empty() {
             return None;
@@ -127,7 +130,7 @@ pub(super) fn newest_turns_view(
     if at >= all.len() || !nexo_core::message::is_well_formed(&all) {
         return None;
     }
-    for message in &mut all[..at] {
+    for message in all[..at].iter_mut().filter(|m| contains_images(&m.content)) {
         remove_images(&mut message.content);
     }
     let starts: Vec<usize> = (0..at).filter(|i| all[*i].is_person()).collect();
@@ -239,7 +242,7 @@ pub(super) fn turn_boundary(st: &State, view: &[Message], notes: Option<&str>) -
             if end.role != Role::User || !matches!(added, Part::Text { text } if text == note) {
                 return None;
             }
-            if last.role == Role::User && original == last.content {
+            if last.role == Role::User && *original == last.content[..] {
                 Some(prior.strip_suffix(prefix)?.len())
             } else if last.role == Role::Assistant && original.is_empty() {
                 Some(prior.strip_suffix(turn)?.len())

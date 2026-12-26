@@ -508,9 +508,10 @@ async fn the_curator_cuts_a_long_session() {
     assert_eq!(v.messages.len(), 3);
 }
 
-fn picture() -> nexo_core::message::Part {
+/// Picture `n`: each has its own data, so that one in the place of another is seen.
+fn picture(n: usize) -> nexo_core::message::Part {
     // a 1000 by 800 PNG as `read` returns it; the estimate never looks at the bytes
-    let data = "iVBORw0KGgo".repeat(2000);
+    let data = format!("{}{n:08}", "iVBORw0KGgo".repeat(2000));
     nexo_core::message::Part::Image {
         source: nexo_core::message::ImageSource::Base64 { media_type: "image/png".into(), data: data.into() },
     }
@@ -547,7 +548,7 @@ fn read_step(h: &mut Vec<Message>, i: usize, shot: bool) {
         vec![Part::text(body)]
     };
     if shot {
-        content.push(picture());
+        content.push(picture(i));
     }
     let result = Part::ToolResult { call_id: format!("c{i}"), name: None, content, is_error: false };
     h.push(Message::new(Role::User, vec![result]));
@@ -606,6 +607,141 @@ async fn a_stubbed_result_has_no_picture_and_the_newest_turn_keeps_its_own() {
     let v = c.view(3000, &h).await.unwrap();
     assert_eq!(images_in(v.messages.last().unwrap()), 1, "the newest picture was cut");
     assert_eq!(old(&v.messages), 0);
+}
+
+fn json(h: &[Message]) -> Vec<serde_json::Value> {
+    h.iter().map(|m| serde_json::to_value(m).unwrap()).collect()
+}
+
+/// A view as messages: the curator writes a shortened result as a bare string, which a message reads as its one text.
+fn messages(view: Vec<serde_json::Value>) -> Vec<Message> {
+    view.into_iter().map(|m| serde_json::from_value(m).unwrap()).collect()
+}
+
+/// `BuiltIn` keeps no picture data once the curator has read it. Through appends, a trim, an edit in the middle, a cut,
+/// a resume and two compactions (the second one before the first view of a resume), its views are those of a curator
+/// that is given every message whole, in both engines, and each one that keeps a picture shares the data of the history.
+#[tokio::test]
+async fn views_are_the_same_without_the_data_of_the_pictures() {
+    use nexo_core::message::{ImageSource, Part};
+    fn data(parts: &[Part]) -> Vec<*const String> {
+        let one = |p: &Part| match p {
+            Part::Image { source: ImageSource::Base64 { data, .. } } => vec![std::sync::Arc::as_ptr(data)],
+            Part::ToolResult { content, .. } => data(content),
+            _ => Vec::new(),
+        };
+        parts.iter().flat_map(one).collect()
+    }
+    let mut differ = Vec::new();
+    for spec in ["", "engine=legacy"] {
+        let resumed = |saved: Vec<u8>| {
+            let mut c = BuiltIn::new(spec).unwrap();
+            c.restore(saved);
+            c
+        };
+        let mut c = BuiltIn::new(spec).unwrap();
+        let mut whole = nexo_race::Race::new(spec).unwrap();
+        whole.preserve_media(true);
+        let mut h = vec![Message::user("Go through every module and say what each does. Never delete the logs.")];
+        let mut shown = 0;
+        for i in 0..60 {
+            read_step(&mut h, i, i % 3 == 0);
+            let mut after_compaction = None;
+            match i {
+                20 => h[9] = Message::assistant("Edited in the middle."),
+                30 => h.truncate(41),
+                40 => {
+                    let goal = nexo_race::TrimGoal::DropTokens(2000);
+                    assert_eq!(c.force_trim(&h, goal).await.unwrap(), whole.force_trim(&json(&h), goal));
+                }
+                45 => c = resumed(c.save().expect("the curator saves its state")()),
+                50 | 55 => {
+                    if i == 55 {
+                        c = resumed(c.save().expect("the curator saves its state")());
+                    }
+                    let from = h.len() - 6;
+                    let mut work =
+                        vec![Message::new(Role::User, vec![Part::text(format!("Summary {i}.")), picture(1000 + i)])];
+                    work.extend_from_slice(&h[from..]);
+                    after_compaction = Some(resumed(c.prepare_compaction_snapshot(&h, from, &work).unwrap()));
+                    c.compacted_prefix(&h, from, 1);
+                    whole.compacted_prefix(&json(&h[..from]), 1);
+                    h = work;
+                }
+                _ => {}
+            }
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+            let expected = whole.view(3000, &json(&h), now).unwrap();
+            let (tokens, expected) = (expected.tokens as u64, messages(expected.view));
+            let v = c.view(3000, &h).await.unwrap();
+            if v.messages != expected || v.tokens != tokens {
+                differ.push((spec, i, "open", v.tokens, tokens));
+            }
+            if let Some(mut c) = after_compaction {
+                let v = c.view(3000, &h).await.unwrap();
+                if v.messages != expected {
+                    differ.push((spec, i, "resumed after the compaction", v.tokens, tokens));
+                }
+            }
+            assert_eq!(c.whole_values(), if spec.is_empty() { 0 } else { h.len() }, "{spec:?} step {i}");
+            let held: Vec<_> = h.iter().flat_map(|m| data(&m.content)).collect();
+            let sent: Vec<_> = v.messages.iter().flat_map(|m| data(&m.content)).collect();
+            assert!(sent.iter().all(|p| held.contains(p)), "{spec:?} step {i}: a picture was copied");
+            shown += sent.len();
+        }
+        assert!(shown >= 20, "{spec:?}: pictures were in the views: {shown}");
+    }
+    assert!(differ.is_empty(), "engine, step, which, tokens, expected tokens: {differ:?}");
+}
+
+/// A forced trim right after the history changed, with no view in between, does what it does for a curator that is given
+/// every message whole: it hides the same, and the next view is the same.
+#[tokio::test]
+async fn a_trim_reads_the_history_as_it_is_now() {
+    use nexo_core::message::{ImageSource, Part};
+    type Change = fn(&mut Vec<Message>);
+    let changes: [(&str, Change); 5] = [
+        ("nothing", |_| ()),
+        ("an old message", |h| h[9] = Message::assistant("Edited in the middle.")),
+        ("an old picture, for one of the same size", |h| {
+            let Part::Image { source: ImageSource::Base64 { media_type, data } } = picture(3) else { unreachable!() };
+            let data = data.chars().rev().collect::<String>();
+            let other = Part::Image { source: ImageSource::Base64 { media_type, data: data.into() } };
+            let Part::ToolResult { content, .. } = &mut h[8].content[0] else { panic!("message 8 is a result") };
+            assert!(matches!(content[1], Part::Image { .. }));
+            content[1] = other;
+        }),
+        ("the end cut off", |h| h.truncate(41)),
+        ("one step more", |h| read_step(h, 30, true)),
+    ];
+    // the clock of `BuiltIn`: a cache that ran out can change a view
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let mut differ = Vec::new();
+    for (what, change) in changes {
+        let mut c = BuiltIn::new("").unwrap();
+        let mut whole = nexo_race::Race::new("").unwrap();
+        whole.preserve_media(true);
+        let mut h = vec![Message::user("Go through every module and say what each does. Never delete the logs.")];
+        for i in 0..30 {
+            read_step(&mut h, i, i % 3 == 0);
+            c.view(3000, &h).await.unwrap();
+            whole.view(3000, &json(&h), now()).unwrap();
+        }
+        change(&mut h);
+        let goal = nexo_race::TrimGoal::DropTokens(9000);
+        let (did, expected) = (c.force_trim(&h, goal).await.unwrap(), whole.force_trim(&json(&h), goal));
+        if did != expected {
+            differ.push(format!("{what}: the trim did {did:?}, not {expected:?}"));
+        }
+        assert!(expected.is_some_and(|r| r.masked_outputs > 0), "{what}: the trim hides something: {expected:?}");
+        let expected = whole.view(3000, &json(&h), now()).unwrap();
+        let v = c.view(3000, &h).await.unwrap();
+        if v.messages != messages(expected.view) || v.tokens != expected.tokens as u64 {
+            differ.push(format!("{what}: the view differs, {} tokens and {}", v.tokens, expected.tokens));
+        }
+        assert_eq!(c.whole_values(), 0, "{what}");
+    }
+    assert!(differ.is_empty(), "{differ:#?}");
 }
 
 /// A session of reads, some failing, with a new request now and then.

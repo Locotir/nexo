@@ -130,7 +130,7 @@ fn result(id: &str, text: &str) -> Message {
 fn whole_shrunk_and_dropped() {
     let call = Message {
         role: Role::Assistant,
-        content: vec![Part::tool_call("c1", "read", serde_json::json!({"path": "a"}))],
+        content: vec![Part::tool_call("c1", "read", serde_json::json!({"path": "a"}))].into(),
     };
     let history = vec![
         Message::user("first question"),
@@ -258,7 +258,7 @@ fn everything_sent_is_all_whole() {
 fn each_call_says_where_its_output_stands() {
     let call = |id: &str| Message {
         role: Role::Assistant,
-        content: vec![Part::tool_call(id, "read", serde_json::json!({"path": id}))],
+        content: vec![Part::tool_call(id, "read", serde_json::json!({"path": id}))].into(),
     };
     let history = vec![
         Message::user("q"),

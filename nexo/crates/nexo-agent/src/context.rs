@@ -217,6 +217,7 @@ pub trait ContextPolicy: Send {
 
 mod describe;
 mod directives;
+mod pictures;
 mod policies;
 pub mod saved;
 

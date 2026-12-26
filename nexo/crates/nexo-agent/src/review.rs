@@ -119,7 +119,7 @@ mod tests {
     fn a_job_is_weighed_by_the_request_that_started_it_and_not_for_its_silence() {
         let started = |id: u32| {
             let said = format!("Started background job {id}: `x`.");
-            Message { role: nexo_core::message::Role::User, content: vec![Part::tool_result("c", said, false)] }
+            Message { role: nexo_core::message::Role::User, content: vec![Part::tool_result("c", said, false)].into() }
         };
         let mark = nexo_core::agent::PERSON_MARK;
         let history = [

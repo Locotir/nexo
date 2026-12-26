@@ -659,7 +659,7 @@ async fn admission_image_only_history_preserves_roles_and_tool_structure() {
         req.max_tokens = 256;
         super::window_fit::fit(&mut st, &mut req, Some("request-only note"), 0).await.unwrap();
         let mut expected = original.clone();
-        expected[1].content = vec![marker.clone()];
+        expected[1].content = vec![marker.clone()].into();
         let Part::ToolResult { content, .. } = &mut expected[3].content[0] else { unreachable!() };
         *content =
             vec![Part::text("before"), marker.clone(), Part::text("between"), marker.clone(), Part::text("after")];
@@ -2588,4 +2588,23 @@ async fn an_endpoint_that_refuses_to_count_is_asked_once_and_a_failure_says_noth
     let mut third = req.clone();
     assert!(window_fit::fit(&mut st, &mut third, None, 0).await.unwrap_or(true));
     assert_eq!(client.asked(), 2, "an endpoint that does not count is not asked again");
+}
+
+/// The curator that fits requests to the window holds a history of its own: it goes with the session it was made for.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn another_session_drops_the_curator_that_fits_requests() {
+    let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let d = tempfile::tempdir().unwrap();
+    let rt = runtime_in(d.path()).await;
+    {
+        let mut st = rt.state.lock().await;
+        st.fit_view = Some(context::BuiltIn::lenient(""));
+        let other = Session::create(&st.cwd, "mock", "m1").unwrap();
+        commands::install_session(&mut st, other);
+        assert!(st.fit_view.is_none());
+        st.fit_view = Some(context::BuiltIn::lenient(""));
+    }
+    commands::clear(&rt.state).await;
+    assert!(rt.state.lock().await.fit_view.is_none());
 }

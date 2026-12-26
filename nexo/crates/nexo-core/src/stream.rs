@@ -209,7 +209,7 @@ impl Collector {
             let args = serde_json::from_str(json).unwrap_or_else(|_| Value::Object(Default::default()));
             parts.push(Part::ToolCall { id: id.clone(), name: name.clone(), args });
         }
-        Message { role: Role::Assistant, content: parts }
+        Message::new(Role::Assistant, parts)
     }
 
     pub fn finish_reason(&self) -> FinishReason {

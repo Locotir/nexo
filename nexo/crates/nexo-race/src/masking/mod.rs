@@ -483,6 +483,10 @@ impl MaskingEngine {
         self.covered_hashes.len()
     }
 
+    pub(crate) fn compared(&self) -> usize {
+        self.carried_base.len()
+    }
+
     pub(crate) fn tokens(&self) -> i64 {
         self.last_view_tokens
     }

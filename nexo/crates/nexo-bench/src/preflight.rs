@@ -69,7 +69,7 @@ mod tests {
     #[test]
     fn a_structured_call_passes_and_a_written_one_does_not() {
         let call = Message {
-            content: vec![Part::ToolCall { id: "1".into(), name: "ls".into(), args: json!({"path": "."}) }],
+            content: vec![Part::ToolCall { id: "1".into(), name: "ls".into(), args: json!({"path": "."}) }].into(),
             ..Message::assistant("")
         };
         assert!(verdict(&call, None).unwrap().contains("ls"));

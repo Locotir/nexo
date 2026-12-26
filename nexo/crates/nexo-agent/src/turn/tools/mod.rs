@@ -30,7 +30,7 @@ pub(super) async fn push_results(state: &Shared, results: Vec<Part>) {
     }
     let mut st = state.lock().await;
     // the outputs, and after them the text the loop adds (`ANSWER_NOW`)
-    let m = Message { role: Role::User, content: results };
+    let m = Message::new(Role::User, results);
     st.history.push(m.clone());
     let _ = st.session.append(&m);
     saving(&mut st);

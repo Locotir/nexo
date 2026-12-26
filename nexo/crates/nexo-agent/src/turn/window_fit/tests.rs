@@ -99,9 +99,9 @@ mod wire_tests {
 
     fn bare(run: &[Message]) -> Vec<Message> {
         run.iter()
-            .map(|m| Message {
-                role: m.role,
-                content: m.content.iter().filter(|p| !matches!(p, Part::Reasoning { .. })).cloned().collect(),
+            .map(|m| {
+                let kept = m.content.iter().filter(|p| !matches!(p, Part::Reasoning { .. })).cloned();
+                Message::new(m.role, kept.collect())
             })
             .collect()
     }
@@ -115,7 +115,8 @@ mod wire_tests {
             content: vec![
                 Part::Reasoning { text: "thinking ".repeat(n), signature: None, encrypted: None, model: None },
                 Part::text("done"),
-            ],
+            ]
+            .into(),
         };
         let run = vec![Message::user("go"), thought(30_000), Message::user("next"), thought(10)];
         let meters = Meters::default();
@@ -146,7 +147,8 @@ mod wire_tests {
                             model: Some("m".into()),
                         },
                         Part::tool_call(format!("c{n}"), "read", serde_json::json!({})),
-                    ],
+                    ]
+                    .into(),
                 },
                 Message::tool_results(vec![Part::tool_result(format!("c{n}"), "ok", false)]),
             ]

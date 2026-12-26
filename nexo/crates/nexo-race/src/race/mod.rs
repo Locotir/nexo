@@ -213,8 +213,18 @@ impl Race {
         messages: &[Value],
         goal: crate::masking::TrimGoal,
     ) -> Option<crate::masking::TrimReport> {
+        self.force_trim_with_prefix(messages, 0, goal)
+    }
+
+    /// Like [`Self::force_trim`], trusting `messages[..verified_prefix]` as [`Self::view_with_prefix`] does.
+    pub fn force_trim_with_prefix(
+        &mut self,
+        messages: &[Value],
+        verified_prefix: usize,
+        goal: crate::masking::TrimGoal,
+    ) -> Option<crate::masking::TrimReport> {
         let masking = self.masking.as_mut()?;
-        self.cal_fresh |= masking.sync_with_prefix(messages, 0);
+        self.cal_fresh |= masking.sync_with_prefix(messages, verified_prefix);
         masking.set_msg_overhead(&self.msg_overhead);
         let report = masking.force_trim(messages, goal);
         self.cal_seen = messages.len();
@@ -260,6 +270,12 @@ impl Race {
         } else {
             self.eng.compacted_prefix(old_prefix, summary_len);
         }
+    }
+
+    /// How many of the first messages of a replaced prefix [`Self::compacted_prefix`] compares with the ones it has
+    /// seen: those the last compaction left, or all of them in the previous engine. Of the others it reads the words.
+    pub fn compared(&self) -> usize {
+        self.masking.as_ref().map_or(usize::MAX, |m| m.compared())
     }
 
     /// Prepare a compacted copy without requesting a model view or changing this curator. The caller can

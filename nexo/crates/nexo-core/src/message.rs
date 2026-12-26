@@ -11,11 +11,13 @@ use std::sync::Arc;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 
+mod parts;
 #[cfg(test)]
 mod tests;
 mod tokens;
 mod well_formed;
 
+pub use parts::Parts;
 pub use tokens::*;
 pub use well_formed::*;
 
@@ -142,26 +144,26 @@ impl Part {
 pub struct Message {
     pub role: Role,
     #[serde(with = "string_or_parts")]
-    pub content: Vec<Part>,
+    pub content: Parts,
 }
 
 impl Message {
     pub fn user(text: impl Into<String>) -> Message {
-        Message { role: Role::User, content: vec![Part::text(text)] }
+        Message::new(Role::User, vec![Part::text(text)])
     }
 
     pub fn assistant(text: impl Into<String>) -> Message {
-        Message { role: Role::Assistant, content: vec![Part::text(text)] }
+        Message::new(Role::Assistant, vec![Part::text(text)])
     }
 
     pub fn new(role: Role, content: Vec<Part>) -> Message {
-        Message { role, content }
+        Message { role, content: content.into() }
     }
 
     /// The message that carries the results of the calls in `calls`, in their order.
     pub fn tool_results(results: Vec<Part>) -> Message {
         debug_assert!(results.iter().all(Part::is_tool_result));
-        Message { role: Role::User, content: results }
+        Message::new(Role::User, results)
     }
 
     /// The visible text (text parts only, joined by blank lines).
@@ -269,7 +271,7 @@ mod string_or_parts {
         parts.serialize(s)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Part>, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>, T: From<Vec<Part>>>(d: D) -> Result<T, D::Error> {
         #[derive(Deserialize)]
         #[serde(untagged)]
         enum Either {
@@ -279,6 +281,7 @@ mod string_or_parts {
         Ok(match Either::deserialize(d)? {
             Either::Text(t) => vec![Part::text(t)],
             Either::Parts(p) => p,
-        })
+        }
+        .into())
     }
 }

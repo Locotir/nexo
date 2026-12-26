@@ -162,7 +162,7 @@ pub(super) async fn fit(
         if !recovered_images {
             if let Some(cut) = turn_boundary(st, &req.messages, notes) {
                 let mut changed = false;
-                for message in &mut req.messages[..cut] {
+                for message in req.messages[..cut].iter_mut().filter(|m| contains_images(&m.content)) {
                     changed |= remove_images(&mut message.content);
                 }
                 if changed {

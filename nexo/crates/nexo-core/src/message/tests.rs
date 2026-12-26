@@ -143,7 +143,7 @@ fn a_well_formed_history_comes_back_as_it_is() {
         calls(&["a", "b"]),
         // results in another order than the calls, and the person's words after them
         Message::new(Role::User, {
-            let mut c = results(&["b", "a"]).content;
+            let mut c = results(&["b", "a"]).content.to_vec();
             c.push(Part::text("and then?"));
             c
         }),

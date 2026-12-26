@@ -30,7 +30,8 @@ pub(super) fn goal_note(st: &State) -> Option<String> {
 pub(super) fn bare_goal_set(messages: &mut [Message], words: &str) -> bool {
     let whole = format!("{GOAL_SET_MARK} {words}");
     let mut changed = false;
-    for part in messages.iter_mut().filter(|m| m.role == Role::User).flat_map(|m| m.content.iter_mut()) {
+    let said = |m: &Message| m.role == Role::User && m.text().contains(&whole); // a message that is changed is copied
+    for part in messages.iter_mut().filter(|m| said(m)).flat_map(|m| m.content.iter_mut()) {
         let Part::Text { text } = part else { continue };
         if text.strip_prefix(crate::compact::REQUEST) == Some(whole.as_str()) {
             *text = format!("{}{GOAL_SET_MARK}", crate::compact::REQUEST);

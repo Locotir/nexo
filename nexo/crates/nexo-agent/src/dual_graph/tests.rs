@@ -2,13 +2,14 @@ use super::*;
 use serde_json::json;
 
 fn call_msg(id: &str, name: &str, args: Value) -> Message {
-    Message { role: Role::Assistant, content: vec![Part::ToolCall { id: id.into(), name: name.into(), args }] }
+    Message::new(Role::Assistant, vec![Part::ToolCall { id: id.into(), name: name.into(), args }])
 }
 
 fn res_msg(id: &str, text: &str, is_error: bool) -> Message {
     Message {
         role: Role::User,
-        content: vec![Part::ToolResult { call_id: id.into(), name: None, content: vec![Part::text(text)], is_error }],
+        content: vec![Part::ToolResult { call_id: id.into(), name: None, content: vec![Part::text(text)], is_error }]
+            .into(),
     }
 }
 
@@ -27,7 +28,8 @@ fn trivial_single_turn_and_single_round_emit_nothing() {
             content: vec![
                 Part::ToolCall { id: "r1".into(), name: "read".into(), args: json!({"path": "a.rs"}) },
                 Part::ToolCall { id: "r2".into(), name: "grep".into(), args: json!({"pattern": "foo"}) },
-            ],
+            ]
+            .into(),
         },
         res_msg("r1", "ok", false),
         res_msg("r2", "ok", false),

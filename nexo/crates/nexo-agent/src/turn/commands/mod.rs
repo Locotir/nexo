@@ -88,6 +88,7 @@ pub(super) fn install_session(st: &mut State, session: Session) {
     st.usage = st.session.usage();
     st.cost = st.session.cost();
     st.policy.reset();
+    st.fit_view = None;
     st.view_failed = false;
     st.fit_tokens = None;
     st.last_prompt = None;
@@ -351,6 +352,7 @@ pub(super) async fn clear(state: &Shared) {
     st.history.clear();
     st.checkpoints.clear();
     st.policy.reset();
+    st.fit_view = None;
     st.view_failed = false;
     st.fit_tokens = None;
     st.last_prompt = None;

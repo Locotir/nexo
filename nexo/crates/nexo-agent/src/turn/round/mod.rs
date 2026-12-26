@@ -121,7 +121,7 @@ pub(super) fn step_down_effort(cur: Effort, levels: &[String]) -> Option<Reasoni
 pub(super) fn without_reasoning(msg: &Message) -> Message {
     let content =
         msg.content.iter().filter(|p| !matches!(p, Part::Reasoning { .. } | Part::RedactedReasoning { .. })).cloned();
-    Message { role: msg.role, content: content.collect() }
+    Message::new(msg.role, content.collect())
 }
 
 /// Sent after a reply was cut at `agent.reasoning_budget` with nothing said: the cause, and one thing to do now

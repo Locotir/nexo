@@ -174,7 +174,10 @@ fn an_older_goals_request_and_other_messages_keep_their_words() {
         Message::user("[goal: continue]"),
         Message::user("[goal set] second goal"),
     ];
+    let history = m.clone();
     bare_goal_set(&mut m, "second goal");
+    let shared = |i: usize| history[i].content.as_ptr() == m[i].content.as_ptr();
+    assert!((0..4).all(shared) && !shared(4), "only the request that changes is copied");
     let texts: Vec<String> = m.iter().map(Message::text).collect();
     let want = [
         "[goal set] first goal",

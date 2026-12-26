@@ -105,7 +105,9 @@ struct BuiltInInner {
     /// The settings it was built with, as `Race::new` took them.
     spec: String,
     seen: Vec<Message>,
+    /// The same messages as the curator reads them, the first `light` of them without the data of their pictures.
     values: Vec<serde_json::Value>,
+    light: usize,
     /// The version the caller said the next history has, and the one `seen` was taken at.
     hint: Option<u64>,
     seen_version: Option<u64>,
@@ -121,6 +123,65 @@ struct BuiltInInner {
 }
 
 impl BuiltInInner {
+    /// Keeps the data of the pictures in the values the curator still has to read it from: every message it takes in,
+    /// and all of them when it does not trust that the first `verified` are the ones it covers and compares them again.
+    fn settle_pictures(&mut self, verified: usize) {
+        let light = if self.cur.is_masking() && verified == self.cur.covered() { verified } else { 0 };
+        for i in light..self.light {
+            pictures::put_back(&mut self.values[i], &self.seen[i]);
+        }
+        for i in self.light..light {
+            pictures::take_out(&mut self.values[i], i);
+        }
+        self.light = light;
+    }
+
+    /// Takes in the next message. `v` is its value; its hash is of the whole of it.
+    fn push(&mut self, m: Message, mut v: serde_json::Value) {
+        self.hashes.push(nexo_race::snapshot::message_hash(&v));
+        // a saved state may already cover it; without one the curator is about to read all of it. The previous engine
+        // keeps its own copy of what it is given, so it is always given the whole of it
+        if self.pending.is_some() && self.cur.is_masking() && self.light == self.seen.len() {
+            pictures::take_out(&mut v, self.light);
+            self.light += 1;
+        }
+        self.values.push(v);
+        self.seen.push(m);
+    }
+
+    /// Keeps the first `len` messages.
+    fn keep(&mut self, len: usize) {
+        self.seen.truncate(len);
+        self.values.truncate(len);
+        self.hashes.truncate(len);
+        self.light = self.light.min(len);
+    }
+
+    /// Restores the state saved with the session over `old`, when a compaction comes before the first view.
+    fn restore_over(&mut self, old: &[Message]) -> serde_json::Result<()> {
+        if self.pending.is_some() {
+            self.values = old.iter().map(serde_json::to_value).collect::<Result<_, _>>()?;
+            self.light = 0;
+            self.hashes = self.values.iter().map(nexo_race::snapshot::message_hash).collect();
+            self.take_saved();
+        }
+        Ok(())
+    }
+
+    /// The values of `old`, for a compaction that replaces its first `from`. The curator reads the words of those and
+    /// compares only the first `compared` again, so the pictures of the others stay out.
+    fn replaced(&self, old: &[Message], from: usize) -> serde_json::Result<Vec<serde_json::Value>> {
+        let light = self.cur.compared()..from;
+        let value = |(at, m): (usize, &Message)| {
+            let mut v = serde_json::to_value(m)?;
+            if light.contains(&at) {
+                pictures::take_out(&mut v, at);
+            }
+            Ok::<_, serde_json::Error>(v)
+        };
+        old.iter().enumerate().map(value).collect()
+    }
+
     // Only the masking engine evicts a contiguous prefix after the anchor. Unlike masked
     // outputs these messages cannot return on append. Never trust a rewritten prefix.
     fn meter_start(&self, verified: usize) -> usize {
@@ -201,6 +262,7 @@ impl BuiltIn {
             spec: spec.trim().to_string(),
             seen: Vec::new(),
             values: Vec::new(),
+            light: 0,
             hint: None,
             seen_version: None,
             hashes: Vec::new(),
@@ -217,6 +279,13 @@ impl BuiltIn {
         })
     }
 
+    /// The messages whose value still has the data of its pictures.
+    #[cfg(test)]
+    pub(super) fn whole_values(&self) -> usize {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.values.len() - g.light
+    }
+
     /// Prepare snapshot bytes for a prospective compaction without mutating the active policy.
     /// The caller must commit these bytes atomically with the replacement history, or discard them.
     pub(crate) fn prepare_compaction_snapshot(
@@ -225,22 +294,21 @@ impl BuiltIn {
         from: usize,
         replacement: &[Message],
     ) -> anyhow::Result<Vec<u8>> {
-        let old_values: Vec<_> = old.iter().map(serde_json::to_value).collect::<Result<_, _>>()?;
         let replacement_values: Vec<_> = replacement.iter().map(serde_json::to_value).collect::<Result<_, _>>()?;
-        let mut copy = self.inner.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if copy.pending.is_some() {
-            copy.values = old_values.clone();
-            copy.hashes = old_values.iter().map(nexo_race::snapshot::message_hash).collect();
-            copy.take_saved();
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut restored = None;
+        if g.pending.is_some() {
+            restored.insert(g.clone()).restore_over(old)?;
         }
-        let prepared =
-            copy.cur.prepare_compaction(&old_values, from, &replacement_values).map_err(anyhow::Error::msg)?;
+        let g = restored.as_ref().unwrap_or(&g);
+        let old_values = g.replaced(old, from)?;
+        let prepared = g.cur.prepare_compaction(&old_values, from, &replacement_values).map_err(anyhow::Error::msg)?;
         let hashes: Vec<_> = replacement_values.iter().map(nexo_race::snapshot::message_hash).collect();
         let covered = prepared.covered();
         if covered > hashes.len() {
             anyhow::bail!("prepared curator covers more than the replacement history");
         }
-        Ok(prepared.save(copy.views, nexo_race::snapshot::history_hash(&hashes[..covered])).encode())
+        Ok(prepared.save(g.views, nexo_race::snapshot::history_hash(&hashes[..covered])).encode())
     }
 
     /// The curator with what of `spec` it can run: a `key=value` it cannot run alone is left out, the
@@ -421,34 +489,40 @@ impl ContextPolicy for BuiltIn {
             let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
             let g = &mut *guard;
             let hint = g.hint.take();
+            let prev_len = g.seen.len();
             let was_compacted = g.compact_pending;
             let replay = g.seen.is_empty() && !was_compacted;
-            let fresh = g.seen.is_empty();
             g.compact_pending = false;
             g.seen_version = None;
             if same < g.seen.len() {
                 g.saved_at = 0;
             }
-            g.seen.truncate(same);
-            g.values.truncate(same);
-            g.hashes.truncate(same);
+            g.keep(same);
             for m in tail {
                 let v = serde_json::to_value(&m)?;
-                g.hashes.push(nexo_race::snapshot::message_hash(&v));
-                g.values.push(v);
-                g.seen.push(m);
+                g.push(m, v);
             }
             g.seen_version = hint;
+            // as for a view: after appends alone, what the curator covers is not compared again
+            let mut verified = if replay {
+                g.take_saved()
+            } else if !was_compacted && same == prev_len && prev_len == g.cur.covered() {
+                prev_len
+            } else {
+                0
+            };
+            g.settle_pictures(verified);
             if replay {
-                let from = if fresh { g.take_saved() } else { 0 };
-                g.pending = None;
                 let now =
                     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-                for p in replay_points(&g.seen, from) {
-                    let _ = g.cur.view_with_prefix(0, &g.values[..p], 0, now);
+                for p in replay_points(&g.seen, verified) {
+                    if g.cur.view_with_prefix(0, &g.values[..p], verified, now).is_ok() {
+                        verified = p;
+                    }
                 }
             }
-            let report = g.cur.force_trim(&g.values, goal);
+            let report = g.cur.force_trim_with_prefix(&g.values, verified, goal);
+            g.settle_pictures(g.seen.len());
             if report.is_some_and(|r| r.masked_outputs > 0 || r.hidden_messages > 0) {
                 g.saved_at = 0;
             }
@@ -465,11 +539,9 @@ impl ContextPolicy for BuiltIn {
     fn reset(&mut self) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.cur.reset();
-        g.seen.clear();
+        g.keep(0);
         g.seen_version = None;
         g.hint = None;
-        g.values.clear();
-        g.hashes.clear();
         g.saved_at = 0;
         g.pending = None;
         g.compact_pending = false;
@@ -522,23 +594,17 @@ impl ContextPolicy for BuiltIn {
     }
 
     fn compacted_prefix(&mut self, old_history: &[Message], from: usize, summary_len: usize) {
-        let values: Result<Vec<_>, _> = old_history.iter().map(serde_json::to_value).collect();
-        match values {
+        let old_prefix = &old_history[..from.min(old_history.len())];
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match g.restore_over(old_history).and_then(|()| g.replaced(old_prefix, from)) {
             Ok(values) => {
-                let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                // Restore before truncating, when compaction happens before the first view.
-                if g.pending.is_some() {
-                    g.values = values.clone();
-                    g.hashes = values.iter().map(nexo_race::snapshot::message_hash).collect();
-                    g.take_saved();
-                    g.pending = None;
-                }
-                g.cur.compacted_prefix(&values[..from.min(values.len())], summary_len);
+                g.cur.compacted_prefix(&values, summary_len);
                 g.saved_at = 0;
                 g.compact_pending = true;
             }
             Err(e) => {
                 tracing::warn!("context: could not read compacted prefix: {e}");
+                drop(g);
                 self.reset();
             }
         }
@@ -581,9 +647,7 @@ impl BuiltIn {
             if same < g.seen.len() {
                 g.saved_at = 0;
             }
-            g.seen.truncate(same);
-            g.values.truncate(same);
-            g.hashes.truncate(same);
+            g.keep(same);
             // `prepared` is that tail, serialized off the runtime. It must cover the tail exactly.
             let mut prepared = prepared.filter(|v| v.len() == tail.len()).into_iter().flatten();
             for m in tail {
@@ -591,9 +655,7 @@ impl BuiltIn {
                     Some(v) => v,
                     None => serde_json::to_value(&m)?,
                 };
-                g.hashes.push(nexo_race::snapshot::message_hash(&v));
-                g.values.push(v);
-                g.seen.push(m);
+                g.push(m, v);
             }
             g.seen_version = hint;
             // A matching snapshot supplies the prior cuts. Replay only replies after it.
@@ -608,6 +670,7 @@ impl BuiltIn {
                 let start = g.meter_start(verified);
                 g.cur.msg_overhead(meter(&g.seen, start));
             }
+            g.settle_pictures(verified);
             if replay {
                 // Rebuild recent decisions one reply at a time. The older replies that do not fit
                 // the work budget are ingested together, so the cuts can differ from an open session.
@@ -629,7 +692,10 @@ impl BuiltIn {
                     Err(e) => anyhow::bail!("the built-in curator failed: {e}"),
                 }
             };
-            let messages = r.view.into_iter().map(serde_json::from_value).collect::<Result<Vec<Message>, _>>()?;
+            let given = pictures::given(&g.seen[g.light..]);
+            g.settle_pictures(g.seen.len());
+            let view = r.view.into_iter().map(|v| pictures::message(v, &g.seen, &given));
+            let messages = view.collect::<anyhow::Result<Vec<Message>>>()?;
             let moved = (r.back, r.removed);
             let zone = |z: &nexo_race::Zone| nexo_core::ContextZone {
                 label: z.label.to_string(),

@@ -1596,7 +1596,7 @@ async fn audit_image_only_history_recovers_with_nonempty_tool_results() {
         assert_eq!(sent.len(), 1, "{policy}");
         let marker = Part::text("[Historical image content omitted to fit the context window.]");
         let mut expected = original.clone();
-        expected[4].content = vec![marker.clone()];
+        expected[4].content = vec![marker.clone()].into();
         let Part::ToolResult { content, .. } = &mut expected[2].content[0] else { unreachable!() };
         *content = vec![marker];
         let saved = nexo_agent::Session::open(&id).unwrap().messages().to_vec();
@@ -2732,7 +2732,8 @@ async fn a_long_tool_turn_finishes_without_a_person_saying_continue() {
         // call and result (not just the last pair) byte for byte with the scripted history.
         let last = sent.last_mut().unwrap();
         assert!(last.is_tool_results());
-        let notes = last.content.split_off(last.content.len() - req.trailing_ephemeral);
+        let kept = last.content.len() - req.trailing_ephemeral;
+        let notes = last.content.split_off(kept);
         assert_eq!(req.system.matches(OMITTED).count(), usize::from(start > 0));
         for note in notes {
             let Part::Text { text } = note else { panic!("unexpected request-only part") };
