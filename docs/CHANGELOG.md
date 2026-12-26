@@ -2,8 +2,7 @@
 
 CI builds a release on every push to `main` and names it `build-<commit>` (the last five are kept);
 a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same commit. The version in
-`nexo/Cargo.toml` is 0.3.0 since 2026-12-02 (0.2.0 from 2026-11-17, 0.1.0 before). Dates are commit
-dates; newest first.
+`nexo/Cargo.toml` is raised before its tag. Dates are commit dates; newest first.
 
 ## Unreleased
 
