@@ -53,6 +53,7 @@ dates; newest first.
 - `/cost` and `/usage` fetch fresh plan usage on demand.
 - A goal waits for the person only when the model calls `goal` with action `wait`. Its text is saved with the goal and shown as `waiting: <reason>`, apart from stall pauses; a `GOAL WAIT` line in a reply no longer drives the state.
 - Codex `ultra` effort is used when asked, and an effort the model does not take is reported instead of silently lowered.
+- A turn in a very long session starts sooner: cut outputs are found by key and the known output lines are kept between turns. In a session of about 700 MB the request left after about 3.5 s instead of 7 s.
 
 ### Fixed
 - The rule offered with "allow always" covers the command it is offered for: a command without arguments and a line of several commands were asked about again. A line no pattern can cover is offered word for word, and its rule tells spaces inside quotes apart.
