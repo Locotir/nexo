@@ -119,6 +119,12 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
     }
 }
 
+/// The ground of a terminal that is not asked: the Linux console is black, and so are the consoles of Windows and
+/// Windows Terminal as they come, unless something hints that this one is light.
+fn unasked_ground(term: Option<&str>, windows: bool, light: bool) -> Option<(u8, u8, u8)> {
+    (term == Some("linux") || (windows && !light)).then_some((0, 0, 0))
+}
+
 fn rgb(hex: u32) -> Color {
     Color::Rgb(((hex >> 16) & 0xff) as u8, ((hex >> 8) & 0xff) as u8, (hex & 0xff) as u8)
 }
@@ -140,11 +146,12 @@ impl Theme {
         }
     }
 
-    /// `nexo` for this terminal: on the background it said it has, else on what `COLORFGBG` hints.
+    /// `nexo` for this terminal: on the background it said it has, else on what is known of it unasked, else on what
+    /// `COLORFGBG` hints.
     fn nexo_here() -> Theme {
-        // the Linux console is not asked, and is black
-        let console = std::env::var("TERM").is_ok_and(|t| t == "linux").then_some((0, 0, 0));
-        Theme::nexo_on(crate::ground::known().or(console), light_background(std::env::var("COLORFGBG").ok().as_deref()))
+        let light = light_background(std::env::var("COLORFGBG").ok().as_deref());
+        let unasked = unasked_ground(std::env::var("TERM").ok().as_deref(), cfg!(windows), light);
+        Theme::nexo_on(crate::ground::known().or(unasked), light)
     }
 
     /// The theme asked for (`auto`: `light` on a light terminal background, else `nexo`;

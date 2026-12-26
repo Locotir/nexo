@@ -177,6 +177,24 @@ fn washes_and_foreign_colours_read_too() {
 }
 
 #[test]
+fn a_terminal_that_is_not_asked_is_black_where_that_is_known() {
+    for (term, windows, light, ground) in [
+        (Some("linux"), false, false, Some((0, 0, 0))),
+        (Some("linux"), false, true, Some((0, 0, 0))),
+        (None, true, false, Some((0, 0, 0))),
+        (None, true, true, None),
+        (Some("xterm-256color"), false, false, None),
+        (None, false, false, None),
+    ] {
+        assert_eq!(unasked_ground(term, windows, light), ground, "{term:?}, windows {windows}, light {light}");
+    }
+    // there the accents are the drawn ones and the panels have a fill
+    let (t, drawn) = (Theme::nexo_on(Some((0, 0, 0)), false), Theme::nexo());
+    assert_eq!([t.accent, t.success], [drawn.accent, drawn.success]);
+    assert!([t.modal_bg, t.code_bg, t.diff_add_bg].iter().all(|c| *c != Color::Reset));
+}
+
+#[test]
 fn without_an_answer_no_surface_is_painted() {
     for light in [false, true] {
         let t = Theme::nexo_on(None, light);
