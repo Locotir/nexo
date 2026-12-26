@@ -308,6 +308,8 @@ fn a_name_picks_the_colours_of_the_ground_the_terminal_said() {
         assert_eq!(Theme::pick("auto").name, "nexo");
     }
     crate::ground::KNOWN.set(None);
-    assert_eq!(Theme::by_name("nexo").unwrap().modal_bg, Color::Reset);
+    // Windows is not asked and counts as black
+    let unasked = if cfg!(windows) { on(0).modal_bg } else { Color::Reset };
+    assert_eq!(Theme::by_name("nexo").unwrap().modal_bg, unasked);
     crate::ground::KNOWN.set(Some(HOME));
 }
