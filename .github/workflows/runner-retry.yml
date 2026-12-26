@@ -1,0 +1,57 @@
+name: runner-retry
+
+# GitHub sometimes finds no machine for a job, mostly for macOS: the job ends red or cancelled without one step done.
+# That says nothing about the code, so this reruns such a run until its jobs get a machine, at most 6 times. A run
+# with a job that failed in a step stays as it is, and so do a cancelled run and a
+# pull request that has a newer commit.
+on:
+  workflow_run:
+    workflows: [ci-macos, release, install]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: runner-retry-${{ github.event.workflow_run.id }}
+
+jobs:
+  rerun:
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ github.event.workflow_run.id }}
+      EVENT: ${{ github.event.workflow_run.event }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+    steps:
+      - name: rerun the jobs that got no machine
+        run: |
+          set -euo pipefail
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          while true; do
+            read -r attempt conclusion < <(gh api "$run" -q '"\(.run_attempt) \(.conclusion)"')
+            case $conclusion in failure) ;; *) echo "run $RUN: $conclusion"; exit 0 ;; esac
+            # a rerun that ends starts this workflow again: the count is the one of the run itself
+            [ "$attempt" -le 6 ] || { echo "run $RUN: still no machine after 6 reruns"; exit 0; }
+            read -r red idle < <(gh api "$run/jobs?per_page=100" -q '
+              [.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")]
+              | "\(length) \(map(select(all(.steps[]?; .conclusion != "success" and .conclusion != "failure"))) | length)"')
+            if [ "$red" = 0 ] || [ "$red" != "$idle" ]; then
+              echo "run $RUN: $((red - idle)) of $red red jobs failed in a step: left as it is"
+              exit 0
+            fi
+            if [ "$EVENT" = pull_request ]; then
+              head=$(gh api "repos/$HEAD_REPO/git/ref/heads/$BRANCH" -q .object.sha || true)
+              [ "$head" = "$SHA" ] || { echo "run $RUN: the branch has another commit now"; exit 0; }
+            fi
+            echo "run $RUN, attempt $attempt: no machine for $idle jobs, rerun $attempt of 6"
+            gh run rerun "$RUN" --failed --repo "$GITHUB_REPOSITORY"
+            until [ "$(gh api "$run" -q "(.run_attempt > $attempt) and (.status == \"completed\")")" = true ]; do
+              sleep 60
+            done
+          done
