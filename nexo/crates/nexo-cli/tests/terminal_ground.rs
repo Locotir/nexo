@@ -225,6 +225,11 @@ impl Screen {
 
     /// Ends nexo: what it left unread, which the shell would get.
     fn left_for_the_shell(&mut self) -> String {
+        self.left_after(|| {})
+    }
+
+    /// As [`Screen::left_for_the_shell`], read only once `more` has come.
+    fn left_after(&mut self, more: impl FnOnce()) -> String {
         self.send("\x04");
         let end = Instant::now() + Duration::from_secs(30);
         while self.child.try_wait().unwrap().is_none() {
@@ -240,6 +245,7 @@ impl Screen {
             assert_eq!(libc::tcsetattr(fd, libc::TCSANOW, &t), 0);
             libc::fcntl(fd, libc::F_SETFL, libc::O_NONBLOCK);
         }
+        more();
         let mut buf = [0u8; 4096];
         let n = self.shell.read(&mut buf).unwrap_or(0);
         String::from_utf8_lossy(&buf[..n]).into_owned()
@@ -336,11 +342,14 @@ fn an_answer_on_its_way_when_nexo_ends_does_not_reach_the_shell() {
     s.until("the first frame", |s| s.contains("nexo"));
     let mut keys = s.keys.try_clone().unwrap();
     let late = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
+        std::thread::sleep(Duration::from_millis(500));
         keys.write_all(format!("{COLOUR}{END}").as_bytes()).unwrap();
     });
-    let left = s.left_for_the_shell();
-    late.join().unwrap();
+    // a nexo that ends before the answer would leave it to the shell
+    let left = s.left_after(|| {
+        late.join().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+    });
     assert_eq!(left, "");
 }
 
@@ -490,19 +499,23 @@ fn what_is_typed_early_never_trusts_a_folder() {
 
 #[test]
 fn a_terminal_that_never_stops_sending_does_not_hold_the_start() {
-    let mut s = Screen::start(&[], &[]);
-    s.until("the first question", |s| s.contains(KEYBOARD));
-    let (asked, mut keys) = (Instant::now(), s.keys.try_clone().unwrap());
-    let drip = std::thread::spawn(move || {
-        while asked.elapsed() < Duration::from_secs(6) {
-            let _ = keys.write_all(b"a");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    });
-    s.until("the first frame", |s| s.contains("nexo"));
-    let took = asked.elapsed();
-    drip.join().unwrap();
-    assert!(took < Duration::from_secs(4), "{took:?}");
+    // keys, then a paste whose end does not come: what is not whole waits for its rest
+    for begin in ["", "\x1b[200~"] {
+        let mut s = Screen::start(&[], &[]);
+        s.until("the first question", |s| s.contains(KEYBOARD));
+        s.send(begin);
+        let (asked, mut keys) = (Instant::now(), s.keys.try_clone().unwrap());
+        let drip = std::thread::spawn(move || {
+            while asked.elapsed() < Duration::from_secs(6) {
+                let _ = keys.write_all(b"a");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        s.until("the first frame", |s| s.contains("nexo"));
+        let took = asked.elapsed();
+        drip.join().unwrap();
+        assert!(took < Duration::from_secs(4), "{begin:?}: {took:?}");
+    }
 }
 
 /// The digits and the `a` of an answer are the keys that allow.
