@@ -220,7 +220,7 @@ fn parses_named_events_with_cache_usage() {
         r#"{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":"{\"path\""}}"#,
         r#"{"type":"content_block_delta","index":2,"delta":{"type":"input_json_delta","partial_json":": \"a\"}"}}"#,
         r#"{"type":"content_block_stop","index":2}"#,
-        r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":12}}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":12,"output_tokens_details":{"thinking_tokens":7}}}"#,
         r#"{"type":"message_stop"}"#,
     ];
     let mut p = MessagesParser::default();
@@ -241,7 +241,7 @@ fn parses_named_events_with_cache_usage() {
             cache_write: 5,
             cache_write_1h: 0,
             transformations: 0,
-            reasoning: 0
+            reasoning: 7
         })
     );
     assert_eq!(evs.len(), 10);

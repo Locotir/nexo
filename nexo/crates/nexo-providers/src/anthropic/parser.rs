@@ -215,6 +215,10 @@ impl MessagesParser {
         if let Some(n) = u["output_tokens"].as_u64() {
             self.usage.output = n;
         }
+        // part of `output_tokens`, not on top of them
+        if let Some(n) = u["output_tokens_details"]["thinking_tokens"].as_u64() {
+            self.usage.reasoning = n;
+        }
         if let Some(n) = u["cache_read_input_tokens"].as_u64() {
             self.usage.cache_read = n;
         }

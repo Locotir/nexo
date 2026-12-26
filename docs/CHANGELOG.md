@@ -58,6 +58,7 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 - A turn in a very long session starts sooner: cut outputs are found by key and the known output lines are kept between turns. In a session of about 700 MB the request left after about 3.5 s instead of 7 s.
 
 ### Fixed
+- The reasoning tokens of Claude models are counted: `/usage`, the session file and `--trajectory` gave 0 for them. They are part of the output tokens, so no total and no cost changes.
 - The rule offered with "allow always" covers the command it is offered for: a command without arguments and a line of several commands were asked about again. A line no pattern can cover is offered word for word, and its rule tells spaces inside quotes apart.
 - A deny rule such as `bash(cat *)` also holds for a command that only reads; it was passed over.
 - A `bash` command runs without a question only when it reads and every word of it is plain: text, quotes, and a variable that stands alone, before a `/` or inside a word (`$f`, `$D/a`, `src/$f.rs`). Anything else, such as `find . $e-delete`, `$'-delete\0x'` or a variable in a `sed` script, is asked about like any other command. The line has to read the same way in bash and in a plain `sh` such as dash, the `/bin/sh` of Debian and Ubuntu, which has no `$'..'` (`cat $'\' ; touch y ; cat '\'` runs `touch` there).
