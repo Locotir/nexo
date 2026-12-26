@@ -316,7 +316,9 @@ fn a_control_escape_in_an_ansi_c_string_does_not_hide_the_command_after_it() {
     all_ask(&[r"cat $'\c' ; touch pwned ; '\'"]);
     // only `\n \r \t \\ \' \"` are plain in a `$'..'`
     all_ask(&[r"grep $'\c\'x' f"]);
-    all_read(&[r#"grep $'a\tb\n\\\'\"' f"#, r"grep -c $'\r' f"]);
+    all_read(&[r#"grep $'a\tb\n\\\"' f"#, r"grep -c $'\r' f"]);
+    // dash has no `$'..'`: there the `'` after a backslash closes, and what follows runs
+    all_ask(&[r"cat $'\' ; touch y ; cat '\'", r"grep $'it\'s' f"]);
 }
 
 #[test]

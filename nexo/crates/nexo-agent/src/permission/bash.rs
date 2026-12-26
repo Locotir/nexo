@@ -9,8 +9,11 @@ pub(super) fn simple_commands(cmd: &str, subst: bool) -> (Vec<String>, bool) {
     split(cmd, subst, nexo_core::shell::lex)
 }
 
+/// One way to read a line: `lex`, `lex_flat` or `lex_posix`.
+type Reader = fn(&str, bool) -> nexo_core::shell::Lexed;
+
 /// [`simple_commands`] as `lex` reads the line.
-fn split(cmd: &str, subst: bool, lex: fn(&str, bool) -> nexo_core::shell::Lexed) -> (Vec<String>, bool) {
+fn split(cmd: &str, subst: bool, lex: Reader) -> (Vec<String>, bool) {
     use nexo_core::shell::{End, Redirect};
     let lx = lex(cmd, false);
     let mut complex =
@@ -97,9 +100,14 @@ pub(super) fn deny_forms(cmd: &str, depth: usize, out: &mut Vec<String>) -> bool
 /// The simple commands of a line that only looks, each as written and as its words: read the way the check that
 /// called it a read does (`command_words`), so a comment is no command and an apostrophe in it opens no quote.
 pub(super) fn read_forms(cmd: &str) -> Vec<String> {
-    let lx = nexo_core::shell::lex(cmd, true);
-    let commands = lx.cmds.iter().filter(|c| !c.words.is_empty());
-    commands.flat_map(|c| [lx.text(c.span.clone()).trim().to_string(), c.words.join(" ")]).collect()
+    use nexo_core::shell::{lex, lex_posix};
+    let mut out = Vec::new();
+    for lx in [lex(cmd, true), lex_posix(cmd, true)] {
+        for c in lx.cmds.iter().filter(|c| !c.words.is_empty()) {
+            out.extend([lx.text(c.span.clone()).trim().to_string(), c.words.join(" ")]);
+        }
+    }
+    out
 }
 
 /// The forms the hard floor looks at: the line, then each simple command as written and as its program sees it
@@ -122,19 +130,27 @@ fn forms(cmd: &str, depth: usize, out: &mut Vec<String>, quote: bool) -> bool {
     // A word the lexer cannot know (a locale string `$"rm"`, which bash may even translate through a catalog, a
     // `${x@P}`, a `$'rm\0'`, a quote left open, a broken heredoc) can be any program. The line is reported as
     // unknowable and a deny rule takes it as a match: it denies, it never lets the line through by default.
-    use nexo_core::shell::{lex, lex_flat};
+    use nexo_core::shell::{lex, lex_flat, lex_posix};
     let readings = [lex(cmd, false), lex_flat(cmd, false)];
     let mut unknown = readings.iter().any(|l| l.unknown || l.open_quote || l.bad_heredoc);
+    // a plain sh runs nothing of a line that leaves a quote open to it (`echo $'it\'s'`)
+    let plain = lex_posix(cmd, false);
+    unknown |= plain.unknown || plain.bad_heredoc;
     let (mut parts, _) = simple_commands(cmd, true);
-    // a `"$(..)"` or `"${..}"` whose end is mistaken would hide what follows it
-    let seen: std::collections::HashSet<String> = parts.iter().cloned().collect();
-    parts.extend(split(cmd, true, lex_flat).0.into_iter().filter(|p| !seen.contains(p)));
+    // a `"$(..)"` or `"${..}"` whose end is mistaken would hide what follows it, and a `$'..'` where the shell has none
+    const OTHERS: [Reader; 2] = [lex_flat, lex_posix];
+    let mut seen: std::collections::HashSet<String> = parts.iter().cloned().collect();
+    for read in OTHERS {
+        parts.extend(split(cmd, true, read).0.into_iter().filter(|p| seen.insert(p.clone())));
+    }
     for p in parts {
         // and it would hide the program among the words of its own command
         let mut views = vec![words(&p)];
-        let flat: Vec<String> = lex_flat(&p, false).cmds.into_iter().flat_map(|c| c.words).collect();
-        if flat != views[0] {
-            views.push(flat);
+        for read in OTHERS {
+            let ws: Vec<String> = read(&p, false).cmds.into_iter().flat_map(|c| c.words).collect();
+            if !views.contains(&ws) {
+                views.push(ws);
+            }
         }
         out.push(p);
         for ws in views {

@@ -447,6 +447,7 @@ fn real_disk_redirects_still_hit_the_floor() {
         "cat image > /dev/mapper/root",
         "printf '%s' 'ignored > /dev/null' >/dev/sda",
         "bash -lc 'cat image >/dev/sda'",
+        r"cat $'\' >/dev/sda ; cat '\'",
     ] {
         assert_eq!(catastrophic(cmd), Some("raw bytes written over a disk"), "{cmd}");
     }

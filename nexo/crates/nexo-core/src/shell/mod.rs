@@ -5,7 +5,7 @@
 
 mod lex;
 mod osascript;
-pub use lex::{ansi_escape, is_assignment, lex, lex_flat, Cmd, End, Heredoc, Lexed, Redirect, Subst};
+pub use lex::{ansi_escape, is_assignment, lex, lex_flat, lex_posix, Cmd, End, Heredoc, Lexed, Redirect, Subst};
 pub use osascript::osascript_scripts;
 
 use std::path::PathBuf;

@@ -10,12 +10,16 @@ pub(super) fn only_looks(command: &str) -> bool {
 /// way (curly quotes are quotes, a backtick escapes, `> /dev/null` names a file): the POSIX words say nothing
 /// of what it runs, so none of its commands is a read.
 pub(super) fn looks_only_in(kind: &str, command: &str) -> bool {
-    kind != "powershell"
-        && commands(command).is_some_and(|cs| {
+    use nexo_core::shell::{lex, lex_posix, Lexed};
+    let looks = |lx: Lexed| {
+        commands(lx).is_some_and(|cs| {
             // read as written and with every variable empty, which moves the words after it
             let reads = |c: &Cmd| c.plain() && reads_only(&known_words(c)) && reads_only(&c.words_unset());
             !cs.is_empty() && cs.iter().all(reads)
         })
+    };
+    // `sh` is bash on one system and dash on the next: the line has to be a read in both
+    kind != "powershell" && looks(lex(command, true)) && looks(lex_posix(command, true))
 }
 
 /// The words of `c`. For `sed`, one with a variable is only a `$`, which is no script: it could bring a command.
@@ -33,13 +37,12 @@ fn known_words(c: &Cmd) -> Vec<String> {
 /// little to judge.
 /// A `2>&1` or a write into `/dev/null` after the last word writes no file, so it is left out.
 pub fn command_words(command: &str) -> Option<Vec<Vec<String>>> {
-    Some(commands(command)?.into_iter().map(|c| c.words).collect())
+    Some(commands(nexo_core::shell::lex(command, true))?.into_iter().map(|c| c.words).collect())
 }
 
 /// The commands [`command_words`] gives the words of.
-fn commands(command: &str) -> Option<Vec<Cmd>> {
-    use nexo_core::shell::{lex, End};
-    let lx = lex(command, true);
+fn commands(lx: nexo_core::shell::Lexed) -> Option<Vec<Cmd>> {
+    use nexo_core::shell::End;
     if lx.open_quote || lx.braced_quote || !lx.substs.is_empty() || lx.braces || lx.bad_heredoc {
         return None;
     }
@@ -68,8 +71,8 @@ use nexo_dbg::{dbg_class, DbgClass};
 /// Whether a command line holds a `nexo dbg` command that writes into a program or attaches to a process.
 /// Every command of the line is read, whatever it redirects or substitutes: such a line still writes.
 pub fn dbg_changes(command: &str) -> bool {
-    use nexo_core::shell::{lex, lex_flat};
-    [lex(command, true), lex_flat(command, true)].iter().flat_map(|l| &l.cmds).any(|c| {
+    use nexo_core::shell::{lex, lex_flat, lex_posix};
+    [lex(command, true), lex_flat(command, true), lex_posix(command, true)].iter().flat_map(|l| &l.cmds).any(|c| {
         let s = &c.words;
         s.len() > 1 && s[0] == "nexo" && (s[1] == "dbg" || s[1] == "re") && dbg_class(&s[2..]) == DbgClass::Change
     })

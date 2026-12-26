@@ -611,6 +611,9 @@ fn the_hard_floor_sees_past_a_quote_inside_an_expansion() {
         r#"echo "$('case' x)" ; rm -rf / ; echo "; esac)""#,
         "echo \"$(bash <<'E'\nrm -rf /\nE\n)\"",
         r#"A="${x:-"{}"}" sudo -u root rm -rf /"#,
+        // dash has no `$'..'`: it ends at the next `'`
+        r"cat $'\' ; rm -rf / ; cat '\'",
+        r"cat $'\' > /dev/sda ; cat '\'",
     ] {
         assert!(matches!(decide_bash("bash", "bash(nothing)", cmd), Decision::Deny(_)), "{cmd}");
     }
@@ -629,6 +632,7 @@ fn a_deny_rule_holds_for_a_read_that_it_names() {
     for (rule, cmd) in [
         ("bash(cat *)", "cat f"),
         ("bash(cat *)", "ls; cat f | head -n 3"),
+        ("bash(cat *)", r"grep $'\' ; cat f ; grep '\'"),
         ("bash(cat *)", "ls && 'cat'  f 2>/dev/null"),
         ("bash(cat *)", "# Let's look\ncat f"),
         ("bash(cat *)", "cat \"${a[@]}\""),
@@ -752,6 +756,9 @@ fn deny_rules_hold_for_words_the_lexer_cannot_know() {
         "echo \"$(bash <<'E'\nrm y\nE\n)\"",
         "bash <<'E'\nA=\"${x:-\"{}\"}\" rm y\nE",
         r"$'\0'rm y",
+        // dash has no `$'..'`: it ends at the next `'`
+        r"cat $'\' ; rm y ; cat '\'",
+        r"A=$'\' sudo rm y ; echo '\'",
         // where the `)` that closes is easily mistaken
         r#"echo "$('case' x)" ; rm y ; echo "; esac)""#,
         r#"echo "$('case' "'")" ; rm y ; echo "; esac)""#,
@@ -772,6 +779,7 @@ fn deny_rules_hold_for_words_the_lexer_cannot_know() {
         r#"echo "$(case "$x" in a) echo "b";; *) echo "c";; esac)""#,
         "git commit -m \"$(cat <<'EOF'\nit's a \"fix\"\nEOF\n)\"",
         r"echo $'\x41\101\n'",
+        r"git commit -m $'it\'s fixed'",
         r#"echo "${f#"$d"/}""#,
         "find . -print0 | while read -r -d $'\\0' f; do echo \"$f\"; done",
     ] {

@@ -200,8 +200,8 @@ pub(super) fn catastrophic_at(cmd: &str, home: Option<&Path>, cwd: Option<&Path>
 /// Actual output filenames, not `>` characters in quoted or escaped argument text. The lexer also handles
 /// append, clobber, combined stdout/stderr and read/write redirects, preserving quoted target filenames.
 fn output_targets(cmd: &str) -> Vec<String> {
-    use nexo_core::shell::{lex, lex_flat};
-    [lex(cmd, true), lex_flat(cmd, true)]
+    use nexo_core::shell::{lex, lex_flat, lex_posix};
+    [lex(cmd, true), lex_flat(cmd, true), lex_posix(cmd, true)]
         .into_iter()
         .flat_map(|l| l.cmds)
         .flat_map(|c| c.redirects)

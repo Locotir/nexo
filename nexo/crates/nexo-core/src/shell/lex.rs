@@ -146,21 +146,28 @@ impl Lexed {
 /// it is an ordinary character (a reader that must still see every word of the line, as the supervisor's
 /// path check does).
 pub fn lex(text: &str, comments: bool) -> Lexed {
-    read(text, comments, true)
+    read(text, comments, true, true)
 }
 
 /// [`lex`] where the next `"` always closes a double quote, inside a `"$(..)"` or a `"${..}"` too. A check that must
 /// miss no command looks at this reading too, since where those end can be mistaken (`case`, a comment, a heredoc).
 pub fn lex_flat(text: &str, comments: bool) -> Lexed {
-    read(text, comments, false)
+    read(text, comments, false, true)
 }
 
-fn read(text: &str, comments: bool, pair: bool) -> Lexed {
+/// [`lex`] as a plain sh reads it (dash is `/bin/sh` on Debian and Ubuntu): it has no `$'..'`, so the `$` is a character
+/// and the next `'` closes, also after a backslash.
+pub fn lex_posix(text: &str, comments: bool) -> Lexed {
+    read(text, comments, true, false)
+}
+
+fn read(text: &str, comments: bool, pair: bool, ansi: bool) -> Lexed {
     let mut lx = Lx {
         src: text.chars().collect(),
         i: 0,
         comments,
         pair,
+        ansi,
         depth: 0,
         out: Lexed::default(),
         cur: Cmd::empty(),
@@ -238,6 +245,8 @@ struct Lx {
     comments: bool,
     /// A `"$(` or `"${` has quotes of its own; if not, the next `"` closes.
     pair: bool,
+    /// The shell has `$'..'`.
+    ansi: bool,
     /// How many `"$(` are open.
     depth: usize,
     out: Lexed,
@@ -309,7 +318,7 @@ impl Lx {
                     self.wlast = self.i;
                 }
                 '"' => self.double_quoted(at),
-                '$' if self.peek() == Some('\'') => self.ansi_quoted(at),
+                '$' if self.ansi && self.peek() == Some('\'') => self.ansi_quoted(at),
                 '$' | '<' | '>' if self.peek() == Some('(') => {
                     groups += 1;
                     self.subst(at, false, false, true);
@@ -897,6 +906,16 @@ mod tests {
             let l = lex(c, false);
             assert!(!l.open_quote && !l.braced_quote, "{c}");
         }
+    }
+
+    #[test]
+    fn a_plain_sh_ends_a_dollar_quote_at_the_next_quote() {
+        let line = r"cat $'\' ; touch y ; cat '\'";
+        let touches = |l: &Lexed| l.cmds.iter().any(|c| c.words == ["touch", "y"]);
+        assert!(!touches(&lex(line, false)));
+        let plain = lex_posix(line, false);
+        assert!(touches(&plain) && !plain.open_quote && !plain.ansi);
+        assert!(lex_posix(r"echo $'it\'s'", false).open_quote);
     }
 
     #[test]
