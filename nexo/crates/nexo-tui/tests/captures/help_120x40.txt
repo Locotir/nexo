@@ -1,5 +1,5 @@
   ▌ fix the failing test in the parser
-     ╭ help · nexo 0.3.4 ─────────────────────────────────────────────────────────────────────────────────────────╮
+     ╭ help · nexo 0.3.5 ─────────────────────────────────────────────────────────────────────────────────────────╮
     ▸│ Stop                                                                                                       ┃
      │ Esc                    stop the turn · again: clear the draft or close                                     ┃
   ◆ I│ Ctrl+C                 stop · twice in 2 s: quit                                                           ┃
