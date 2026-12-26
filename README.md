@@ -114,9 +114,9 @@ Pick a policy in `~/.nexo/config.toml`: `[context] policy = "race"` (`auto | pla
 
 ## Proof
 
-<p align="center"><a href="#proof"><img src="docs/img/hero.svg" width="900" alt="Proof summary: RACE engine replay (2026-12-10, bb51ec05) achieves 2.63x Claude 5m quota, 3.43x Gemini quota, 11 steps against 25 to 28 on a 20k window, and 62k peak context against 249k plain with 94.0% cache hit. Live runs on the same model: 40% fewer tokens and 100% completion against Claude Code (2026-11-10, bf57ed4); 42.1% fewer input tokens and 8.6% lower list cost on long sessions with 6 of 6 complete RELEASE.json against 0 of 6 for Codex CLI (2026-12-10, bb51ec05, gpt-6.1-terra medium)."></a></p>
+<p align="center"><a href="#proof"><img src="docs/img/hero.svg" width="900" alt="Proof summary: RACE engine replay (2026-12-10, bb51ec05) achieves 2.63x Claude 5m quota, 3.43x Gemini quota, 11 steps against 25 to 28 on a 20k window, and 62k peak context against 249k plain with 94.0% cache hit. Live runs on the same model: 26% fewer tokens against Claude Code, both solved 15 of 15, nexo slower on 2 of 3 tasks (2026-12-26, nexo 0.3.5); 42.1% fewer input tokens and 8.6% lower list cost on long sessions with 6 of 6 complete RELEASE.json against 0 of 6 for Codex CLI (2026-12-10, bb51ec05, gpt-6.1-terra medium)."></a></p>
 
-Engine benchmarks on current main (2026-12-10) and live head-to-head runs on the same model (Codex CLI updated 2026-12-10; Claude Code and four-harness race 2026-11-09 to 2026-11-10). Every chart carries its date and commit, and the setup and limits sit one click under it.
+Engine benchmarks on current main (2026-12-10) and live head-to-head runs on the same model (Claude Code 2026-12-26; Codex CLI 2026-12-10; five-harness race 2026-11-09). Every chart carries its date and commit, and the setup and limits sit one click under it.
 
 ### The engine, head to head
 
@@ -142,17 +142,23 @@ On a tight 20k window, with tasks that need a detail buried in hidden history:
 
 ### vs Claude Code
 
-**40% fewer tokens. Every task completed. Lower cost in every run.**
+**22 to 28% fewer tokens on each task, all solved on both sides. Slower on two of the three.**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/bench-claude-code-dark.svg">
-  <img alt="Index of calls, tokens and cost, 1.00 is best: nexo 1.00, Claude Code 1.47. Calls 126 against 164, tokens 3.65M against 6.04M, cost 2.48 dollars against 3.97 dollars" src="docs/img/bench-claude-code.svg" width="860">
+  <img alt="Same model, three tasks, median of 5 runs, nexo against Claude Code. Tokens: 521k against 712k, 1.05M against 1.47M, 171k against 218k. List price: 0.235 against 0.267 dollars, 0.677 against 0.689, 0.131 against 0.157. Time: 63 against 56 seconds, 275 against 282, 34 against 31" src="docs/img/bench-claude-code.svg" width="860">
 </picture>
 
 <details>
 <summary>Setup and limits</summary>
 
-2026-11-10, `claude-sonnet-5-5`, nexo `bf57ed4` (prior engine, before the 2026-11-30 prefix-stable RACE upgrade), 5 tasks, 3 runs each, plan published before the run. nexo completed all of its runs; Claude Code missed one. The sessions were short, so this does not measure eviction against compaction, and the blind vote on page quality was not held. [Plan](docs/bench/PLAN.md), [results](docs/bench/RESULTS.md).
+2026-12-26, `claude-sonnet-5-6` at medium effort on both sides, nexo 0.3.5 (`e12a75f6`) against Claude Code 2.1.354. Three tasks, five paired runs each, one run at a time, the side that starts changes with every pair, plan fixed before the first run. Both solved 15 of 15. nexo used fewer tokens in all 15 pairs. It was faster in 9 of them (3 of 5 on the bug hunt, 4 of 5 on the command line tool, 2 of 5 on the chart), but its median time is longer on the bug hunt and on the chart. The times of the two sides overlap on all three tasks.
+
+Prices are tokens at list price, not a bill. Every cache write counts at the 5-minute price and the first cache reads of a run count as writes, because the server may still hold a cache from the run before. Counted this way nexo costs less in 12 of 15 pairs. Without these two rules it costs less in 9 of 15, and its median on the animated chart is 2% higher.
+
+The tasks and their checks are by the author of nexo, and nexo had won on this bench before. Claude Code ran with `--safe-mode`. nexo ran without personal customizations; its default `step_effort`, which lowers the effort after rounds that only read, was switched off so that every call has medium effort, and the window, reply size and prices of the model were set by hand. The sessions are short, so eviction against compaction is not measured. [Setup, limits and every run](docs/bench/CLAUDE-CODE.md).
+
+An earlier test (2026-11-10, `claude-sonnet-5-5`, nexo `bf57ed4`, 5 tasks, 3 runs each) is in [its own results](docs/bench/RESULTS.md).
 
 </details>
 

@@ -220,6 +220,21 @@ attempt: nothing here ranks the harnesses. To repeat it, run Harbor 0.25.0 with 
 count-dataset-tokens, circuit-fibsqrt, extract-elf, fix-git, git-multibranch, configure-git-webserver,
 log-summary-date-ranges, db-wal-recovery, build-pmars, adaptive-rejection-sampler, largest-eigenval.
 
+## Against Claude Code on the same model (2026-12-26)
+
+`claude-sonnet-5-6` at medium effort on both sides, nexo 0.3.5 (`e12a75f6`), Claude Code 2.1.354, 3 tasks, 5 paired runs each. Both solved 15 of 15.
+Medians, nexo against Claude Code:
+
+| Task | Tokens | List price | Time |
+| --- | --- | --- | --- |
+| Find and fix 4 bugs | 521k / 712k (-27 %) | $0.235 / $0.267 (-12 %) | 63 s / 56 s (+12 %) |
+| Build a command line tool | 1.05M / 1.47M (-28 %) | $0.677 / $0.689 (-2 %) | 275 s / 282 s (-2 %) |
+| Build an animated chart | 171k / 218k (-22 %) | $0.131 / $0.157 (-17 %) | 34 s / 31 s (+11 %) |
+
+The price counts every cache write at the 5-minute price and the first cache reads of a run as writes. Without these two rules the animated chart costs nexo 2 % more.
+
+Setup, limits and every run: [`bench/CLAUDE-CODE.md`](bench/CLAUDE-CODE.md).
+
 ## Against Claude Code on the same model (2026-11-10)
 
 `claude-sonnet-5-5` on both sides, nexo `bf57ed4`, 5 tasks, 3 runs each. Index of calls, tokens and dollars, 1.00 is best:
