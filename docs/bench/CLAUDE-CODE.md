@@ -52,7 +52,7 @@ Claude Code runs with --safe-mode: no CLAUDE.md, skills, plugins, hooks, MCP ser
 The medians are over solved runs only, so a dear or slow run that hit a cap is not in them. The columns "all" have every run; a capped run counts there with what it had used when it was stopped.
 A pair is one repetition: the same problem on both sides. Only pairs that both sides solved are compared.
 Five of five pairs is what chance gives once in 16 (two-sided sign test, p = 0.0625); five of five solved is compatible with a true rate of 48 % (95 % limit).
-Dollars are tokens at list price, not a bill: every cache write at the 5 minute price, the first reads of a run as writes. "As written" has neither rule.
+Dollars are tokens at list price, not a bill: every cache write at the 5 minute price, the first reads of a run as writes. "As written" has neither rule. Without them nexo costs less in 9 of 15 pairs, and its median on the animated chart is 2 % higher.
 
 ## Every run
 
