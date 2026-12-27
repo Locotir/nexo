@@ -201,6 +201,14 @@ impl Header {
         Ok(h)
     }
 
+    /// Whether the state in `bytes` can serve a curator of settings `spec` over `messages` messages, as far as its
+    /// header tells. The messages themselves are compared only when it is restored (`Race::restore`).
+    pub fn fits(bytes: &[u8], spec: &str, messages: usize) -> bool {
+        Header::read(bytes).is_ok_and(|h| {
+            h.spec == text_hash(spec) && h.covered <= messages as u64 && h.len == (bytes.len() - HEAD) as u64
+        })
+    }
+
     fn write(&self, out: &mut Vec<u8>) {
         out.extend_from_slice(&MAGIC);
         for n in [self.format, self.spec, self.covered, self.views, self.history, self.len, self.check] {

@@ -265,6 +265,7 @@ pub(super) async fn fork_session(state: &Shared, index: Option<usize>) {
             replay_history(&st.events, &st.session, &st.tools, st.history.tokens());
             close_open_calls(&mut st);
             if !st.history.is_empty() {
+                super::saved_state::tell_rebuild(&st, None);
                 view_now(&mut st, 0).await;
                 // a view shown, not sent: the next request finds no cache of it
                 st.last_sent.clear();

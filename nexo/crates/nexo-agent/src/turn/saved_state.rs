@@ -12,6 +12,31 @@ fn session_file(st: &State) -> Option<PathBuf> {
     (!p.as_os_str().is_empty() && !st.session.is_lost()).then(|| p.to_path_buf())
 }
 
+/// Messages from which rebuilding the curator's state takes seconds (about 2,000 of them a second).
+const LONG_REBUILD: usize = 10_000;
+
+/// What the person is told before a long session is read again, or `None` when it is short or its state fits the
+/// curator's settings `spec`.
+fn rebuild_notice(messages: usize, spec: &str, saved: Option<&[u8]>) -> Option<String> {
+    if messages < LONG_REBUILD || saved.is_some_and(|b| nexo_race::snapshot::Header::fits(b, spec, messages)) {
+        return None;
+    }
+    Some(format!(
+        "reading this long session again ({messages} messages): no saved state fits it · this can take a minute"
+    ))
+}
+
+/// Said before the first view of a session that starts from `saved`, or from its history alone (a fork).
+pub(super) fn tell_rebuild(st: &State, saved: Option<&[u8]>) {
+    if st.policy.name() != "curator" {
+        return;
+    }
+    let spec = st.policy.spec().unwrap_or_default();
+    if let Some(n) = rebuild_notice(st.history.len(), &spec, saved) {
+        notice(&st.events, Level::Info, n);
+    }
+}
+
 /// Before the first view of a resumed session: the policy starts from the state saved with it, when there is one.
 pub(super) fn load(st: &mut State) {
     if let Some(p) = session_file(st) {
@@ -29,7 +54,9 @@ pub(super) fn load(st: &mut State) {
         // With no competing compaction, the first view already validates the snapshot
         // against the history and falls back to replay. Don't restore it twice.
         if candidates.len() <= 1 {
-            if let Some(bytes) = candidates.pop() {
+            let only = candidates.pop();
+            tell_rebuild(st, only.as_deref());
+            if let Some(bytes) = only {
                 st.policy.restore(bytes);
             }
             return;
@@ -41,6 +68,7 @@ pub(super) fn load(st: &mut State) {
             .into_iter()
             .filter(|b| st.policy.accepts_snapshot(b, &st.history))
             .max_by_key(|b| nexo_race::snapshot::Header::read(b).map(|h| h.covered).unwrap_or(0));
+        tell_rebuild(st, best.as_deref());
         if let Some(bytes) = best {
             st.policy.restore(bytes);
         }
@@ -78,6 +106,36 @@ pub(super) fn save_now(st: &mut State, writing: &mut Option<std::thread::JoinHan
     if let Some(job) = st.policy.save() {
         if saved::write(&path, job).is_err() {
             st.policy.save_failed();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nexo_core::message::Message;
+
+    fn state_of(messages: &[Message]) -> Vec<u8> {
+        let mut cur = nexo_race::Race::new("").unwrap();
+        let values: Vec<_> = messages.iter().map(|m| serde_json::to_value(m).unwrap()).collect();
+        cur.view_with_prefix(0, &values, 0, 0.0).unwrap();
+        let hashes: Vec<_> = values.iter().map(nexo_race::snapshot::message_hash).collect();
+        cur.save(1, nexo_race::snapshot::history_hash(&hashes[..cur.covered()])).encode()
+    }
+
+    #[test]
+    fn only_a_long_session_without_a_usable_state_is_announced() {
+        let good = state_of(&[Message::user("one"), Message::assistant("two")]);
+        let mut other = good.clone();
+        other[8] ^= 1; // the build that saved it
+        assert!(rebuild_notice(LONG_REBUILD, "", Some(&good)).is_none(), "its state can be read");
+        assert!(rebuild_notice(LONG_REBUILD - 1, "", Some(&other)).is_none(), "a short one takes no time");
+        assert!(rebuild_notice(LONG_REBUILD - 1, "", None).is_none());
+        assert!(rebuild_notice(LONG_REBUILD, "protect_turns=3", Some(&good)).is_some(), "saved with other settings");
+        let cut = &good[..good.len() - 1];
+        for saved in [None, Some(other.as_slice()), Some(b"cut".as_slice()), Some(cut)] {
+            let said = rebuild_notice(LONG_REBUILD, "", saved).expect("the wait is announced");
+            assert!(said.contains("10000 messages"), "{said}");
         }
     }
 }
