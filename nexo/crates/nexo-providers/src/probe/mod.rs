@@ -201,6 +201,10 @@ async fn local_kind(root: &str, wait: Duration) -> Option<Local> {
 /// models. `Err` only when nothing answers at all; a server that wants a key
 /// comes back with `needs_key` and no models.
 pub async fn server(cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerProbe, String> {
+    server_for(None, cfg, key).await
+}
+
+pub async fn server_for(name: Option<&str>, cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerProbe, String> {
     let base = normalize_url(&cfg.base_url);
     let mut cfg = cfg.clone();
     cfg.base_url = base.clone();
@@ -217,15 +221,16 @@ pub async fn server(cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerPro
             ..Default::default()
         });
     }
-    let mut codex_empty = false;
     if crate::efforts::codex(&cfg) {
         let url = codex_catalog_url(&base);
         if let Ok(answer) = get(&url, bearer(&cfg, key), ASK).await {
-            let models = codex_models(&answer.body);
-            if answer.ok() && models.is_empty() {
-                codex_empty = true;
-            }
-            if answer.ok() && !models.is_empty() {
+            if let Some(models) = crate::codex::catalog(&answer.body).filter(|_| answer.ok()) {
+                if models.is_empty() {
+                    if let Some(name) = name {
+                        crate::modellist::remember(name, &cfg, models);
+                    }
+                    return Err(CODEX_EMPTY_CATALOG.into());
+                }
                 return Ok(ServerProbe {
                     kind: "subscription".into(),
                     protocol: cfg.protocol.clone(),
@@ -250,13 +255,8 @@ pub async fn server(cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerPro
             ..Default::default()
         });
     }
-    // a subscription backend lists no models to an account: the ones nexo knows are offered, and the
-    // test request is the proof that the login works
-    if codex_empty {
-        return Err(CODEX_EMPTY_CATALOG.into());
-    }
-    let cached = crate::modellist::Snapshot::load().route_models(&cfg);
-    if crate::modellist::codex_list_authoritative(&cfg, cached.is_some()) {
+    let cached = crate::modellist::Snapshot::load().route_models(name, &cfg);
+    if crate::codex::authoritative(&cfg, cached.is_some()) {
         let models = cached.unwrap_or_default();
         if models.is_empty() {
             return Err(CODEX_EMPTY_CATALOG.into());

@@ -601,13 +601,19 @@ pub(super) fn spawn_model_check(state: &Shared) {
             return;
         }
         let names: Vec<String> = match tokio::time::timeout(Duration::from_secs(8), client.list_models(&cfg)).await {
-            Ok(Ok(list)) => list.into_iter().map(|m| m.id).collect(),
+            Ok(Ok(list)) => {
+                if nexo_providers::codex::authoritative(&cfg, true) {
+                    nexo_providers::modellist::remember(&provider, &cfg, list.clone());
+                    state.lock().await.vendor = nexo_providers::modellist::Snapshot::load();
+                }
+                list.into_iter().map(|m| m.id).collect()
+            }
             _ => return,
         };
         let st = state.lock().await;
         // the person may have moved on while the server answered
         if (st.target.provider(), st.target.model()) != (provider.clone(), model.clone())
-            || names.is_empty()
+            || (names.is_empty() && !nexo_providers::codex::authoritative(&cfg, true))
             || names.contains(&model)
         {
             return;

@@ -31,6 +31,16 @@ pub use nexo_http::pkce::{challenge_of, pkce, Pkce};
 
 /// The ports the login client accepts a redirect on, in the order tried.
 pub const CALLBACK_PORTS: [u16; 2] = [1455, 1457];
+
+/// Only an official answer, including an empty one, supersedes the subscription presets.
+pub fn authoritative(cfg: &nexo_core::ProviderConfig, fetched: bool) -> bool {
+    cfg.login.as_deref() == Some("codex") && fetched
+}
+
+pub(crate) fn catalog(body: &Value) -> Option<Vec<nexo_core::ModelInfo>> {
+    body["models"].as_array().map(|_| crate::probe::codex_models(body))
+}
+
 const SCOPE: &str = "openid profile email offline_access";
 /// How long the browser has to come back.
 const WAIT: Duration = Duration::from_secs(10 * 60);

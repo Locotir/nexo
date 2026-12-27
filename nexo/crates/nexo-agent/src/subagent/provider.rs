@@ -25,7 +25,7 @@ pub(super) fn provider_of_with<'a>(
 ) -> Result<Option<&'a str>, Vec<&'a str>> {
     let has = |n: &str, c: &ProviderConfig| {
         let model = nexo_core::fast::option_base(c, model).unwrap_or(model);
-        let preset = c.login.as_deref() != Some("codex") || !catalog.has_list(n, c);
+        let preset = !nexo_providers::codex::authoritative(c, catalog.has_list(n, c));
         listed(c)
             .filter(|_| preset)
             .chain(catalog.ids(n, c).iter().map(String::as_str))

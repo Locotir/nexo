@@ -484,7 +484,11 @@ pub async fn doctor(cwd: &std::path::Path, cfg: &Config, offline: bool) -> anyho
     let client = nexo_providers::Client::new(nexo_providers::registry());
     match tokio::time::timeout(std::time::Duration::from_secs(20), client.list_models(p)).await {
         Ok(Ok(list)) => {
-            let listed = list.is_empty() || list.iter().any(|m| m.id == model);
+            let codex = nexo_providers::codex::authoritative(p, true);
+            let listed = (!codex && list.is_empty()) || list.iter().any(|m| m.id == model);
+            if codex {
+                nexo_providers::modellist::remember(&name, p, list.clone());
+            }
             println!("{} live check       the provider answered with {} model(s)", mark(true), list.len());
             if !listed {
                 println!("FIX  model {model:?} is not in its list; `nexo models {name}` shows the ones it has");

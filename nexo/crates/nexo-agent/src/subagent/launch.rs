@@ -152,11 +152,11 @@ impl SubAgent {
         // explicitly name its own model even when the provider has no model list.
         let (main, cfg, current) = self.target.get();
         let (endpoint, cfg) = provider.as_ref().map_or((main.as_str(), &cfg), |(n, c)| (n.as_str(), c));
+        let preset = !nexo_providers::codex::authoritative(cfg, catalog.has_list(endpoint, cfg));
         let model = if let Some(m) = model {
             // `NAME-fast` of the ChatGPT subscription is the model NAME with the fast option: the run sets it
             let base = nexo_core::fast::option_base(cfg, &m);
             let wanted = base.unwrap_or(&m);
-            let preset = cfg.login.as_deref() != Some("codex") || !catalog.has_list(endpoint, cfg);
             let known = listed(cfg)
                 .filter(|_| preset)
                 .chain(catalog.ids(endpoint, cfg).iter().map(String::as_str))
@@ -172,16 +172,9 @@ impl SubAgent {
             Some(if base.is_some() { format!("{known}-fast") } else { known.to_owned() })
         } else if endpoint != main {
             Some(
-                (cfg.login.as_deref() != Some("codex") || !catalog.has_list(endpoint, cfg))
-                    .then_some(cfg.default_model.as_ref())
+                preset
+                    .then(|| cfg.default_model.as_ref().or_else(|| cfg.models.first()))
                     .flatten()
-                    .as_ref()
-                    .copied()
-                    .or_else(|| {
-                        (cfg.login.as_deref() != Some("codex") || !catalog.has_list(endpoint, cfg))
-                            .then(|| cfg.models.first())
-                            .flatten()
-                    })
                     .or(catalog.ids(endpoint, cfg).first())
                     .ok_or_else(|| format!("no worker model configured for `{endpoint}`"))?
                     .clone(),

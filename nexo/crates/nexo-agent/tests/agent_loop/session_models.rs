@@ -342,3 +342,95 @@ async fn managed_policy_denies_fast_alias_and_keeps_resume_fallback() {
     assert!(!evs.iter().any(|e| matches!(e, AgentEvent::ModelChanged { model, .. } if model == "m2")));
     resumed.stop().await;
 }
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Startup {
+    Default,
+    Configured,
+    Pinned,
+    Resumed,
+    Sent,
+}
+
+async fn check_startup_list(case: Startup) {
+    data_dir();
+    let d = test_tmpdir().unwrap();
+    let mut cfg = config(PermissionMode::Ask);
+    // Each case has a fresh route in the shared cache.
+    let provider = format!("startup-{case:?}");
+    let mut p = nexo_providers::presets().remove("codex").unwrap();
+    p.api_key_env = Some("NEXO_MACHINE_MAP".into()); // config() sets this to "0"
+    let model = p.default_model.clone().unwrap();
+    cfg.providers.clear();
+    cfg.providers.insert(provider.clone(), p);
+    cfg.provider = Some(provider.clone());
+    cfg.explicit_providers = Some(Default::default());
+    if case == Startup::Configured {
+        cfg.model = Some(model.clone());
+    }
+    let resume = (case == Startup::Resumed).then(|| {
+        let mut saved = nexo_agent::Session::create(d.path(), &provider, &model).unwrap();
+        saved.append(&Message::user("hi")).unwrap();
+        saved.append(&Message::assistant("ok")).unwrap();
+        saved.id().to_string()
+    });
+    let client = Scripted::new(vec![Reply::Events(text("ok")), Reply::Events(text("done"))]);
+    let list = Arc::new(tokio::sync::Semaphore::new(0));
+    *client.list_waits.lock().unwrap() = Some(list.clone());
+    *client.listed.lock().unwrap() = vec!["new-model".into(), "other".into()];
+    let (handle, ends) = channels();
+    let setup = AgentSetup {
+        config: cfg,
+        cwd: d.path().to_path_buf(),
+        provider,
+        model: model.clone(),
+        tools: tools(),
+        client: client.clone(),
+        resume,
+        gate: None,
+        mail: None,
+        mcp: None,
+        model_pinned: case == Startup::Pinned,
+    };
+    let mut r = Running { handle, task: tokio::spawn(nexo_agent::run(ends, setup)) };
+    let id = ready_id(&mut r).await;
+    assert_eq!(last_used(&id).1, model);
+    if case == Startup::Sent {
+        say(&mut r).await;
+        assert_eq!(client.requests()[0].model, model);
+    }
+    list.add_permits(1);
+    r.until(|e| matches!(e, AgentEvent::ModelsListed { models } if models.iter().any(|(_, m)| m == "new-model"))).await;
+    let expected = if case == Startup::Default { "new-model" } else { &model };
+    assert_eq!(last_used(&id).1, expected);
+    say(&mut r).await;
+    r.stop().await;
+    let requests = client.requests();
+    assert_eq!(requests.len(), if case == Startup::Sent { 2 } else { 1 });
+    assert_eq!(requests.last().unwrap().model, expected);
+}
+
+#[tokio::test]
+async fn startup_list_replaces_default_before_first_request() {
+    check_startup_list(Startup::Default).await;
+}
+
+#[tokio::test]
+async fn startup_list_keeps_configured_model() {
+    check_startup_list(Startup::Configured).await;
+}
+
+#[tokio::test]
+async fn startup_list_keeps_launch_model() {
+    check_startup_list(Startup::Pinned).await;
+}
+
+#[tokio::test]
+async fn startup_list_keeps_resumed_model() {
+    check_startup_list(Startup::Resumed).await;
+}
+
+#[tokio::test]
+async fn startup_list_keeps_model_after_request() {
+    check_startup_list(Startup::Sent).await;
+}

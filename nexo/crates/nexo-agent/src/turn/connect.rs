@@ -48,7 +48,7 @@ pub(super) fn on_probe(rt: &mut Runtime, name: String, cfg: ProviderConfig, key:
                 None if cfg.auth.is_none() => nexo_providers::login::direct_key(&cfg).await,
                 k => k,
             };
-            let result = nexo_providers::probe::server(&cfg, key.as_deref()).await;
+            let result = nexo_providers::probe::server_for(Some(&name), &cfg, key.as_deref()).await;
             if let Ok(probe) = &result {
                 // Never persist preset fallback rows as account evidence. Local probes can
                 // rewrite the protocol/base; key the cached data to that actual target.
@@ -57,9 +57,9 @@ pub(super) fn on_probe(rt: &mut Runtime, name: String, cfg: ProviderConfig, key:
                     route.protocol.clone_from(&probe.protocol);
                     route.base_url.clone_from(&probe.base_url);
                     nexo_providers::modellist::remember(&name, &route, probe.models.clone());
-                    state.lock().await.vendor = nexo_providers::modellist::Snapshot::load();
                 }
             }
+            state.lock().await.vendor = nexo_providers::modellist::Snapshot::load();
             emit(&events, AgentEvent::Probed { name, seq, result });
         })
         .abort_handle(),

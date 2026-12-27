@@ -785,7 +785,7 @@ async fn fetched_codex_list_controls_launch_model() {
             .env("NEXO_CACHE_DIR", dir.path())
             .output()
             .unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(output.status.success(), "{output:?}");
         assert!(
             String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "{}",
@@ -806,8 +806,8 @@ async fn fetched_codex_list_controls_launch_model() {
             Err(ProviderError::new(ErrorKind::Other, "captured"))
         }
     }
-    let mut codex = cfg("withdrawn", &["withdrawn"]);
-    codex.login = Some("codex".into());
+    let codex = nexo_providers::presets().remove("codex").unwrap();
+    let withdrawn = codex.default_model.clone().unwrap();
     let info: nexo_core::provider::ModelInfo = serde_json::from_value(json!({"id":"available"})).unwrap();
     nexo_providers::modellist::remember("codex", &codex, vec![info]);
     let main = cfg("main", &[]);
@@ -836,11 +836,11 @@ async fn fetched_codex_list_controls_launch_model() {
         start_clean: true,
         bound_node: None,
     };
-    let rejected = match sub.launch(launch(Some("withdrawn")), &ctx).await {
+    let rejected = match sub.launch(launch(Some(withdrawn.as_str())), &ctx).await {
         Err(e) => e,
         Ok(_) => panic!("withdrawn model was accepted"),
     };
-    assert!(rejected.contains("model `withdrawn` is not configured for `codex`"), "{rejected}");
+    assert!(rejected.contains(&format!("model `{withdrawn}` is not configured for `codex`")), "{rejected}");
     let started = match sub.launch(launch(None), &ctx).await {
         Ok(started) => started,
         Err(e) => panic!("launch failed: {e}"),

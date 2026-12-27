@@ -322,11 +322,8 @@ impl Protocol for OpenAiResponses {
             // Codex uses a different envelope and requires a client version, not /v1/models.
             let url = crate::probe::codex_catalog_url(&cfg.base_url);
             let body = http::get_json(&url, OpenAiChat::headers(cfg, key)).await?;
-            let models = crate::probe::codex_models(&body);
-            if models.is_empty() {
-                return Err(ProviderError::new(ErrorKind::Parse, crate::probe::CODEX_EMPTY_CATALOG));
-            }
-            return Ok(models);
+            return crate::codex::catalog(&body)
+                .ok_or_else(|| ProviderError::new(ErrorKind::Parse, crate::probe::CODEX_EMPTY_CATALOG));
         }
         OpenAiChat.list_models(cfg, key).await
     }
@@ -346,9 +343,10 @@ mod catalogue_tests {
             .await;
         let mut cfg = ProviderConfig::new("openai-responses", &server.base_url(), None);
         cfg.login = Some("codex".into());
-        let err = OpenAiResponses.list_models(&cfg, Some("synthetic")).await.unwrap_err();
-        assert!(err.to_string().contains("no usable models"));
-        mock.assert_async().await;
+        assert!(OpenAiResponses.list_models(&cfg, Some("synthetic")).await.unwrap().is_empty());
+        let err = crate::probe::server(&cfg, Some("synthetic")).await.unwrap_err();
+        assert!(err.contains("no usable models"));
+        mock.assert_calls_async(2).await;
     }
 
     #[tokio::test]
