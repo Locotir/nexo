@@ -230,6 +230,8 @@ post_write_check = true            # after a step that changed source files, run
 post_write_check_secs = 45         # seconds before that check is killed; a command that ran over is not run again by it
 # hide_secrets = true               # keys and passwords that tools print reach the model and the saved session as [hidden:…]; a call that would use one asks first; default false
 # bin = true                        # the bin tool: read a compiled program (ELF, PE, Mach-O, wasm) as bytes, never run; false: not offered
+# api = true                        # the api tool: the API behind a website, from a HAR file; default false (`nexo api` in the shell does the same)
+# diagnostics = true                # the diagnostics tool: ask a file's language server; default false (edit and write add the errors of the changed file)
 
 [compat]
 # claude_code = true                # false: ignore every Claude Code file (~/.claude, CLAUDE.md, CLAUDE.local.md, .claude/ commands, agents, skills, hooks)

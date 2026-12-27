@@ -20,6 +20,12 @@ pub struct ToolsConfig {
     /// strings; the file is never run or changed) to the model. On everywhere; the tool is only a short line in
     /// each request.
     pub bin: bool,
+    /// Offer the `api` tool (the API behind a website, from a HAR file) to the model. Off by default: `nexo api` in the
+    /// shell does the same.
+    pub api: bool,
+    /// Offer the `diagnostics` tool (what a file's language server says) to the model. Off by default: `edit` and `write`
+    /// add the errors of the file they changed (`edit_diagnostics`).
+    pub diagnostics: bool,
     /// Filter verbose passing/compiling lines from common test and build runners (`cargo test`, `go test`,
     /// `npm test`, `pytest`, `tsc`, `cargo build`) in `bash`, keeping failures, errors, summary lines, and
     /// preserving the full output log on disk.
@@ -42,6 +48,8 @@ impl Default for ToolsConfig {
             post_write_check_secs: 45,
             debug: cfg!(any(all(target_os = "linux", target_arch = "x86_64"), all(windows, target_arch = "x86_64"))),
             bin: true,
+            api: false,
+            diagnostics: false,
             filter_test_output: true,
             outline_over_lines: 500,
             hide_secrets: false,

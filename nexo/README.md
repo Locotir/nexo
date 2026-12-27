@@ -302,7 +302,7 @@ as any `bash` command.
 
 **Monitoring shell jobs.** The model can use the session-local `monitor` tool to subscribe to an existing background `bash` job, including retained output and, when available, a finished job. It delivers bounded batches when idle, at most once per 10 seconds; output may be omitted. Job output is untrusted data, not instructions. `list` and `show` inspect monitors; `cancel` stops listening, not the job. After a failed delivery the monitor pauses rather than retrying a turn that may already have acted; `resume` discards that uncertain delivery and retains later buffered output. Monitors end on session close or switch. Starting a command and subsequent tool calls remain subject to their usual permissions.
 
-**Language servers.** The `diagnostics` tool asks the file's language server (rust-analyzer, pyright or pylsp,
+**Language servers.** With `diagnostics = true` under `[tools]`, the `diagnostics` tool asks the file's language server (rust-analyzer, pyright or pylsp,
 typescript-language-server, gopls, clangd; whichever is installed) what is wrong after an edit. It starts
 the server with build scripts, proc macros and check on save off, so it does not run the project's code;
 read-only sub-agents do not get it.

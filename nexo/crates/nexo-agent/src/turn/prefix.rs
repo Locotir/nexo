@@ -9,8 +9,8 @@
 use super::*;
 use crate::session::Prefix;
 
-/// Tools offered or not by what the machine or the folder holds when the process starts, not by the
-/// person's choice: a resumed session offers them as it did when it began.
+/// Tools offered or not by what the machine or the folder holds when the process starts, once `[tools]`
+/// switches them on: a resumed session offers them as it did when it began, whatever the setting says now.
 const MACHINE_TOOLS: [&str; 1] = ["diagnostics"];
 
 /// The prefix of `session`: the saved one (the tools of `tools` made to match it), or, for a session

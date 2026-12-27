@@ -8,7 +8,8 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 
 ### Changed
 
-- `/` with nothing typed shows 12 commands in place of 25. The others are found by typing their name, and `/help` lists them all.
+- `/` with nothing typed shows 12 commands and your own, in place of all 25 and the 16 skills built into nexo. The others are found by typing, and `/help` lists every command.
+- The model is no longer offered the tools `api` and `diagnostics` unless `api = true` or `diagnostics = true` is set under `[tools]`. `nexo api` in the shell and the errors that `edit` and `write` add stay as they were. A session saved with `diagnostics` keeps it; `api` needs the setting there too, and so does a sub-agent profile that names one of the two.
 
 ### Removed
 

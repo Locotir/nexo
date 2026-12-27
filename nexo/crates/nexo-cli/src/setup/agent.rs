@@ -20,9 +20,12 @@ pub(super) fn session_builtins(cfg: &Config) -> ToolSet {
     if debug {
         tools.add(Arc::new(nexo_tools::debug::Debug::new()));
     }
-    // the API behind a website: reads a HAR file and calls the endpoints of its map. It goes with `bin` (the RE kit
-    // switch) and, like the web tools, is not in a hermetic session: a call reaches the network
-    if cfg.tools.bin && !cfg.agent.hermetic {
+    if !cfg.tools.diagnostics {
+        tools.remove("diagnostics");
+    }
+    // the API behind a website: reads a HAR file and calls the endpoints of its map. Like the web tools it is not in a
+    // hermetic session: a call reaches the network
+    if cfg.tools.api && !cfg.agent.hermetic {
         tools.add(Arc::new(crate::api_tool::Api));
     }
     tools
@@ -252,6 +255,20 @@ mod tests {
         let h = names(&c);
         assert!(!h.iter().any(|n| n.starts_with("web_")), "{h:?}");
         assert!(h.iter().any(|n| n == "read"));
+    }
+
+    #[test]
+    fn api_and_diagnostics_are_offered_only_when_asked_for() {
+        let mut c = super::Config::default();
+        let has = |c: &super::Config, n: &str| super::session_builtins(c).specs().iter().any(|s| s.name == n);
+        assert!(!has(&c, "api") && !has(&c, "diagnostics"));
+        assert!(has(&c, "bin"), "the rest of the kit stays");
+        c.tools.api = true;
+        c.tools.diagnostics = true;
+        assert!(has(&c, "api") && has(&c, "diagnostics"));
+        // a call of `api` reaches the network
+        c.agent.hermetic = true;
+        assert!(!has(&c, "api"));
     }
 
     /// Characters (name, description, parameter schema) of session tools not counted in `builtin()`.

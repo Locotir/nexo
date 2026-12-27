@@ -312,7 +312,7 @@ NEXO_API_BEARER="$SITE_TOKEN" python3 -c 'import items; print(items.get_api_item
 
 ## The agent tool
 
-nexo gives the model a tool named `api`. It takes one `command` string, the same line `nexo api` reads (a leading `nexo api` is optional):
+With `api = true` under `[tools]`, nexo gives the model a tool named `api`. Without it the model can still run `nexo api` in the shell. The tool takes one `command` string, the same line `nexo api` reads (a leading `nexo api` is optional):
 
 ```
 analyze cap.har --save map.json

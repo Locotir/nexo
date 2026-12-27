@@ -64,7 +64,7 @@ Pick a policy in `~/.nexo/config.toml`: `[context] policy = "race"` (`auto | pla
 ![nexo 0.3.0 in the terminal (Monokai theme): unfolded thinking, word-level Rust diff, Important callout with live hex swatch, stacked Unicode display math, native bar chart, titled syntax-highlighted Rust block, checklist, and RACE status bar](img/tui-session.png)
 
 
-- Tools: read, write, edit, bash, glob, grep, ls, web search and fetch, to-do list, language-server diagnostics. `read` returns at most 64,000 characters per call.
+- Tools: read, write, edit, bash, glob, grep, ls, web search and fetch, to-do list. `read` returns at most 64,000 characters per call.
 - Rich terminal rendering: GFM callouts, native Mermaid diagrams (`flowchart`, `sequenceDiagram`, `stateDiagram`, `pie`), LaTeX-to-Unicode math with stacked fractions, bar charts, live `#RRGGBB` color swatches, titled code fences, checklists, and word-level intra-line diff highlights.
 - Diffs before every write, permission rules, plan mode, undo and rewind, sub-agents, background jobs, hooks, [MCP servers](../nexo/docs/MCP.md), [plugins](../nexo/docs/PLUGINS.md), [worktrees](../nexo/docs/WORKTREES.md), images, `/goal`, a side panel (`Ctrl+B`).
 - Saves your rules: tell it how you work and its `note` tool writes them to your global or project instructions file.
@@ -78,7 +78,7 @@ Every feature with the test that checks it: [`nexo/FEATURES.md`](../nexo/FEATURE
 | Plugins. Claude Code plugins load in nexo and the other way round; a plugin bundles commands, agents, skills, hooks and MCP servers. Marketplaces are a git repository or folder. | `nexo plugin marketplace add <git-url>` then `nexo plugin install name@marketplace` | [PLUGINS](../nexo/docs/PLUGINS.md) |
 | MCP: the server's tools, resources and prompts (prompts become `/mcp__server__prompt`). Local over stdio, remote over HTTP with OAuth login. | `nexo mcp add files npx -y @modelcontextprotocol/server-filesystem .` | [MCP](../nexo/docs/MCP.md) |
 | Hooks: a shell command at a point of the loop, which can block a tool call. | `[[hooks]]` with `event = "pre_tool"` in `config.toml` | [HOOKS](../nexo/docs/HOOKS.md) |
-| Language servers: after an edit the `diagnostics` tool asks the file's server (rust-analyzer, pyright, gopls, clangd and others). | automatic when the server is installed | [nexo/README](../nexo/README.md) |
+| Language servers: the `diagnostics` tool asks the file's server (rust-analyzer, pyright, gopls, clangd and others). | `[tools] diagnostics = true`, with the server installed | [nexo/README](../nexo/README.md) |
 | Worktrees: a session or sub-agent gets its own checkout and branch `nexo/<name>`; kept if it changed. | `nexo -w fix-login`, `nexo worktree list` | [WORKTREES](../nexo/docs/WORKTREES.md) |
 | Lanes: named sessions that run in the background on a clock, each with its folder, model, mode and daily spend cap. | `nexo team add DOCS --dir . --routine "Check the open issues." --every 1h`, then `nexo team start` | [TEAM](../nexo/docs/TEAM.md) |
 | Dual-graph coordination: on by default in multi-step work. Links an entity/coverage graph (edited files, verification checks, facts) with an execution frontier graph (hot causal chain, folded settled steps, ruled-out dead ends) in the ephemeral tail so the agent keeps the thread without breaking prompt caches. | automatic (`[agent] coordination_graph = true`) | [nexo/README](../nexo/README.md) |
