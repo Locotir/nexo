@@ -13,6 +13,8 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 
 ### Fixed
 
+- An MCP server that does not start is told with what it wrote to its error output (`Error: TOKEN is not set`), and not only as a closed connection.
+- A word that `on_limit`, `detail`, `tab_progress` or `figure` does not know is said when nexo starts; it read as the default without a word.
 - A check of the project that a signal ended says which signal, instead of only `exit none`.
 
 ## 0.3.6 (2026-12-26)

@@ -303,7 +303,7 @@ async fn probe(name: String, cfg: McpServerConfig) -> Status {
         Ok(Err(e)) => {
             let text = format!("{e:#}");
             let text = nexo_core::redact::redact(&text).replace('\n', " ");
-            Status::Failed(text.chars().take(100).collect())
+            Status::Failed(text.chars().take(400).collect())
         }
         Err(_) => Status::Failed("timed out".into()),
     }

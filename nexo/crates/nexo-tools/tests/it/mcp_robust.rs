@@ -123,6 +123,57 @@ async fn failing_servers_are_named_and_the_others_work() {
     hub.close().await;
 }
 
+#[tokio::test]
+async fn a_server_that_does_not_start_is_told_with_its_own_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfgs = std::collections::BTreeMap::new();
+    let key = r"echo starting >&2; printf '\033[31mError: TOY_KEY is not set\033[0m\nsee the manual\n' >&2; exit 3";
+    cfgs.insert("key".to_string(), cfg(key.into()));
+    cfgs.insert("mute".to_string(), cfg("exit 3".into()));
+    cfgs.insert("plain".to_string(), cfg("for i in 1 2 3 4; do echo line $i >&2; done; exit 1".into()));
+    let hub = McpHub::start(&cfgs, &dir.path().join("auth.json"), None).await;
+    let why: Vec<String> = hub.failures().into_iter().map(|(_, w)| w).collect();
+    assert!(why[0].ends_with(". It said: Error: TOY_KEY is not set; see the manual"), "{why:?}");
+    assert!(!why[1].contains("It said"), "{why:?}");
+    assert!(why[2].ends_with(". It said: line 2; line 3; line 4"), "{why:?}");
+    hub.close().await;
+}
+
+#[tokio::test]
+async fn what_a_server_says_is_shown_without_its_secrets() {
+    let dir = tempfile::tempdir().unwrap();
+    let edge = |word: &str| format!("echo '-----{word} PRIVATE KEY-----' >&2");
+    let mut cfgs = std::collections::BTreeMap::new();
+    let block = format!("{}; echo toykey1 >&2; echo toykey2 >&2; {}", edge("BEGIN"), edge("END"));
+    cfgs.insert("block".to_string(), cfg(format!("echo DB_PASS=toykey0 >&2; {block}; exit 1")));
+    // the cut at 300 characters falls inside the value
+    let long = format!("Error: {} token=\"toykey3{}\"", "x".repeat(270), "y".repeat(60));
+    cfgs.insert("cut".to_string(), cfg(format!("echo '{long}' >&2; exit 1")));
+    // more than is kept lies between the begin of the block and its end
+    let body = "i=0; while [ $i -lt 400 ]; do echo toykey4-toykey4-toykey4-toykey4 >&2; i=$((i+1)); done";
+    cfgs.insert("half".to_string(), cfg(format!("{}; {body}; {}; echo bye >&2; exit 1", edge("BEGIN"), edge("END"))));
+    // one line longer than what is kept
+    let line = "printf DB_PASS= >&2; i=0; while [ $i -lt 2000 ]; do printf toykey5 >&2; i=$((i+1)); done; echo >&2";
+    cfgs.insert("long".to_string(), cfg(format!("{line}; echo bye >&2; exit 1")));
+    let hub = McpHub::start(&cfgs, &dir.path().join("auth.json"), None).await;
+    let why: Vec<String> = hub.failures().into_iter().map(|(_, w)| w).collect();
+    assert!(why.len() == 4 && why.iter().all(|w| w.contains("It said: ") && !w.contains("toykey")), "{why:?}");
+    assert!(why[0].ends_with(". It said: DB_PASS=[redacted]; [redacted key block]"), "{why:?}");
+    assert!(why[2..].iter().all(|w| w.ends_with(". It said: bye")), "{why:?}");
+    hub.close().await;
+}
+
+#[tokio::test]
+async fn a_server_that_writes_a_lot_of_errors_still_works() {
+    let noise = "head -c 300000 /dev/zero | tr '\\0' x >&2";
+    let reply = ok_reply(r#"'{"content":[{"type":"text","text":"hi"}]}'"#);
+    let c = cfg(script(noise, INIT_REPLY, &ok_reply(LIST), &format!("{noise}; {reply}")));
+    let client = tokio::time::timeout(Duration::from_secs(20), McpClient::connect("loud", &c)).await;
+    let client = client.expect("it waits on its error output").unwrap();
+    assert_eq!(call_tool(&client, "t", json!({})).await.content, "hi");
+    client.close().await;
+}
+
 // ---- 2 ----
 
 #[tokio::test]

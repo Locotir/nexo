@@ -68,7 +68,7 @@ async fn connect_one(name: &str, cfg: &McpServerConfig, auth: &Path) -> (McpStat
         Ok(Err(e)) if e.downcast_ref::<crate::mcp_http::NeedsLogin>().is_some() => (McpStatus::NeedsLogin, None),
         Ok(Err(e)) => {
             let text = nexo_core::redact::redact(&format!("{e:#}")).replace('\n', " ");
-            (McpStatus::Failed(crate::util::cut_line(&text, 160)), None)
+            (McpStatus::Failed(crate::util::cut_line(&text, 400)), None)
         }
         Err(_) => (McpStatus::Failed("timed out".into()), None),
     }

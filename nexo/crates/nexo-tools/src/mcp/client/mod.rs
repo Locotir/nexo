@@ -12,8 +12,8 @@ use nexo_core::config::McpServerConfig;
 use nexo_core::message::ImageSource;
 use nexo_core::{Tool, ToolContext, ToolKind, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStderr, ChildStdin};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
 mod inner;
@@ -60,6 +60,65 @@ impl Drop for ServerProcess {
     fn drop(&mut self) {
         // `id` is `None` once the process was waited for, when its pid may belong to someone else
         crate::bash::kill_group(self.0.id());
+    }
+}
+
+/// How much of the end of a server's error output is kept.
+const SAID_KEPT: usize = 8 << 10;
+
+/// The error output of a stdio server. It is read as long as the server runs, which would wait on a full pipe, and its
+/// end is kept: it says why a server did not start.
+struct Said {
+    kept: Arc<Mutex<Vec<u8>>>,
+    reader: tokio::task::JoinHandle<()>,
+}
+
+impl Said {
+    fn of(mut err: ChildStderr) -> Said {
+        let kept: Arc<Mutex<Vec<u8>>> = Arc::default();
+        let to = kept.clone();
+        let reader = tokio::spawn(async move {
+            let mut buf = vec![0u8; 4096];
+            // inside a line whose start was dropped: its rest goes too, as it no longer says what it is
+            let mut half = false;
+            while let Ok(n @ 1..) = err.read(&mut buf).await {
+                let Ok(mut kept) = to.lock() else { break };
+                let mut new = &buf[..n];
+                if half {
+                    let Some(end) = new.iter().position(|b| *b == b'\n') else { continue };
+                    new = &new[end + 1..];
+                    half = false;
+                }
+                kept.extend_from_slice(new);
+                let over = kept.len().saturating_sub(SAID_KEPT);
+                if over > 0 {
+                    // to the end of the line, so that none is kept in half
+                    let end = kept[over..].iter().position(|b| *b == b'\n').map(|i| over + i + 1);
+                    half = end.is_none();
+                    let end = end.unwrap_or(kept.len());
+                    kept.drain(..end);
+                }
+            }
+        });
+        Said { kept, reader }
+    }
+
+    /// The words of a server that has ended, on one line: from the first that names an error, else the last three.
+    async fn words(mut self) -> Option<String> {
+        // what the server started may still hold the pipe
+        if tokio::time::timeout(Duration::from_millis(500), &mut self.reader).await.is_err() {
+            self.reader.abort();
+        }
+        let kept = self.kept.lock().map(|k| k.clone()).unwrap_or_default();
+        let text = nexo_core::problem::tidy(&String::from_utf8_lossy(&kept));
+        // before lines are chosen, joined and cut: a secret is known by its whole line or block
+        let text = nexo_core::redact::redact(&text);
+        // the end of a key block whose begin was not kept
+        let text = text.rfind("KEY-----").map_or(&*text, |i| &text[i + "KEY-----".len()..]);
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let error = lines.iter().position(|l| l.to_ascii_lowercase().contains("error"));
+        let said = lines[error.unwrap_or(lines.len().saturating_sub(3))..].join("; ");
+        (!said.is_empty()).then(|| crate::util::cut_line(&said, 300))
     }
 }
 
@@ -142,7 +201,7 @@ impl McpClient {
             .envs(&cfg.env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true);
         // its own process group on unix (Windows ends the tree by pid), so the terminal's ^C does not reach it and
         // the group can be ended at once
@@ -154,6 +213,7 @@ impl McpClient {
         let mut child = cmd.spawn().with_context(|| format!("mcp server `{name}`: cannot start `{}`", cfg.command))?;
         let stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
+        let said = Said::of(child.stderr.take().ok_or_else(|| anyhow!("no stderr"))?);
         let inner = Inner::new(name, cfg.trust_read_only, Link::Stdio(AsyncMutex::new(stdin)));
         let reader = inner.clone();
         tokio::spawn(async move {
@@ -184,7 +244,14 @@ impl McpClient {
                 let _ = tx.send(Err(why.clone()));
             }
         });
-        McpClient::handshake(name, inner, Some(ServerProcess(child))).await
+        match McpClient::handshake(name, inner, Some(ServerProcess(child))).await {
+            Ok(client) => Ok(client),
+            // the handshake that failed has ended the server
+            Err(e) => match said.words().await {
+                Some(words) => Err(anyhow!("{e:#}. It said: {words}")),
+                None => Err(e),
+            },
+        }
     }
 
     /// The `initialize` exchange and the tool listing.
