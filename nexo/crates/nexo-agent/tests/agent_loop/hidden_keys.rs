@@ -171,6 +171,7 @@ async fn a_search_repeats_the_mask_and_not_the_key() {
 }
 
 /// What happened to the one call `args` of `tool`, whose rule allows it, in `mode`; `headless`: nobody can answer.
+#[cfg(unix)]
 async fn sends(tool: &'static str, args: Value, mode: PermissionMode, headless: bool, hook: bool) -> Vec<AgentEvent> {
     struct NoOne;
     #[async_trait]
