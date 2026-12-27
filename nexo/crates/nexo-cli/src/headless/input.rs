@@ -53,6 +53,9 @@ pub(super) fn read_stdin(first_byte: Option<Duration>) -> (String, Option<Late>)
 /// Set when input came on stdin after the request went out without it: the run then exits 2.
 static LATE_STDIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Why such a run exits 2, as its result says it.
+pub(super) const LATE_WHY: &str = "input came on stdin after the request went out; it was not used";
+
 /// `code`, or the usage exit when the run finished with 0 but stdin came late and was not used.
 pub(super) fn late_exit(code: i32) -> i32 {
     if code == 0 && LATE_STDIN.load(std::sync::atomic::Ordering::SeqCst) {
@@ -172,19 +175,26 @@ pub fn add_dirs(
         })
         .collect()
 }
-/// Reads stdin lines on a thread, so the run can wait on them and on the agent at once.
-pub(super) fn stdin_lines() -> tokio::sync::mpsc::UnboundedReceiver<String> {
+/// Reads stdin lines on a thread, so the run can wait on them and on the agent at once. A line that cannot be read is
+/// the last one, with the reason: the input did not end there.
+pub(super) fn stdin_lines() -> tokio::sync::mpsc::UnboundedReceiver<Result<String, String>> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     std::thread::spawn(move || {
         use std::io::BufRead;
         for l in std::io::stdin().lock().lines() {
             match l {
                 Ok(l) => {
-                    if tx.send(l).is_err() {
+                    if tx.send(Ok(l)).is_err() {
                         break;
                     }
                 }
-                Err(_) => break,
+                Err(e) => {
+                    let _ = tx.send(Err(match e.kind() {
+                        std::io::ErrorKind::InvalidData => "a line is not UTF-8".to_string(),
+                        _ => format!("cannot read it: {e}"),
+                    }));
+                    break;
+                }
             }
         }
     });

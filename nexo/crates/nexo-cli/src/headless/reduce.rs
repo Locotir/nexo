@@ -90,6 +90,8 @@ pub(super) struct Run {
     pub(super) carried: Vec<u32>,
     /// Nothing is asked (`--permission-mode yolo`). In every other mode `detach` is, which this run can only refuse.
     pub(super) yolo: bool,
+    /// Why the run has the exit code it has, when that is not 0 and a reason is known.
+    pub(super) why: Option<String>,
     /// `--trajectory`: the run recorded as an ATIF trajectory.
     pub(super) atif: Option<super::atif::AtifRecorder>,
 }
@@ -150,6 +152,7 @@ impl Run {
             last_kept: false,
             carried: Vec::new(),
             yolo: false,
+            why: None,
             atif: None,
         }
     }
@@ -415,6 +418,22 @@ impl Run {
             if let Some(e) = self.killed_line() {
                 last["error"] = json!(e);
             }
+        }
+    }
+
+    /// Gives the result of the last request the code the run ends with, when that is another one: an earlier request
+    /// failed, a line of the input stream was bad, input came late or the run was stopped after the answer.
+    pub(super) fn settle(&self, v: &mut Value, code: i32) {
+        if v["exit_code"] == json!(code) {
+            return;
+        }
+        let (subtype, stop) = end_words(code);
+        v["subtype"] = json!(subtype);
+        v["stop_reason"] = json!(stop);
+        v["is_error"] = json!(code != 0);
+        v["exit_code"] = json!(code);
+        if let Some(why) = self.why.as_ref().filter(|_| code != EXIT_INTERRUPTED) {
+            v["error"] = json!(why);
         }
     }
 

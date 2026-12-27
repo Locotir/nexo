@@ -208,8 +208,13 @@ fn end_request(
             }
         }
     }
+    if late_exit(code) != code {
+        code = late_exit(code);
+        problem = Some(LATE_WHY.to_string());
+    }
     if *exit == 0 {
         *exit = code;
+        run.why = problem.clone();
     }
     if fmt == Fmt::Text {
         match (&structured, code) {
@@ -240,6 +245,38 @@ fn end_request(
     *last = Some(result);
     *attempt = 0;
     code == EXIT_INTERRUPTED
+}
+
+/// The result a script still gets when a second request to stop ends the run at once. `open`: a request was running,
+/// and this is its result; otherwise the last one speaks, which stream JSON has printed already.
+fn last_words(run: &mut Run, last: Option<Value>, open: bool) -> Option<Value> {
+    // the jobs are not waited for here, so the result does not call them killed
+    run.keeps_jobs = true;
+    match (run.fmt, last.filter(|_| !open)) {
+        (Fmt::Json, Some(mut v)) => {
+            run.settle(&mut v, EXIT_INTERRUPTED);
+            Some(v)
+        }
+        (Fmt::Json | Fmt::StreamJson, None) => Some(run.result(EXIT_INTERRUPTED, &run.r.text, None, None)),
+        _ => None,
+    }
+}
+
+/// Leaves at once. The result is written on a thread, so a reader that takes nothing cannot hold the exit.
+fn leave_now(run: &mut Run, last: Option<Value>, open: bool) -> ! {
+    if let Some(a) = run.atif.as_mut() {
+        a.finish(EXIT_INTERRUPTED, None);
+    }
+    if let Some(v) = last_words(run, last, open) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            line(&v);
+            let _ = tx.send(());
+        });
+        let _ = rx.recv_timeout(Duration::from_secs(1));
+    }
+    nexo_agent::audit::close_all();
+    std::process::exit(EXIT_INTERRUPTED)
 }
 
 /// Tools the agent registers after the setup's tool set is built, so `--allowed-tools` and `--disallowed-tools`
@@ -493,11 +530,7 @@ pub async fn run(
                 stop = Box::pin(nexo_core::signals::stop());
                 interrupts += 1;
                 if interrupts > 1 {
-                    if let Some(a) = run.atif.as_mut() {
-                        a.finish(EXIT_INTERRUPTED, None);
-                    }
-                    nexo_agent::audit::close_all();
-                    std::process::exit(EXIT_INTERRUPTED);
+                    leave_now(&mut run, last.take(), busy);
                 }
                 if run.waiting && !run.turn_open {
                     // idle, waiting only for background jobs: nothing is running that a stop could cancel, so the
@@ -551,8 +584,8 @@ pub async fn run(
                 match msg {
                     // the input ended while the request waits for jobs: it goes on waiting, and its end names them
                     None => stdin_rx = None,
-                    Some(l) if l.trim().is_empty() => {}
-                    Some(l) => match user_text(&l) {
+                    Some(Ok(l)) if l.trim().is_empty() => {}
+                    Some(l) => match l.as_deref().map_err(String::clone).and_then(user_text) {
                         Ok(Some(t)) => {
                             if busy {
                                 // idle and waiting for jobs, and the next message is here: the request ends now
@@ -568,8 +601,16 @@ pub async fn run(
                         }
                         Ok(None) => {}
                         Err(e) => {
-                            eprintln!("nexo: stdin: {e}: {l}");
-                            exit = EXIT_USAGE;
+                            eprintln!("nexo: stdin: {e}{}", l.map(|l| format!(": {l}")).unwrap_or_default());
+                            if busy {
+                                // an answer that only waited for jobs goes out before the run ends
+                                end_request(&mut run, schema.as_ref(), &mut attempt, &mut inbox, &mut exit, &mut last, false);
+                            }
+                            // the code of the run is the first one that is not 0
+                            if exit == 0 {
+                                exit = EXIT_USAGE;
+                                run.why = Some(format!("stdin: {e}"));
+                            }
                             break 'main;
                         }
                     },
@@ -600,11 +641,7 @@ pub async fn run(
     };
     let Some(stopped) = stopped else {
         // another request to stop while the agent winds down: the same as the second Ctrl+C, no more waiting
-        if let Some(a) = run.atif.as_mut() {
-            a.finish(EXIT_INTERRUPTED, None);
-        }
-        nexo_agent::audit::close_all();
-        std::process::exit(EXIT_INTERRUPTED);
+        leave_now(&mut run, last.take(), false);
     };
     let failed = match stopped {
         Ok(Ok(Err(e))) => Some(format!("{e:#}")),
@@ -613,9 +650,17 @@ pub async fn run(
         _ if agent_gone && last.is_none() => Some("the agent stopped before it answered".to_string()),
         _ => None,
     };
+    let code = if failed.is_some() { EXIT_FAILED } else { late_exit(exit) };
+    if failed.is_none() && code != exit {
+        run.why = Some(LATE_WHY.to_string());
+    }
+    // the one object of `json` speaks for the run, whose code can be another than the one of its last request
+    if fmt == Fmt::Json && failed.is_none() {
+        let v = last.get_or_insert_with(|| run.result(code, "", None, run.why.clone()));
+        run.settle(v, code);
+    }
     // The trajectory covers the whole run, including input streams with more than one request.
     if let Some(a) = run.atif.as_mut() {
-        let code = if failed.is_some() { EXIT_FAILED } else { late_exit(exit) };
         let said = last.as_ref().and_then(|v| v.get("error")).and_then(Value::as_str).map(String::from);
         a.finish(code, failed.clone().or(said));
     }
@@ -634,18 +679,44 @@ pub async fn run(
         eprintln!("nexo: {e}");
         return Ok(EXIT_FAILED);
     }
-    if fmt == Fmt::Json {
-        let v = last.unwrap_or_else(|| run.result(if exit == 0 { EXIT_INTERRUPTED } else { exit }, "", None, None));
-        let _ = writeln!(out, "{v}");
-    } else if fmt == Fmt::StreamJson && last.is_none() {
-        let _ = writeln!(out, "{}", run.result(exit, "", None, None));
+    match (fmt, last) {
+        (Fmt::Json, Some(v)) => {
+            let _ = writeln!(out, "{v}");
+        }
+        (Fmt::StreamJson, None) => {
+            let _ = writeln!(out, "{}", run.result(code, "", None, run.why.clone()));
+        }
+        _ => {}
     }
     let _ = out.flush();
-    Ok(late_exit(exit))
+    Ok(code)
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_second_request_to_stop_leaves_the_result_of_what_was_open() {
+        use super::*;
+        let run = |fmt| {
+            let mut r = Run::new(fmt, vec![], false, None);
+            r.r.text = "half an ans".into();
+            r
+        };
+        let done = || Some(json!({"type": "result", "subtype": "success", "exit_code": 0, "result": "first"}));
+        for fmt in [Fmt::Json, Fmt::StreamJson] {
+            let v = last_words(&mut run(fmt), done(), true).expect("the open request has a result");
+            assert_eq!((&v["exit_code"], &v["result"]), (&json!(130), &json!("half an ans")), "{v}");
+        }
+        // nothing is open: `json` prints its one object, stream JSON has printed the last one already
+        let v = last_words(&mut run(Fmt::Json), done(), false).unwrap();
+        assert_eq!(
+            (&v["exit_code"], &v["subtype"], &v["result"]),
+            (&json!(130), &json!("interrupted"), &json!("first"))
+        );
+        assert!(last_words(&mut run(Fmt::StreamJson), done(), false).is_none());
+        assert!(last_words(&mut run(Fmt::Text), done(), true).is_none());
+    }
+
     #[test]
     fn the_schema_retry_says_it_is_not_the_person_and_asks_for_the_value_alone() {
         let t = super::schema_retry("/name: missing");

@@ -19,6 +19,8 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 
 - A model server on this machine is reached as `localhost` also on Linux systems whose `/etc/hosts` has no line for it. nexo said `Could not find localhost`.
 - The first request to a local model is made for the window its server has loaded. nexo asked for that window in the background and sent the long prompt before the answer came: about 10,400 tokens in place of 4,200 with a 20k window. An Ollama that has not loaded the model yet loads it first. Ollama, llama.cpp and LM Studio are asked again before each turn, so a restart with another window is noticed.
+- `nexo -p` with `--output-format json`: `exit_code` in the object is always the exit code of the process. With an input stream the two could differ. A second Ctrl+C or SIGTERM no longer leaves the output empty, and a line of the input stream that is not UTF-8 is an error (exit 2) and not the silent end of the input.
+- `nexo review` prints the warnings of the configuration, as `nexo -p` does.
 
 ## 0.3.7 (2026-12-27)
 

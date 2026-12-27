@@ -51,7 +51,7 @@ Nobody can be asked in a headless run: a tool call that needs permission is refu
 | 4 | The turn limit (`--max-turns`, or `agent.max_turns` in the configuration) was reached. |
 | 5 | A tool call was refused by the permission policy, a deny rule or `--allowed-tools`, and the run otherwise finished. Text mode prints the first refusal on stderr. |
 | 6 | The spend limit (`--max-budget-usd`, `agent.max_cost`, or `agent.max_cost_day`) was reached. |
-| 130 | Interrupted (Ctrl-C). A second Ctrl-C leaves at once. |
+| 130 | Interrupted (Ctrl-C). A second Ctrl-C leaves at once; `json` and `stream-json` still end with their result. |
 
 Before this contract a turn that did not finish exited 2; it now exits with the specific code above. With several messages on the input stream, the exit code is the first non-zero one.
 
@@ -74,7 +74,8 @@ One object at the end, on one line:
 {"type":"result","subtype":"success","is_error":false,"exit_code":0,"result":"Hi.","session_id":"20261107-101500-ab12","model":"claude-x","num_turns":1,"usage":{"input_tokens":812,"output_tokens":4,"cache_read_tokens":0,"cache_write_tokens":0},"cost_usd":0.0031,"duration_ms":1840,"stop_reason":"end_turn"}
 ```
 
-- `subtype`: `success`, `error` (exit 1), `error_schema` (3), `error_max_turns` (4), `error_permission_denied` (5), `error_max_budget` (6), `interrupted` (130).
+- With an input stream the object is the one of the last message, with the `exit_code`, `subtype` and `error` of the run.
+- `subtype`: `success`, `error` (exit 1 or 2), `error_schema` (3), `error_max_turns` (4), `error_permission_denied` (5), `error_max_budget` (6), `interrupted` (130).
 - `stop_reason`: `end_turn`, `max_turns`, `max_budget`, `interrupted` or `error`.
 - `num_turns`: model calls made. `usage` and `cost_usd` are the session totals.
 - `structured_output`: the parsed answer, when `--json-schema` is given and it validated.

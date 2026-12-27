@@ -366,6 +366,10 @@ fn scripted(dir: &std::path::Path, script: &str, args: &[&str]) -> std::process:
 }
 
 fn scripted_in(dir: &std::path::Path, script: &str, args: &[&str], stdin: Option<&str>) -> std::process::Output {
+    scripted_bytes(dir, script, args, stdin.unwrap_or("").as_bytes())
+}
+
+fn scripted_bytes(dir: &std::path::Path, script: &str, args: &[&str], stdin: &[u8]) -> std::process::Output {
     use std::io::Write;
     let path = dir.join("script.json");
     std::fs::write(&path, script).unwrap();
@@ -387,7 +391,7 @@ fn scripted_in(dir: &std::path::Path, script: &str, args: &[&str], stdin: Option
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("nexo runs");
-    child.stdin.take().unwrap().write_all(stdin.unwrap_or("").as_bytes()).unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
     child.wait_with_output().unwrap()
 }
 
@@ -1105,4 +1109,106 @@ fn the_last_result_of_an_input_stream_names_the_jobs_the_end_kills() {
     assert_eq!(r["subtype"], "error_max_turns", "{r}");
     assert_eq!(r["killed_jobs"][0]["label"], "sleep 30", "{r}");
     assert!(r["error"].is_string(), "{r}");
+}
+
+/// The one object of `json` and the exit status of the process say the same, however the input stream ends.
+#[test]
+fn the_object_of_an_input_stream_has_the_exit_code_of_the_process() {
+    let run = |script: &str, more: &[&str], stdin: &[u8]| {
+        let d = tempfile::tempdir().unwrap();
+        let args = [&["-p", "--input-format", "stream-json", "--output-format", "json"], more].concat();
+        let out = scripted_bytes(d.path(), script, &args, stdin);
+        let v = lines(&out);
+        assert_eq!(v.len(), 1, "{v:?} {}", err(&out));
+        assert_eq!(v[0]["exit_code"], out.status.code().unwrap(), "{} {}", v[0], err(&out));
+        (v[0].clone(), err(&out))
+    };
+    // no message at all
+    let (r, _) = run("[]", &[], b"");
+    assert_eq!((&r["exit_code"], &r["subtype"]), (&0.into(), &"success".into()), "{r}");
+    // a line that is no message, after one that was answered
+    let (r, _) = run(r#"[[{"text":"first"}]]"#, &[], b"{\"content\":\"one\"}\noops\n");
+    assert_eq!((&r["exit_code"], &r["result"], &r["is_error"]), (&2.into(), &"first".into(), &true.into()), "{r}");
+    assert!(r["error"].as_str().is_some_and(|e| e.starts_with("stdin: not JSON")), "{r}");
+    // the first code that is not 0 stays
+    let call = r#"[{"tool":{"id":"c1","name":"ls","args":{}}}]"#;
+    let script = format!("[{call},{},{}]", call.replace("c1", "c2"), call.replace("c1", "c3"));
+    let (r, _) = run(&script, &["--max-turns", "2"], b"{\"content\":\"one\"}\noops\n");
+    assert_eq!((&r["exit_code"], &r["subtype"]), (&4.into(), &"error_max_turns".into()), "{r}");
+    // a line in another encoding is no end of the input
+    let (r, said) = run(r#"[[{"text":"first"}]]"#, &[], b"{\"content\":\"caf\xe9\"}\n");
+    assert_eq!(r["exit_code"], 2, "{r}");
+    assert!(said.contains("nexo: stdin: a line is not UTF-8"), "{said}");
+}
+
+/// A bad line that comes while an answer waits for a background job ends the run, and the answer still goes out.
+#[cfg(unix)]
+#[test]
+fn a_bad_line_does_not_lose_the_answer_that_waits_for_a_job() {
+    let d = tempfile::tempdir().unwrap();
+    let args = ["-p", "--input-format", "stream-json", "--output-format", "json", "--permission-mode", "yolo"];
+    let out =
+        scripted_bytes(d.path(), &background_script("sleep 30", "never"), &args, b"{\"content\":\"one\"}\noops\n");
+    let r = &lines(&out)[0];
+    assert_eq!((out.status.code(), &r["exit_code"], &r["result"]), (Some(2), &2.into(), &"started".into()), "{r}");
+    assert_eq!(r["killed_jobs"].as_array().map(Vec::len), Some(1), "{r}");
+}
+
+/// The second signal comes while the run closes its session: it leaves at once, and the script still gets its object.
+#[cfg(unix)]
+#[test]
+fn a_second_sigterm_still_leaves_the_result() {
+    use std::io::{BufRead, Read};
+    let d = tempfile::tempdir().unwrap();
+    let (path, marker) = (d.path().join("script.json"), d.path().join("closing"));
+    std::fs::write(&path, background_script("sleep 30", "never")).unwrap();
+    let cfg = format!(
+        "{MOCK}[providers.mock.extra]\nscript = {:?}\n[context]\npolicy = \"plain\"\n\
+         [[hooks]]\nevent = \"session_end\"\ncommand = \"touch '{}'; sleep 8\"\n",
+        path.to_string_lossy(),
+        marker.display()
+    );
+    std::fs::write(d.path().join("config.toml"), cfg).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nexo"))
+        .args(["-p", "run it", "--permission-mode", "yolo", "--output-format", "json"])
+        .current_dir(d.path())
+        .env("NEXO_CONFIG_DIR", d.path())
+        .env("NEXO_DATA_DIR", d.path().join("data"))
+        .env("NEXO_CACHE_DIR", d.path().join("cache"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("nexo runs");
+    let mut said = String::new();
+    let mut stderr = std::io::BufReader::new(child.stderr.take().unwrap());
+    while !said.contains("waiting for 1 background job(s) to end") {
+        assert!(stderr.read_line(&mut said).unwrap_or(0) > 0, "it never waited: {said}");
+    }
+    // SAFETY: the pid is this test's own child, signalled by pid and never by name
+    let term = || unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    term();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !marker.exists() && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(marker.exists(), "the session never closed");
+    term();
+    let mut out = String::new();
+    child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+    assert_eq!(child.wait().unwrap().code(), Some(130), "{out}");
+    let r: serde_json::Value = serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("{e}: {out:?}"));
+    assert_eq!((&r["exit_code"], &r["subtype"]), (&130.into(), &"interrupted".into()), "{r}");
+}
+
+#[test]
+fn a_review_says_the_warnings_of_the_configuration() {
+    let d = tempfile::tempdir().unwrap();
+    git(d.path(), &["init", "-q", "-b", "main"]);
+    std::fs::write(d.path().join("a.txt"), "x\n").unwrap();
+    git(d.path(), &["add", "a.txt"]);
+    git(d.path(), &["commit", "-qm", "first"]);
+    std::fs::write(d.path().join("a.txt"), "x\ny\n").unwrap();
+    let out = nexo_with(d.path(), &format!("{MOCK}[agent]\non_limit = \"aks\"\n"), &["review", "--json"]);
+    assert!(err(&out).contains("warn: ") && err(&out).contains("agent.on_limit = \"aks\""), "{}", err(&out));
 }
