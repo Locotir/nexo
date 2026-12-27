@@ -6,6 +6,14 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 
 ## Unreleased
 
+### Added
+
+- Opening or forking a session of 10,000 messages or more says so when no saved state fits it: nexo reads the whole history again first, which can take a minute.
+
+### Fixed
+
+- A check of the project that a signal ended says which signal, instead of only `exit none`.
+
 ## 0.3.6 (2026-12-26)
 
 ### Changed

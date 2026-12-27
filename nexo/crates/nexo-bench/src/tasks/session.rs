@@ -216,11 +216,12 @@ fn behavior(wd: &Path) -> Vec<Part> {
                 .args(["-B", "-c", include_str!("session_check.py")])
                 .current_dir(&copy.root),
             None,
-            // a cold Python start on a loaded Windows runner alone has taken more than 10 s
-            std::time::Duration::from_secs(30),
+            // a cold Python start on a loaded Windows runner alone has taken more than 10 s, once more than 30 s;
+            // the script itself stops after 60 s
+            std::time::Duration::from_secs(120),
         );
         if !out.success() {
-            return Err(format!("checker execution failed: {}", out.tail(500)));
+            return Err(format!("checker execution failed: {}", out.tail(4000)));
         }
         let line = out
             .stdout

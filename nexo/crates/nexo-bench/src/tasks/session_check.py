@@ -2,6 +2,7 @@
 No exporter is contacted. The stdlib transport and client calls are replaced below.
 """
 import contextlib
+import faulthandler
 import importlib
 import inspect
 import io
@@ -13,6 +14,8 @@ import sys
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
+# a run that hangs ends here and says where; one that never gets here is a slow start of Python
+faulthandler.dump_traceback_later(60, exit=True)
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path('src').resolve()))
 results = {}

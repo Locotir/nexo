@@ -129,6 +129,20 @@ async fn a_start_check_over_the_cap_is_skipped_by_a_new_guard_on_the_same_store(
 }
 
 #[tokio::test]
+async fn a_check_ended_by_a_signal_says_which() {
+    if cfg!(windows) {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let cap = Duration::from_secs(20);
+    for (command, said) in [("kill -9 $$", ""), ("echo begun; kill -9 $$", "begun\n")] {
+        let r = Guard::new().run_start(command, d.path(), cap, &CancellationToken::new()).await;
+        assert!(r.contains("| exit none |"), "{r}");
+        assert!(r.contains(&format!("\n{said}[killed by a signal: 9")), "{r}");
+    }
+}
+
+#[tokio::test]
 async fn a_start_check_over_the_cap_leaves_skip_note_empty() {
     if cfg!(windows) {
         return;

@@ -218,7 +218,15 @@ pub(crate) async fn prove(
                 format!("{text}\n[the command started, but waiting for it failed: {e}; its exit status is not known]");
             (None, false)
         }
-        End::Signalled(_) | End::Cancelled => (None, false),
+        End::Signalled(n) => {
+            // without it the report is `exit none` and nothing says that the command was killed
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&format!("[{}]", signal_words(n)));
+            (None, false)
+        }
+        End::Cancelled => (None, false),
     };
     Proof { exit, timed_out, secs: t0.elapsed().as_secs_f64(), output: text }
 }
