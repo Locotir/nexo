@@ -264,7 +264,7 @@ fn ranks_primary_names_before_aliases_before_fuzzy_matches() {
         tail.iter().any(|r| COMMANDS[r.index].name == "explore" && r.hits.is_empty()),
         "a description match lights no letters"
     );
-    assert_eq!(rank("").len(), 25);
+    assert_eq!(rank("").len(), 12);
     assert_eq!(rank("cmpct")[0].hits, vec![0, 2, 3, 5, 6], "the letters it matched");
     assert_eq!(rank("ses")[0].hits, vec![0, 1, 2], "in the alias it matched through");
     let names: Vec<_> = rank("c").iter().map(|r| COMMANDS[r.index].name).collect();
@@ -300,7 +300,10 @@ fn team_opens_the_lanes_window_and_is_listed() {
 #[test]
 fn every_command_sits_in_one_group() {
     let g = grouped();
-    assert_eq!(g.len(), COMMANDS.iter().filter(|s| is_listed(s)).count());
+    assert!(g.iter().all(|(_, i)| is_listed(&COMMANDS[*i])), "the menu shows an old name");
+    for s in COMMANDS.iter().filter(|s| is_listed(s)) {
+        assert_eq!(first(s.name).0, s.name, "typing finds what the menu leaves out");
+    }
     assert!(COMMANDS.iter().all(|s| !s.group.is_empty()), "a command has no group");
     assert!(COMMANDS.iter().all(|s| is_listed(s) || parent_of(s.name).is_some()), "an old line with no folder");
 }
@@ -331,12 +334,10 @@ fn knows_which_arguments_it_can_list() {
 #[test]
 fn the_palette_lists_only_the_short_set_in_this_order() {
     let rows: Vec<String> = grouped().iter().map(|(g, i)| format!("{g}/{}", COMMANDS[*i].name)).collect();
-    let want = "common/help common/model common/permissions common/resume common/session common/plan common/ultracode \
-common/compact common/clear common/goal common/loop common/explore common/work common/worktree \
-context and tools/context context and tools/cost context and tools/status context and tools/tools context and tools/panel \
-context and tools/git context and tools/memory context and tools/project nexo/settings nexo/copy nexo/quit";
+    let want = "common/help common/model common/permissions common/resume common/session common/plan common/compact \
+common/clear context and tools/context context and tools/cost nexo/settings nexo/quit";
     assert_eq!(rows.join(" "), want);
-    assert_eq!(rank("").len(), 25);
+    assert_eq!(rank("").len(), 12);
 }
 
 #[test]

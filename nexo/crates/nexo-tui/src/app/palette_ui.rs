@@ -30,6 +30,11 @@ impl App {
         self.custom_commands.iter().find(|c| c.name == name)
     }
 
+    /// Whether a typed name runs a skill built into nexo: no file command has taken it.
+    fn runs_builtin_skill(&self, name: &str) -> bool {
+        self.command_entry(name).is_some_and(|c| c.path.starts_with("<builtin-skills>"))
+    }
+
     /// After the draft changed: open, update or close the palette.
     pub fn refresh_palette(&mut self) {
         // no commands from a sub-agent's conversation
@@ -70,6 +75,13 @@ impl App {
                                     })
                                     .collect(),
                                 palette::recent_commands(self.input.history()),
+                            )
+                            .typed_only(
+                                self.custom_commands
+                                    .iter()
+                                    .filter(|c| self.runs_builtin_skill(&c.name))
+                                    .map(|c| c.name.clone())
+                                    .collect(),
                             )
                         }
                         PaletteKind::Files => {

@@ -6,6 +6,10 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 
 ## Unreleased
 
+### Changed
+
+- `/` with nothing typed shows 12 commands in place of 25. The others are found by typing their name, and `/help` lists them all.
+
 ### Removed
 
 - `/voice` and its F5 key are gone because they needed whisper.cpp and a model that people had to install by hand.

@@ -1,6 +1,6 @@
 //! Ranking for the palette: fuzzy matching of a query, the grouped listing and the closest name to a typo.
 
-use super::table::{is_listed, parent_of, COMMANDS, HIDDEN};
+use super::table::{in_menu, is_listed, parent_of, COMMANDS, HIDDEN};
 
 /// Letters a query needs before an old name with no line of its own (`context-live`) finds its command.
 const HIDDEN_MIN: usize = 3;
@@ -19,7 +19,7 @@ pub struct Ranked {
 /// then a prefix of an alias, then a prefix of an old name that still works,
 /// then a fuzzy match of the name, then of an alias, then every word of the
 /// query found in the description; ties keep the table's order. An empty
-/// query lists everything, by group.
+/// query lists the short menu, by group.
 pub fn rank(query: &str) -> Vec<Ranked> {
     let q = query.trim().to_ascii_lowercase();
     if q.is_empty() {
@@ -109,11 +109,11 @@ pub fn hits(q: &str, s: &str) -> Vec<usize> {
     out
 }
 
-/// Every command once, by group: `(group, table index)`, in palette order.
+/// The short menu, by group: `(group, table index)`, in palette order.
 pub fn grouped() -> Vec<(&'static str, usize)> {
     // the table lists each group's commands in the order of the palette
     let mut out: Vec<(&'static str, usize)> =
-        COMMANDS.iter().enumerate().filter(|(_, s)| is_listed(s)).map(|(i, s)| (s.group, i)).collect();
+        COMMANDS.iter().enumerate().filter(|(_, s)| in_menu(s)).map(|(i, s)| (s.group, i)).collect();
     let rank_of = |g: &str| ["common", "context and tools", "nexo"].iter().position(|x| *x == g).unwrap_or(9);
     out.sort_by_key(|(g, i)| (rank_of(g), *i));
     out

@@ -25,7 +25,9 @@ pub(super) fn draw_palette(f: &mut Frame, app: &mut App, transcript: Rect) {
     let cap = MAX_ROWS.min(transcript.height as usize);
     let titles = f.area().height > crate::palette::TITLES_ABOVE;
     let mut view = p.view_titled(cap, titles);
-    let footer = view.above + view.below > 0 && cap >= 3;
+    // the short menu is not all there is, and its last line says so
+    let short_menu = p.kind == PaletteKind::Commands && p.query.trim().is_empty();
+    let footer = (short_menu || view.above + view.below > 0) && cap >= 3;
     if footer {
         view = p.view_titled(cap - 1, titles);
     }
@@ -157,7 +159,11 @@ pub(super) fn draw_palette(f: &mut Frame, app: &mut App, transcript: Rect) {
         // where the list stands: what is hidden above and below, and the place of the selection
         let up = if view.above > 0 { format!(" ↑ {} more", view.above) } else { String::new() };
         let down = if view.below > 0 { format!("{} more ↓ ", view.below) } else { String::new() };
-        let mid = format!("{}/{}", p.selected + 1, p.len());
+        let mut mid = format!("{}/{}", p.selected + 1, p.len());
+        let more = " · type to find more";
+        if short_menu && width(&up) + width(&down) + width(&mid) + width(more) + 2 <= avail {
+            mid.push_str(more);
+        }
         let gap = avail.saturating_sub(width(&up) + width(&down) + width(&mid));
         let left = gap / 2;
         lines.push(Line::from(vec![

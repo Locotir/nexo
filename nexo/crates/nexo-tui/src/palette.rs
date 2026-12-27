@@ -79,6 +79,8 @@ pub struct Palette {
     groups: Vec<Option<String>>,
     /// Commands of one's own `(name, description)`, listed after the built-in ones.
     custom: Vec<(String, String)>,
+    /// Names in `custom` that only typing finds: the skills built into nexo.
+    typed_only: Vec<String>,
     /// Commands run lately, most recent first: on top while nothing is typed.
     recent: Vec<String>,
     pub selected: usize,
@@ -105,6 +107,7 @@ impl Palette {
             hits: Vec::new(),
             groups: Vec::new(),
             custom: Vec::new(),
+            typed_only: Vec::new(),
             recent: Vec::new(),
             selected: 0,
             top: 0,
@@ -130,6 +133,13 @@ impl Palette {
         p.recent = recent;
         p.refilter();
         p
+    }
+
+    /// Leaves `names` out of the list while nothing is typed.
+    pub fn typed_only(mut self, names: Vec<String>) -> Palette {
+        self.typed_only = names;
+        self.refilter();
+        self
     }
 
     pub fn files(query: &str, start: usize, files: Vec<String>) -> Palette {

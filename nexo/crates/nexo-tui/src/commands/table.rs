@@ -24,7 +24,7 @@ const fn spec(
 }
 
 pub const COMMANDS: &[Spec] = &[
-    spec("help", "common", &["h", "?"], "", "keys and commands"),
+    spec("help", "common", &["h", "?"], "", "keys and every command"),
     spec(
         "model",
         "common",
@@ -227,7 +227,28 @@ pub fn parent_of(name: &str) -> Option<&'static str> {
     SUBS.iter().find(|(_, _, c)| *c == name).map(|(p, _, _)| *p)
 }
 
-/// Whether the command has a line in the palette and the help.
+/// What the palette shows with nothing typed. The other commands are found by typing, and `/help` lists them all.
+const MENU: [&str; 12] = [
+    "help",
+    "model",
+    "permissions",
+    "resume",
+    "session",
+    "plan",
+    "compact",
+    "clear",
+    "context",
+    "cost",
+    "settings",
+    "quit",
+];
+
+/// Whether the command is in the short menu.
+pub(super) fn in_menu(s: &Spec) -> bool {
+    MENU.contains(&s.name)
+}
+
+/// Whether typing finds the command under its own name, and the help has a line for it.
 pub fn is_listed(s: &Spec) -> bool {
     s.group != OLD
 }

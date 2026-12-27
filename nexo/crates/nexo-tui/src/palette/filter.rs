@@ -46,12 +46,15 @@ impl Palette {
                 }
                 let names: Vec<String> = self.custom.iter().map(|(n, _)| n.clone()).collect();
                 let mut by_name = Vec::new();
-                for (k, (i, h)) in fuzzy::rank_hits(&self.query, &names).into_iter().enumerate() {
+                for (i, h) in fuzzy::rank_hits(&self.query, &names) {
+                    if blank && self.typed_only.contains(&names[i]) {
+                        continue;
+                    }
                     by_name.push(i);
                     ranked.push(COMMANDS.len() + i);
                     self.aliases.push(None);
                     self.hits.push(h);
-                    self.groups.push((blank && k == 0).then(|| "your commands".to_string()));
+                    self.groups.push((blank && by_name.len() == 1).then(|| "your commands".to_string()));
                 }
                 // your own commands are found by their description too, after the name matches
                 if !blank {

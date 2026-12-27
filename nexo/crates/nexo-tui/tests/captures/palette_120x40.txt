@@ -21,19 +21,19 @@
   ◇ compacted 2 messages
 
  common ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-▌/help                                       keys and commands
+▌/help                                       keys and every command
  /model        [name|effort|fast|pricing…    model, effort, fast mode, prices, sign-out
  /permissions  [ask|accept-edits|plan|yolo…  set the permission mode
  /resume       [session|tree|undelete]       pick a session, or `tree` for its forks
  /session      [new|fork|rewind|undo…        sessions: new, fork, undo, rename, export
  /plan         [text|off]                    plan mode: reads only, plan to approve
- /ultracode    <task>                        plan a multi-agent task for approval
  /compact      [50k|-50k|summary]            trim context to current topic, or summary
  /clear                                      start a new session here
- /goal         [text|pause|resume|off]       keep working towards a goal across turns
- /loop         <interval> <prompt>|list…     repeat a prompt in this session (min 60s)
- /explore      <phrase>                      search this session with RACE (preview)
-                                                     1/25                                                     13 more ↓
+ context and tools ────────────────────────────────────────────────────────────────────────────────────────────────────
+ /context      [live]                        window: context estimates
+ /cost         [budget|sent]                 window: tokens, cost; budget, last request
+ nexo ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                           1/12 · type to find more                                            2 more ↓
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 › /
  Tab complete

@@ -478,6 +478,46 @@ fn builtin_skills_dispatch_and_list_their_own_names() {
 }
 
 #[test]
+fn the_empty_menu_leaves_the_built_in_skills_to_typing() {
+    let (mut a, _rx) = app();
+    let d = tempfile::tempdir().unwrap();
+    let mut skills = nexo_core::skills::discover(d.path(), false);
+    assert!(skills.iter().any(|s| s.name == "verify"), "the built-in ones are loaded");
+    skills.push(nexo_core::skills::Skill {
+        name: "my-own".into(),
+        description: "one of the person".into(),
+        dir: d.path().join("my-own"),
+        allowed_tools: vec![],
+        mcp: vec![],
+        source: ".nexo/skills".into(),
+    });
+    a.set_skills(skills);
+    let shown = |a: &mut crate::app::App, typed: &str| -> Vec<String> {
+        a.palette = None;
+        a.input.set_text(typed);
+        a.refresh_palette();
+        a.palette.as_ref().expect("the palette").rows(1000).0.iter().map(|r| r.label.clone()).collect()
+    };
+    let all = shown(&mut a, "/");
+    assert_eq!((all.len(), all.last().map(String::as_str)), (13, Some("my-own")), "{all:?}");
+    assert!(shown(&mut a, "/verif").contains(&"verify".to_string()), "typing finds them");
+    // a command file of the person that takes the name of a built-in skill is his own
+    a.command_loader = Box::new(|_| {
+        vec![crate::custom::CustomCommand {
+            name: "verify".into(),
+            description: "his own check".into(),
+            body: "check it".into(),
+            path: "verify.md".into(),
+            hint: String::new(),
+            allowed_tools: String::new(),
+            origin: "project .nexo/commands".into(),
+        }]
+    });
+    let all = shown(&mut a, "/");
+    assert!(all.len() == 14 && all.iter().filter(|n| *n == "verify").count() == 1, "{all:?}");
+}
+
+#[test]
 fn colliding_skills_get_discoverable_aliases_without_stealing_names() {
     let (mut a, mut rx) = app();
     let d = tempfile::tempdir().unwrap();

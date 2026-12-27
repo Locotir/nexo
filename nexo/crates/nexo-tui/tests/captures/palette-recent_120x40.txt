@@ -24,16 +24,16 @@
 ▌/fork                                       new session copied from an earlier point
  /resume       [session|tree|undelete]       pick a session, or `tree` for its forks
  common ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
- /help                                       keys and commands
+ /help                                       keys and every command
  /model        [name|effort|fast|pricing…    model, effort, fast mode, prices, sign-out
  /permissions  [ask|accept-edits|plan|yolo…  set the permission mode
  /session      [new|fork|rewind|undo…        sessions: new, fork, undo, rename, export
  /plan         [text|off]                    plan mode: reads only, plan to approve
- /ultracode    <task>                        plan a multi-agent task for approval
  /compact      [50k|-50k|summary]            trim context to current topic, or summary
  /clear                                      start a new session here
- /goal         [text|pause|resume|off]       keep working towards a goal across turns
-                                                     1/26                                                     15 more ↓
+ context and tools ────────────────────────────────────────────────────────────────────────────────────────────────────
+ /context      [live]                        window: context estimates
+                                           1/13 · type to find more                                            3 more ↓
 ─ ask ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 › /
  Tab complete
