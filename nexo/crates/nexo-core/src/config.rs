@@ -165,7 +165,7 @@ impl Config {
                     f.display()
                 ));
             }
-            if let Some(n) = unread_keys(&text, &cfg) {
+            for n in [unread_keys(&text, &cfg), unread_words(&said)].into_iter().flatten() {
                 unread.push(format!("{}: {n}", f.display()));
             }
             Ok(Some((cfg, said)))

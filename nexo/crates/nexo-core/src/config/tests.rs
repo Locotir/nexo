@@ -536,3 +536,21 @@ fn a_project_cannot_turn_the_hiding_of_keys_off() {
         assert!(load_pair(off, on, trusted).tools.hide_secrets, "a project may turn it on");
     }
 }
+
+#[test]
+fn a_word_that_a_setting_does_not_know_is_said() {
+    let user = "[agent]\non_limit = 'aks'\n[ui]\ndetail = 'ful'\nfigure = 'None'\ntab_progress = 'yes'\n";
+    let c = load_pair(user, "", true);
+    assert_eq!(c.agent.on_limit, OnLimit::Checkpoint);
+    let said = c.notices.join("\n");
+    assert!(said.contains("agent.on_limit = \"aks\" is none of checkpoint, ask (default: checkpoint)"), "{said}");
+    assert!(said.contains("ui.detail = \"ful\""), "{said}");
+    assert!(!said.contains("figure") && !said.contains("tab_progress"), "{said}");
+    // a project file as well, and a valid word in another case is fine
+    let project = "[agent]\non_limit = \"asck\"\n[ui]\ndetail = \"Full\"\nfigure = \"gallaxy\"\n";
+    for trusted in [false, true] {
+        let said = load_pair("", project, trusted).notices.join("\n");
+        assert!(said.contains("\"asck\" is none of checkpoint, ask") && said.contains("\"gallaxy\""), "{said}");
+        assert!(!said.contains("detail"), "{said}");
+    }
+}

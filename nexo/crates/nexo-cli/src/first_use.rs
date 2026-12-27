@@ -114,22 +114,6 @@ fn word_warning(source: &Path, table: &str, key: &str, value: &str, accepted: &[
     })
 }
 
-/// The string at `table.key` in the first of the project's and the person's files that sets it
-/// (the order `source_of` uses), with that file. `OnLimit`, `Detail` and `Figure` turn an unknown word
-/// into their default while the file is read, so only the file still holds what was written.
-fn raw_value(cwd: &Path, table: &str, key: &str) -> Option<(PathBuf, String)> {
-    let read = |p: PathBuf| {
-        let text = std::fs::read_to_string(&p).ok()?;
-        let doc = text.parse::<toml_edit::DocumentMut>().ok()?;
-        let item = doc.get(table)?.get(key)?;
-        Some((p, item.as_str().map(str::to_string)))
-    };
-    let (path, value) = nexo_core::paths::project_config_file(cwd)
-        .and_then(read)
-        .or_else(|| read(nexo_core::paths::user_config_file()))?;
-    value.map(|v| (path, v))
-}
-
 /// The first of `files` whose `[agent] key` is a number that limits nothing (0, negative or nan). An untrusted
 /// project's higher limit is replaced by the person's own while the files load, so the value that now
 /// reads as no limit can sit in the person's file while the project file also sets the key.
@@ -144,7 +128,7 @@ fn file_with_empty_limit(files: &[PathBuf], key: &str) -> Option<PathBuf> {
 }
 
 /// One line for each setting that cannot work or that reads as something else than it says: a word outside
-/// its list (theme, context policy, mail inbound, screen, status pieces, brief engine, on_limit, detail, figure),
+/// its list (theme, context policy, mail inbound, screen, status pieces, brief engine),
 /// an unknown web search backend, and a spend limit that limits nothing.
 pub fn setting_warnings(cwd: &Path, cfg: &Config) -> Vec<String> {
     let mut out = Vec::new();
@@ -222,16 +206,6 @@ pub fn setting_warnings(cwd: &Path, cfg: &Config) -> Vec<String> {
                 "{}: [agent] {key} = {v} does not stop anything: a limit that is 0, negative or nan means no limit; use a positive dollar amount, or remove the key",
                 file.display()
             ));
-        }
-    }
-    // These three read an unknown word as their default while the file loads, so `cfg` cannot tell.
-    for (table, key, accepted) in [
-        ("agent", "on_limit", &["checkpoint", "ask"][..]),
-        ("ui", "detail", &["quiet", "full"][..]),
-        ("ui", "figure", &["galaxy", "constellation", "none"][..]),
-    ] {
-        if let Some((path, v)) = raw_value(cwd, table, key) {
-            out.extend(word_warning(&path, table, key, &v, accepted, false));
         }
     }
     out
@@ -433,23 +407,6 @@ mod tests {
         std::fs::write(&user, "[agent]\nmax_cost = 2\n").unwrap();
         assert_eq!(file_with_empty_limit(&files, "max_cost"), None);
         assert_eq!(file_with_empty_limit(&files, "other"), None);
-    }
-
-    #[test]
-    fn words_the_loader_turns_into_a_default_are_found_in_the_project_file() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join(".git")).unwrap();
-        std::fs::create_dir(dir.path().join(".nexo")).unwrap();
-        std::fs::write(
-            dir.path().join(".nexo/config.toml"),
-            "[agent]\non_limit = \"asck\"\n[ui]\ndetail = \"Full\"\nfigure = \"gallaxy\"\n",
-        )
-        .unwrap();
-        let w = setting_warnings(dir.path(), &Config::default());
-        let has = |key: &str, word: &str| w.iter().any(|l| l.contains(key) && l.contains(word));
-        assert!(has("on_limit", "\"asck\"") && has("figure", "\"gallaxy\""), "{w:?}");
-        assert!(w.iter().all(|l| !l.contains("detail")), "a valid word in another case is fine: {w:?}");
-        assert!(w.iter().any(|l| l.contains("accepted: checkpoint, ask")), "{w:?}");
     }
 
     #[test]

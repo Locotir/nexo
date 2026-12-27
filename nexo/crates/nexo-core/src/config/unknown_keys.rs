@@ -58,6 +58,27 @@ pub(super) fn unread_in(raw: &toml::Table, read: &toml::Table, at: &str, out: &m
     }
 }
 
+/// The settings that take one word of a short list and read any other as the first, which is their default.
+const WORDS: &[(&str, &str, &[&str])] = &[
+    ("agent", "on_limit", &["checkpoint", "ask"]),
+    ("ui", "detail", &["quiet", "full"]),
+    ("ui", "tab_progress", &["auto", "on", "off", "true", "false", "yes", "no"]),
+    ("ui", "figure", &["galaxy", "constellation", "none"]),
+];
+
+/// The words of a config file that nexo does not know (`on_limit = "aks"`), each with the default; None when it
+/// knows them all.
+pub(super) fn unread_words(said: &toml::Table) -> Option<String> {
+    let mut out = Vec::new();
+    for (section, key, words) in WORDS {
+        let Some(word) = said.get(*section).and_then(|s| s.get(key)).and_then(toml::Value::as_str) else { continue };
+        if !words.iter().any(|w| word.trim().eq_ignore_ascii_case(w)) {
+            out.push(format!("{section}.{key} = {word:?} is none of {} (default: {})", words.join(", "), words[0]));
+        }
+    }
+    (!out.is_empty()).then(|| out.join("; "))
+}
+
 /// Two keys close enough that one is likely a slip for the other.
 pub(super) fn near(a: &str, b: &str) -> bool {
     crate::edit_distance(a, b) <= 2.max(a.len().min(b.len()) / 5)
