@@ -70,9 +70,29 @@ pub fn option(cfg: &ProviderConfig) -> Option<(&'static str, &'static str)> {
     (cfg.login.as_deref() == Some("codex") || openai).then_some(("service_tier", "priority"))
 }
 
+/// The model behind a name like `gpt-6-astra-fast` of the ChatGPT subscription. Its server knows no such name: earlier
+/// versions of nexo listed one for each model, so configurations and saved sessions still hold them. They mean the
+/// model with the fast option on.
+pub fn option_base<'a>(cfg: &ProviderConfig, name: &'a str) -> Option<&'a str> {
+    if cfg.login.as_deref() != Some("codex") {
+        return None;
+    }
+    name.strip_suffix("-fast").filter(|b| !b.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fast_name_of_the_chatgpt_subscription_is_the_model_with_the_option() {
+        let mut c = ProviderConfig::new("openai-responses", "https://chatgpt.com/backend-api/codex", None);
+        assert_eq!(option_base(&c, "gpt-6-astra-fast"), None, "elsewhere the name may be a model of its own");
+        c.login = Some("codex".into());
+        assert_eq!(option_base(&c, "gpt-6-astra-fast"), Some("gpt-6-astra"));
+        assert_eq!(option_base(&c, "gpt-6-astra"), None);
+        assert_eq!(option_base(&c, "-fast"), None);
+    }
 
     fn t(current: &str, listed: &[&str]) -> Twin {
         twin(current, listed.iter().copied())

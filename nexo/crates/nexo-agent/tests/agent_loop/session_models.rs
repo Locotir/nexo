@@ -188,3 +188,86 @@ async fn two_sessions_keep_their_own_models() {
     assert_eq!(last_used(&a), ("mock".into(), "m2".into()));
     assert_eq!(last_used(&b), ("mock".into(), "m1".into()));
 }
+
+/// A subscription like the one of ChatGPT, where speed is an option of the request.
+fn with_a_speed_option(d: &std::path::Path) -> Config {
+    let key = d.join("key");
+    std::fs::write(&key, "k").unwrap();
+    let mut sub = ProviderConfig::new("mock", "http://sub", None);
+    sub.models = vec!["c1".into(), "c1-fast".into()];
+    sub.login = Some("codex".into());
+    sub.api_key_file = Some(key);
+    let mut cfg = config(PermissionMode::Ask);
+    cfg.providers.insert("sub".into(), sub);
+    cfg
+}
+
+#[tokio::test]
+async fn a_saved_name_made_up_for_the_fast_option_opens_the_model_with_it() {
+    let d = test_tmpdir().unwrap();
+    let cfg = || with_a_speed_option(d.path());
+    let asked_fast = |c: &Scripted| {
+        let r = &c.requests()[0];
+        assert_eq!((r.model.as_str(), r.extra.get("service_tier")), ("c1", Some(&json!("priority"))));
+    };
+    let mut r = start(one_reply(), cfg(), None, d.path()).await;
+    let id = ready_id(&mut r).await;
+    r.send(AgentCommand::SetModel { provider: Some("sub".into()), model: "c1".into() });
+    r.until(|e| matches!(e, AgentEvent::ModelChanged { .. })).await;
+    say(&mut r).await;
+    r.stop().await;
+    // the file as an earlier version left it
+    let age = || {
+        let path = nexo_agent::session::dir().join(format!("{id}.jsonl"));
+        let old = std::fs::read_to_string(&path).unwrap().replace("\"model\":\"c1\"", "\"model\":\"c1-fast\"");
+        std::fs::write(&path, old).unwrap();
+        assert_eq!(last_used(&id), ("sub".into(), "c1-fast".into()));
+    };
+
+    // opened by the launch
+    age();
+    let client = one_reply();
+    let mut r = start(client.clone(), cfg(), Some(id.clone()), d.path()).await;
+    ready_id(&mut r).await;
+    let evs = startup_events(&mut r).await;
+    assert!(evs.iter().any(|e| matches!(e, AgentEvent::ModelChanged { model, .. } if model == "c1")), "{evs:?}");
+    assert!(evs.iter().any(|e| matches!(e, AgentEvent::Fast { on: true })), "{evs:?}");
+    assert!(!evs.iter().any(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("not available"))));
+    say(&mut r).await;
+    r.stop().await;
+    asked_fast(&client);
+    assert_eq!(last_used(&id), ("sub".into(), "c1".into()), "the real name is on disk now");
+
+    // opened from another session
+    age();
+    let mut r = start(one_reply(), cfg(), None, d.path()).await;
+    ready_id(&mut r).await;
+    r.send(AgentCommand::Resume { id: id.clone() });
+    let evs = r.until(|e| matches!(e, AgentEvent::Fast { .. })).await;
+    assert!(evs.iter().any(|e| matches!(e, AgentEvent::ModelChanged { model, .. } if model == "c1")), "{evs:?}");
+    assert!(matches!(evs.last(), Some(AgentEvent::Fast { on: true })));
+    r.stop().await;
+
+    // named by the launch
+    let client = one_reply();
+    let (handle, ends) = channels();
+    let setup = AgentSetup {
+        config: cfg(),
+        cwd: d.path().to_path_buf(),
+        provider: "sub".into(),
+        model: "c1-fast".into(),
+        tools: tools(),
+        client: client.clone(),
+        resume: None,
+        gate: None,
+        mail: None,
+        mcp: None,
+        model_pinned: true,
+    };
+    let task = tokio::spawn(nexo_agent::run(ends, setup));
+    let mut r = Running { handle, task };
+    ready_id(&mut r).await;
+    say(&mut r).await;
+    r.stop().await;
+    asked_fast(&client);
+}

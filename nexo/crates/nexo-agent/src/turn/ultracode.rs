@@ -303,6 +303,7 @@ fn render(
         if name == current_provider {
             models.push(current_model.to_string());
         }
+        models.retain(|m| nexo_core::fast::option_base(cfg, m).is_none());
         models.sort();
         models.dedup();
         if models.is_empty() {

@@ -28,13 +28,13 @@ fn listed() -> impl Iterator<Item = &'static Preset> {
 const CODEX_MODELS: &[&str] = &[
     "gpt-6.1-sol",
     "gpt-6.1-terra",
+    "gpt-6.3-astra",
+    "gpt-6.2-astra",
+    "gpt-6.2-sol",
     "gpt-6-sol",
     "gpt-6-astra",
     "gpt-6-luna",
-    "gpt-5.6-sol",
-    "gpt-5.6-terra",
     "gpt-5.6-luna",
-    "gpt-5.5",
 ];
 
 /// Every vendor preset, by name: the hand-written ones plus the two that
@@ -78,7 +78,6 @@ fn codex_preset() -> ProviderConfig {
     c.extra.insert("omit_max_tokens".into(), toml::Value::Boolean(true));
     for m in CODEX_MODELS {
         c.models.push(m.to_string());
-        c.models.push(format!("{m}-fast"));
     }
     c.default_model = CODEX_MODELS.first().map(|m| m.to_string());
     c
@@ -167,7 +166,9 @@ mod tests {
         assert!(!all["copilot"].models.is_empty());
         assert_eq!(all["codex"].base_url, "https://chatgpt.com/backend-api/codex");
         assert_eq!(all["codex"].window_cap, Some(272_000));
-        assert!(all["codex"].models.contains(&"gpt-6.1-sol-fast".to_string()));
+        assert!(all["codex"].models.contains(&"gpt-6.3-astra".to_string()));
+        // speed is an option of the request there: the server knows no such name
+        assert!(!all["codex"].models.iter().any(|m| m.ends_with("-fast")));
         assert_eq!(all["xai"].login.as_deref(), Some("xai"));
         assert_eq!(all["xai"].default_model.as_deref(), Some("grok-4.7"));
         assert_eq!(all["xai"].models.len(), 6);

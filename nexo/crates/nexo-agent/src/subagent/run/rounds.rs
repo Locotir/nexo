@@ -28,6 +28,10 @@ impl Run {
             })
             .or(home_model)
             .ok_or_else(|| "that provider lists no model: name one with `model`".to_string())?;
+        // a name earlier versions made up for the fast option means the model with that option on
+        let base = nexo_core::fast::option_base(home_cfg, &model).map(str::to_string);
+        let speed = base.as_ref().and_then(|_| nexo_core::fast::option(home_cfg));
+        let model = base.unwrap_or(model);
         // a model the managed policy forbids does not run, as a sub-agent either
         {
             let on = self.provider.as_ref().map_or(main_provider.as_str(), |(n, _)| n.as_str());
@@ -306,6 +310,9 @@ impl Run {
             req.reasoning = crate::turn::reasoning_of(&effort);
             if req.reasoning.is_none() {
                 req.named_effort.clone_from(&effort);
+            }
+            if let Some((key, value)) = speed {
+                req.extra.insert(key.into(), value.into());
             }
             let (sent_tokens, output_room) = admit_request(&mut req, &limits, &meters, &cfg)
                 .map_err(|why| format!("{why}{}", progress(&messages, round, rounds)))?;

@@ -153,12 +153,16 @@ impl SubAgent {
         let (main, cfg, current) = self.target.get();
         let (endpoint, cfg) = provider.as_ref().map_or((main.as_str(), &cfg), |(n, c)| (n.as_str(), c));
         let model = if let Some(m) = model {
+            // `NAME-fast` of the ChatGPT subscription is the model NAME with the fast option: the run sets it
+            let base = nexo_core::fast::option_base(cfg, &m);
+            let wanted = base.unwrap_or(&m);
             let known = listed(cfg)
                 .chain(catalog.ids(endpoint, cfg).iter().map(String::as_str))
                 .chain((endpoint == main).then_some(current.as_str()))
                 .chain((endpoint == main).then_some(profile.model.as_deref()).flatten().filter(|_| !profile.soft_model))
-                .find(|n| n.eq_ignore_ascii_case(&m));
-            Some(known.ok_or_else(|| format!("model `{m}` is not configured for `{endpoint}`"))?.to_owned())
+                .find(|n| n.eq_ignore_ascii_case(wanted));
+            let known = known.ok_or_else(|| format!("model `{m}` is not configured for `{endpoint}`"))?;
+            Some(if base.is_some() { format!("{known}-fast") } else { known.to_owned() })
         } else if endpoint != main {
             Some(
                 cfg.default_model
@@ -178,6 +182,7 @@ impl SubAgent {
                     profile.model.as_deref().filter(|m| !profile.soft_model || cfg.models.iter().any(|id| id == *m))
                 })
                 .unwrap_or(&current);
+            let m = nexo_core::fast::option_base(cfg, m).unwrap_or(m);
             let mut checked = cfg.clone();
             nexo_providers::efforts::resolve(cfg, m, catalog.detail(endpoint, cfg, m).as_ref())
                 .install(&mut checked, m);

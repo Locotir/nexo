@@ -10,6 +10,9 @@ pub(super) async fn set_model(state: &Shared, provider: Option<String>, model: S
 async fn switch_model(state: &Shared, provider: Option<String>, model: String) -> bool {
     let mut st = state.lock().await;
     let provider = provider.unwrap_or_else(|| st.target.provider());
+    let base = st.config.providers.get(&provider).and_then(|c| fast::option_base(c, &model)).map(str::to_string);
+    let named_fast = base.is_some();
+    let model = base.unwrap_or(model);
     if let Err(e) = st.config.check_model(&provider, &model) {
         notice(&st.events, Level::Error, e);
         return false;
@@ -35,6 +38,7 @@ async fn switch_model(state: &Shared, provider: Option<String>, model: String) -
             if provider != st.target.provider() {
                 st.fast = false;
             }
+            st.fast |= named_fast;
             st.target.set(&provider, cfg.clone(), &model);
             if prev.0 != provider || prev.1 != model {
                 st.task_context = super::start::task_model_context(&st.config, &provider, &cfg, &model);
@@ -68,9 +72,20 @@ async fn switch_model(state: &Shared, provider: Option<String>, model: String) -
 pub(super) async fn restore_model(state: &Shared, pinned: bool) {
     let (provider, model) = {
         let mut st = state.lock().await;
-        let (p, m) = (st.session.meta().provider.clone(), st.session.meta().model.clone());
+        let (p, saved) = (st.session.meta().provider.clone(), st.session.meta().model.clone());
+        // a name earlier versions made up for the fast option is the model with that option on
+        let base = st.config.providers.get(&p).and_then(|c| fast::option_base(c, &saved)).map(str::to_string);
+        let named_fast = base.is_some();
+        let m = base.unwrap_or_else(|| saved.clone());
         let now = (st.target.provider(), st.target.model());
         if (p.as_str(), m.as_str()) == (now.0.as_str(), now.1.as_str()) {
+            if named_fast {
+                let _ = st.session.record_model(&p, &m);
+                if !pinned && !st.fast {
+                    st.fast = true;
+                    emit(&st.events, fast_event(&st));
+                }
+            }
             return;
         }
         if pinned {
@@ -85,7 +100,7 @@ pub(super) async fn restore_model(state: &Shared, pinned: bool) {
             notice(&st.events, Level::Info, line);
             return;
         }
-        (p, m)
+        (p, saved)
     };
     set_model(state, Some(provider), model).await;
 }

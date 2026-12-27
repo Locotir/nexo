@@ -670,7 +670,8 @@ or `--prompt-file FILE` reads the task from stdin or a file.
 **Fast.** `/fast` switches to the model's fast version on the same provider and back (the same name plus
 `-fast`, `_fast`, `-highspeed`, `-ultraspeed` or `-turbo`, looked up in the configured models and the provider's
 list). Where speed is a request option, it sets that: ChatGPT (`codex`) and the OpenAI API send
-`service_tier: "priority"`. With no fast version it says so and changes nothing. `⚡` shows while it is on; like
+`service_tier: "priority"`. ChatGPT has no model called `NAME-fast`: such a name, which earlier versions listed, means
+the model NAME with this option on. With no fast version it says so and changes nothing. `⚡` shows while it is on; like
 `/model NAME`, it applies to this session only.
 
 ### Prices and limits

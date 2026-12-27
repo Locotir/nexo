@@ -233,7 +233,9 @@ pub fn choices_from(cfg: &Config, catalogue: Option<&Catalogue>, vendor_file: &P
         }
         let mut ids: Vec<String> = Vec::new();
         let add = |ids: &mut Vec<String>, m: &str| {
-            if !m.is_empty() && !ids.iter().any(|x| x == m) {
+            // a name earlier versions made up for the fast option is no model
+            let made_up = nexo_core::fast::option_base(p, m).is_some();
+            if !m.is_empty() && !made_up && !ids.iter().any(|x| x == m) {
                 ids.push(m.to_string());
             }
         };
@@ -546,6 +548,23 @@ mod tests {
         assert_eq!(xai, ["grok-4", "grok-4.7", "grok-4.3"]);
         // a provider that is not ready (a key that is not there) offers nothing
         assert!(!got.iter().any(|(p, _)| p == "zzz-no-key"));
+    }
+
+    #[test]
+    fn names_made_up_for_the_fast_option_are_not_offered() {
+        let d = tempfile::tempdir().unwrap();
+        let key = d.path().join("key");
+        std::fs::write(&key, "k").unwrap();
+        let mut c = config(&["m", "m-fast"]);
+        let mut sub = ProviderConfig::new("openai-responses", "https://chatgpt.com/backend-api/codex", None);
+        sub.models = vec!["gpt-x".into(), "gpt-x-fast".into()];
+        sub.login = Some("codex".into());
+        sub.api_key_file = Some(key);
+        c.providers.insert("codex".into(), sub);
+        let got = choices_from(&c, None, &d.path().join("v.json"));
+        let of = |n: &str| got.iter().filter(|(p, _)| p == n).map(|(_, m)| m.as_str()).collect::<Vec<_>>();
+        assert_eq!(of("codex"), ["gpt-x"]);
+        assert_eq!(of("xai"), ["m", "m-fast"], "elsewhere it is a model of its own");
     }
 
     #[test]

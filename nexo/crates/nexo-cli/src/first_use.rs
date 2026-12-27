@@ -222,6 +222,7 @@ pub fn unknown_model(cfg: &Config) -> Option<String> {
         || p.models.is_empty()
         || p.models.iter().any(|m| m == model)
         || p.default_model.as_deref() == Some(model)
+        || nexo_core::fast::option_base(p, model).is_some()
     {
         return None;
     }

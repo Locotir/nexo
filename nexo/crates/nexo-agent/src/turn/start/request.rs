@@ -75,6 +75,7 @@ pub(in crate::turn) fn catalogue_models(cfg: &ProviderConfig, explicit: Option<&
         models.extend(e.default_model.iter().cloned());
         models.extend(e.effort.keys().cloned());
     }
+    models.retain(|m| fast::option_base(cfg, m).is_none());
     models.sort();
     models.dedup();
     models
@@ -93,6 +94,7 @@ pub(in crate::turn) fn effort_field(
     names.extend(cfg.models.iter().map(String::as_str));
     names.extend(cfg.default_model.as_deref());
     names.extend(vendor.ids(name, cfg).iter().map(String::as_str));
+    names.retain(|m| fast::option_base(cfg, m).is_none());
     names.sort_unstable();
     names.dedup();
     names
@@ -149,6 +151,7 @@ pub(in crate::turn) fn catalogue_line(
         }
         ms
     };
+    models.retain(|m| fast::option_base(cfg, m).is_none());
     models.sort();
     models.dedup();
     let mut parts = Vec::new();

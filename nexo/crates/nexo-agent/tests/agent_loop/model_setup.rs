@@ -347,3 +347,31 @@ async fn a_switch_to_a_model_that_lacks_the_level_sends_the_nearest_and_says_so_
     assert!(evs.iter().any(|e| matches!(e, AgentEvent::Effort { current: Some(c), .. } if c == "xhigh")), "{evs:?}");
     r.stop().await;
 }
+
+#[tokio::test]
+async fn a_name_made_up_for_the_fast_option_chooses_the_model_with_it() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![Reply::Events(text("a")), Reply::Events(text("b"))]);
+    let mut cfg = config(PermissionMode::Ask);
+    let mut sub = ProviderConfig::new("mock", "http://sub", None);
+    sub.models = vec!["c1".into()];
+    sub.login = Some("codex".into());
+    cfg.providers.insert("sub".into(), sub);
+    let mut r = start(client.clone(), cfg, None, d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::SetModel { provider: Some("sub".into()), model: "c1-fast".into() });
+    let evs = r.until(|e| matches!(e, AgentEvent::Fast { .. })).await;
+    assert!(evs.iter().any(|e| matches!(e, AgentEvent::ModelChanged { model, .. } if model == "c1")), "{evs:?}");
+    assert!(matches!(evs.last(), Some(AgentEvent::Fast { on: true })));
+    r.send(AgentCommand::Submit { text: "go".into(), attachments: vec![] });
+    r.turn().await;
+    r.send(AgentCommand::SetFast { on: None });
+    assert!(matches!(r.next().await, AgentEvent::Fast { on: false }));
+    r.send(AgentCommand::Submit { text: "again".into(), attachments: vec![] });
+    r.turn().await;
+    r.stop().await;
+    let reqs = client.requests();
+    assert_eq!((reqs[0].model.as_str(), reqs[1].model.as_str()), ("c1", "c1"));
+    assert_eq!(reqs[0].extra.get("service_tier"), Some(&json!("priority")));
+    assert!(!reqs[1].extra.contains_key("service_tier"));
+}

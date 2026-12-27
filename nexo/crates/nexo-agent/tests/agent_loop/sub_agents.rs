@@ -1178,3 +1178,28 @@ async fn a_stop_ends_a_waited_for_sub_agent_without_waiting_for_its_briefing() {
     assert!(jobs.iter().all(|j| !j.status.running()), "{jobs:?}");
     r.stop().await;
 }
+
+#[tokio::test]
+async fn a_sub_agent_asked_for_a_made_up_fast_name_runs_the_model_with_the_option() {
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![
+        Reply::Events(call("t1", "task", json!({"prompt": "look", "provider": "other", "model": "o1-fast"}))),
+        Reply::Events(text("found it")),
+        Reply::Events(text("done")),
+    ]);
+    let mut cfg = config(PermissionMode::Ask);
+    let mut other = ProviderConfig::new("mock", "http://other", None);
+    other.models = vec!["o1".into()];
+    other.login = Some("codex".into());
+    cfg.providers.insert("other".into(), other);
+    let mut r = start(client.clone(), cfg, None, d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "look with o1 on other".into(), attachments: vec![] });
+    r.turn().await;
+    r.stop().await;
+    let reqs = client.requests();
+    assert_eq!(reqs.len(), 3);
+    assert_eq!(reqs[1].model, "o1");
+    assert_eq!(reqs[1].extra.get("service_tier"), Some(&json!("priority")));
+    assert!(!reqs[2].extra.contains_key("service_tier"), "the main model keeps its own speed");
+}

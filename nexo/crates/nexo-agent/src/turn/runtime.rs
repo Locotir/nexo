@@ -77,13 +77,14 @@ impl Runtime {
         let asker = crate::ask::ChannelAsker::with_timeout(events.clone(), config.agent.ask_timeout_secs);
         let gate: Arc<dyn PermissionGate> = gate.unwrap_or_else(|| chan_gate.clone());
         let launch_model = (provider.clone(), model.clone());
+        let mut named_fast = take_fast_name(&config, &provider, &mut model);
         let (mut session, replay) = open_session(resume.as_deref(), &cwd, &provider, &model, &events)?;
         // Select the saved model before Ready and the replay, using the same availability checks as /model.
         if replay && !model_pinned {
-            let (p, m) = (&session.meta().provider, &session.meta().model);
-            if setup::offered(&config, p, m) {
-                provider = p.clone();
-                model = m.clone();
+            let (p, mut m) = (session.meta().provider.clone(), session.meta().model.clone());
+            let fast = take_fast_name(&config, &p, &mut m);
+            if setup::offered(&config, &p, &m) {
+                (provider, model, named_fast) = (p, m, fast);
             }
         }
         let pcfg =
@@ -171,6 +172,9 @@ impl Runtime {
             replay_history(&events, &session, &tools, history.tokens());
         }
         announce_model(&events, &config, &provider, &model);
+        if named_fast {
+            emit(&events, AgentEvent::Fast { on: true });
+        }
         let resumed_at = if replay { std::fs::metadata(session.path()).and_then(|m| m.modified()).ok() } else { None };
         // Marks the end of startup, including replay, for consumers such as ACP.
         emit(&events, limits.event(&provider, &model));
@@ -218,7 +222,7 @@ impl Runtime {
             task_context,
             limits,
             loaded_window: None,
-            fast: false,
+            fast: named_fast,
             live: None,
             last_person_at: resumed_at,
             turn_start: 0,
@@ -533,6 +537,16 @@ fn warn_setup(events: &EventTx, config: &Config) {
     for n in &config.notices {
         notice(events, Level::Warn, n.clone());
     }
+}
+
+/// Puts the model in the place of a name earlier versions made up for its fast option, and says whether it did.
+fn take_fast_name(config: &Config, provider: &str, model: &mut String) -> bool {
+    let base = config.providers.get(provider).and_then(|c| fast::option_base(c, model)).map(str::to_string);
+    let named = base.is_some();
+    if let Some(b) = base {
+        *model = b;
+    }
+    named
 }
 
 /// The model's effort levels and, when the model has a fast twin, that fast mode is on.
