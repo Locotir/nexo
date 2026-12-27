@@ -1,28 +1,28 @@
 class Nexo < Formula
   desc "Terminal coding harness"
   homepage "https://github.com/Locotir/nexo"
-  version "0.3.6"
+  version "0.3.7"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/Locotir/nexo/releases/download/v0.3.6/nexo-macos-aarch64"
-      sha256 "1b03a946445c8f0bbb5663d442d4944697b58fb2f255c1759374327398825e44"
+      url "https://github.com/Locotir/nexo/releases/download/v0.3.7/nexo-macos-aarch64"
+      sha256 "a134f74395332eeb1623762fae254ac9dd3ebd6d4d7e0ae6222cb1ad983f25de"
     end
     on_intel do
-      url "https://github.com/Locotir/nexo/releases/download/v0.3.6/nexo-macos-x86_64"
-      sha256 "327dbd571436ff5eccd9b0ad5de35b4ccc21cc9d5c353eb95af6afadfa350b7d"
+      url "https://github.com/Locotir/nexo/releases/download/v0.3.7/nexo-macos-x86_64"
+      sha256 "977edaaaea9814988a94cc36fccef94be28feecf34414589febd7fe7d94ea0b8"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/Locotir/nexo/releases/download/v0.3.6/nexo-linux-aarch64"
-      sha256 "74a8ca8ad28f76000cdace65c59fe4d9478006f7149a3ca83f9a0a6c7f1db4be"
+      url "https://github.com/Locotir/nexo/releases/download/v0.3.7/nexo-linux-aarch64"
+      sha256 "8cdd7e783e01e8f4b9462ba8d5b4632e461e436285ba08146bf29530ef2f99ea"
     end
     on_intel do
-      url "https://github.com/Locotir/nexo/releases/download/v0.3.6/nexo-linux-x86_64"
-      sha256 "2dd48d777204bc5fef36642a753c12e52117967c601cdc75978193bd427ba6c6"
+      url "https://github.com/Locotir/nexo/releases/download/v0.3.7/nexo-linux-x86_64"
+      sha256 "da62c8ce83b68c5a7832cdde0b9f50119104aecfc2168c6899aa15d3f017724c"
     end
   end
 
