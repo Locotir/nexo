@@ -6,8 +6,110 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 
 ## Unreleased
 
+## 0.3.6 (2026-12-26)
+
+### Changed
+
+- The default theme takes the fills of panels, cards, code, diffs and the chosen row from the terminal's own background, which nexo asks for once at the start: black, light, Monokai and others each keep their look, and text has a contrast of at least 4.5 on every fill. On `#272822` the fills stay as they were and only the softer greys and the red are lighter; text on a diff or a tint is fitted there alone. On Windows, Windows Terminal included, nexo does not ask and takes the background for black unless `COLORFGBG` says it is light; a light console needs the theme `light`. A terminal whose background is not known (GNU screen), or that has 16 colours (the Linux console), gets no fills: borders separate the parts, plain text has the terminal's own colour, and code and accents have a tone that reads on black and on white (on 16 colours, where none does, the terminal's own). The same holds over a connection that takes more than 200 ms to answer: the start does not wait longer, an answer that comes within 5 s is taken out of what is typed, and until then an Esc pressed alone waits for the terminal to answer once more, or for the next key or the end of those 5 s when it answers nothing. The inline mode uses an answer that comes within 1 s; a later one is read as keys, and those allow nothing and trust no folder.
+- The question about trusting a folder takes no answer from what was being typed: a key pressed before it was on screen, in the 0.4 s after that or in the middle of a word is ignored, as on the permission card.
+- A long session takes less memory: copies of a message share its parts, and the curator keeps no data of the pictures. In a session of 64,000 messages nexo held 3.6 GB after four turns instead of 4.5 GB, with the same requests. The curator state that an earlier version saved next to a session is not used: the first turn after the update reads that history again, once (up to half a minute in a session of that size).
+
+### Fixed
+
+- The reasoning tokens of Claude models are counted: `/usage`, the session file and `--trajectory` gave 0 for them. They are part of the output tokens, so no total and no cost changes.
+
+## 0.3.5 (2026-12-26)
+
+### Changed
+
+- The permission card says how long each key holds: `[a] this session`, while `A` saves the first rule in the project. The keys do what they did; `[a]` is not shown for a call that no rule can cover, as that is allowed only once.
+- The condition of `bash` with `wait_until` is judged by the permission rules and shown on the card, like the command it holds back. A condition that only looks (`[ -e FILE ]`, `test`, `grep -q`) asks for nothing more; for any other the card offers its rule, after the one of the command when both are missing. A plain `[` or `test` command counts as a read.
+- `bash` refuses `wait_until` together with `background: true`; it used to start the command at once and ignore the condition.
+- The review of background commands (`job_review`) judges a command by its new output and by the request that started it, never by its silence. `nexo -p` therefore waits without end for a job that hangs in silence, and names it on stderr; run it under `timeout` where that matters.
+- A turn in a very long session starts sooner: cut outputs are found by key and the known output lines are kept between turns. In a session of about 700 MB the request left after about 3.5 s instead of 7 s.
+
+### Fixed
+
+- The rule offered with "allow always" covers the command it is offered for: a command without arguments and a line of several commands were asked about again. A line no pattern can cover is offered word for word, and its rule tells spaces inside quotes apart.
+- A deny rule such as `bash(cat *)` also holds for a command that only reads; it was passed over.
+- A `bash` command runs without a question only when it reads and every word of it is plain: text, quotes, and a variable that stands alone, before a `/` or inside a word (`$f`, `$D/a`, `src/$f.rs`). Anything else, such as `find . $e-delete`, `$'-delete\0x'` or a variable in a `sed` script, is asked about like any other command. The line has to read the same way in bash and in a plain `sh` such as dash, the `/bin/sh` of Debian and Ubuntu, which has no `$'..'` (`cat $'\' ; touch y ; cat '\'` runs `touch` there).
+- Saved allow rules no longer cover an expansion that evaluates (`${x:=..}`, `$[..]`), a quote inside `"${..}"`, or, for `git`, `find` and `env`, an option that an empty variable leaves (`find . $e-delete`) and any expansion that is not a plain variable (`"$@"`, `${x/a/b}`).
+- Deny rules and the block on destructive commands read a line as bash and as a plain `sh` do.
+- Deny rules see a command that follows a quote inside `"$(..)"` (`echo "$(echo "'")" ; rm y`), and refuse a line that shells read in different ways: a `$'..'` with `\0` inside a word, an octal above `\377` or `\x{`, or a lone `'` inside `"${..}"`.
+- A `wait_until` shows what its condition answered, and a message of yours ends the wait.
+- Sessions in tmux are found also when nexo runs without a UTF-8 locale.
+- A background command that ends and leaves a process running says under which job it goes on, and that process is shown as `ended`, not as failed, when it stops.
+- Lines of a kind that only a newer nexo knows, and usage lines that this one cannot read, are kept when a compaction or a rewind writes the session file again.
+- One damaged display copy of a tool output no longer stops the whole session from opening: the output is kept and only its rich display is lost.
+- A session that was killed between a command and its saved result no longer tells the model, on resume, that the command did not run. It says that no result was saved, that the command may have run and that it must be checked before it is repeated. A result that was saved is given back. A sub-agent's command that you stopped half way is not reported as "did not run" either.
+- `--trajectory`: a command that was running when the run was interrupted or failed is no longer recorded as "not run"; the entry says that no result was saved and that it may have run.
+
+## 0.3.4 (2026-12-25)
+
+### Changed
+
+- An active goal survives a failure that passes by itself: after a network cut, a busy or failing provider or a login not renewed yet it asks the same request again (30 s to 15 min between tries, 12 tries), and after the limit of a subscription login it goes on when the plan renews (3 times in a row at most). The goal shows the reason and the hour; Esc, `/goal pause` or a message ends the wait. A plan that is reset ahead of its hour ends the wait too. With a key billed per token, the goal does not repeat a request the provider may have billed and a limit of more than 15 minutes is not waited for; `nexo -p` is as before, and `[agent] goal_retry = false` turns it off.
+- That count now reads the messages on several threads: the same session takes 7 s instead of the 20 s of 0.3.3, both measured on a busy PC with 14 threads. A computer with one core gains nothing.
+
+### Fixed
+
+- A stored login (Claude, ChatGPT, xAI) whose renewal fails for a moment no longer ends the turn, pauses the goal or stops the sub-agents: nexo waits, says so and asks again, within the usual retries. The login is renewed five minutes before its token expires, and the token is used while it still works.
+- A PC that wakes from sleep before its network no longer loses the request or its sub-agents: nexo asks again for at least 31 s, and for a minute in a sub-agent, when no connection could be made. A login token that ended meanwhile is renewed before the next try.
+- A renewed login that cannot be saved, as on a full disk, is kept and used while nexo runs, with a warning, instead of "the login has ended" at the next request. A login of an MCP server that is renewed while Esc is pressed is saved too.
+- A login that has ended is told apart from a sign-in server that failed: it stops at once and names the exact `nexo auth login` command. When the vendor says at the sign-in when the login ends, nexo warns during its last three days and `nexo auth list` shows it.
+- A ChatGPT login shared with the Codex CLI survives both renewing it at the same moment.
+- `nexo -p` no longer waits without end for a well-known server (`python3 -m http.server`, `vite`, `uvicorn`...) the agent started in the background: once it has been silent for 10 minutes, the run ends, stops it and says so (Linux and macOS). Every other job is waited for as before.
+- `jobs` takes `timeout`, the name models use for its `wait`, and a call with an argument the tool does not have is answered with the names it takes.
+- Windows: the complete output of a long command is saved, as on Linux and macOS.
+- Pictures an MCP server returns reach models that can see, under the limits of `read`.
+- Browser: `upload` says when the page got no file, and takes several files or a folder. A folder asks for permission, except where every call is allowed.
+- A permission or a question that opens while you type no longer takes your letters as its answer. The draft keeps the keys, the card says `↓ to answer`, and nothing is sent or allowed until then. A key with Ctrl or Alt answers nothing either, and a late `/tree` or `/trash` no longer replaces an open card.
+- Undo brings a deleted `[Pasted text]` back with its text, not only its label.
+- A request typed before there is a model waits in the draft instead of being refused as a key. What may be a key stays hidden and is not kept.
+- `/jobs`, `/mcp`, `/export` and other commands typed whole run with Enter instead of opening the folder they are listed under.
+- `--resume` and `--continue` say why a session cannot be opened and end with exit code 1, instead of opening a window that answers nothing.
+- A message copied with the mouse leaves its clock out, an empty reply says so, and the card of a refused request shows the provider's reason.
+
+## 0.3.3 (2026-12-23)
+
 ### Added
+
 - Dictation: `/voice` or `F5` records the microphone and puts the words in the draft, never sent by itself. A recorder of the system and `whisper-cli` (or `[voice] command`) do the work on this computer; `[voice] model` names the speech model. A missing tool or model is said in one message; nothing is downloaded. The clock of an open microphone stays in sight on the smallest screens.
+
+### Changed
+
+- `/jobs` names each job by what it does: the description of the call that started it, or the useful part of its command. A row says how a job stands with its mark and a word only where the mark is not enough (`exit 1`, `stopped`); the command and the whole reason are under the list. `c` in the list copies the command, `y` the output.
+- Opening a long session whose context has to be counted again is much faster (a 630 MB session on Linux: 18 s instead of 73 s), and the saved count is kept across releases that change neither the curator nor a library.
+
+### Fixed
+
+- `/jobs`: output and jobs that arrive while the window is open stay in sight; the newest lines could fall under its edge.
+- `--wire`: a broken tool call, a blocked prompt or an empty reply from Gemini is recorded as an error with its reason.
+- `nexo auth login anthropic-oauth` always prints its link in the terminal, so you can sign in over SSH; the sign-in window keeps the page and the code whole when it is narrow.
+- `--wire` keeps the full streamed reply and usage, and marks a reply that is cut or fails half way as an error.
+- Responses keeps current-turn reasoning after job notices.
+- Responses prices reported cache writes separately.
+- Sub-agents keep your messages separate from tool results.
+
+## 0.3.2 (2026-12-22)
+
+### Fixed
+
+- Sub-agents ask again when a reply is cut short or the provider is overloaded, instead of stopping at the first failure. Their replies are no longer dropped after 300 seconds on providers that take a reply limit.
+- A sub-agent whose reply is cut while it is still thinking keeps the work it had done and is asked once more for its report.
+- `--effort` now also decides whether thinking is cut at `agent.reasoning_budget`: with a level set, long thinking is no longer interrupted.
+- Messages that could not be saved because the disk was full are written when the session closes, if there is room again.
+- Long sessions with Claude Fable and Mythos 5.1 and later no longer stop with an error when earlier history was trimmed or changed: the thinking that no longer fits is left out.
+- Sub-agents on Claude 5.5 and later start with the same room to think and answer as the main agent when the model's largest reply is known, and never ask for more than the provider announces. With a reply size other than the default they start with that size, and with a spend limit they do not start with more than before. A reply that is cut is asked for once more, with up to twice the room, only if there is room left to give.
+- When Claude thinks without showing it and gives no answer, nexo asks it to go on.
+- `nexo -p` ends with exit code 1, not 0, when the model only thought and never answered.
+- A provider with a wrong protocol, a bad address or no model is named with its file and setting: `nexo -p` stops before the first request it would send there, and the start screen and `nexo doctor` show what to correct.
+- A reply the provider stops over its content is no longer asked for again when the model had been thinking. With `--json-schema` it is still tried once more, as any answer that does not fit.
+
+## 0.3.1 (2026-12-21)
+
+### Added
+
 - Sub-agent session lanes (`nexo-agent/src/session/lane.rs`), on by default: each sub-agent run keeps its conversation in `<session>.agents/aN.jsonl` beside the session (a header with `seq_ceiling`, the messages byte for byte, `lane_closed`; a torn tail is cut back to its last whole line). A sub-agent reads the conversation that sent it as it stood at launch (`recall p:mNNNNN`) and the lanes of workers it started, no sibling's; the parent gets the report and the lane's name and reads it on demand (`recall a2:m00003`), never ingested. Trash, restore, prune, fork and the orphan sweep carry the folder with its session; with no session nothing is written.
 - Evergreen model & provider discovery (`nexo-providers`, `nexo-agent`, `nexo-cli`): `models.dev` v2.0 provider-shard caching with HTTP `ETag`/`304`, 12h live `/models` TTL with deterministic jitter, `route_fp` config fingerprinting, cross-process `DiskLock`, non-destructive Last-Known-Good merges, `[providers.<p>.model_overrides.<m>]` (window, max output, pricing, vision, efforts), live local runtime context probing (`ollama`/`lmstudio`/`llamacpp`/`vllm`), adaptive single-retry HTTP 400 parameter sanitization (`SessionConstraints`), silent model reroute warnings, `[agent] prompt_profile = "standard" | "compact" | "minimal"`, and `nexo models --provider` with `available`/`stale`/`deprecated` status and source kind.
 - TUI 1.0 & ecosystem polish: asynchronous `Ctrl+V` clipboard reads (Wayland/WSL/timeout-bounded image tools + non-vision model guard), GNU `screen` chunked OSC 52 passthrough, emulator-specific desktop notifications (Kitty OSC 99, iTerm2/WezTerm/Ghostty/Windows Terminal OSC 9, VTE/Konsole/foot OSC 777), safe OSC 8 hyperlink helper, `auto` theme re-detection on focus gain, deterministic Unix PTY harness test, MCP protocol negotiation up to `2026-07-28`, SHA-256 MCP tool-definition rug-pull detection (revoking `readOnlyHint` trust on mid-session mutation), opt-in `[mcp.<server>] defer_loading = true` with `mcp_search`, OAuth URL HTTPS/metadata SSRF guard, shadow Git index `/rewind` checkpoints (undoing shell edits without touching `.git/index`), headless `--max-budget-usd` (exit 6) and `--bare`, `nexo worktree prune --older-than <AGE>`, `schema_version` on config and session metadata, `cargo-auditable` SBOM embedding and GitHub SLSA build provenance attestations in `release.yml`, and managed-package detection (Homebrew/Scoop/WinGet) in `nexo update`.
@@ -29,17 +131,7 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 - Versioned releases from `vX.Y.Z` tags, with a Homebrew formula, a Scoop manifest, WinGet manifests and `cargo binstall --git` metadata; Windows signing and macOS notarization run when their secrets exist.
 
 ### Changed
-- The permission card says how long each key holds: `[a] this session`, while `A` saves the first rule in the project. The keys do what they did; `[a]` is not shown for a call that no rule can cover, as that is allowed only once.
-- The condition of `bash` with `wait_until` is judged by the permission rules and shown on the card, like the command it holds back. A condition that only looks (`[ -e FILE ]`, `test`, `grep -q`) asks for nothing more; for any other the card offers its rule, after the one of the command when both are missing. A plain `[` or `test` command counts as a read.
-- `bash` refuses `wait_until` together with `background: true`; it used to start the command at once and ignore the condition.
-- The review of background commands (`job_review`) judges a command by its new output and by the request that started it, never by its silence. `nexo -p` therefore waits without end for a job that hangs in silence, and names it on stderr; run it under `timeout` where that matters.
-- The default theme takes the fills of panels, cards, code, diffs and the chosen row from the terminal's own background, which nexo asks for once at the start: black, light, Monokai and others each keep their look, and text has a contrast of at least 4.5 on every fill. On `#272822` the fills stay as they were and only the softer greys and the red are lighter; text on a diff or a tint is fitted there alone. On Windows, Windows Terminal included, nexo does not ask and takes the background for black unless `COLORFGBG` says it is light; a light console needs the theme `light`. A terminal whose background is not known (GNU screen), or that has 16 colours (the Linux console), gets no fills: borders separate the parts, plain text has the terminal's own colour, and code and accents have a tone that reads on black and on white (on 16 colours, where none does, the terminal's own). The same holds over a connection that takes more than 200 ms to answer: the start does not wait longer, an answer that comes within 5 s is taken out of what is typed, and until then an Esc pressed alone waits for the terminal to answer once more, or for the next key or the end of those 5 s when it answers nothing. The inline mode uses an answer that comes within 1 s; a later one is read as keys, and those allow nothing and trust no folder.
-- The question about trusting a folder takes no answer from what was being typed: a key pressed before it was on screen, in the 0.4 s after that or in the middle of a word is ignored, as on the permission card.
-- An active goal survives a failure that passes by itself: after a network cut, a busy or failing provider or a login not renewed yet it asks the same request again (30 s to 15 min between tries, 12 tries), and after the limit of a subscription login it goes on when the plan renews (3 times in a row at most). The goal shows the reason and the hour; Esc, `/goal pause` or a message ends the wait. A plan that is reset ahead of its hour ends the wait too. With a key billed per token, the goal does not repeat a request the provider may have billed and a limit of more than 15 minutes is not waited for; `nexo -p` is as before, and `[agent] goal_retry = false` turns it off.
-- `/jobs` names each job by what it does: the description of the call that started it, or the useful part of its command. A row says how a job stands with its mark and a word only where the mark is not enough (`exit 1`, `stopped`); the command and the whole reason are under the list. `c` in the list copies the command, `y` the output.
-- Opening a long session whose context has to be counted again is much faster (a 630 MB session on Linux: 18 s instead of 73 s), and the saved count is kept across releases that change neither the curator nor a library.
-- That count now reads the messages on several threads: the same session takes 7 s instead of the 20 s of 0.3.3, both measured on a busy PC with 14 threads. A computer with one core gains nothing.
-- A long session takes less memory: copies of a message share its parts, and the curator keeps no data of the pictures. In a session of 64,000 messages nexo held 3.6 GB after four turns instead of 4.5 GB, with the same requests. The curator state that an earlier version saved next to a session is not used: the first turn after the update reads that history again, once (up to half a minute in a session of that size).
+
 - Upgraded RACE masking planner and stubs (`nexo-race/src/masking/`): added `SymbolicFacts` middle extraction on non-stale stubs, re-read circuit breaker (`pinned_paths`) pinning any masked file that had to be re-read or recalled, 48k `voluntary_floor` eliminating premature cuts on short tasks, `flat_phi_guard = 1.5` preventing per-turn rewrite thrashing under `billing = "tokens"`, 90 % proactive `LongTier` cliff margin, no-progress loop detection (`>= 3` consecutive identical calls), tighter 2-step `TurnEvidence` expiry, and a Zone 3 fast silence gate.
 - Reworked the built-in system prompts (`prompt.md`, `prompt_compact.md`) around sharper section structure (`Work`, `Proof and honesty`, `What nexo adds`, `Sub-agents`, `Code`, `Judgment`, `Answers`): adds peer-engineer judgment and anti-sycophancy rules, design-first foundations for new code alongside minimal-change discipline for existing code, requirement-by-requirement pre-completion checks, and structured teaching explanations, while keeping both prompts shorter than before.
 - Under RACE (`auto`/`curator`), `/compact` now trims the context view on demand without calling the model or rewriting history on disk: bare `/compact` keeps only the current topic (`m0`, active topic turns/files, and ledger rules; all hidden items stay recallable), `/compact 50k` trims to a one-shot token target, `/compact -80k` drops that many tokens, and `/compact summary` keeps classic LLM summarisation.
@@ -55,50 +147,9 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 - `/cost` and `/usage` fetch fresh plan usage on demand.
 - A goal waits for the person only when the model calls `goal` with action `wait`. Its text is saved with the goal and shown as `waiting: <reason>`, apart from stall pauses; a `GOAL WAIT` line in a reply no longer drives the state.
 - Codex `ultra` effort is used when asked, and an effort the model does not take is reported instead of silently lowered.
-- A turn in a very long session starts sooner: cut outputs are found by key and the known output lines are kept between turns. In a session of about 700 MB the request left after about 3.5 s instead of 7 s.
 
 ### Fixed
-- The reasoning tokens of Claude models are counted: `/usage`, the session file and `--trajectory` gave 0 for them. They are part of the output tokens, so no total and no cost changes.
-- The rule offered with "allow always" covers the command it is offered for: a command without arguments and a line of several commands were asked about again. A line no pattern can cover is offered word for word, and its rule tells spaces inside quotes apart.
-- A deny rule such as `bash(cat *)` also holds for a command that only reads; it was passed over.
-- A `bash` command runs without a question only when it reads and every word of it is plain: text, quotes, and a variable that stands alone, before a `/` or inside a word (`$f`, `$D/a`, `src/$f.rs`). Anything else, such as `find . $e-delete`, `$'-delete\0x'` or a variable in a `sed` script, is asked about like any other command. The line has to read the same way in bash and in a plain `sh` such as dash, the `/bin/sh` of Debian and Ubuntu, which has no `$'..'` (`cat $'\' ; touch y ; cat '\'` runs `touch` there).
-- Saved allow rules no longer cover an expansion that evaluates (`${x:=..}`, `$[..]`), a quote inside `"${..}"`, or, for `git`, `find` and `env`, an option that an empty variable leaves (`find . $e-delete`) and any expansion that is not a plain variable (`"$@"`, `${x/a/b}`).
-- Deny rules and the block on destructive commands read a line as bash and as a plain `sh` do.
-- Deny rules see a command that follows a quote inside `"$(..)"` (`echo "$(echo "'")" ; rm y`), and refuse a line that shells read in different ways: a `$'..'` with `\0` inside a word, an octal above `\377` or `\x{`, or a lone `'` inside `"${..}"`.
-- A `wait_until` shows what its condition answered, and a message of yours ends the wait.
-- Sessions in tmux are found also when nexo runs without a UTF-8 locale.
-- A background command that ends and leaves a process running says under which job it goes on, and that process is shown as `ended`, not as failed, when it stops.
-- A stored login (Claude, ChatGPT, xAI) whose renewal fails for a moment no longer ends the turn, pauses the goal or stops the sub-agents: nexo waits, says so and asks again, within the usual retries. The login is renewed five minutes before its token expires, and the token is used while it still works.
-- A PC that wakes from sleep before its network no longer loses the request or its sub-agents: nexo asks again for at least 31 s, and for a minute in a sub-agent, when no connection could be made. A login token that ended meanwhile is renewed before the next try.
-- A renewed login that cannot be saved, as on a full disk, is kept and used while nexo runs, with a warning, instead of "the login has ended" at the next request. A login of an MCP server that is renewed while Esc is pressed is saved too.
-- A login that has ended is told apart from a sign-in server that failed: it stops at once and names the exact `nexo auth login` command. When the vendor says at the sign-in when the login ends, nexo warns during its last three days and `nexo auth list` shows it.
-- A ChatGPT login shared with the Codex CLI survives both renewing it at the same moment.
-- `nexo -p` no longer waits without end for a well-known server (`python3 -m http.server`, `vite`, `uvicorn`...) the agent started in the background: once it has been silent for 10 minutes, the run ends, stops it and says so (Linux and macOS). Every other job is waited for as before.
-- `jobs` takes `timeout`, the name models use for its `wait`, and a call with an argument the tool does not have is answered with the names it takes.
-- Windows: the complete output of a long command is saved, as on Linux and macOS.
-- Pictures an MCP server returns reach models that can see, under the limits of `read`.
-- Browser: `upload` says when the page got no file, and takes several files or a folder. A folder asks for permission, except where every call is allowed.
-- `/jobs`: output and jobs that arrive while the window is open stay in sight; the newest lines could fall under its edge.
-- `--wire`: a broken tool call, a blocked prompt or an empty reply from Gemini is recorded as an error with its reason.
-- Sub-agents ask again when a reply is cut short or the provider is overloaded, instead of stopping at the first failure. Their replies are no longer dropped after 300 seconds on providers that take a reply limit.
-- A sub-agent whose reply is cut while it is still thinking keeps the work it had done and is asked once more for its report.
-- `--effort` now also decides whether thinking is cut at `agent.reasoning_budget`: with a level set, long thinking is no longer interrupted.
-- Messages that could not be saved because the disk was full are written when the session closes, if there is room again.
-- Long sessions with Claude Fable and Mythos 5.1 and later no longer stop with an error when earlier history was trimmed or changed: the thinking that no longer fits is left out.
-- Sub-agents on Claude 5.5 and later start with the same room to think and answer as the main agent when the model's largest reply is known, and never ask for more than the provider announces. With a reply size other than the default they start with that size, and with a spend limit they do not start with more than before. A reply that is cut is asked for once more, with up to twice the room, only if there is room left to give.
-- When Claude thinks without showing it and gives no answer, nexo asks it to go on.
-- `nexo -p` ends with exit code 1, not 0, when the model only thought and never answered.
-- A provider with a wrong protocol, a bad address or no model is named with its file and setting: `nexo -p` stops before the first request it would send there, and the start screen and `nexo doctor` show what to correct.
-- A reply the provider stops over its content is no longer asked for again when the model had been thinking. With `--json-schema` it is still tried once more, as any answer that does not fit.
-- `nexo auth login anthropic-oauth` always prints its link in the terminal, so you can sign in over SSH; the sign-in window keeps the page and the code whole when it is narrow.
-- `--wire` keeps the full streamed reply and usage, and marks a reply that is cut or fails half way as an error.
-- Responses keeps current-turn reasoning after job notices.
-- Responses prices reported cache writes separately.
-- Sub-agents keep your messages separate from tool results.
-- Lines of a kind that only a newer nexo knows, and usage lines that this one cannot read, are kept when a compaction or a rewind writes the session file again.
-- One damaged display copy of a tool output no longer stops the whole session from opening: the output is kept and only its rich display is lost.
-- A session that was killed between a command and its saved result no longer tells the model, on resume, that the command did not run. It says that no result was saved, that the command may have run and that it must be checked before it is repeated. A result that was saved is given back. A sub-agent's command that you stopped half way is not reported as "did not run" either.
-- `--trajectory`: a command that was running when the run was interrupted or failed is no longer recorded as "not run"; the entry says that no result was saved and that it may have run.
+
 - A Mermaid flowchart with a character wider than a byte outside its brackets (`A --> B · C`) ended nexo, and every later start that drew the same reply ended it again: the arrow search cut the text inside the character (`nexo-tui/src/render/markdown/mermaid/flowchart/mod.rs`). Arrows are only looked for at ASCII bytes now. Beyond this bug, what is drawn from text a model or a tool wrote runs contained (`terminal::contained`): a renderer that panics leaves its block as highlighted source, or the reply as plain wrapped text, the screen stays, and the panic hook writes one report per place instead of ending the session. A test inserts `·`, `é`, `漢` and `🦀` at every place of every diagram kind and of a reply with tables, math, charts, trees, HTTP, logs and diffs.
 - The window check measures the request as it goes out, not an estimate of the history (`nexo-providers/src/compiled.rs`, `nexo-agent/src/meter.rs`). Each request is compiled into the exact body its adapter sends and counted there: the provider's own count of an earlier request that starts the same way is taken exactly (anchors), the rest is counted in o200k BPE string by string, images and files at a calibrated size. The factors are learned per endpoint and model (a mean and an upper envelope that rises at once and falls slowly), kept between runs in `meters.json`, and a usage report below what the text alone takes is not believed. What an adapter leaves out (reasoning a gateway is not sent, another model's thinking) is not counted, with no rule per protocol. `window_fit` re-plans each view with the ratio measured on the last one before any refusal, and an error that names the request's tokens anchors it. A 1M-token session on a chat gateway was refused for 73k tokens of thinking it was never sent; the 4/3 first ratio and the byte-for-byte reserves are gone. Where the meter's upper count passes the window and its likeliest does not, the provider's own count endpoint decides before anything is cut (Anthropic `messages/count_tokens`, Responses `input_tokens`, Gemini `countTokens`; once per request, 15 s at most); an endpoint that refuses is remembered and not asked again.
 - Long runs on Anthropic models with thinking were refused as "request over the window" at about 40 % of it: each signed thinking block was reserved at one token per byte on top of the estimate. It now counts as text through the ratio learned from the provider's counts (window fit, curator view and `side_fits`); other protocols keep the reserve.
@@ -109,12 +160,6 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 - Warn when a provider cuts or stops a reply due to `FinishReason::ContentFilter`.
 - RACE on small windows: recent tool results under 2,000 characters, images and bursts of long results could overflow a tight budget; they are now paged and evicted within it.
 - A session that holds only loops is no longer deleted when released.
-- A permission or a question that opens while you type no longer takes your letters as its answer. The draft keeps the keys, the card says `↓ to answer`, and nothing is sent or allowed until then. A key with Ctrl or Alt answers nothing either, and a late `/tree` or `/trash` no longer replaces an open card.
-- Undo brings a deleted `[Pasted text]` back with its text, not only its label.
-- A request typed before there is a model waits in the draft instead of being refused as a key. What may be a key stays hidden and is not kept.
-- `/jobs`, `/mcp`, `/export` and other commands typed whole run with Enter instead of opening the folder they are listed under.
-- `--resume` and `--continue` say why a session cannot be opened and end with exit code 1, instead of opening a window that answers nothing.
-- A message copied with the mouse leaves its clock out, an empty reply says so, and the card of a refused request shows the provider's reason.
 
 ## 2026-11-27
 
