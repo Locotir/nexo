@@ -6,10 +6,12 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 
 ## Unreleased
 
+## 0.3.7 (2026-12-27)
+
 ### Added
 
-- `[tools] hide_secrets` (off by default): keys, tokens and passwords in tool output, attached files, git diffs and hook output reach the model, the screen and the saved session as a mask. A call that would put a value anywhere but back in its file asks first, and is refused in yolo mode and in `nexo -p`; `grep` and `glob` look for it without a question; `!` and a mask shows the value (`nexo-core/src/secrets.rs`, see `nexo/docs/AUDIT.md`).
-- Opening or forking a session of 10,000 messages or more says so when no saved state fits it: nexo reads the whole history again first, which can take a minute.
+- `[tools] hide_secrets` (off by default): keys, tokens and passwords in tool output, attached files, git diffs and hook output reach the model, the screen and the saved session as a mask. A call that would put a value anywhere but back in its file asks first, and is refused in yolo mode and in `nexo -p`; `grep` and `glob` look for it without a question; `!` and a mask shows the value. Do not go on with a session that holds masks with the setting off or in an earlier version: a file could get the mask in place of the key (`nexo-core/src/secrets.rs`, see `nexo/docs/AUDIT.md`).
+- Opening or forking a session of 10,000 messages or more says so when no saved state fits it: nexo reads the whole history again first, which can take a minute. The curator state that an earlier version saved does not fit, so this update does it once for each such session.
 
 ### Fixed
 
