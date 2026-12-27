@@ -2743,3 +2743,126 @@ async fn a_long_tool_turn_finishes_without_a_person_saying_continue() {
     }
     assert!(skipped > 0, "the turn must actually page completed rounds");
 }
+
+/// An Ollama on this machine that has loaded no model: it loads one when it is asked to, with the window that `window`
+/// holds at that moment. With 0 it is down: it hangs up without an answer.
+fn ollama(window: std::sync::Arc<std::sync::atomic::AtomicU32>) -> String {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/v1", l.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut loaded = false;
+        for s in l.incoming() {
+            let Ok(mut s) = s else { return };
+            let window = window.load(std::sync::atomic::Ordering::SeqCst);
+            if window == 0 {
+                continue;
+            }
+            let (mut got, mut buf) = (Vec::new(), [0u8; 2048]);
+            // the head, and the body it announces
+            loop {
+                let n = s.read(&mut buf).unwrap_or(0);
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got).to_ascii_lowercase();
+                let whole = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                    let len = head.split_once("content-length: ").and_then(|(_, r)| r.lines().next()?.parse().ok());
+                    body.len() >= len.unwrap_or(0)
+                });
+                if n == 0 || whole {
+                    break;
+                }
+            }
+            let got = String::from_utf8_lossy(&got);
+            let (code, body) = if got.starts_with("POST /api/generate") {
+                loaded = true;
+                ("200 OK", serde_json::json!({"done": true, "done_reason": "load"}))
+            } else if got.starts_with("GET /api/ps") {
+                let model = serde_json::json!({"name": "m1:latest", "context_length": window});
+                ("200 OK", serde_json::json!({ "models": if loaded { vec![model] } else { vec![] } }))
+            } else {
+                ("404 Not Found", serde_json::json!({}))
+            };
+            let body = body.to_string();
+            let head = format!("HTTP/1.1 {code}\r\ncontent-type: application/json\r\nconnection: close");
+            let _ = s.write_all(format!("{head}\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes());
+        }
+    });
+    base
+}
+
+#[tokio::test]
+async fn the_first_request_is_made_for_the_window_a_local_server_loads() {
+    let d = test_tmpdir().unwrap();
+    let mut systems = Vec::new();
+    for server in [None, Some(ollama(std::sync::Arc::new(20_000.into())))] {
+        let mut cfg = config(PermissionMode::Ask);
+        if let Some(base) = server {
+            cfg.providers.get_mut("mock").unwrap().base_url = base;
+        }
+        let client = Scripted::new(vec![Reply::Events(text("done"))]);
+        let mut r = start(client.clone(), cfg, None, d.path()).await;
+        r.next().await;
+        r.send(AgentCommand::Submit { text: "hello".into(), attachments: vec![] });
+        r.turn().await;
+        r.stop().await;
+        systems.push(client.requests()[0].system.len());
+    }
+    assert!(systems[1] * 2 < systems[0], "unknown window and one of 20k: {systems:?}");
+}
+
+#[tokio::test]
+async fn a_local_server_is_asked_for_its_window_before_every_turn() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let d = test_tmpdir().unwrap();
+    let window = std::sync::Arc::new(AtomicU32::new(0));
+    let mut cfg = config(PermissionMode::Ask);
+    cfg.providers.get_mut("mock").unwrap().base_url = ollama(window.clone());
+    let client = Scripted::new((0..4).map(|_| Reply::Events(text("done"))).collect());
+    let mut r = start(client, cfg, None, d.path()).await;
+    r.next().await;
+    let mut told = Vec::new();
+    // the server is down, then it is started, then the same model is chosen again, then it serves another window
+    for (n, choose) in [(0, false), (120_000, false), (120_000, true), (100_000, false)] {
+        window.store(n, Ordering::SeqCst);
+        if choose {
+            r.send(AgentCommand::SetModel { provider: None, model: "m1".into() });
+        }
+        r.send(AgentCommand::Submit { text: "hello".into(), attachments: vec![] });
+        let limits = r.turn().await.into_iter().rev().find_map(|e| match e {
+            AgentEvent::ModelLimits { context_window, .. } => Some(context_window),
+            _ => None,
+        });
+        told.push(limits.flatten());
+    }
+    r.stop().await;
+    assert_eq!(told[1..], [Some(120_000), Some(120_000), Some(100_000)], "{told:?}");
+}
+
+#[tokio::test]
+async fn a_refresh_of_the_model_lists_keeps_the_window_a_local_server_said() {
+    let d = test_tmpdir().unwrap();
+    let mut cfg = config(PermissionMode::Ask);
+    cfg.providers.get_mut("mock").unwrap().base_url = ollama(std::sync::Arc::new(20_000.into()));
+    let client = Scripted::new(vec![Reply::Events(text("done"))]);
+    let list = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+    *client.list_waits.lock().unwrap() = Some(list.clone());
+    *client.listed.lock().unwrap() = vec!["m1".into(), "m2".into()];
+    let mut r = start(client, cfg, None, d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "hello".into(), attachments: vec![] });
+    let evs = r.turn().await;
+    let windows = |evs: &[AgentEvent]| -> Vec<Option<u32>> {
+        evs.iter()
+            .filter_map(|e| match e {
+                AgentEvent::ModelLimits { context_window, .. } => Some(*context_window),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(windows(&evs).last(), Some(&Some(20_000)), "{evs:?}");
+    // the lists asked for at the start come in only now; the effort is told once they are taken in
+    list.add_permits(1);
+    let evs = r.until(|e| matches!(e, AgentEvent::Effort { .. })).await;
+    assert!(windows(&evs).iter().all(|w| *w == Some(20_000)), "{evs:?}");
+    r.stop().await;
+}

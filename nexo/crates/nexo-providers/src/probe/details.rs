@@ -11,9 +11,10 @@ async fn ollama_ps(root: &str) -> Option<Value> {
 
 /// The window `model` is loaded with, in an `/api/ps` answer.
 fn ollama_loaded(ps: &Value, model: &str) -> Option<u32> {
+    let latest = format!("{model}:latest");
     ps["models"]
         .as_array()
-        .and_then(|ms| ms.iter().find(|m| m["name"] == model || m["model"] == model))
+        .and_then(|ms| ms.iter().find(|m| [&m["name"], &m["model"]].iter().any(|n| **n == *model || **n == *latest)))
         .and_then(|m| u32_of(&m["context_length"]))
 }
 
@@ -84,6 +85,31 @@ pub async fn probe_local_loaded(cfg: &ProviderConfig, model: &str) -> Option<(u3
         }
     }
     None
+}
+
+/// How long a model may take to load from a slow disk before its first request goes out without its window.
+const LOAD: Duration = Duration::from_secs(180);
+
+/// [`probe_local_loaded`] before a request: an Ollama that has not loaded `model` yet loads it now, as that request
+/// would make it do, so the request is made for the window the model really has.
+pub async fn load_and_probe(cfg: &ProviderConfig, model: &str) -> Option<(u32, String)> {
+    if !nexo_core::provider::on_this_machine(&cfg.base_url) {
+        return None;
+    }
+    if let Ok(Some(found)) = tokio::time::timeout(Duration::from_secs(3), probe_local_loaded(cfg, model)).await {
+        return Some(found);
+    }
+    let root = root_of(&normalize_url(&cfg.base_url));
+    let ps = get(&format!("{root}/api/ps"), HeaderMap::new(), Duration::from_secs(2)).await.ok()?;
+    if !ps.ok() || !ps.body["models"].is_array() {
+        return None;
+    }
+    let body = json!({"model": model, "stream": false});
+    let loaded = ask(reqwest::Method::POST, &format!("{root}/api/generate"), HeaderMap::new(), Some(&body), LOAD).await;
+    if !loaded.ok()?.ok() {
+        return None;
+    }
+    probe_local_loaded(cfg, model).await
 }
 
 /// What the server says of `model` once a request has loaded it, when that is new: Ollama loads a model on its first

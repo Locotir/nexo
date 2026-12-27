@@ -415,5 +415,5 @@ pub use catalog::{
 };
 pub(crate) use catalog::{codex_catalog_url, CODEX_EMPTY_CATALOG};
 use catalog::{gemini_models, lmstudio_info, u32_of};
-pub use details::{after_first_request, model_details, probe_local_loaded};
+pub use details::{after_first_request, load_and_probe, model_details, probe_local_loaded};
 pub use reasoning::{effort_levels, off_thinks_less, side_reasoning, xai_levels, XAI_LEVELS};

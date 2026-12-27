@@ -41,6 +41,8 @@ struct Scripted {
     waits: Mutex<Vec<u32>>,
     /// The model names the server lists; none means it has no list.
     listed: Mutex<Vec<String>>,
+    /// Holds the list of the models back until it has a permit; none: it is there at once.
+    list_waits: Mutex<Option<Arc<tokio::sync::Semaphore>>>,
     /// How long the plan limit of each 429 still lasts, in turn; none left: a key, with no plan.
     renews: Mutex<VecDeque<Duration>>,
     /// What each read of the plan during a wait says, in turn; none left: it cannot be read.
@@ -57,6 +59,7 @@ impl Scripted {
             bases: Mutex::new(Vec::new()),
             waits: Mutex::new(Vec::new()),
             listed: Mutex::new(Vec::new()),
+            list_waits: Mutex::new(None),
             renews: Mutex::new(VecDeque::new()),
             opens: Mutex::new(VecDeque::new()),
             login: Mutex::new(None),
@@ -130,6 +133,10 @@ impl ModelClient for Scripted {
     }
 
     async fn list_models(&self, _cfg: &ProviderConfig) -> Result<Vec<ModelInfo>, ProviderError> {
+        let waits = self.list_waits.lock().unwrap().clone();
+        if let Some(w) = waits {
+            let _ = w.acquire().await;
+        }
         let l = self.listed.lock().unwrap().clone();
         if l.is_empty() {
             return Err(ProviderError::new(ErrorKind::Other, "no model list"));

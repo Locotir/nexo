@@ -217,6 +217,7 @@ impl Runtime {
             system,
             task_context,
             limits,
+            loaded_window: None,
             fast: false,
             live: None,
             last_person_at: resumed_at,

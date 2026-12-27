@@ -23,6 +23,8 @@ async fn switch_model(state: &Shared, provider: Option<String>, model: String) -
             let prev = (st.target.provider(), st.target.model());
             let was_fast = fast_on(&st);
             st.limits = limits::resolve(&provider, &cfg, &model, None);
+            // the same name may now stand for a server on another machine
+            st.loaded_window = None;
             // another model may count with another tokenizer
             st.tok_ratio = None;
             // a request another model refused says nothing of this one's window

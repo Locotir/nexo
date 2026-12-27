@@ -367,6 +367,14 @@ async fn prepare_turn(state: &Shared, input: TurnInput, cancel: &CancellationTok
         }
         hook_context.extend(o.context);
     }
+    // the window of a local server is known before the first request is made for it
+    tokio::select! {
+        _ = crate::turn::background::learn_local_window(state, true) => {}
+        _ = cancel.cancelled() => {
+            return_cancelled_to_inbox(state, typed, attachments, person, ultracode, item).await;
+            return PrepOutcome::Cancelled;
+        }
+    }
     // @server:uri mentions become the resources they name (read before the state is taken)
     let hub = state.lock().await.mcp.clone();
     if let Some(h) = &hub {

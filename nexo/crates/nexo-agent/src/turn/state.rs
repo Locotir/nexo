@@ -49,6 +49,8 @@ pub(super) struct State {
     pub(super) task_context: String,
     /// What is known of the model in use (prices, window, largest reply).
     pub(super) limits: Limits,
+    /// The window a server on this machine said it has loaded, and for which provider and model.
+    pub(super) loaded_window: Option<((String, String), u32)>,
     /// `/fast` asked for the provider's fast request option (it counts only where the provider has one).
     pub(super) fast: bool,
     /// The models the provider listed when `/fast` last asked, with its name.

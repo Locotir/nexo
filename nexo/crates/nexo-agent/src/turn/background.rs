@@ -441,31 +441,42 @@ pub(super) fn spawn_startup_model_refresh(state: &Shared) {
 /// and warns before the server silently truncates prompts.
 pub(super) fn spawn_local_context_probe(state: &Shared) {
     let state = state.clone();
-    tokio::spawn(async move {
-        let (provider, cfg, model) = {
-            let st = state.lock().await;
-            st.target.get()
-        };
-        if cfg.billing() != nexo_core::config::Billing::Local
-            || !nexo_core::provider::on_this_machine(&cfg.base_url)
-            || cfg.model_override(&model).and_then(|o| o.context_window).is_some()
-        {
-            return;
-        }
-        let Some((loaded_ctx, source)) = nexo_providers::probe::probe_local_loaded(&cfg, &model).await else {
-            return;
-        };
-        let mut st = state.lock().await;
-        if (st.target.provider(), st.target.model()) != (provider.clone(), model.clone()) {
-            return;
-        }
+    tokio::spawn(async move { learn_local_window(&state, false).await });
+}
+
+/// The window a server on this machine has the model loaded with becomes the model's window. Every turn asks with `load`
+/// before its first request, as the server may have been started again with another window: an Ollama that has not loaded
+/// the model loads it then, so the prompt and the tools are made for the window it has.
+pub(super) async fn learn_local_window(state: &Shared, load: bool) {
+    let (provider, cfg, model) = {
+        let st = state.lock().await;
+        st.target.get()
+    };
+    let target = (provider.clone(), model.clone());
+    if cfg.billing() != nexo_core::config::Billing::Local
+        || !nexo_core::provider::on_this_machine(&cfg.base_url)
+        || cfg.model_override(&model).and_then(|o| o.context_window).is_some()
+    {
+        return;
+    }
+    let found = if load {
+        nexo_providers::probe::load_and_probe(&cfg, &model).await
+    } else {
+        nexo_providers::probe::probe_local_loaded(&cfg, &model).await
+    };
+    let mut st = state.lock().await;
+    if (st.target.provider(), st.target.model()) != target {
+        return;
+    }
+    if let Some((loaded_ctx, source)) = found {
+        st.loaded_window = Some((target, loaded_ctx));
         if st.limits.context_window != Some(loaded_ctx) {
             let prev = st.limits.context_window;
             st.limits.context_window = Some(loaded_ctx);
             if st.limits.source == "unknown" {
                 st.limits.source = "local server".into();
             }
-            if st.history.is_empty() {
+            if st.last_request.is_none() {
                 st.system = full_system(&st);
             }
             emit(&st.events, st.limits.event(&provider, &model));
@@ -484,7 +495,7 @@ pub(super) fn spawn_local_context_probe(state: &Shared) {
                 );
             }
         }
-    });
+    }
 }
 
 /// How long each provider has to answer the refresh made at start.
@@ -518,7 +529,14 @@ fn spawn_model_lists_within(state: &Shared, ttl: Duration, limit: Duration) {
             let (p, c, m) = st.target.get();
             let fresh = st.config.providers.get(&p).cloned().unwrap_or(c);
             let vendor = nexo_providers::modellist::Snapshot::load();
-            let new = limits::resolve(&p, &fresh, &m, Some(vendor.models(&p, &fresh)));
+            let mut new = limits::resolve(&p, &fresh, &m, Some(vendor.models(&p, &fresh)));
+            // a list says what a model can take, the server on this machine said what it has loaded
+            if let Some(&(_, w)) = st.loaded_window.as_ref().filter(|((a, b), _)| *a == p && *b == m) {
+                new.context_window = Some(w);
+                if new.source == "unknown" {
+                    new.source = "local server".into();
+                }
+            }
             if new != st.limits {
                 st.limits = new;
                 emit(&events, st.limits.event(&p, &m));
