@@ -466,3 +466,62 @@ interface it wrote. One run each cannot rank the arms; it is listed so no result
   prefix holds, not how a model answers with them.
 - **Comparisons within one run.** The code moved while it was measured, so only candidates run together,
   on the same data, are compared. The race binary predates the epoch change.
+
+## Benchmark charts
+
+<p align="center"><a href="#benchmark-charts"><img src="img/hero.svg" width="900" alt="Proof summary: RACE engine replay (2026-12-10, bb51ec05) achieves 2.63x Claude 5m quota, 3.43x Gemini quota, 11 steps against 25 to 28 on a 20k window, and 62k peak context against 249k plain with 94.0% cache hit. Live runs on the same model: 26% fewer tokens against Claude Code, both solved 15 of 15, nexo slower on 2 of 3 tasks (2026-12-26, nexo 0.3.5); 42.1% fewer input tokens and 8.6% lower list cost on long sessions with 6 of 6 complete RELEASE.json against 0 of 6 for Codex CLI (2026-12-10, bb51ec05, gpt-6.1-terra medium)."></a></p>
+
+### Offline replay (2026-12-10, `bb51ec05`)
+
+<p align="center"><img src="img/race-bench.svg" width="900" alt="Same 122-call session at list prices on bb51ec05. Claude 5 minute cache: 7.97 dollars plain, 3.03 with RACE, 2.63x (94.0% cache hit). Claude 1 hour cache: 8.55 against 3.69, 2.32x. Gemini: 7.34 against 2.14, 3.43x. Codex and DeepSeek: 1.08 against 0.88, 1.23x. Peak context: plain 249k, masking 199k, autocompact 169k, RACE 62k."></p>
+
+On a tight 20k window, with tasks that need a detail buried in hidden history:
+
+| Strategy | Tasks solved | Steps | Fixes an error in one step |
+| --- | --- | --- | --- |
+| Plain | 0 of 8 (37 overflows) | 36 | 0 of 2 |
+| Autocompact | 6 of 8 | 28 | 0 of 2 |
+| Simple observation masking | 8 of 8 | 25 | 0 of 2 |
+| **RACE** | **8 of 8** | **11** | **2 of 2** |
+
+<details>
+<summary>Setup and limits</summary>
+
+`race_bench` replays scripted sessions through each strategy with the same oracle and each provider's published input, cache read and cache write prices, including the 200k long-context tier. It is deterministic and runs offline, so anyone gets the same numbers: `cargo run -p nexo-race --example race_bench`. It measures the context engine, not a live model: wall time and steps come from the replay, not from real API calls. Run the command from `nexo/`.
+
+</details>
+
+### Claude Code (2026-12-26, nexo 0.3.5)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/bench-claude-code-dark.svg">
+  <img alt="Same model, three tasks, median of 5 runs, nexo against Claude Code. Tokens: 521k against 712k, 1.05M against 1.47M, 171k against 218k. List price: 0.235 against 0.267 dollars, 0.677 against 0.689, 0.131 against 0.157. Time: 63 against 56 seconds, 275 against 282, 34 against 31" src="img/bench-claude-code.svg" width="860">
+</picture>
+
+2026-12-26, `claude-sonnet-5-6` at medium effort on both sides, nexo 0.3.5 (`e12a75f6`) against Claude Code 2.1.354. Three tasks, five paired runs each, one run at a time, the side that starts changes with every pair, plan fixed before the first run. Both solved 15 of 15. nexo used fewer tokens in all 15 pairs. It was faster in 9 of them (3 of 5 on the bug hunt, 4 of 5 on the command line tool, 2 of 5 on the chart), but its median time is longer on the bug hunt and on the chart. The times of the two sides overlap on all three tasks.
+
+Prices are tokens at list price, not a bill. Every cache write counts at the 5-minute price and the first cache reads of a run count as writes, because the server may still hold a cache from the run before. Counted this way nexo costs less in 12 of 15 pairs. Without these two rules it costs less in 9 of 15, and its median on the animated chart is 2% higher.
+
+The tasks and their checks are by the author of nexo, and nexo had won on this bench before. Claude Code ran with `--safe-mode`. nexo ran without personal customizations; its default `step_effort`, which lowers the effort after rounds that only read, was switched off so that every call has medium effort, and the window, reply size and prices of the model were set by hand. The sessions are short, so eviction against compaction is not measured. [Setup, limits and every run](bench/CLAUDE-CODE.md).
+
+An earlier test (2026-11-10, `claude-sonnet-5-5`, nexo `bf57ed4`, 5 tasks, 3 runs each) is in [its own results](bench/RESULTS.md).
+
+### Codex CLI (2026-12-10, `bb51ec05`)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/bench-codex-dark.svg">
+  <img alt="21 paired runs on gpt-6.1-terra medium, nexo bb51ec05 against Codex CLI 0.175.0: 18.61M against 32.14M input tokens on 6 long-session pairs ($4.31 against $4.72 list price, 8.6% cheaper), 25.18M against 37.81M input tokens overall ($5.44 against $5.57), and 6 of 6 complete RELEASE.json against 0 of 6." src="img/bench-codex.svg" width="860">
+</picture>
+
+[Setup, results and limits](bench/CODEX.md).
+
+### Five harnesses (2026-11-09, `b99d96c`)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/race-dark.svg">
+  <img alt="Five harnesses on the tasks all of them solved, leaving out tasks where an agent downloaded the benchmark's own solutions, index of steps, tokens and cost, 1.00 is best. Round A, 5 tasks: nexo 1.05, Codex 1.15, dsh 1.30, Claude Code 1.88, Hermes 2.88. Round B, 131k window, 6 tasks: nexo 1.04, Codex 1.12, Claude Code 1.72, Hermes 1.75, dsh 1.97" src="img/race.svg" width="860">
+</picture>
+
+2026-11-09, `deepseek-flash`, nexo `b99d96c` (prior engine, before the 2026-11-30 prefix-stable RACE upgrade), one attempt per task, 16 Terminal-Bench tasks. The combined index is 1.05 and 1.04, where 1.00 would mean best on all three. nexo is not the lowest in every column: in round A dsh costs less in dollars. Every harness solved 11 to 14 of 16 tasks, a tie within noise, and in round B RACE never acted. Tasks where any agent downloaded the benchmark's own solutions are left out for all. Correction 2026-11-10: the Hermes run of circuit-fibsqrt in round A ended with an error and recorded no usage, so it was counted as zero; its usage is now read from the agent's own log. [Details](results.md#harness-race-2026-11-09).
+
+<sub>Names and logos belong to their owners and are used only to identify the tools. Measure your own tasks with [`nexo bench`](usage.md#the-benchmark-nexo-bench).</sub>

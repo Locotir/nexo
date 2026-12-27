@@ -198,3 +198,16 @@ Every tool card in the transcript ends its first line with what the last model c
 
 Set aside is RACE's main saving: the view stays small while the history keeps everything. Recalled is
 the proof that leaving something out is reversible.
+
+## RACE diagrams
+
+RACE stands for Relation Algorithm Context Engine. The figures in the overview refer to the [offline replay](results.md#benchmark-charts), not live model calls.
+
+<p align="center"><img src="img/race-engine.svg" width="900" alt="How RACE works: the full history stays on disk; the engine squeezes logs, masks old tool output into stubs that can be recalled by id, remembers files, facts, conflicts and open failures, and rewrites the cached prefix only when it pays. The model sees a locked first message, a byte-stable cached prefix and one fresh tail with the evidence for this step. 11 steps against 25 to 28, 4x smaller peak context, 2.6x more Claude and 3.4x more Gemini per dollar, zero summaries."></p>
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="img/flow-dark.svg">
+  <img alt="Where RACE sits: full history stays on disk; RACE squeezes logs at birth, masks old tool output into recallable stubs while keeping m0 and prose untouched, gates prefix rewrites by provider cache math and the 200k long-context tier, maintains working state for files, facts, conflicts and failures, and places persistent TurnEvidence in a single ephemeral tail after the cache breakpoint" src="img/flow.svg" width="900">
+</picture>
+</p>
