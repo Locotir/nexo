@@ -252,25 +252,33 @@ pub async fn server(cfg: &ProviderConfig, key: Option<&str>) -> Result<ServerPro
     }
     // a subscription backend lists no models to an account: the ones nexo knows are offered, and the
     // test request is the proof that the login works
+    if codex_empty {
+        return Err(CODEX_EMPTY_CATALOG.into());
+    }
+    let cached = crate::modellist::Snapshot::load().route_models(&cfg);
+    if crate::modellist::codex_list_authoritative(&cfg, cached.is_some()) {
+        let models = cached.unwrap_or_default();
+        if models.is_empty() {
+            return Err(CODEX_EMPTY_CATALOG.into());
+        }
+        return Ok(ServerProbe {
+            kind: "subscription".into(),
+            protocol: cfg.protocol.clone(),
+            base_url: base,
+            models,
+            trail: vec!["Codex: cached model catalog".into()],
+            ..Default::default()
+        });
+    }
     if cfg.login.is_some() && !cfg.models.is_empty() {
         return Ok(ServerProbe {
             kind: "subscription".into(),
             protocol: cfg.protocol.clone(),
             base_url: base,
             models: cfg.models.iter().map(|m| ModelInfo { id: m.clone(), tools: true, ..Default::default() }).collect(),
-            trail: if codex_empty {
-                vec![
-                    CODEX_EMPTY_CATALOG.into(),
-                    "subscription: configured models used as fallback; not verified by the catalog".into(),
-                ]
-            } else {
-                vec!["subscription: configured fallback (catalog unavailable)".into()]
-            },
+            trail: vec!["subscription: configured fallback (catalog unavailable)".into()],
             ..Default::default()
         });
-    }
-    if codex_empty {
-        return Err(CODEX_EMPTY_CATALOG.into());
     }
     let root = root_of(&base);
     let mut trail = Vec::new();

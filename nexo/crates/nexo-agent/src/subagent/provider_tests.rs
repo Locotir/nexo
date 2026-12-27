@@ -773,3 +773,78 @@ async fn the_fifth_concurrent_worker_of_a_lead_is_refused() {
     assert_eq!(ctx.jobs.list().len(), LEAD_WORKERS);
     drop(held);
 }
+
+#[tokio::test]
+async fn fetched_codex_list_controls_launch_model() {
+    const CHILD: &str = "NEXO_TEST_CODEX_LAUNCH_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "subagent::provider_tests::fetched_codex_list_controls_launch_model"])
+            .env(CHILD, "1")
+            .env("NEXO_CACHE_DIR", dir.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        return;
+    }
+    struct Capture(std::sync::Mutex<Vec<String>>);
+    #[async_trait]
+    impl ModelClient for Capture {
+        async fn stream(
+            &self,
+            _: &ProviderConfig,
+            req: &ModelRequest,
+            _: u32,
+        ) -> Result<nexo_core::provider::EventStream, ProviderError> {
+            self.0.lock().unwrap().push(req.model.clone());
+            Err(ProviderError::new(ErrorKind::Other, "captured"))
+        }
+    }
+    let mut codex = cfg("withdrawn", &["withdrawn"]);
+    codex.login = Some("codex".into());
+    let info: nexo_core::provider::ModelInfo = serde_json::from_value(json!({"id":"available"})).unwrap();
+    nexo_providers::modellist::remember("codex", &codex, vec![info]);
+    let main = cfg("main", &[]);
+    let client = Arc::new(Capture(std::sync::Mutex::new(Vec::new())));
+    let sub = SubAgent::new(
+        client.clone(),
+        Target::new("main", main.clone(), "main"),
+        &ToolSet::new(),
+        Vec::new(),
+        Default::default(),
+    )
+    .with_providers(map(&[("main", main), ("codex", codex)]));
+    let ctx = ToolContext::new(std::env::current_dir().unwrap());
+    let launch = |model| Launch {
+        agent: "explore",
+        prompt: "look",
+        skill: None,
+        skill_arguments: None,
+        provider: Some("codex"),
+        model,
+        effort: None,
+        description: None,
+        title: None,
+        background: false,
+        detachable: false,
+        start_clean: true,
+        bound_node: None,
+    };
+    let rejected = match sub.launch(launch(Some("withdrawn")), &ctx).await {
+        Err(e) => e,
+        Ok(_) => panic!("withdrawn model was accepted"),
+    };
+    assert!(rejected.contains("model `withdrawn` is not configured for `codex`"), "{rejected}");
+    let started = match sub.launch(launch(None), &ctx).await {
+        Ok(started) => started,
+        Err(e) => panic!("launch failed: {e}"),
+    };
+    let _ = started.rx.await;
+    assert_eq!(*client.0.lock().unwrap(), vec!["available"]);
+}

@@ -258,7 +258,7 @@ async fn a_key_is_proved_only_by_a_list_that_refuses_without_it() {
 }
 
 #[tokio::test]
-async fn codex_empty_catalog_reports_fallback_or_error() {
+async fn codex_empty_catalog_rejects_builtin_fallback() {
     let s = MockServer::start_async().await;
     let mock = s
         .mock_async(|when, then| {
@@ -274,10 +274,7 @@ async fn codex_empty_catalog_reports_fallback_or_error() {
     c.login = Some("codex".into());
     c.headers.insert("chatgpt-account-id".into(), "test-account".into());
     c.models = vec!["configured".into()];
-    let p = server(&c, Some("synthetic")).await.unwrap();
-    assert_eq!(p.models[0].id, "configured");
-    assert!(p.trail.iter().any(|s| s.contains("no usable models")));
-    assert!(p.trail.iter().any(|s| s.contains("fallback")));
+    assert!(server(&c, Some("synthetic")).await.unwrap_err().contains("no usable models"));
     c.models.clear();
     assert!(server(&c, Some("synthetic")).await.unwrap_err().contains("no usable models"));
     mock.assert_calls_async(2).await;

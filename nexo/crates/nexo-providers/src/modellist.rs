@@ -174,7 +174,28 @@ impl Stored {
     }
 }
 
+pub(crate) fn codex_list_authoritative(cfg: &ProviderConfig, fetched: bool) -> bool {
+    cfg.login.as_deref() == Some("codex") && fetched
+}
+
 impl Snapshot {
+    pub(crate) fn route_models(&self, cfg: &ProviderConfig) -> Option<Vec<ModelInfo>> {
+        self.0.providers.iter().find(|(name, stored)| stored.matches(name, cfg)).map(|(_, stored)| {
+            stored
+                .models
+                .iter()
+                .map(|id| {
+                    stored
+                        .details
+                        .iter()
+                        .find(|m| &m.id == id)
+                        .cloned()
+                        .unwrap_or_else(|| ModelInfo { id: id.clone(), ..Default::default() })
+                })
+                .collect()
+        })
+    }
+
     pub fn load() -> Snapshot {
         Snapshot(load(&cache_file()))
     }
@@ -229,7 +250,7 @@ impl Snapshot {
                     .then(|| ModelInfo { id: model.into(), ..Default::default() })
             })
             .or_else(|| {
-                (cfg.login.as_deref() == Some("codex") && self.has_list(name, cfg))
+                codex_list_authoritative(cfg, self.has_list(name, cfg))
                     .then(|| ModelInfo { id: model.into(), ..Default::default() })
             })
     }
@@ -270,7 +291,7 @@ pub fn choices_from(cfg: &Config, catalogue: Option<&Catalogue>, vendor_file: &P
         };
         let live = snapshot.ids(name, p);
         // Codex's account list is authoritative, even when it is old.
-        if p.login.as_deref() == Some("codex") && snapshot.has_list(name, p) {
+        if codex_list_authoritative(p, snapshot.has_list(name, p)) {
             out.extend(live.iter().cloned().map(|m| (name.clone(), m)));
             if live.is_empty() {
                 if let Some(explicit) = cfg.explicit_providers.as_ref().and_then(|all| all.get(name)) {
