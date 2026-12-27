@@ -87,6 +87,7 @@ impl Runtime {
                 (provider, model, named_fast) = (p, m, fast);
             }
         }
+        config.check_model(&provider, &model).map_err(|e| anyhow::anyhow!(e))?;
         let pcfg =
             config.providers.get(&provider).cloned().ok_or_else(|| anyhow::anyhow!("unknown provider `{provider}`"))?;
         let audit = Audit::from_config(&config.audit);

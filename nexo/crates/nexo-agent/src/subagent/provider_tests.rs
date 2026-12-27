@@ -65,6 +65,15 @@ fn a_model_listed_by_one_other_provider_runs_there() {
 }
 
 #[test]
+fn fast_alias_finds_the_codex_provider() {
+    let main = cfg("other", &[]);
+    let mut codex = cfg("gpt-test", &[]);
+    codex.login = Some("codex".into());
+    let all = map(&[("a", main.clone()), ("codex", codex)]);
+    assert_eq!(provider_of("gpt-test-fast", ("a", &main), &all), Ok(Some("codex")));
+}
+
+#[test]
 fn a_model_of_the_main_provider_stays_there() {
     // also when another provider lists it too
     let all = map(&[("a", cfg("a1", &["both"])), ("b", cfg("b1", &["both"]))]);

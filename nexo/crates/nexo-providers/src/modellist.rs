@@ -239,8 +239,18 @@ pub fn choices_from(cfg: &Config, catalogue: Option<&Catalogue>, vendor_file: &P
                 ids.push(m.to_string());
             }
         };
-        // what the person wrote is offered as it is; the default is never left out
         let live = snapshot.ids(name, p);
+        // Codex's account list is authoritative, even when it is old.
+        if p.login.as_deref() == Some("codex") && !live.is_empty() {
+            out.extend(live.iter().cloned().map(|m| (name.clone(), m)));
+            continue;
+        }
+        for m in live {
+            let chat = catalogue.map_or(!catalogue::looks_like_non_chat(m), |c| c.is_chat(name, m));
+            if chat {
+                add(&mut ids, m);
+            }
+        }
         // Built-in lists and models.dev are suggestions, not the account's entitlements. Keep
         // genuinely configured/custom IDs, but don't reintroduce a withdrawn preset after a refresh.
         let explicit = cfg.explicit_providers.as_ref().map(|all| all.get(name));
@@ -259,12 +269,6 @@ pub fn choices_from(cfg: &Config, catalogue: Option<&Catalogue>, vendor_file: &P
                 || explicit.flatten().and_then(|p| p.default_model.as_ref()) == Some(d)
         }) {
             add(&mut ids, d);
-        }
-        for m in live {
-            let chat = catalogue.map_or(!catalogue::looks_like_non_chat(m), |c| c.is_chat(name, m));
-            if chat {
-                add(&mut ids, m);
-            }
         }
         if let Some(c) = catalogue.filter(|_| live.is_empty()) {
             for m in c.chat_models_of(name) {
@@ -548,6 +552,38 @@ mod tests {
         assert_eq!(xai, ["grok-4", "grok-4.7", "grok-4.3"]);
         // a provider that is not ready (a key that is not there) offers nothing
         assert!(!got.iter().any(|(p, _)| p == "zzz-no-key"));
+    }
+
+    #[test]
+    fn codex_live_list_is_authoritative_and_other_live_names_come_first() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("v.json");
+        let mut c = config(&["custom"]);
+        let mut codex = ProviderConfig::new("openai-responses", "http://127.0.0.1:2", None);
+        codex.login = Some("codex".into());
+        let key = d.path().join("key");
+        std::fs::write(&key, "k").unwrap();
+        codex.api_key_file = Some(key);
+        codex.models = vec!["configured".into()];
+        c.providers.insert("codex".into(), codex);
+        let mut store = Store::default();
+        for (name, ids) in [("codex", vec!["second", "first"]), ("xai", vec!["live"])] {
+            let cfg = &c.providers[name];
+            store.providers.insert(
+                name.into(),
+                Stored {
+                    at: 1,
+                    base_url: cfg.base_url.clone(),
+                    models: ids.into_iter().map(String::from).collect(),
+                    ..Default::default()
+                },
+            );
+        }
+        save(&f, &store);
+        let got = choices_from(&c, None, &f);
+        let of = |n: &str| got.iter().filter(|(p, _)| p == n).map(|(_, m)| m.as_str()).collect::<Vec<_>>();
+        assert_eq!(of("codex"), ["second", "first"]);
+        assert_eq!(of("xai"), ["live", "custom"]);
     }
 
     #[test]

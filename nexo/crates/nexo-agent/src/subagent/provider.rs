@@ -24,6 +24,7 @@ pub(super) fn provider_of_with<'a>(
     catalog: &nexo_providers::modellist::Snapshot,
 ) -> Result<Option<&'a str>, Vec<&'a str>> {
     let has = |n: &str, c: &ProviderConfig| {
+        let model = nexo_core::fast::option_base(c, model).unwrap_or(model);
         listed(c).chain(catalog.ids(n, c).iter().map(String::as_str)).any(|m| m.eq_ignore_ascii_case(model))
     };
     if has(main.0, main.1) {

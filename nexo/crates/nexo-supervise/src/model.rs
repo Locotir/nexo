@@ -207,7 +207,8 @@ pub fn judge_for(
     let Some((_, cfg)) = providers.iter().find(|(n, _)| *n == policy.provider) else {
         return Err(format!("[model] provider \"{}\" is not configured", policy.provider));
     };
-    Ok(Arc::new(ClientJudge::new(client, cfg.clone(), policy.name.clone(), rt)))
+    let model = nexo_core::fast::option_base(cfg, &policy.name).unwrap_or(&policy.name);
+    Ok(Arc::new(ClientJudge::new(client, cfg.clone(), model.to_string(), rt)))
 }
 
 /// The usual client, for the providers of the config.
@@ -579,6 +580,15 @@ mod tests {
         assert!(err.contains("nope"));
         let err = judge_for(&ModelPolicy::default(), &[], default_client(), rt.handle().clone()).err().unwrap();
         assert!(err.contains("provider"));
+    }
+
+    #[test]
+    fn judge_uses_the_codex_base_name() {
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let cfg = ProviderConfig { login: Some("codex".into()), ..Default::default() };
+        let pol = ModelPolicy { provider: "codex".into(), name: "gpt-test-fast".into(), ..Default::default() };
+        let judge = judge_for(&pol, &[("codex".into(), cfg)], default_client(), rt.handle().clone()).unwrap();
+        assert_eq!(judge.model(), "gpt-test");
     }
 
     #[test]
