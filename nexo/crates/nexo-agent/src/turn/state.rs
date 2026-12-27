@@ -53,6 +53,7 @@ pub(super) struct State {
     pub(super) loaded_window: Option<((String, String), u32)>,
     /// `/fast` asked for the provider's fast request option (it counts only where the provider has one).
     pub(super) fast: bool,
+    pub(super) vendor: nexo_providers::modellist::Snapshot,
     /// The models the provider listed when `/fast` last asked, with its name.
     pub(super) live: Option<(String, Vec<String>)>,
     /// When the person's last message was typed (a resumed session: when its file was last written).

@@ -546,6 +546,7 @@ fn spawn_model_lists_within(state: &Shared, ttl: Duration, limit: Duration) {
             if st.history.is_empty() {
                 st.task_context = super::start::task_model_context(&st.config, &p, &fresh, &m);
             }
+            st.vendor = vendor;
             st.target.set(&p, fresh, &m);
             emit(&events, super::settings::effort_event(&st));
         }

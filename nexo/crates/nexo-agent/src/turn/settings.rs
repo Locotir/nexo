@@ -352,7 +352,7 @@ pub(super) async fn set_effort(state: &Shared, effort: Option<String>) {
 /// the fast twin of one the provider lists.
 pub(super) fn fast_on(st: &State) -> bool {
     let (provider, cfg, model) = st.target.get();
-    let detail = nexo_providers::modellist::Snapshot::load().detail(&provider, &cfg, &model);
+    let detail = st.vendor.detail(&provider, &cfg, &model);
     if st.fast && fast::model_option(&cfg, detail.as_ref()).is_some() {
         return true;
     }
@@ -371,12 +371,12 @@ pub(super) fn fast_event(st: &State) -> AgentEvent {
 /// provider takes speed as a request option instead (`fast::option`), that option. `on` None
 /// switches to the other of the two.
 pub(super) async fn set_fast(state: &Shared, on: Option<bool>) {
-    let (provider, cfg, model, client, events) = {
+    let (provider, cfg, model, client, events, detail) = {
         let st = state.lock().await;
         let (p, c, m) = st.target.get();
-        (p, c, m, st.client.clone(), st.events.clone())
+        let detail = st.vendor.detail(&p, &c, &m);
+        (p, c, m, st.client.clone(), st.events.clone(), detail)
     };
-    let detail = nexo_providers::modellist::Snapshot::load().detail(&provider, &cfg, &model);
     let option = fast::model_option(&cfg, detail.as_ref());
     if cfg.login.as_deref() == Some("codex") && option.is_none() {
         notice(&events, Level::Info, format!("No fast mode for {model} on {provider}."));

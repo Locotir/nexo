@@ -224,6 +224,7 @@ impl Runtime {
             limits,
             loaded_window: None,
             fast: named_fast,
+            vendor,
             live: None,
             last_person_at: resumed_at,
             turn_start: 0,

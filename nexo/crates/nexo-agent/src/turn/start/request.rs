@@ -145,7 +145,7 @@ pub(in crate::turn) fn catalogue_line(
         catalogue_models(cfg, explicit)
     } else {
         let mut ms = ids.to_vec();
-        if let Some(e) = explicit {
+        if let Some(e) = explicit.filter(|_| cfg.login.as_deref() != Some("codex")) {
             ms.extend(e.models.iter().cloned());
             ms.extend(e.default_model.iter().cloned());
         }
@@ -394,7 +394,7 @@ pub(in crate::turn) async fn prepare_priced(
         }
     }
     req.session_id = Some(st.session.id().to_string());
-    let detail = nexo_providers::modellist::Snapshot::load().detail(&provider, &cfg, &model);
+    let detail = st.vendor.detail(&provider, &cfg, &req.model);
     if let (true, Some((key, value))) = (st.fast, fast::model_option(&cfg, detail.as_ref())) {
         req.extra.insert(key.into(), Value::from(value));
     }

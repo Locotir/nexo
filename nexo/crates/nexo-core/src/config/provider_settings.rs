@@ -79,6 +79,7 @@ impl ProviderConfig {
             .chain(self.pricing.keys())
             .chain(self.context_window.keys())
             .chain(self.max_output.keys())
+            .chain(self.model_overrides.keys())
             .filter_map(|name| crate::fast::option_base(self, name).map(|base| (name.clone(), base.to_string())))
             .collect();
         copy(&mut self.effort, &aliases);
@@ -87,6 +88,7 @@ impl ProviderConfig {
         copy(&mut self.pricing, &aliases);
         copy(&mut self.context_window, &aliases);
         copy(&mut self.max_output, &aliases);
+        copy(&mut self.model_overrides, &aliases);
     }
 }
 

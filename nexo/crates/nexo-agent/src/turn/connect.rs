@@ -25,6 +25,7 @@ pub(super) fn on_scan_local(rt: &mut Runtime, own: Vec<(String, String)>) {
 /// A server the setup names is asked what it is; a newer probe or check replaces the one running.
 pub(super) fn on_probe(rt: &mut Runtime, name: String, cfg: ProviderConfig, key: Option<String>, seq: u64) {
     let events = rt.events.clone();
+    let state = rt.state.clone();
     if let Some(prev) = rt.checking.take() {
         prev.abort();
     }
@@ -56,6 +57,7 @@ pub(super) fn on_probe(rt: &mut Runtime, name: String, cfg: ProviderConfig, key:
                     route.protocol.clone_from(&probe.protocol);
                     route.base_url.clone_from(&probe.base_url);
                     nexo_providers::modellist::remember(&name, &route, probe.models.clone());
+                    state.lock().await.vendor = nexo_providers::modellist::Snapshot::load();
                 }
             }
             emit(&events, AgentEvent::Probed { name, seq, result });

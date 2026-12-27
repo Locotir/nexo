@@ -74,7 +74,7 @@ pub fn option(cfg: &ProviderConfig) -> Option<(&'static str, &'static str)> {
 pub fn model_option<'a>(cfg: &ProviderConfig, detail: Option<&'a ModelInfo>) -> Option<(&'static str, &'a str)> {
     let (key, fallback) = option(cfg)?;
     if cfg.login.as_deref() == Some("codex") {
-        if let Some(d) = detail.filter(|d| d.tiers_known || d.efforts_known || !d.efforts.is_empty()) {
+        if let Some(d) = detail.filter(|d| d.tiers_known) {
             return d.fast_tier.as_deref().map(|tier| (key, tier));
         }
     }
@@ -181,14 +181,13 @@ mod catalog_tests {
 
     #[test]
     fn tier_decision_preserves_old_caches_and_obeys_explicit_lists() {
-        let mut cfg = ProviderConfig::default();
-        cfg.login = Some("codex".into());
+        let cfg = ProviderConfig { login: Some("codex".into()), ..Default::default() };
         let old: ModelInfo = serde_json::from_str(r#"{"id":"m"}"#).unwrap();
         assert_eq!(model_option(&cfg, Some(&old)), Some(("service_tier", "priority")));
         let none = ModelInfo { id: "m".into(), tiers_known: true, ..Default::default() };
         assert_eq!(model_option(&cfg, Some(&none)), None);
         let efforts = ModelInfo { efforts_known: true, ..Default::default() };
-        assert_eq!(model_option(&cfg, Some(&efforts)), None);
+        assert_eq!(model_option(&cfg, Some(&efforts)), Some(("service_tier", "priority")));
         let fast = ModelInfo { fast_tier: Some("quick".into()), tiers_known: true, ..Default::default() };
         assert_eq!(model_option(&cfg, Some(&fast)), Some(("service_tier", "quick")));
     }
