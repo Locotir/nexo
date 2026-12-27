@@ -133,7 +133,10 @@ impl Config {
         }
         // before anything reads a Claude Code file: the hooks below, the skills, the instructions
         crate::compat::set_claude_code(cfg.compat.claude_code);
-        crate::secrets::set_on(cfg.tools.hide_secrets);
+        // never off here: another session of this process (ACP) may have turned it on
+        if cfg.tools.hide_secrets {
+            crate::secrets::set_on(true);
+        }
         // the project's `.claude/settings.json` hooks, when the project is trusted
         let (claude, note) = crate::compat::claude_hooks(cwd, &paths::trusted_projects_file());
         cfg.hooks.extend(claude);

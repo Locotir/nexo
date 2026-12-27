@@ -32,7 +32,7 @@ pub const NOTE: &str = concat!(
     "the person is asked first, so leave it out of messages, commits and logs. To see it, the person types `!` and the mask.]"
 );
 
-/// `[tools] hide_secrets`. Process wide, set when the configuration is loaded.
+/// `[tools] hide_secrets`. Process wide: a configuration that is loaded can turn it on, and none turns it off.
 static ON: AtomicBool = AtomicBool::new(false);
 static STORE: LazyLock<Store> = LazyLock::new(Store::default);
 

@@ -75,6 +75,12 @@ To see a value, type `!` and its mask; `!` with a command that holds a mask runs
 shell would read a character of it as code. Neither reaches the model.
 The values are kept in memory until nexo closes: save a key that its service shows only once.
 
+A saved session keeps its masks. When you go on with it with the setting off, or in a version before 0.3.7, nexo no
+longer knows them: a file that the model writes can then hold the mask in place of the key. Leave the setting on for that
+session, or start a new one.
+
+An editor may run several sessions in one nexo (ACP): the first that turns it on turns it on for all, until nexo closes.
+
 A password of under 16 characters is hidden beside its name and in what a call that used it prints, not elsewhere.
 
 ## The audit log
