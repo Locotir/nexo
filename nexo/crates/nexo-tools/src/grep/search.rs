@@ -40,7 +40,10 @@ impl Search {
         if len <= LINE_CHARS {
             return cut_line(l, LINE_CHARS);
         }
-        let Some(m) = self.re.find(l) else {
+        // the window may begin or end inside a key
+        let l = &*nexo_core::secrets::hide(l);
+        let len = l.chars().count();
+        let Some(m) = self.re.find(l).filter(|_| len > LINE_CHARS) else {
             return cut_line(l, LINE_CHARS);
         };
         let col = l[..m.start()].chars().count();
@@ -111,6 +114,7 @@ impl Search {
         if spans.is_empty() {
             return FileOut::Skip;
         }
+        nexo_core::secrets::learn(&text);
         let shown = display_path(&self.cwd, f);
         let total = spans.len();
         let mut chunks: Vec<Vec<String>> = Vec::new();

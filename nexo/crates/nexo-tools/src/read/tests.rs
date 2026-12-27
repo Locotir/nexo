@@ -551,3 +551,16 @@ async fn a_line_cut_at_the_limit_is_named_with_its_length_and_the_count() {
     let out = Read.run(json!({"path": "a.rs", "symbol": "target"}), &c).await;
     assert!(out.content.lines().last().unwrap().starts_with("(line 2 cut at 2000 of 3015 chars;"), "{}", out.content);
 }
+
+#[tokio::test]
+async fn a_middle_line_of_a_private_key_is_known_for_one() {
+    nexo_core::secrets::on_for_tests();
+    let d = tempfile::tempdir().unwrap();
+    let drawn = "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(5);
+    let lines: Vec<&str> = (0..6).map(|i| &drawn[i..i + 64]).collect();
+    let pem = format!("-----BEGIN RSA {}\n{}\n-----END RSA PRIVATE KEY-----\n", "PRIVATE KEY-----", lines.join("\n"));
+    std::fs::write(d.path().join("k.txt"), pem).unwrap();
+    let out = Read.run(json!({"path": "k.txt", "offset": 4, "limit": 1}), &ctx(d.path())).await;
+    assert!(out.content.contains(lines[2]), "{}", out.content);
+    assert!(!nexo_core::secrets::hide(&out.content).contains(lines[2]));
+}

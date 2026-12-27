@@ -151,6 +151,12 @@ impl Run {
         if ctx.cancel.is_cancelled() {
             return Done { out: interrupted(), args: args.clone(), summary, why, denied: false };
         }
+        // as in the main turn: the call runs with the values its masks stand for, and its output gets masks
+        let real = match nexo_core::secrets::reveal(name, t.server().is_some(), args) {
+            Ok(real) => real.into_owned(),
+            Err(e) => return Done { out: ToolOutput::error(e), args: args.clone(), summary, why, denied: false },
+        };
+        let carried = nexo_core::secrets::Carried::of(args);
         say(format!("→ {summary}"));
         let started = std::time::Instant::now();
         // as the main turn does: a tool that does not watch the token itself (the browser, a file read) is
@@ -161,10 +167,10 @@ impl Run {
                 Err(_) => ToolOutput::error("cannot safely read the skill file"),
             }
         } else if t.handles_cancel() {
-            t.run(args.clone(), ctx).await
+            nexo_core::secrets::within(carried.clone(), t.run(real, ctx)).await
         } else {
             tokio::select! {
-                o = t.run(args.clone(), ctx) => o,
+                o = nexo_core::secrets::within(carried.clone(), t.run(real, ctx)) => o,
                 _ = ctx.cancel.cancelled() => {
                     // it had started: the words of the main turn, which do not say that it did not run
                     let out = ToolOutput::error("interrupted by the person");
@@ -172,6 +178,8 @@ impl Run {
                 }
             }
         };
+        carried.hide_output(name, &mut out);
+        let hidden = nexo_core::secrets::has_mask(&out.content);
         if let Some(h) = &self.host {
             if h.has_hook("post_tool") {
                 let mut fields = self.fields(name, args);
@@ -186,6 +194,9 @@ impl Run {
                     out.content = format!("{}\n\n[hook] {}", out.content, notes.join("\n[hook] "));
                 }
             }
+        }
+        if hidden {
+            out.content = format!("{}\n\n{}", out.content, nexo_core::secrets::NOTE);
         }
         Done { out, args: args.clone(), summary, why, denied: false }
     }

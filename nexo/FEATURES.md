@@ -56,6 +56,7 @@ runs all of them; the last column names the test function.
 | Permission modes and rules, remembered | ✅ | `deny_beats_allow_beats_mode`, `rules_match_commands_paths_and_names`, `persists_a_rule_keeping_the_file` |
 | Diffs before a write, in the dialog and the card | ✅ | `diff_cards_show_counts_and_user_lines_carry_the_bar`, `marks_added_and_removed_lines` |
 | Read-only calls in parallel, the rest in order | ✅ | `read_only_calls_run_in_parallel_and_others_in_order` |
+| `[tools] hide_secrets` (off by default) masks keys and passwords in tool output, attached files, git diffs and hook output before the model, the screen and the session get them; a call that would take a value elsewhere asks first | ✅ | `a_key_in_a_file_stays_here_and_the_model_edits_its_line_through_the_mask`, `a_hidden_value_leaves_only_after_a_question_that_says_what_goes_where` |
 | Hooks (`pre_tool` can block, `post_tool`, `turn_end`) | ✅ | `a_pre_tool_hook_blocks_with_its_reason_and_others_report_failures`, `a_pre_tool_hook_blocks_a_call_and_the_model_reads_why` |
 | Undo / rewind put back files written by tools and shell commands (shadow Git index checkpoints in Git repos without touching `.git/index`, falling back to pre-images outside Git) | ✅ | `a_rewind_puts_back_the_files_the_agent_wrote`, `shadow_git_checkpoint_restores_shell_changes_without_touching_git_index`, `undo_init_status_tools_and_the_editor_key` |
 

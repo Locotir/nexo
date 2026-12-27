@@ -438,3 +438,16 @@ async fn concurrent_and_append_only_briefings_match_fresh_build() {
     let fresh = build(task, &Arc::new((*snap2).clone()), d.path(), &cfg).await.expect("fresh brief");
     assert_eq!(inc, fresh);
 }
+
+#[test]
+fn a_masked_line_is_still_the_line_of_its_file() {
+    nexo_core::secrets::on_for_tests();
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("a.txt");
+    let line = format!("use gh{}{} here", "p_", "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2));
+    std::fs::write(&file, format!("one\n{line}\n")).unwrap();
+    let seen = format!("{:>6}│ one\n{:>6}│ {}\n", 1, 2, nexo_core::secrets::hide(&line));
+    assert_eq!(current(&seen, &file), Some(true));
+    std::fs::write(&file, "one\nuse nothing here\n").unwrap();
+    assert_eq!(current(&seen, &file), Some(false));
+}

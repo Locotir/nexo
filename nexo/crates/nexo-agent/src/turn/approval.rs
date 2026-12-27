@@ -417,18 +417,40 @@ pub(super) async fn permit_why(
     hook: Option<crate::hooks::Decision>,
     agent: Option<&str>,
 ) -> (Verdict, Why) {
-    let kind = tool.call_kind(args);
+    // judged as it would run, not by the masks in it
+    let real = match nexo_core::secrets::reveal(name, tool.server().is_some(), args) {
+        Ok(real) => real,
+        // refused here and not when it runs: a call before it in the same message may learn the value meanwhile,
+        // and then it would run with nobody asked
+        Err(why) => return (Verdict::Denied(why), Why::denied("rule")),
+    };
+    let kind = tool.call_kind(&real);
+    let goes = permission::hidden_goes(name, tool.server(), args, cwd);
     let (mut decision, epoch) = {
         let st = state.lock().await;
-        let d = st.perm.decide(name, kind, args, cwd);
+        let d = st.perm.decide(name, kind, &real, cwd);
         let d = if d == Decision::Ask && name == "ultracode_execute" { Decision::Allow } else { d };
+        // no rule and no hook answers for a hidden value: the model cannot see that what it copies is a real key
+        let d = match &goes {
+            Some(goes) if !matches!(d, Decision::Deny(_)) => {
+                if st.alone || st.perm.mode == PermissionMode::Auto {
+                    Decision::Deny(format!(
+                        "this call {goes}, and nobody is asked in this mode. Leave the value out, or let a command read \
+                         it from the file or the variable that holds it"
+                    ))
+                } else {
+                    Decision::Ask
+                }
+            }
+            _ => d,
+        };
         (d, st.epoch)
     };
     let mut by_hook = false;
     match (hook, &decision) {
         // a PreToolUse hook that wants the person asked, or lets the call run unasked; a deny rule stands
         (Some(crate::hooks::Decision::Ask), Decision::Allow) => decision = Decision::Ask,
-        (Some(crate::hooks::Decision::Allow), Decision::Ask) => {
+        (Some(crate::hooks::Decision::Allow), Decision::Ask) if goes.is_none() => {
             decision = Decision::Allow;
             by_hook = true;
         }
@@ -442,7 +464,8 @@ pub(super) async fn permit_why(
             // PermissionRequest hooks answer before the person is asked: allow, deny, or leave it to them
             // what the call does beyond its command (detached) is said in the request
             let words = permission::flag_words(kind, args);
-            let summary = permission::with_flags(tool.summary(args), name, &words);
+            let said: Vec<&str> = words.iter().copied().chain(goes.as_deref()).collect();
+            let summary = permission::with_flags(tool.summary(args), name, &said);
             let mut fields = crate::hooks::tool_fields(name, args);
             if let Some(a) = agent {
                 fields["agent"] = Value::from(a);
@@ -454,11 +477,15 @@ pub(super) async fn permit_why(
             if let Some(why) = o.blocked {
                 return (Verdict::Denied(why), Why::denied("hook"));
             }
-            if o.decision == Some(crate::hooks::Decision::Allow) {
+            if o.decision == Some(crate::hooks::Decision::Allow) && goes.is_none() {
                 return (Verdict::Run, Why { decision: "allowed", by: "hook" });
             }
+            let mut detail = detail_of(name, kind, &real, cwd);
+            nexo_core::secrets::Carried::of(args).hide_display(&mut detail);
             notify_hooks(state, "permission_prompt", format!("nexo needs your permission to use {name}: {summary}"));
-            let suggested_rules = state.lock().await.perm.rules_to_offer(name, kind, args, cwd);
+            // a hidden value that goes somewhere is asked about every time: no rule is offered for it
+            let suggested_rules =
+                if goes.is_some() { Vec::new() } else { state.lock().await.perm.rules_to_offer(name, kind, args, cwd) };
             let none_offered = suggested_rules.is_empty();
             let req = PermissionRequest {
                 id: id.to_string(),
@@ -466,7 +493,7 @@ pub(super) async fn permit_why(
                 tool: name.to_string(),
                 kind,
                 summary,
-                detail: detail_of(name, kind, args, cwd),
+                detail,
                 suggested_rules,
             };
             let d = tokio::select! {

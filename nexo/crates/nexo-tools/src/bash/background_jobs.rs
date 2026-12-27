@@ -6,7 +6,9 @@ pub(super) fn background(command: &str, ctx: &ToolContext) -> ToolOutput {
     let id = job.id();
     let (line, cwd) = (command.to_string(), ctx.cwd.clone());
     let (tmp, jobs) = (tmp_dir(&ctx.session_id), ctx.jobs.downgrade());
-    tokio::spawn(async move {
+    // what the shell leaves running becomes a job too, and its name holds the command
+    let carried = nexo_core::secrets::Carried::now();
+    tokio::spawn(nexo_core::secrets::within(carried, async move {
         let cancel = job.cancel();
         let started = |pgid| job.set_group(pgid);
         let (end, held) =
@@ -46,7 +48,7 @@ pub(super) fn background(command: &str, ctx: &ToolContext) -> ToolOutput {
             // killed: the registry already says so
             End::TimedOut | End::Cancelled => drop(job),
         }
-    });
+    }));
     let content = format!(
         "Started background job {id}: `{}`. It runs on while you work; you will be told \
          when it ends. Read its output with jobs {{\"action\": \"output\", \"id\": {id}}} (add \"wait\" \

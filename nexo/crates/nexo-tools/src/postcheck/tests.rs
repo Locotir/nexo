@@ -183,3 +183,14 @@ fn a_record_older_than_the_expiry_is_ignored_on_load() {
     assert!(!g.start_skip("cargo test", d.path()), "15 days old: the start check runs again");
     assert!(g.start_skip("cargo build", d.path()), "1 day old: still kept");
 }
+
+#[test]
+fn a_check_report_holds_no_key_also_where_its_output_is_cut() {
+    nexo_core::secrets::on_for_tests();
+    let key = format!("gh{}{}", "p_", "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2));
+    for pad in 0..60 {
+        let out = format!("{} {key} {}\nerror: it failed", "a".repeat(9000), "b".repeat(TAIL_CHARS - 70 + pad));
+        let r = report("make test", Some(1), false, 1.0, Duration::from_secs(45), &out);
+        assert!(r.contains("it failed") && !r.contains(&key[..12]) && !r.contains(&key[30..]), "{pad}: {r}");
+    }
+}

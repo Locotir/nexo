@@ -129,6 +129,10 @@ pub(super) fn finish_line(line: &mut Vec<u8>, cut: &mut usize) -> String {
                 line.truncate(e.valid_up_to());
             }
         }
+        // so does the word at the cut, which may be half a key
+        let word = nexo_core::secrets::split_word(line);
+        line.truncate(line.len() - word);
+        *cut += word;
     } else if line.last() == Some(&b'\r') {
         line.pop();
     }

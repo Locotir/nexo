@@ -156,6 +156,7 @@ pub(super) async fn read_one(args: &Value, ctx: &ToolContext, p: &str, room: Opt
             e.valid_up_to()
         ));
     }
+    nexo_core::secrets::learn(&text);
     let mut raw = String::new();
     let mut n = 0usize;
     let mut capped = false;

@@ -79,8 +79,13 @@ pub fn outside_note(cwd: &Path, path: &Path) -> &'static str {
 /// Bytes a file may have before the file tools refuse to load it whole.
 pub const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 
-/// `s` cut to `max` characters: the head and the tail with a marker between.
+/// `s` cut to `max` characters: the head and the tail with a marker between. Keys are masked first: half of one
+/// would not be known for what it is.
 pub fn cap_text(s: &str, max: usize) -> String {
+    if s.chars().nth(max).is_none() {
+        return s.to_string();
+    }
+    let s = &*nexo_core::secrets::hide(s);
     let n = s.chars().count();
     if n <= max {
         return s.to_string();
@@ -91,8 +96,12 @@ pub fn cap_text(s: &str, max: usize) -> String {
     format!("{head}\n\n… [{} characters omitted] …\n\n{tail}", n - 2 * half)
 }
 
-/// The first `max` characters of a line, with an ellipsis when cut.
+/// The first `max` characters of a line, with an ellipsis when cut. Keys are masked before the cut, as in [`cap_text`].
 pub fn cut_line(line: &str, max: usize) -> String {
+    if line.chars().nth(max).is_none() {
+        return line.to_string();
+    }
+    let line = &*nexo_core::secrets::hide(line);
     if line.chars().count() <= max {
         line.to_string()
     } else {
@@ -485,6 +494,24 @@ mod tests {
         assert_eq!(cap_text("short", 20), "short");
         assert_eq!(cut_line("abcdef", 4), "abc…");
         assert_eq!(one_line("ls -la\ncd x", 80), "ls -la …");
+    }
+
+    /// A made up key whose second half would go out if the cut came before the mask.
+    fn key() -> String {
+        format!("gh{}{}", "p_", "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2))
+    }
+
+    #[test]
+    fn a_key_at_a_cut_is_hidden_whole() {
+        nexo_core::secrets::on_for_tests();
+        let key = key();
+        let half = &key[..20];
+        for pad in 60..110 {
+            let line = format!("{} {key} {}", "a ".repeat(pad / 2), "b ".repeat(200));
+            let (one, all) = (cut_line(&line, 100), cap_text(&line, 200));
+            assert!(!one.contains(half) && !one.contains(&key[..12]), "{pad}: {one}");
+            assert!(!all.contains(&key[..12]) && !all.contains(&key[28..]), "{pad}: {all}");
+        }
     }
 
     #[test]

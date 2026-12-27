@@ -44,6 +44,8 @@ pub(super) fn review_facts(cwd: &Path, target: &Target) -> Result<(String, bool)
     }
     let branch = git(cwd, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     let log = git(cwd, &["log", "-8", "--format=%h %s"]).unwrap_or_default();
+    // whole, before it is cut: this goes out as the person's request, which nothing masks later
+    let (diff, log) = (nexo_core::secrets::hide(&diff), nexo_core::secrets::hide(&log));
     let capped = diff.len() > DIFF_CAP;
     let body = cap_diff(&diff, DIFF_CAP);
     let note = if capped {
@@ -84,6 +86,7 @@ pub fn commit_prompt(cwd: &Path, hint: Option<&str>) -> Result<String, String> {
         ("all the changes (nothing is staged)".to_string(), s, d)
     };
     let log = git(cwd, &["log", "-10", "--format=%s"]).unwrap_or_default();
+    let (diff, log) = (nexo_core::secrets::hide(&diff), nexo_core::secrets::hide(&log));
     let step = if has_staged {
         "Commit what is staged and nothing else: `git commit -m <message>` (use more than one -m, or a here-document, for a body)."
     } else {
@@ -168,6 +171,6 @@ pub fn pr_prompt(cwd: &Path, base: Option<&str>, gh: &str) -> Result<String, Str
 list, and how it was tested if the commits tell. Take both from the commits, not from guesses. Add no \"generated \
 by\" line and no co-author line. Do not force-push. Show the pull request URL at the end. If a pull request for \
 this branch already exists, say so and show its URL instead.",
-        commits.trim_end()
+        nexo_core::secrets::hide(commits.trim_end())
     ))
 }

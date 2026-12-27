@@ -22,6 +22,7 @@ pub(super) async fn digest(
         }
         let whole = file.and_then(|(path, shown)| {
             let text = std::fs::read_to_string(&path).ok()?;
+            let text = nexo_core::secrets::Carried::of(args).hide(&text).into_owned();
             let lines = text.lines().count();
             (text.len() <= reader::MATERIAL_CHARS)
                 .then(|| (format!("{shown}, whole file, {lines} lines"), reader::numbered(&text, 1)))

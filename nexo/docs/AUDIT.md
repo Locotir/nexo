@@ -32,6 +32,51 @@ Before anything is written, these become `[redacted]`:
 `[redacted: .env file]`, and the rest is scrubbed as text. Pattern redaction is greedy but not perfect: read a
 file before you share it.
 
+## Keys the model sees
+
+Off by default. With `hide_secrets = true` under `[tools]` in your own `config.toml`, a key, token or password in what a
+tool prints, in a file you attach, in the diff of `/commit` and `/review` or in the words of a hook becomes a mask such as
+`[hidden:github-…]` before it reaches the model, the screen and the saved session. A project can turn it on, trusted
+or not, and cannot turn it off.
+
+It lowers how often a key leaves; it does not promise that none does. A value is known by its format, or by a name beside
+it and a random look. **These go through:**
+
+- a value with nothing beside it that says what it is: `printenv DB_PASSWORD`, `jq -r .api_key f`, `cut -d= -f2 .env`,
+  a column of a table;
+- about one in a hundred random keys of 32 capital and small letters and digits, when nothing but a name such as
+  `secret` says what they are;
+- a password made of words only, or a short one inside a line of code; some keys of small letters and digits, and more of
+  those of letters alone;
+- a value without quotes that holds a `$`, a bracket, a backtick or a backslash (`DB_PASSWORD=Kx7$mQ2v`), and a short password
+  with a `.` or a `/`;
+- a key of no known format whose name mostly means something else: `S3_KEY`, `PROJECT_KEY`, `CACHE_KEY`, `HOST_KEY`;
+- a key whose name says that it is public (`NEXT_PUBLIC_…`, `PUBLISHABLE_KEY`, `ANON_KEY`, `SITE_KEY`), unless it has the
+  format of a secret one;
+- what you type or paste, your answers to a question of the agent, your instruction files (`AGENTS.md`, `NEXO.md`) and
+  preferences, pictures and screenshots;
+- what a command sends by itself, and what a sub-process reads from the file;
+- the files on your disk that keep the full output of a command until the session ends, and sessions saved before.
+
+For a file the model must not read, deny that file in `[permissions]`.
+
+When the model uses a mask:
+
+- An edit that leaves the value in the file it is in runs as any other edit.
+- `grep` and `glob` look for the value with no question: they only look at your files. In a `path` a mask is refused; a
+  command can carry it.
+- Any other call that would put a value back (a command, another file, a page, an MCP server) asks you first and says
+  which kind of value goes where. No rule and no hook answers for you. In yolo mode and in `nexo -p`, where nobody is
+  asked, the call is refused. So is a command, in every mode, when the value holds a character that a shell reads as
+  code (`!`, `#`, `&`, a quote).
+- Text that only looks like a mask is written with two colons, `[hidden::…]`.
+
+To see a value, type `!` and its mask; `!` with a command that holds a mask runs with the value, unless a
+shell would read a character of it as code. Neither reaches the model.
+The values are kept in memory until nexo closes: save a key that its service shows only once.
+
+A password of under 16 characters is hidden beside its name and in what a call that used it prints, not elsewhere.
+
 ## The audit log
 
 Off by default. Pass `--audit` to enable it for one run, using the configured path and defaults.

@@ -233,6 +233,7 @@ mod cut_replies;
 mod goal_progress;
 mod goal_wait;
 mod goals_and_todo;
+mod hidden_keys;
 #[cfg(unix)]
 mod hooks;
 mod literal_notes;

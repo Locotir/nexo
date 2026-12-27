@@ -28,11 +28,18 @@ pub(in crate::turn) fn fence_of(text: &str) -> String {
     "`".repeat(longest.max(2) + 1)
 }
 
-/// The text `s` of the file at `p` under the line `header`, fenced.
+/// The text `s` of the file at `p` under the line `header`, fenced, its keys and passwords masked.
 pub(in crate::turn) fn fenced(header: &str, p: &Path, s: &str) -> String {
+    let shown = nexo_core::secrets::hide(s);
+    let note = if matches!(shown, std::borrow::Cow::Owned(_)) {
+        format!("\n{}", nexo_core::secrets::NOTE)
+    } else {
+        String::new()
+    };
+    let s: &str = &shown;
     let fence = fence_of(s);
     let ext = p.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
-    format!("{header}\n{fence}{ext}\n{}\n{fence}", s.trim_end_matches('\n'))
+    format!("{header}\n{fence}{ext}\n{}\n{fence}{note}", s.trim_end_matches('\n'))
 }
 
 /// The text of a request with the person's `@file` attachments as fenced blocks, the images

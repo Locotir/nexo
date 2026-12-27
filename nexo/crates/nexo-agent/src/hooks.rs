@@ -155,8 +155,25 @@ pub async fn run(
     run_cancellable(hooks, event, subject, fields, cwd, session_id, None).await
 }
 
-/// [`run`], stopping the active hook's process tree immediately when `cancel` is triggered.
+/// [`run`], stopping the active hook's process tree immediately when `cancel` is triggered. The words of a hook reach
+/// the model and the screen, so their keys are masked here; an input it replaces runs as the hook wrote it.
 pub async fn run_cancellable(
+    hooks: &[HookConfig],
+    event: &str,
+    subject: Option<&str>,
+    fields: &Value,
+    cwd: &Path,
+    session_id: &str,
+    cancel: Option<&CancellationToken>,
+) -> Outcome {
+    let mut out = run_raw(hooks, event, subject, fields, cwd, session_id, cancel).await;
+    for s in out.context.iter_mut().chain(&mut out.blocked).chain(&mut out.failures) {
+        *s = nexo_core::secrets::hide(s).into_owned();
+    }
+    out
+}
+
+async fn run_raw(
     hooks: &[HookConfig],
     event: &str,
     subject: Option<&str>,
@@ -285,7 +302,13 @@ pub async fn run_cancellable(
 
 /// The fields of a tool event: nexo's names (`tool`, `args`) and the names other tools use.
 pub fn tool_fields(name: &str, args: &Value) -> Value {
-    json!({"tool": name, "args": args, "tool_name": name, "tool_input": args})
+    let mut fields = json!({"tool": name, "args": args, "tool_name": name, "tool_input": args});
+    // a hook that looks for keys in a call sees masks: it is told that the call runs with values, and of which kind
+    let hidden = nexo_core::secrets::kinds(args);
+    if !hidden.is_empty() {
+        fields["hidden_values"] = json!(hidden);
+    }
+    fields
 }
 
 /// `/hooks`: the loaded hooks, one line each, with where they come from.

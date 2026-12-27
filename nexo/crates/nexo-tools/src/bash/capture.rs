@@ -103,7 +103,7 @@ impl Capture {
             self.context_left = 3;
         }
         if self.context_left > 0 {
-            let excerpt: String = line.chars().take(500).collect();
+            let excerpt: String = nexo_core::secrets::hide(line).chars().take(500).collect();
             if self.highlights.len() + excerpt.len() < 6000 {
                 self.highlights.push_str(&excerpt);
                 self.highlights.push('\n');

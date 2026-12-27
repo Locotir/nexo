@@ -63,6 +63,8 @@ struct Entry {
     report: Mutex<Option<String>>,
     cancel: CancellationToken,
     done: Notify,
+    /// Masks its lines, with the hidden values its command was started with.
+    masks: Mutex<crate::secrets::Lines>,
 }
 
 impl Entry {
@@ -160,6 +162,8 @@ impl JobHandle {
     }
 
     pub fn line(&self, line: &str) {
+        // before the cut, and once: every read of the job takes these lines
+        let line = &*self.entry.masks.lock().unwrap_or_else(|e| e.into_inner()).hide(line);
         let n = line.chars().count();
         let line = if n > LINE_CHARS {
             let head: String = line.chars().take(LINE_CHARS).collect();
@@ -288,6 +292,9 @@ impl Jobs {
 
     fn start_as(&self, kind: JobKind, label: String, held: bool) -> JobHandle {
         let id = self.0.next.fetch_add(1, Ordering::Relaxed);
+        // a command as it runs, with the values of its masks
+        let carried = crate::secrets::Carried::now();
+        let label = carried.hide(&label).into_owned();
         let entry = Arc::new(Entry {
             id,
             kind,
@@ -304,6 +311,7 @@ impl Jobs {
             report: Mutex::new(None),
             cancel: self.0.root.child_token(),
             done: Notify::new(),
+            masks: Mutex::new(crate::secrets::Lines::new(carried)),
         });
         self.0.jobs.lock().unwrap_or_else(|e| e.into_inner()).insert(id, entry.clone());
         let _ = self.0.changes.send(JobChange(entry.info()));

@@ -329,3 +329,19 @@ fn noise_words_give_no_missing_line() {
     assert_eq!(f.missing.len(), 1);
     assert!(f.missing[0].starts_with("nothere.md: no file of that name"));
 }
+
+#[test]
+fn what_is_shown_of_a_named_file_holds_no_key() {
+    nexo_core::secrets::on_for_tests();
+    let key = format!("gh{}{}", "p_", "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2));
+    let (project, _) = dirs();
+    for pad in (HEAD_BYTES - 60)..HEAD_BYTES {
+        put(project.path(), "a.txt", &format!("{} {key}\n", "a".repeat(pad)));
+        let path = project.path().join("a.txt");
+        let head = head_of(&path, 2_000).unwrap().text;
+        assert!(!head.contains(&key[..12]), "{pad}");
+    }
+    put(project.path(), "b.rs", &format!("fn a() {{\n    call(\"{key}\");\n}}\n"));
+    let (_, _, text) = excerpt_at(&project.path().join("b.rs"), 1).unwrap();
+    assert!(text.contains("[hidden:github-") && !text.contains(&key), "{text}");
+}

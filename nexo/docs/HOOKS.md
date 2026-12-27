@@ -58,7 +58,7 @@ Always: `session_id`, `cwd`, `event` (nexo's name), `hook_event_name` (`PreToolU
 | `session_start` | `source` |
 | `session_end` | `reason` |
 | `user_prompt_submit` | `prompt` |
-| `pre_tool`, `permission_request` | `tool_name`, `tool_input` (also `tool`, `args`); `permission_request` also has `agent` (the sub-agent name) when a sub-agent asks, and no `agent` for the main agent |
+| `pre_tool`, `permission_request` | `tool_name`, `tool_input` (also `tool`, `args`); `permission_request` also has `agent` (the sub-agent name) when a sub-agent asks, and no `agent` for the main agent; with `[tools] hide_secrets`, a call that carries masks also has `hidden_values`, the kinds of the values it runs with (`["password"]`) |
 | `post_tool` | the above and `tool_response`, `output`, `is_error`, `elapsed_ms` |
 | `stop` | `stop_hook_active`, `last_assistant_message` |
 | `subagent_start` | `agent_type`, `prompt` |

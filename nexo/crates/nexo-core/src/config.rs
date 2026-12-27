@@ -133,6 +133,7 @@ impl Config {
         }
         // before anything reads a Claude Code file: the hooks below, the skills, the instructions
         crate::compat::set_claude_code(cfg.compat.claude_code);
+        crate::secrets::set_on(cfg.tools.hide_secrets);
         // the project's `.claude/settings.json` hooks, when the project is trusted
         let (claude, note) = crate::compat::claude_hooks(cwd, &paths::trusted_projects_file());
         cfg.hooks.extend(claude);
@@ -199,8 +200,15 @@ impl Config {
                         ));
                     }
                 }
+                let hiding = cfg.tools.hide_secrets;
                 let why = cfg.merge(part, &said);
                 skipped(f, why, &mut cfg.notices);
+                // what the person turned on stays on, also in a trusted project
+                if hiding && !cfg.tools.hide_secrets {
+                    cfg.tools.hide_secrets = true;
+                    let said = "`hide_secrets = false` is ignored, as your own config.toml turns it on";
+                    cfg.notices.push(format!("{}: {said}", f.display()));
+                }
             }
         }
         cfg.notices.extend(unread);

@@ -1026,3 +1026,76 @@ async fn a_body_cut_after_a_few_bytes_says_bytes_not_zero_kb() {
     assert!(out.content.contains("connection ended after 16 bytes"), "{}", out.content);
     assert!(!out.content.contains("0 KB"), "{}", out.content);
 }
+
+#[tokio::test]
+async fn a_key_between_two_pieces_of_a_page_is_in_neither() {
+    nexo_core::secrets::on_for_tests();
+    let key = format!("gh{}{}", "p_", "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2));
+    let s = MockServer::start_async().await;
+    let body = format!("page one {key} the end");
+    s.mock_async(move |when, then| {
+        when.method(GET).path("/p");
+        then.status(200).header("content-type", "text/plain").body(body);
+    })
+    .await;
+    let t = WebFetch::new(&WebConfig::default());
+    for (start, max) in [(0, 25), (25, 500)] {
+        let out = t.run(json!({"url": s.url("/p"), "start": start, "max_chars": max}), &ctx()).await;
+        assert!(
+            !out.is_error && !out.content.contains(&key[..10]) && !out.content.contains(&key[32..]),
+            "{}",
+            out.content
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_error_body_is_not_cut_inside_a_key() {
+    nexo_core::secrets::on_for_tests();
+    let key = format!("gh{}{}", "p_", "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2));
+    let s = MockServer::start_async().await;
+    let body = format!("{}{key}", "x ".repeat(240));
+    s.mock_async(move |when, then| {
+        when.method(GET).path("/gone");
+        then.status(404).header("content-type", "text/plain").body(body);
+    })
+    .await;
+    let out = WebFetch::new(&WebConfig::default()).run(json!({"url": s.url("/gone")}), &ctx()).await;
+    let said = &out.content;
+    assert!(out.is_error && said.contains("[hidden:github-") && !said.contains(&key[..10]), "{said}");
+}
+
+#[tokio::test]
+async fn an_error_body_read_up_to_its_limit_ends_in_no_half_key() {
+    nexo_core::secrets::on_for_tests();
+    let key = format!("gh{}{}", "p_", "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2));
+    let s = MockServer::start_async().await;
+    // 20 characters of the key are inside the 8 KB that are read
+    let body = format!("gone{}{key}", " ".repeat(8 * 1024 - 4 - 20));
+    s.mock_async(move |when, then| {
+        when.method(GET).path("/long");
+        then.status(404).header("content-type", "text/plain").body(body);
+    })
+    .await;
+    let out = WebFetch::new(&WebConfig::default()).run(json!({"url": s.url("/long")}), &ctx()).await;
+    let said = &out.content;
+    assert!(out.is_error && said.contains("Response body: gone") && !said.contains(&key[..10]), "{said}");
+}
+
+#[tokio::test]
+async fn a_key_on_an_html_page_is_hidden() {
+    nexo_core::secrets::on_for_tests();
+    let key = format!("gh{}{}", "p_", "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2));
+    let s = MockServer::start_async().await;
+    for (path, status) in [("/page", 200), ("/error", 404)] {
+        let body = format!("<html><body><p>Use {key} as my_own_token.</p></body></html>");
+        s.mock_async(move |when, then| {
+            when.method(GET).path(path);
+            then.status(status).header("content-type", "text/html").body(body);
+        })
+        .await;
+        let said = WebFetch::new(&WebConfig::default()).run(json!({"url": s.url(path)}), &ctx()).await.content;
+        assert!(said.contains("Use [hidden:github-") && said.contains("my_own_token"), "{path}: {said}");
+        assert!(!said.contains(&key[4..14]), "{path}: {said}");
+    }
+}

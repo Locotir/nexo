@@ -14,6 +14,7 @@ pub(super) fn head_of(path: &Path, size: u64) -> Option<Head> {
         Err(e) if size > COUNT_BYTES && e.error_len().is_none() => std::str::from_utf8(&buf[..e.valid_up_to()]).ok()?,
         Err(_) => return None,
     };
+    let text = &*nexo_core::secrets::hide(text);
     let lines = if size > COUNT_BYTES { None } else { Some(text.lines().count()) };
     let mut head = String::new();
     let mut cut_here = lines.is_none_or(|n| n > HEAD_LINES);
@@ -176,6 +177,7 @@ pub(super) fn find_defs(ctx: &Ctx, tree: &Tree, words: &[String]) -> Vec<FoundDe
 /// Lines `line..` of the file at `path`: at most 40 lines and 2 KB, with the numbers of the first and last.
 pub(super) fn excerpt_at(path: &Path, line: usize) -> Option<(usize, usize, String)> {
     let text = std::fs::read_to_string(path).ok()?;
+    let text = nexo_core::secrets::hide(&text);
     let mut out = String::new();
     let mut last = line;
     for (i, l) in text.lines().enumerate().skip(line.saturating_sub(1)).take(EXCERPT_LINES) {

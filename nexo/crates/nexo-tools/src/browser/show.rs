@@ -108,6 +108,9 @@ pub(super) fn show_request(d: &NetDetail) -> String {
     }
     match (&d.body, &d.body_note) {
         (Some(body), note) => {
+            // the word at a cut goes whole: it may be half a key
+            let word = if note.is_some() { nexo_core::secrets::split_word(body.as_bytes()) } else { 0 };
+            let body = &body[..body.len() - word];
             let note = note.as_ref().map(|n| format!(" ({n})")).unwrap_or_default();
             out.push_str(&format!("\nbody{note}:\n{body}"));
         }

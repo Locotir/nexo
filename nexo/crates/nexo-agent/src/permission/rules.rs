@@ -96,6 +96,36 @@ pub fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then_some(host)
 }
 
+/// Which hidden values a call puts back and where (see `nexo_core::secrets`), in words for the person: None for a call
+/// with none, for a tool that only looks at local files, and for an edit that leaves them in the file they are in.
+pub fn hidden_goes(tool: &str, server: Option<&str>, args: &Value, cwd: &Path) -> Option<String> {
+    use nexo_core::secrets;
+    // a look at local files (`grep` for where a key is used) takes the value nowhere
+    let looks = server.is_none() && matches!(tool, "read" | "grep" | "glob" | "ls");
+    if looks || !secrets::acts(tool, server.is_some()) {
+        return None;
+    }
+    let kinds = secrets::kinds(args);
+    if kinds.is_empty() || secrets::stays_in_file(tool, args, cwd) {
+        return None;
+    }
+    let steps = args.get("steps").and_then(Value::as_array).into_iter().flatten();
+    let url = |v: &Value| v.get("url").or(v.get("uri")).and_then(Value::as_str).map(str::to_string);
+    let mut to: Vec<String> =
+        std::iter::once(args).chain(steps).filter_map(url).map(|u| host_of(&u).unwrap_or(u)).collect();
+    to.dedup();
+    let files = nexo_core::tool::call_paths(args);
+    let to = match (server, tool) {
+        (Some(s), _) => format!("the MCP server {s}"),
+        _ if !to.is_empty() => to.join(", "),
+        (_, "browser") => "the page open in the browser".into(),
+        (_, "bash") => "this command".into(),
+        _ if !files.is_empty() => files.join(", "),
+        _ => format!("this `{tool}` call"),
+    };
+    Some(format!("puts a hidden value ({}) into {to}", kinds.join(", ")))
+}
+
 /// A rule with a pattern narrower than "everything" (`read(.env)`, not `read` or `read(**)`).
 pub(super) fn names_a_path(rule: &str) -> bool {
     split_rule(rule).1.map(str::trim).is_some_and(|p| !matches!(p, "" | "*" | "**" | "**/*" | "/**" | "/**/*"))

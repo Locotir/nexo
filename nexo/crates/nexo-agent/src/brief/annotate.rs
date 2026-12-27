@@ -23,7 +23,10 @@ pub(super) fn current(text: &str, file: &Path) -> Option<bool> {
     Some(lines.iter().all(|&(n, shown)| {
         let Some(real) = n.checked_sub(1).and_then(|i| disk.get(i)) else { return false };
         let shown = shown.trim_end();
-        let real = real.trim_end();
+        // a line the model has with a mask in it is compared as it would be shown now
+        let real: &str = real;
+        let masked = if shown.contains("[hidden:") { nexo_core::secrets::hide(real) } else { real.into() };
+        let real = masked.trim_end();
         real == shown || shown.split_once('…').is_some_and(|(a, _)| !a.is_empty() && real.starts_with(a))
     }))
 }

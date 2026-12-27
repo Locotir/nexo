@@ -331,3 +331,17 @@ async fn a_multiline_search_also_windows_a_far_match_in_a_long_line() {
     let out = Grep.run(json!({"pattern": "NEEDLE", "multiline": true}), &c).await;
     assert!(out.content.contains("NEEDLE") && out.content.contains("match at char 901"), "{}", out.content);
 }
+
+#[tokio::test]
+async fn the_window_of_a_long_line_shows_no_half_of_a_key() {
+    nexo_core::secrets::on_for_tests();
+    let key = format!("gh{}{}", "p_", "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2));
+    let d = tempfile::tempdir().unwrap();
+    let c = ToolContext::new(d.path().to_path_buf());
+    for gap in 45..80 {
+        let line = format!("{} {key} {}NEEDLE {}", "a ".repeat(200), "b ".repeat(gap), "c ".repeat(200));
+        std::fs::write(d.path().join("long.txt"), line).unwrap();
+        let out = Grep.run(json!({"pattern": "NEEDLE"}), &c).await.content;
+        assert!(out.contains("NEEDLE") && !out.contains(&key[..12]) && !out.contains(&key[30..]), "{gap}: {out}");
+    }
+}

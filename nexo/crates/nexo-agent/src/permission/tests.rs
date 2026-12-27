@@ -945,3 +945,31 @@ fn a_blanket_browser_rule_still_asks_before_a_key_file_is_opened_or_uploaded() {
     assert_eq!(d(&named, nav(&format!("file:///{}", key.trim_start_matches('/')))), Decision::Allow);
     assert_eq!(d(&named, nav("file:///home/u/.aws/credentials")), Decision::Ask);
 }
+
+#[test]
+fn a_call_with_a_hidden_value_says_which_kind_goes_where() {
+    nexo_core::secrets::on_for_tests();
+    let v = "q7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2);
+    let hidden = nexo_core::secrets::hide(&format!("api_key={v}")).replacen("api_key=", "", 1);
+    let goes = |tool: &str, server: Option<&str>, args: serde_json::Value| {
+        hidden_goes(tool, server, &args, &cwd()).unwrap_or_default()
+    };
+    let into = |to: &str| format!("puts a hidden value (key) into {to}");
+    assert_eq!(goes("web_fetch", None, json!({"url": format!("https://docs.rs/?k={hidden}")})), into("docs.rs"));
+    // saving a capture makes the batch a write: what it types is asked about all the same
+    let steps = json!([{"url": "https://a.b/"}, {"value": hidden}, {"action": "capture_save", "path": "c.har"}]);
+    assert_eq!(goes("browser", None, json!({"action": "batch", "steps": steps})), into("a.b"));
+    assert_eq!(goes("browser", None, json!({"action": "fill", "value": hidden})), into("the page open in the browser"));
+    assert_eq!(goes("mcp__notes__add", Some("notes"), json!({ "q": hidden })), into("the MCP server notes"));
+    assert_eq!(
+        goes("bash", None, json!({"command": format!("gh issue create --body {hidden}")})),
+        into("this command")
+    );
+    assert_eq!(goes("write", None, json!({"path": "log.md", "content": hidden})), into("log.md"));
+    // looking for where a key is used takes it nowhere; a server's tool of that name may
+    assert_eq!(goes("grep", None, json!({ "pattern": hidden })), "");
+    assert_eq!(goes("grep", Some("files"), json!({ "pattern": hidden })), into("the MCP server files"));
+    // nothing hidden, or a tool that keeps the mask as it is
+    assert_eq!(goes("bash", None, json!({"command": "ls"})), "");
+    assert_eq!(goes("task", None, json!({ "prompt": hidden })), "");
+}

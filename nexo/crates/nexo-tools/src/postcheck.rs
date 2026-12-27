@@ -267,6 +267,8 @@ fn render(
     output: &str,
     repeat: bool,
 ) -> String {
+    // before the output is cut and before the report is kept for the next request
+    let output = &*nexo_core::secrets::hide(output);
     let code = match (exit, timed_out) {
         (Some(c), _) => c.to_string(),
         (None, true) => format!("killed at the {} s cap", cap.as_secs()),

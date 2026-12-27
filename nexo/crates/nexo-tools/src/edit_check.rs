@@ -46,7 +46,12 @@ pub async fn report(file: &Path) -> String {
     report_within(file, LIMIT).await
 }
 
+/// What the checkers say of `file`; they may quote its text, so its keys are masked.
 pub(crate) async fn report_within(file: &Path, limit: Duration) -> String {
+    nexo_core::secrets::hide(&said_within(file, limit).await).into_owned()
+}
+
+async fn said_within(file: &Path, limit: Duration) -> String {
     if crate::data_check::is_data(file) {
         return crate::data_check::report(file);
     }
@@ -311,6 +316,18 @@ mod tests {
         assert_eq!(slashed("src\\a\\lib.rs:2:5: error[E0308]: x\\y"), "src/a/lib.rs:2:5: error[E0308]: x\\y");
         assert_eq!(slashed("src\\a.ts(3,4): error TS1: m"), "src/a.ts(3,4): error TS1: m");
         assert_eq!(slashed("no position"), "no position");
+    }
+
+    #[tokio::test]
+    async fn a_key_the_compiler_quotes_is_hidden() {
+        if !program_ok("cargo") {
+            return;
+        }
+        nexo_core::secrets::on_for_tests();
+        let key = format!("gh{}{}", "p_", "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2));
+        let (_d, f) = crate_with(&format!("compile_error!(\"{key} is not valid\");\n"));
+        let r = report_within(&f, Duration::from_secs(120)).await;
+        assert!(r.contains("is not valid") && r.contains("[hidden:github-") && !r.contains(&key), "{r}");
     }
 
     #[tokio::test]

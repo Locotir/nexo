@@ -585,6 +585,10 @@ fn a_request_is_shown_with_its_headers_timing_and_body() {
     assert!(text.ends_with("body:\n{\"ok\":true}"), "{text}");
     let cut = NetDetail { body_note: Some("cut: 8000 of 9000 characters".into()), ..d.clone() };
     assert!(show_request(&cut).contains("body (cut: 8000 of 9000 characters):"));
+    nexo_core::secrets::on_for_tests();
+    let half = NetDetail { body: Some("one half-of-a-key".into()), ..cut.clone() };
+    let said = show_request(&half);
+    assert!(said.contains("one ") && !said.contains("half-of-a-key"), "{said}");
     let none = NetDetail { body: None, body_note: Some("binary (image/png, about 3 bytes)".into()), ..d };
     assert!(show_request(&none).ends_with("body: binary (image/png, about 3 bytes)"));
     assert_eq!(show_network(&[NetEntry::sample(3)]), "3 POST 201 https://a.b/api");

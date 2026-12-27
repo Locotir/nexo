@@ -228,6 +228,7 @@ status_line = ["model", "effort", "dir", "branch", "mode", "context", "curator",
 edit_diagnostics = true             # after edit and write, add the compiler errors of the changed file (Rust, TypeScript, Python, Go) to the result; false: off
 post_write_check = true            # after a step that changed source files, run the project test command (cargo test -q, npm test -s, pytest -q -x, go test ./...) once and add its result to the last changing call; false: off
 post_write_check_secs = 45         # seconds before that check is killed; a command that ran over is not run again by it
+# hide_secrets = true               # keys and passwords that tools print reach the model and the saved session as [hidden:…]; a call that would use one asks first; default false
 # bin = true                        # the bin tool: read a compiled program (ELF, PE, Mach-O, wasm) as bytes, never run; false: not offered
 
 [compat]

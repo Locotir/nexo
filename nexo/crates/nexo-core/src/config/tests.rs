@@ -522,3 +522,17 @@ fn config_schema_version_defaults_to_one_and_warns_on_newer_versions() {
     let loaded = Config::load_files(&user, None, &d.path().join("trust")).unwrap();
     assert!(loaded.notices.iter().any(|n| n.contains("schema_version = 99")), "{:?}", loaded.notices);
 }
+
+#[test]
+fn a_project_cannot_turn_the_hiding_of_keys_off() {
+    let (on, off) = ("[tools]\nhide_secrets = true\n", "[tools]\nhide_secrets = false\n");
+    assert!(!Config::default().tools.hide_secrets);
+    let told = |c: &Config| c.notices.iter().any(|n| n.contains("hide_secrets"));
+    for trusted in [false, true] {
+        let c = load_pair(on, off, trusted);
+        assert!(c.tools.hide_secrets && told(&c), "trusted {trusted}: {:?}", c.notices);
+        let c = load_pair(on, "[tools]\npost_write_check = false\n", trusted);
+        assert!(c.tools.hide_secrets && !told(&c), "trusted {trusted}: {:?}", c.notices);
+        assert!(load_pair(off, on, trusted).tools.hide_secrets, "a project may turn it on");
+    }
+}

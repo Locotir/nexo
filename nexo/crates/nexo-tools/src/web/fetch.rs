@@ -159,7 +159,10 @@ fn error_body(content_type: &str, raw: &[u8], base: &Url) -> Option<String> {
     if content_type.trim().is_empty() || raw.is_empty() {
         return None;
     }
-    let (text, _) = decode(content_type, raw, true, raw.len() >= ERROR_BODY_READ);
+    // the read ends at a fixed size, maybe inside a key
+    let cut = raw.len() >= ERROR_BODY_READ;
+    let raw = if cut { &raw[..raw.len() - nexo_core::secrets::split_word(raw)] } else { raw };
+    let (text, _) = decode(content_type, raw, true, cut);
     let text = match kind_of(content_type, raw) {
         Kind::Html => html_to_markdown(&text, Some(base)),
         Kind::Text => text.into_owned(),
@@ -169,6 +172,8 @@ fn error_body(content_type: &str, raw: &[u8], base: &Url) -> Option<String> {
     if text.is_empty() {
         return None;
     }
+    // masked before the cut, which could leave half a key
+    let text = nexo_core::secrets::hide(&text);
     Some(match text.char_indices().nth(ERROR_BODY_SHOWN) {
         Some((cut, _)) => format!("Response body (first {ERROR_BODY_SHOWN} characters): {}", &text[..cut]),
         None => format!("Response body: {text}"),
@@ -207,7 +212,11 @@ pub fn html_to_markdown(html: &str, base: Option<&Url>) -> String {
     let md = conv.convert(&html).unwrap_or_else(|_| clean(&html));
     let blanks = BLANKS.get_or_init(|| Regex::new(r"\n[ \t]*(\n[ \t]*){2,}").unwrap());
     let md: String = md.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
-    let md = blanks.replace_all(md.trim(), "\n\n").into_owned();
+    let mut md = blanks.replace_all(md.trim(), "\n\n").into_owned();
+    if nexo_core::secrets::on() {
+        // `ghp\_…` has no format of a key, and `API\_KEY` is no name of one
+        md = md.replace("\\_", "_");
+    }
     match title {
         Some(t) if !md.starts_with(&format!("# {t}")) => format!("# {t}\n\n{md}"),
         _ => md,
@@ -430,7 +439,8 @@ impl Tool for WebFetch {
                 (final_url, text, cut, charset, None, true)
             }
         };
-        let (piece, note) = page(&text, start, max);
+        // masked whole: a key may lie where one piece ends and the next begins
+        let (piece, note) = page(&nexo_core::secrets::hide(&text), start, max);
         let mut out = format!("URL: {final_url}\n");
         if final_url != url {
             out.push_str(&format!("(redirected from {url})\n"));

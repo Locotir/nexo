@@ -734,6 +734,13 @@ async fn lines_are_decoded_lossily_and_cut_to_a_bound() {
     read_lines(&s[..], tx).await;
     let l = rx.recv().await.unwrap();
     assert!(!l.contains('\u{fffd}') && l.contains("bytes of this line cut"), "{}", &l[LINE_BYTES - 4..]);
+    // nor is a word while keys are hidden: it could be half of one
+    nexo_core::secrets::on_for_tests();
+    let mut s = vec![b' '; LINE_BYTES - 9];
+    s.extend_from_slice(b"halfword-and-more\n");
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    read_lines(&s[..], tx).await;
+    assert_eq!(rx.recv().await.unwrap().trim_start(), "… [17 bytes of this line cut]");
 }
 
 #[cfg(unix)]
@@ -1356,4 +1363,15 @@ async fn a_working_folder_that_is_not_a_folder_is_not_called_missing() {
             assert!(!out.content.contains("does not exist") && !out.content.contains("did not run"), "{}", out.content);
         }
     }
+}
+
+#[test]
+fn a_selected_error_line_is_not_cut_inside_a_key() {
+    nexo_core::secrets::on_for_tests();
+    let key = format!("gh{}{}", "p_", "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2));
+    let mut c = Capture::new();
+    c.push("one … [9 bytes of this line cut]");
+    c.push(&format!("error: {} {key}", "a".repeat(475)));
+    let said = c.highlights();
+    assert!(said.contains("error: aaa") && !said.contains(&key[..12]), "{said}");
 }

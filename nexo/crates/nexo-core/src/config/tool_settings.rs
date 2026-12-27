@@ -28,6 +28,10 @@ pub struct ToolsConfig {
     /// or `symbol`, return its outline (symbols and line ranges) first when substantially shorter than the file
     /// (0 disables outline-first reads).
     pub outline_over_lines: u32,
+    /// Keys, tokens and passwords in what tools print and in attached files reach the model, the screen and the
+    /// saved session as a mask; a call written with the mask runs with the value once the person agrees (see
+    /// `crate::secrets`). Off by default; a project's file cannot turn it off.
+    pub hide_secrets: bool,
 }
 
 impl Default for ToolsConfig {
@@ -40,6 +44,7 @@ impl Default for ToolsConfig {
             bin: true,
             filter_test_output: true,
             outline_over_lines: 500,
+            hide_secrets: false,
         }
     }
 }

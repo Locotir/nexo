@@ -50,7 +50,7 @@ use rules::{names_a_path, uploaded_folders};
 use suggest::is_flag;
 
 pub use paths::is_sensitive;
-pub use rules::{host_of, rule_matches, rule_matches_as, target_of};
+pub use rules::{hidden_goes, host_of, rule_matches, rule_matches_as, target_of};
 pub use suggest::{flag_words, persist_rule, suggested_rules, with_flags};
 
 /// Tools that read by running the project's own code (a language server or compiler runs its build

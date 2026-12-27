@@ -134,3 +134,21 @@ fn findings_parse_and_decide_the_exit() {
     assert!(parse_findings("no json here").is_err());
     assert!(!has_high(&parse_findings("{\"findings\":[]}").unwrap()));
 }
+
+#[test]
+fn no_prompt_of_git_facts_holds_a_key() {
+    nexo_core::secrets::on_for_tests();
+    let key = format!("gh{}{}", "p_", "a7Kd9Qx2Lm4Zr8Tb6Wn3".repeat(2));
+    let d = repo();
+    run(d.path(), &["checkout", "-q", "-b", "topic"]);
+    std::fs::write(d.path().join("a.txt"), format!("one\nuse {key}\n")).unwrap();
+    let clean = |p: String| assert!(p.contains("[hidden:github-") && !p.contains(&key), "{p}");
+    clean(commit_prompt(d.path(), None).unwrap());
+    clean(review_prompt(d.path(), &Target::Default).unwrap());
+    clean(review_prompt_json(d.path(), &Target::Default).unwrap());
+    // a diff over the cap is cut to pieces: the mask comes first
+    std::fs::write(d.path().join("a.txt"), format!("one\nuse {key}\n{}", "line\n".repeat(DIFF_CAP / 4))).unwrap();
+    assert!(!review_prompt(d.path(), &Target::Default).unwrap().contains(&key));
+    run(d.path(), &["commit", "-qam", &format!("fix: drop {key}")]);
+    clean(pr_prompt(d.path(), None, "true").unwrap());
+}

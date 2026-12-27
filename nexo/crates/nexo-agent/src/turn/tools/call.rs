@@ -145,11 +145,23 @@ pub(super) async fn run_call(
                 }
             }
             emit(events, AgentEvent::ToolStart { id: id.into() });
+            // the call as it runs: the masks the model wrote are the values again (see `nexo_core::secrets`)
+            let real = match nexo_core::secrets::reveal(name, tool.server().is_some(), args) {
+                Ok(real) => real,
+                Err(why) => {
+                    let out = ToolOutput::error(why);
+                    emit(events, AgentEvent::ToolDone { id: id.into(), output: out.clone(), elapsed_ms: 0 });
+                    return (result(&out), false);
+                }
+            };
+            let carried = nexo_core::secrets::Carried::of(args);
             let (ptx, mut prx) = tokio::sync::mpsc::unbounded_channel::<ToolProgress>();
             let fwd_events = events.clone();
+            let mut masks = nexo_core::secrets::Lines::new(carried.clone());
             let forwarder = tokio::spawn(async move {
                 while let Some(p) = prx.recv().await {
-                    emit(&fwd_events, AgentEvent::ToolProgress { id: p.call_id, line: p.line });
+                    let line = masks.hide(&p.line);
+                    emit(&fwd_events, AgentEvent::ToolProgress { id: p.call_id, line });
                 }
             });
             // the rules as they stand now, for a tool that is led somewhere it was not asked about
@@ -229,12 +241,13 @@ pub(super) async fn run_call(
             } else if let Some(recorded) = repeated_check(state, name, args, cwd).await {
                 recorded
             } else {
+                let run = nexo_core::secrets::within(carried.clone(), tool.run(real.into_owned(), &ctx));
                 if tool.handles_cancel() {
                     // it ends itself, with its cleanup done (a sub-agent's worktree)
-                    tool.run(args.clone(), &ctx).await
+                    run.await
                 } else {
                     tokio::select! {
-                        o = tool.run(args.clone(), &ctx) => o,
+                        o = run => o,
                         _ = cancel.cancelled() => ToolOutput::error("interrupted by the person"),
                     }
                 }
@@ -290,22 +303,40 @@ pub(super) async fn run_call(
                 }
                 _ => None,
             };
+            // the screen, the session and the model get the masks; what is told of the file's lines needs its own text
+            let raw = nexo_core::secrets::on().then(|| out.clone());
+            let mut out = out;
+            carried.hide_output(name, &mut out);
+            let hidden = nexo_core::secrets::has_mask(&out.content);
+            if hidden {
+                let mut st = state.lock().await;
+                // once a request: a value shown only once by its service would be lost with this process
+                if st.noticed.insert("hidden value".into()) {
+                    notice(
+                        events,
+                        Level::Info,
+                        "a key or password was hidden from the model. To see it, type `!` and its mask ([hidden:…]); \
+                         nexo keeps it only until it closes",
+                    );
+                }
+            }
             let mut chained: Option<String> = None;
             let mut dedup_note: Option<String> = None;
             let seen = {
                 let mut st = state.lock().await;
                 st.session.hold_output(id, &out);
                 saving(&mut st);
+                let own = raw.as_ref().unwrap_or(&out);
                 let res = match (name, &file) {
                     ("read", Some((path, p))) if !out.is_error => {
                         let offset = args.get("offset").and_then(Value::as_u64);
                         let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(READ_LIMIT);
                         let symbol = args.get("symbol").is_some();
-                        st.reads.after_read_result(path, p, offset, limit, symbol, id, &out)
+                        st.reads.after_read_result(path, p, offset, limit, symbol, id, own)
                     }
                     ("bash", Some((path, p))) if !out.is_error => {
                         let span = args.get("command").and_then(Value::as_str).and_then(crate::reads::shell_print);
-                        let printed = crate::reads::printed(&out);
+                        let printed = crate::reads::printed(own);
                         span.and_then(|(_, span)| st.reads.after_lines(path, p, span, id, printed))
                     }
                     ("edit" | "write", _) if !out.is_error => {
@@ -322,13 +353,13 @@ pub(super) async fn run_call(
                         let offset = args.get("offset").and_then(Value::as_u64);
                         let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(READ_LIMIT);
                         let paths = nexo_core::tool::call_paths(args);
-                        chained = st.reads.after_paths(cwd, &paths, offset, limit, &out.content, id);
+                        chained = st.reads.after_paths(cwd, &paths, offset, limit, &own.content, id);
                         None
                     }
                     ("bash", None) => {
                         // several commands chained: the prints among them are checked one by one
                         if let Some(cmd) = args.get("command").and_then(Value::as_str) {
-                            chained = st.reads.after_chain(cwd, cmd, &out.content, id);
+                            chained = st.reads.after_chain(cwd, cmd, &own.content, id);
                         }
                         None
                     }
@@ -388,7 +419,7 @@ pub(super) async fn run_call(
             }
             // the person sees the lines; the model, which has them, a note
             let out = match chained {
-                Some(content) => ToolOutput { content, ..out },
+                Some(content) => ToolOutput { content: carried.hide(&content).into_owned(), ..out },
                 None => out,
             };
             let was_dedup = seen.is_some() || dedup_note.is_some();
@@ -412,6 +443,9 @@ pub(super) async fn run_call(
                 {
                     sent.content = capped;
                 }
+            }
+            if hidden && !was_dedup {
+                sent.content = format!("{}\n\n{}", sent.content, nexo_core::secrets::NOTE);
             }
             if let Some(report) = todo_report {
                 sent.content = format!("{}\n\n{report}", sent.content);

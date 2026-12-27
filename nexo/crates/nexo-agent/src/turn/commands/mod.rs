@@ -418,8 +418,19 @@ pub(super) async fn clear(state: &Shared) {
     mail_sync(&st);
 }
 
-/// A `!` command: run outside the model's view, its output shown.
-pub(super) fn run_shell(cwd: PathBuf, command: String, events: EventTx) {
+/// A `!` command: run outside the model's view, its output shown. A mask alone shows the value it stands for, and one
+/// in a command is its value there.
+pub(super) fn run_shell(cwd: PathBuf, typed: String, events: EventTx) {
+    use nexo_core::secrets::Typed;
+    let command = match nexo_core::secrets::typed(&typed) {
+        Typed::Run(c) => c,
+        Typed::Show(output) => {
+            return emit(&events, AgentEvent::ShellOutput { command: typed, output, exit_code: Some(0) });
+        }
+        Typed::No(output) => {
+            return emit(&events, AgentEvent::ShellOutput { command: typed, output, exit_code: None });
+        }
+    };
     tokio::spawn(async move {
         let shell = nexo_core::shell::shell();
         let run =
@@ -447,7 +458,7 @@ pub(super) fn run_shell(cwd: PathBuf, command: String, events: EventTx) {
         } else {
             output
         };
-        emit(&events, AgentEvent::ShellOutput { command, output, exit_code });
+        emit(&events, AgentEvent::ShellOutput { command: typed, output, exit_code });
     });
 }
 
