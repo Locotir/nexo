@@ -213,6 +213,9 @@ impl Config {
             }
         }
         cfg.notices.extend(unread);
+        for p in cfg.providers.values_mut() {
+            p.normalize_fast_settings();
+        }
         Ok(cfg)
     }
 

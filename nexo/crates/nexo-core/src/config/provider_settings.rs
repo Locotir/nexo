@@ -50,7 +50,7 @@ pub struct ProviderConfig {
     #[serde(skip)]
     pub multi_agent_effort: BTreeMap<String, String>,
     /// Live /effort selection. A removal during this session must not silently change a request.
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub requested_effort: BTreeMap<String, String>,
     /// The reasoning level chosen per model (`/effort`); it wins over `agent.reasoning`.
     pub effort: BTreeMap<String, String>,
@@ -59,6 +59,35 @@ pub struct ProviderConfig {
     pub model_overrides: BTreeMap<String, ModelOverride>,
     /// Settings a protocol may read (`api_version`, `bearer`, `cache`, ...), the `[providers.name.extra]` table; the README lists them.
     pub extra: BTreeMap<String, toml::Value>,
+}
+
+impl ProviderConfig {
+    /// Copy settings saved under old Codex fast aliases to the base when it has no setting.
+    pub fn normalize_fast_settings(&mut self) {
+        fn copy<T: Clone>(map: &mut BTreeMap<String, T>, aliases: &[(String, String)]) {
+            for (old, base) in aliases {
+                if let Some(value) = map.get(old).cloned() {
+                    map.entry(base.clone()).or_insert(value);
+                }
+            }
+        }
+        let aliases: Vec<_> = self
+            .effort
+            .keys()
+            .chain(self.efforts.keys())
+            .chain(self.requested_effort.keys())
+            .chain(self.pricing.keys())
+            .chain(self.context_window.keys())
+            .chain(self.max_output.keys())
+            .filter_map(|name| crate::fast::option_base(self, name).map(|base| (name.clone(), base.to_string())))
+            .collect();
+        copy(&mut self.effort, &aliases);
+        copy(&mut self.efforts, &aliases);
+        copy(&mut self.requested_effort, &aliases);
+        copy(&mut self.pricing, &aliases);
+        copy(&mut self.context_window, &aliases);
+        copy(&mut self.max_output, &aliases);
+    }
 }
 
 /// Per-model capability overrides configured by the user under `[providers.<name>.model_overrides.<model>]`.
@@ -317,5 +346,44 @@ impl<'de> Deserialize<'de> for OnLimit {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<OnLimit, D::Error> {
         let s = String::deserialize(d)?;
         Ok(if s.trim().eq_ignore_ascii_case("ask") { OnLimit::Ask } else { OnLimit::Checkpoint })
+    }
+}
+
+#[cfg(test)]
+mod fast_settings_tests {
+    use super::*;
+    #[test]
+    fn old_fast_settings_fill_only_missing_base_settings() {
+        let mut p: ProviderConfig = toml::from_str(
+            r#"
+            login = "codex"
+            [effort]
+            "m-fast" = "high"
+            [efforts]
+            "m-fast" = ["low", "high"]
+            [requested_effort]
+            "m-fast" = "low"
+            [context_window]
+            "m-fast" = 123
+            [max_output]
+            "m-fast" = 42
+            m = 99
+            [pricing."m-fast"]
+            input = 1.0
+            output = 2.0
+        "#,
+        )
+        .unwrap();
+        let mut other = p.clone();
+        other.login = None;
+        other.normalize_fast_settings();
+        assert!(!other.effort.contains_key("m"));
+        p.normalize_fast_settings();
+        assert_eq!(p.effort["m"], "high");
+        assert_eq!(p.efforts["m"], ["low", "high"]);
+        assert_eq!(p.requested_effort["m"], "low");
+        assert_eq!(p.context_window["m"], 123);
+        assert_eq!(p.max_output["m"], 99);
+        assert_eq!(p.pricing["m"], p.pricing["m-fast"]);
     }
 }

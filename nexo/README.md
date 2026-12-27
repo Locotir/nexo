@@ -637,7 +637,8 @@ send_reasoning = true
 
 ### Setting up a model: `/model`
 
-`/model` lists the models already configured (Enter switches to one) and every
+`/model` puts the provider's own cached list first. For ChatGPT it uses the built-in list only
+when no list has ever been fetched for that route. It also lists every
 provider to set up, with the local servers found running on this machine
 (Ollama on 11434, LM Studio on 1234, vLLM on 8000, llama.cpp on 8080) marked
 `● running` and moved up. Setting one up is five steps, each checked by asking
@@ -669,8 +670,8 @@ or `--prompt-file FILE` reads the task from stdin or a file.
 
 **Fast.** `/fast` switches to the model's fast version on the same provider and back (the same name plus
 `-fast`, `_fast`, `-highspeed`, `-ultraspeed` or `-turbo`, looked up in the configured models and the provider's
-list). Where speed is a request option, it sets that: ChatGPT (`codex`) and the OpenAI API send
-`service_tier: "priority"`. ChatGPT has no model called `NAME-fast`: such a name, which earlier versions listed, means
+list). Where speed is a request option, it sets that. ChatGPT (`codex`) follows the tier in its
+model list; when details are unknown it uses `service_tier: "priority"`, as does the OpenAI API. ChatGPT has no model called `NAME-fast`: such a name, which earlier versions listed, means
 the model NAME with this option on. With no fast version it says so and changes nothing. `⚡` shows while it is on; like
 `/model NAME`, it applies to this session only.
 

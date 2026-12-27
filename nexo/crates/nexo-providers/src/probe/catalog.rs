@@ -76,6 +76,13 @@ pub fn codex_models(body: &Value) -> Vec<ModelInfo> {
                         max_output: u32_of(&m["max_output_tokens"]).or_else(|| u32_of(&m["max_completion_tokens"])),
                         reasoning: !efforts.is_empty(),
                         efforts_known,
+                        tiers_known: m["service_tiers"].is_array(),
+                        fast_tier: m["service_tiers"].as_array().and_then(|tiers| {
+                            tiers.iter().find_map(|tier| {
+                                tier["name"].as_str().filter(|name| name.eq_ignore_ascii_case("fast"))?;
+                                tier["id"].as_str().filter(|id| !id.is_empty()).map(String::from)
+                            })
+                        }),
                         multi_agent_effort: m["multi_agent_reasoning_effort"].as_str().map(String::from),
                         default_effort: m["default_reasoning_level"].as_str().map(String::from),
                         efforts,

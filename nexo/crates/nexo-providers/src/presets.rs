@@ -24,7 +24,7 @@ fn listed() -> impl Iterator<Item = &'static Preset> {
     labs::LABS.iter().chain(hosts::HOSTS)
 }
 
-/// The models a ChatGPT subscription serves through Codex.
+/// Last resort for Codex, only when no provider list has ever been cached for the route.
 const CODEX_MODELS: &[&str] = &[
     "gpt-6.1-sol",
     "gpt-6.1-terra",

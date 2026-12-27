@@ -352,8 +352,12 @@ pub(super) async fn set_effort(state: &Shared, effort: Option<String>) {
 /// the fast twin of one the provider lists.
 pub(super) fn fast_on(st: &State) -> bool {
     let (provider, cfg, model) = st.target.get();
-    if st.fast && fast::option(&cfg).is_some() {
+    let detail = nexo_providers::modellist::Snapshot::load().detail(&provider, &cfg, &model);
+    if st.fast && fast::model_option(&cfg, detail.as_ref()).is_some() {
         return true;
+    }
+    if cfg.login.as_deref() == Some("codex") {
+        return false;
     }
     let live = st.live.iter().filter(|(p, _)| *p == provider).flat_map(|(_, l)| l.iter());
     matches!(fast::twin(&model, cfg.models.iter().chain(live).map(String::as_str)), Twin::Base(_))
@@ -372,12 +376,21 @@ pub(super) async fn set_fast(state: &Shared, on: Option<bool>) {
         let (p, c, m) = st.target.get();
         (p, c, m, st.client.clone(), st.events.clone())
     };
-    let option = fast::option(&cfg);
+    let detail = nexo_providers::modellist::Snapshot::load().detail(&provider, &cfg, &model);
+    let option = fast::model_option(&cfg, detail.as_ref());
+    if cfg.login.as_deref() == Some("codex") && option.is_none() {
+        notice(&events, Level::Info, format!("No fast mode for {model} on {provider}."));
+        return;
+    }
     let listed = |st: &State| -> Vec<String> {
         let live = st.live.iter().filter(|(p, _)| *p == provider).flat_map(|(_, l)| l.iter().cloned());
         cfg.models.iter().cloned().chain(live).collect()
     };
-    let mut found = fast::twin(&model, listed(&*state.lock().await).iter().map(String::as_str));
+    let mut found = if cfg.login.as_deref() == Some("codex") {
+        Twin::None
+    } else {
+        fast::twin(&model, listed(&*state.lock().await).iter().map(String::as_str))
+    };
     if found == Twin::None && option.is_none() {
         // the models the provider offers now may hold the twin the configuration does not
         if let Ok(Ok(list)) = tokio::time::timeout(Duration::from_secs(8), client.list_models(&cfg)).await {

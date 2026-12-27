@@ -271,3 +271,38 @@ async fn a_saved_name_made_up_for_the_fast_option_opens_the_model_with_it() {
     r.stop().await;
     asked_fast(&client);
 }
+
+#[tokio::test]
+async fn managed_policy_denies_fast_alias_and_keeps_resume_fallback() {
+    let d = test_tmpdir().unwrap();
+    let id = session_on_m2(d.path()).await;
+    let mut cfg = config(PermissionMode::Ask);
+    let mut policy = nexo_core::managed::ManagedPolicy::default();
+    policy.models.deny = vec!["gpt-x".into(), "m2".into()];
+    cfg.managed = Some(Arc::new(policy));
+    let mut codex = ProviderConfig::new("mock", "http://codex", None);
+    codex.login = Some("codex".into());
+    cfg.providers.insert("codex".into(), codex);
+    data_dir();
+    let (_handle, ends) = channels();
+    let setup = AgentSetup {
+        config: cfg.clone(),
+        cwd: d.path().to_path_buf(),
+        provider: "codex".into(),
+        model: "gpt-x-fast".into(),
+        tools: tools(),
+        client: Scripted::new(vec![]),
+        resume: None,
+        gate: None,
+        mail: None,
+        mcp: None,
+        model_pinned: true,
+    };
+    assert!(nexo_agent::run(ends, setup).await.is_err());
+    let mut resumed = start(Scripted::new(vec![]), cfg, Some(id), d.path()).await;
+    ready_id(&mut resumed).await;
+    let evs = startup_events(&mut resumed).await;
+    assert!(evs.iter().any(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("not available now"))));
+    assert!(!evs.iter().any(|e| matches!(e, AgentEvent::ModelChanged { model, .. } if model == "m2")));
+    resumed.stop().await;
+}

@@ -60,7 +60,8 @@ fn usable(cfg: &ProviderConfig, level: &str) -> bool {
 }
 
 /// The family fallback is used only without an account/model record, only for a documented model
-/// family on its own route. An id like `gpt-custom` at a proxy must not inherit OpenAI's ladder.
+/// family on its own route. The GPT table is a last resort when no list was fetched for the route.
+/// An id like `gpt-custom` at a proxy must not inherit OpenAI's ladder.
 fn offline(cfg: &ProviderConfig, model: &str) -> Option<Vec<String>> {
     if host(cfg, "api.x.ai") {
         return crate::probe::xai_levels(model).filter(|_| !model.contains("non-reasoning"));

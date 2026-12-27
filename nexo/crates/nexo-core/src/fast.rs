@@ -3,7 +3,7 @@
 //! an option of the request (`service_tier`), which [`option`] names for the providers where that
 //! is known.
 
-use crate::ProviderConfig;
+use crate::{ModelInfo, ProviderConfig};
 
 /// The suffixes of a fast twin, best first: with several twins listed, the earliest wins.
 const SUFFIXES: &[&str] = &["-fast", "_fast", "-highspeed", "-ultraspeed", "-turbo"];
@@ -68,6 +68,17 @@ pub fn option(cfg: &ProviderConfig) -> Option<(&'static str, &'static str)> {
     let openai = cfg.base_url.trim_end_matches('/').starts_with("https://api.openai.com/")
         && matches!(cfg.protocol.as_str(), "openai-responses" | "openai-chat");
     (cfg.login.as_deref() == Some("codex") || openai).then_some(("service_tier", "priority"))
+}
+
+/// The fast request option for this model. Old ID-only caches retain the historical default.
+pub fn model_option<'a>(cfg: &ProviderConfig, detail: Option<&'a ModelInfo>) -> Option<(&'static str, &'a str)> {
+    let (key, fallback) = option(cfg)?;
+    if cfg.login.as_deref() == Some("codex") {
+        if let Some(d) = detail.filter(|d| d.tiers_known || d.efforts_known || !d.efforts.is_empty()) {
+            return d.fast_tier.as_deref().map(|tier| (key, tier));
+        }
+    }
+    Some((key, fallback))
 }
 
 /// The model behind a name like `gpt-6-astra-fast` of the ChatGPT subscription. Its server knows no such name: earlier
@@ -161,5 +172,24 @@ mod tests {
         );
         assert_eq!(option(&ProviderConfig::new("openai-chat", "https://api.deepseek.com/v1", None)), None);
         assert_eq!(option(&ProviderConfig::new("anthropic", "https://api.openai.com/v1", None)), None);
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    #[test]
+    fn tier_decision_preserves_old_caches_and_obeys_explicit_lists() {
+        let mut cfg = ProviderConfig::default();
+        cfg.login = Some("codex".into());
+        let old: ModelInfo = serde_json::from_str(r#"{"id":"m"}"#).unwrap();
+        assert_eq!(model_option(&cfg, Some(&old)), Some(("service_tier", "priority")));
+        let none = ModelInfo { id: "m".into(), tiers_known: true, ..Default::default() };
+        assert_eq!(model_option(&cfg, Some(&none)), None);
+        let efforts = ModelInfo { efforts_known: true, ..Default::default() };
+        assert_eq!(model_option(&cfg, Some(&efforts)), None);
+        let fast = ModelInfo { fast_tier: Some("quick".into()), tiers_known: true, ..Default::default() };
+        assert_eq!(model_option(&cfg, Some(&fast)), Some(("service_tier", "quick")));
     }
 }

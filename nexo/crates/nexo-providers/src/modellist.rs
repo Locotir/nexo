@@ -196,13 +196,35 @@ impl Snapshot {
         })
     }
 
+    /// Replace only a preset default that the cached provider list no longer offers.
+    pub fn pick_default(&self, cfg: &Config, name: &str, model: &str) -> Option<String> {
+        let p = cfg.providers.get(name)?;
+        let explicit = cfg.explicit_providers.as_ref()?;
+        if cfg.model.is_some() && cfg.provider.as_deref() == Some(name)
+            || explicit.get(name).and_then(|p| p.default_model.as_deref()).is_some()
+            || p.default_model.as_deref() != Some(model)
+        {
+            return None;
+        }
+        let ids = self.ids(name, p);
+        if ids.iter().any(|id| id == model) {
+            return None;
+        }
+        ids.first().cloned()
+    }
+
     pub fn detail(&self, name: &str, cfg: &ProviderConfig, model: &str) -> Option<ModelInfo> {
-        self.models(name, cfg).iter().find(|m| m.id == model).cloned().or_else(|| {
-            self.ids(name, cfg)
-                .iter()
-                .any(|id| id == model)
-                .then(|| ModelInfo { id: model.into(), ..Default::default() })
-        })
+        self.models(name, cfg)
+            .iter()
+            .find(|m| m.id == model)
+            .cloned()
+            .or_else(|| {
+                self.ids(name, cfg)
+                    .iter()
+                    .any(|id| id == model)
+                    .then(|| ModelInfo { id: model.into(), ..Default::default() })
+            })
+            .or_else(|| (!self.ids(name, cfg).is_empty()).then(|| ModelInfo { id: model.into(), ..Default::default() }))
     }
 }
 
@@ -447,6 +469,10 @@ fn replace(store: &mut Store, name: &str, cfg: &ProviderConfig, mut models: Vec<
                     m.display.clone_from(&previous.display);
                 }
             }
+            if !m.tiers_known && !m.efforts_known && m.efforts.is_empty() {
+                m.tiers_known = previous.tiers_known;
+                m.fast_tier.clone_from(&previous.fast_tier);
+            }
             let prev_has_efforts = previous.efforts_known || !previous.efforts.is_empty();
             let placeholder_none = m.efforts.len() == 1 && m.efforts[0] == "none" && previous.efforts.len() > 1;
             if prev_has_efforts && ((!m.efforts_known && m.efforts.is_empty()) || placeholder_none) {
@@ -501,6 +527,43 @@ mod tests {
         off.models = vec!["off-model".into()];
         c.providers.insert("zzz-no-key".into(), off);
         c
+    }
+
+    #[test]
+    fn stale_list_wins_over_preset_default_and_offline_efforts() {
+        let mut cfg = Config::default();
+        let mut p = ProviderConfig::new("openai-responses", "https://chatgpt.com/backend-api/codex", None);
+        p.login = Some("codex".into());
+        p.default_model = Some("gpt-6-astra".into());
+        p.models = vec!["gpt-6-astra".into()];
+        cfg.providers.insert("codex".into(), p.clone());
+        cfg.explicit_providers = Some(Default::default());
+        let mut store = Store::default();
+        replace(&mut store, "codex", &p, vec![ModelInfo { id: "new".into(), ..Default::default() }]);
+        store.providers.get_mut("codex").unwrap().at = 1;
+        let snap = Snapshot(store);
+        assert_eq!(snap.pick_default(&cfg, "codex", "gpt-6-astra").as_deref(), Some("new"));
+        let detail = snap.detail("codex", &p, "gpt-6-astra");
+        assert_eq!(crate::efforts::resolve(&p, "gpt-6-astra", detail.as_ref()).levels, Some(vec![]));
+        cfg.explicit_providers.as_mut().unwrap().insert("codex".into(), p.clone());
+        assert_eq!(snap.pick_default(&cfg, "codex", "gpt-6-astra"), None);
+        cfg.explicit_providers = Some(Default::default());
+        cfg.provider = Some("codex".into());
+        cfg.model = Some("gpt-6-astra".into());
+        assert_eq!(snap.pick_default(&cfg, "codex", "gpt-6-astra"), None);
+    }
+
+    #[test]
+    fn fast_tiers_survive_id_only_refresh_but_not_explicit_empty() {
+        let mut store = Store::default();
+        let p = ProviderConfig::new("openai-responses", "http://example", None);
+        let rich =
+            ModelInfo { id: "m".into(), tiers_known: true, fast_tier: Some("quick".into()), ..Default::default() };
+        replace(&mut store, "p", &p, vec![rich]);
+        replace(&mut store, "p", &p, vec![ModelInfo { id: "m".into(), ..Default::default() }]);
+        assert_eq!(store.providers["p"].details[0].fast_tier.as_deref(), Some("quick"));
+        replace(&mut store, "p", &p, vec![ModelInfo { id: "m".into(), tiers_known: true, ..Default::default() }]);
+        assert_eq!(store.providers["p"].details[0].fast_tier, None);
     }
 
     fn catalogue() -> Catalogue {

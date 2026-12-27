@@ -465,3 +465,16 @@ async fn probe_local_loaded_reads_lmstudio_v1_and_ollama_ps() {
     assert_eq!(ctx, 8192);
     assert!(src.contains("/api/v1/models"), "{src}");
 }
+
+#[test]
+fn codex_fast_tiers_use_the_advertised_id() {
+    let list = codex_models(&json!({"models": [
+        {"slug":"a", "service_tiers":[{"id":"speedy", "name":"fAsT", "description":"2x speed"}]},
+        {"slug":"b", "service_tiers":[]},
+        {"slug":"old"}
+    ]}));
+    assert_eq!(list[0].fast_tier.as_deref(), Some("speedy"));
+    assert!(list[0].tiers_known && list[1].tiers_known);
+    assert_eq!(list[1].fast_tier, None);
+    assert!(!list[2].tiers_known);
+}

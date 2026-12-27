@@ -257,7 +257,7 @@ pub(in crate::turn) async fn prepare_priced(
     let mut guard = state.lock().await;
     let st = &mut *guard;
     let specs = offered(st);
-    let (_, cfg, model) = st.target.get();
+    let (provider, cfg, model) = st.target.get();
     let explicit = cfg.requested_effort.get(&model).or(st.config.agent.requested_effort.as_ref());
     let saved = setup::effort_of(&cfg, &model, &st.config.agent.reasoning);
     let selected = explicit.or(saved.as_ref()).map(String::as_str);
@@ -394,7 +394,8 @@ pub(in crate::turn) async fn prepare_priced(
         }
     }
     req.session_id = Some(st.session.id().to_string());
-    if let (true, Some((key, value))) = (st.fast, fast::option(&cfg)) {
+    let detail = nexo_providers::modellist::Snapshot::load().detail(&provider, &cfg, &model);
+    if let (true, Some((key, value))) = (st.fast, fast::model_option(&cfg, detail.as_ref())) {
         req.extra.insert(key.into(), Value::from(value));
     }
     // the request and its reply within the window, or the person told why not

@@ -254,6 +254,12 @@ pub struct ModelInfo {
     /// Old nonempty cached lists are also explicit.
     #[serde(default)]
     pub efforts_known: bool,
+    /// Request value of the advertised fast tier, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_tier: Option<String>,
+    /// The provider supplied a tier list, even if it was empty.
+    #[serde(default)]
+    pub tiers_known: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<String>,
     /// A Codex multi-agent preset can use a different inference level than single-agent max.

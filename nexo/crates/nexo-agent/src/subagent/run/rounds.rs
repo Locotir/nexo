@@ -30,8 +30,10 @@ impl Run {
             .ok_or_else(|| "that provider lists no model: name one with `model`".to_string())?;
         // a name earlier versions made up for the fast option means the model with that option on
         let base = nexo_core::fast::option_base(home_cfg, &model).map(str::to_string);
-        let speed = base.as_ref().and_then(|_| nexo_core::fast::option(home_cfg));
-        let model = base.unwrap_or(model);
+        let model = base.clone().unwrap_or(model);
+        let provider_name = self.provider.as_ref().map_or(main_provider.as_str(), |(n, _)| n.as_str());
+        let detail = nexo_providers::modellist::Snapshot::load().detail(provider_name, home_cfg, &model);
+        let speed = base.as_ref().and_then(|_| nexo_core::fast::model_option(home_cfg, detail.as_ref()));
         // a model the managed policy forbids does not run, as a sub-agent either
         {
             let on = self.provider.as_ref().map_or(main_provider.as_str(), |(n, _)| n.as_str());

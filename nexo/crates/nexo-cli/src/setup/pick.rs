@@ -33,6 +33,8 @@ pub fn apply_presets(cfg: &mut Config) {
                 if own.login.is_none() {
                     own.login = preset.login;
                 }
+                // Migrate explicit old-name settings before preset values fill the base name.
+                own.normalize_fast_settings();
                 for (k, v) in preset.extra {
                     own.extra.entry(k).or_insert(v);
                 }
@@ -71,6 +73,7 @@ pub fn nothing_chosen(cfg: &Config) -> bool {
 /// What the agent starts on while the person has not chosen: the fallback `pick` makes, never shown.
 pub fn placeholder(cfg: &Config) -> Picked {
     if let Some((provider, model)) = cfg.pick() {
+        let model = nexo_providers::modellist::Snapshot::load().pick_default(cfg, &provider, &model).unwrap_or(model);
         return Picked { provider, model, named: false };
     }
     Picked { provider: cfg.providers.keys().next().cloned().unwrap_or_default(), model: String::new(), named: false }
@@ -134,8 +137,15 @@ pub(crate) fn pick_with(
                 crate::account::KEY_IN_ENV
             )
         })?;
-    // the managed policy has the last word on which provider and model run
-    cfg.check_model(&provider, &model).map_err(|e| anyhow::anyhow!(e))?;
+    let model = if model_given {
+        model
+    } else {
+        nexo_providers::modellist::Snapshot::load().pick_default(&c, &provider, &model).unwrap_or(model)
+    };
+    // Check the actual model, not an old fast alias.
+    let policy_model =
+        c.providers.get(&provider).and_then(|p| nexo_core::fast::option_base(p, &model)).unwrap_or(&model);
+    cfg.check_model(&provider, policy_model).map_err(|e| anyhow::anyhow!(e))?;
     let pc = &c.providers[&provider];
     if need_key && !pc.ready(&provider) {
         anyhow::bail!(

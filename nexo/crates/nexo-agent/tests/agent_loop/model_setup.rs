@@ -165,6 +165,51 @@ async fn fast_switches_to_the_twin_and_back_or_sets_the_request_option() {
     r.stop().await;
 }
 
+#[tokio::test]
+async fn codex_fast_requests_follow_cached_tiers() {
+    let _g = config_lock().lock().await;
+    let d = test_tmpdir().unwrap();
+    data_dir();
+    let client = Scripted::new(vec![Reply::Events(text("one")), Reply::Events(text("two"))]);
+    let mut cfg = config(PermissionMode::Ask);
+    cfg.refresh_models_on_start = Some(false);
+    let mut sub = ProviderConfig::new("mock", "http://tier-test", None);
+    sub.login = Some("codex".into());
+    sub.models = vec!["tier-model".into()];
+    nexo_providers::modellist::remember(
+        "tier-test",
+        &sub,
+        vec![ModelInfo {
+            id: "tier-model".into(),
+            tiers_known: true,
+            fast_tier: Some("quick".into()),
+            ..Default::default()
+        }],
+    );
+    cfg.providers.insert("tier-test".into(), sub.clone());
+    let mut r = start(client.clone(), cfg, None, d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::SetModel { provider: Some("tier-test".into()), model: "tier-model".into() });
+    r.until(|e| matches!(e, AgentEvent::Effort { .. })).await;
+    r.send(AgentCommand::SetFast { on: Some(true) });
+    assert!(matches!(r.next().await, AgentEvent::Fast { on: true }));
+    r.send(AgentCommand::Submit { text: "one".into(), attachments: vec![] });
+    r.turn().await;
+    nexo_providers::modellist::remember(
+        "tier-test",
+        &sub,
+        vec![ModelInfo { id: "tier-model".into(), tiers_known: true, ..Default::default() }],
+    );
+    r.send(AgentCommand::SetFast { on: Some(true) });
+    assert!(matches!(r.next().await, AgentEvent::Notice { text, .. } if text.contains("No fast mode")));
+    r.send(AgentCommand::Submit { text: "two".into(), attachments: vec![] });
+    r.turn().await;
+    let requests = client.requests();
+    assert_eq!(requests[0].extra.get("service_tier"), Some(&json!("quick")));
+    assert!(!requests[1].extra.contains_key("service_tier"));
+    r.stop().await;
+}
+
 fn trial_files(data: &std::path::Path) -> Vec<std::path::PathBuf> {
     std::fs::read_dir(data.join("keys"))
         .into_iter()
