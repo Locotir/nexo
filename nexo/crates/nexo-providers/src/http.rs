@@ -488,6 +488,28 @@ mod tests {
         assert!(m.contains("refused") || m.contains("os error 111") || m.contains("10061"), "{m}");
     }
 
+    #[tokio::test]
+    async fn localhost_is_reached_where_no_resolver_knows_the_name() {
+        struct NoNames;
+        impl reqwest::dns::Resolve for NoNames {
+            fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+                Box::pin(async { Err("no such host".into()) })
+            }
+        }
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut s, _) = l.accept().unwrap();
+            let _ = s.read(&mut [0u8; 4096]);
+            let _ = s.write_all(b"HTTP/1.1 204 No Content\r\nconnection: close\r\n\r\n");
+        });
+        let make = || reqwest::Client::builder().no_proxy().dns_resolver(std::sync::Arc::new(NoNames));
+        let c = crate::tls::build_client(make).unwrap();
+        assert_eq!(c.get(format!("http://localhost:{port}/")).send().await.unwrap().status(), 204);
+        assert!(c.get("http://elsewhere.test/").send().await.is_err(), "other names still go to the resolver");
+    }
+
     #[test]
     fn joins_with_or_without_the_version() {
         assert_eq!(
