@@ -1203,3 +1203,25 @@ async fn a_sub_agent_asked_for_a_made_up_fast_name_runs_the_model_with_the_optio
     assert_eq!(reqs[1].extra.get("service_tier"), Some(&json!("priority")));
     assert!(!reqs[2].extra.contains_key("service_tier"), "the main model keeps its own speed");
 }
+
+#[tokio::test]
+async fn empty_codex_catalogue() {
+    data_dir();
+    let d = test_tmpdir().unwrap();
+    let mut cfg = config(PermissionMode::Ask);
+    cfg.refresh_models_on_start = Some(false);
+    let mut p = ProviderConfig::new("mock", "http://empty-list", None);
+    p.login = Some("codex".into());
+    p.models = vec!["withdrawn".into()];
+    nexo_providers::modellist::remember("empty-list", &p, vec![]);
+    cfg.providers.insert("empty-list".into(), p);
+    let client = Scripted::new(vec![Reply::Events(text("ok"))]);
+    let mut r = start(client.clone(), cfg, None, d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "hi".into(), attachments: vec![] });
+    r.turn().await;
+    r.stop().await;
+    let requests = client.requests();
+    let desc = &requests[0].tools.iter().find(|t| t.name == "task").unwrap().description;
+    assert!(desc.contains("empty-list") && !desc.contains("withdrawn"), "{desc}");
+}

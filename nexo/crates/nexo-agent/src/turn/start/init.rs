@@ -367,9 +367,15 @@ async fn prepare_turn(state: &Shared, input: TurnInput, cancel: &CancellationTok
         }
         hook_context.extend(o.context);
     }
-    // the window of a local server is known before the first request is made for it
+    // the first list of a provider and the window of a local server are known before the first request is made
     tokio::select! {
-        _ = crate::turn::background::learn_local_window(state, true) => {}
+        _ = async {
+            let refresh = state.lock().await.startup_list.take();
+            if let Some(refresh) = refresh {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(3), refresh).await;
+            }
+            crate::turn::background::learn_local_window(state, true).await;
+        } => {}
         _ = cancel.cancelled() => {
             return_cancelled_to_inbox(state, typed, attachments, person, ultracode, item).await;
             return PrepOutcome::Cancelled;

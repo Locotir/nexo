@@ -132,7 +132,10 @@ impl ModelClient for Scripted {
         self.opens.lock().unwrap().pop_front().flatten()
     }
 
-    async fn list_models(&self, _cfg: &ProviderConfig) -> Result<Vec<ModelInfo>, ProviderError> {
+    async fn list_models(&self, cfg: &ProviderConfig) -> Result<Vec<ModelInfo>, ProviderError> {
+        if cfg.base_url == "http://slow-list" {
+            return std::future::pending().await;
+        }
         let waits = self.list_waits.lock().unwrap().clone();
         if let Some(w) = waits {
             let _ = w.acquire().await;

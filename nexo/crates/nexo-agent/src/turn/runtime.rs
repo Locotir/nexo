@@ -93,6 +93,10 @@ impl Runtime {
         let audit = Audit::from_config(&config.audit);
         let vendor = nexo_providers::modellist::Snapshot::load();
         let limits = limits::resolve(&provider, &pcfg, &model, Some(vendor.models(&provider, &pcfg)));
+        let startup_default =
+            !replay && !model_pinned && nexo_providers::modellist::Snapshot::preset_default(&config, &provider, &model);
+        let wait_for_list =
+            startup_default && pcfg.login.as_deref() == Some("codex") && !vendor.has_list(&provider, &pcfg);
         let target = Target::new(&provider, pcfg, &model);
         let tools_enabled = add_shared_memory(&mut tools);
         let mounted_projects = session.mounted_projects().to_vec();
@@ -212,7 +216,8 @@ impl Runtime {
             fit_tokens: None,
             last_sent: crate::history::Sent::default(),
             last_request: None,
-            startup_default: !replay && !model_pinned,
+            startup_default,
+            startup_list: None,
             mended: HashSet::new(),
             perm,
             gate,
@@ -348,11 +353,9 @@ impl Runtime {
         }
         spawn_catalogue_fill(&state);
         if state.lock().await.config.refreshes_models_on_start() {
-            if headless {
-                spawn_model_lists(&state);
-            } else {
-                spawn_startup_model_refresh(&state);
-            }
+            let mut st = state.lock().await;
+            let cold = wait_for_list.then(|| st.target.provider());
+            st.startup_list = spawn_startup_model_refresh(&state, headless, cold);
         }
         spawn_local_context_probe(&state);
         spawn_job_review(&state, jobs.clone());

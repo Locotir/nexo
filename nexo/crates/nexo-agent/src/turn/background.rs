@@ -426,14 +426,23 @@ pub(super) fn spawn_catalogue_fill(state: &Shared) {
 /// background, with a short timeout) and the catalogue; the interface is told what it offers now. A
 /// vendor that does not answer keeps its last list.
 pub(super) fn spawn_model_lists(state: &Shared) {
-    spawn_model_lists_within(state, nexo_providers::modellist::TTL, Duration::from_secs(8));
+    spawn_model_lists_within(state, nexo_providers::modellist::TTL, Duration::from_secs(8), |_| true);
 }
 
-/// Opening the interface: every ready provider is asked for its live model list again regardless of
-/// cache age, each with a 10 s limit in a task of its own (startup never waits for it). A failure
-/// keeps the old cache.
-pub(super) fn spawn_startup_model_refresh(state: &Shared) {
-    spawn_model_lists_within(state, Duration::ZERO, STARTUP_REFRESH_LIMIT);
+/// A cold Codex route must not wait for slower providers in the same refresh batch.
+pub(super) fn spawn_startup_model_refresh(
+    state: &Shared,
+    headless: bool,
+    cold: Option<String>,
+) -> Option<JoinHandle<()>> {
+    let (ttl, limit) = if headless {
+        (nexo_providers::modellist::TTL, Duration::from_secs(8))
+    } else {
+        (Duration::ZERO, STARTUP_REFRESH_LIMIT)
+    };
+    let active = cold.clone();
+    spawn_model_lists_within(state, ttl, limit, move |name| active.as_deref() != Some(name));
+    cold.map(|provider| spawn_model_lists_within(state, ttl, limit, move |name| name == provider))
 }
 
 /// For local model servers (`Ollama`, `llama.cpp`, `LM Studio`), probes the live loaded context window
@@ -501,7 +510,12 @@ pub(super) async fn learn_local_window(state: &Shared, load: bool) {
 /// How long each provider has to answer the refresh made at start.
 pub(super) const STARTUP_REFRESH_LIMIT: Duration = Duration::from_secs(10);
 
-fn spawn_model_lists_within(state: &Shared, ttl: Duration, limit: Duration) {
+fn spawn_model_lists_within(
+    state: &Shared,
+    ttl: Duration,
+    limit: Duration,
+    include: impl Fn(&str) -> bool + Send + 'static,
+) -> JoinHandle<()> {
     let state = state.clone();
     tokio::spawn(async move {
         let (config, client, events) = {
@@ -514,7 +528,9 @@ fn spawn_model_lists_within(state: &Shared, ttl: Duration, limit: Duration) {
             async move { client.list_models(&cfg).await.map_err(|e| e.message) }
         };
         let before = nexo_providers::modellist::choices(&config);
-        let report = nexo_providers::modellist::refresh_report_within(&config, &file, limit, ttl, ask).await;
+        let mut batch = config.clone();
+        batch.providers.retain(|name, _| include(name));
+        let report = nexo_providers::modellist::refresh_report_within(&batch, &file, limit, ttl, ask).await;
         for (name, failure) in report.failures {
             tracing::warn!("model list of {name} not refreshed ({failure:?}); the cached list stays");
             // The active target can change while discovery is in flight.
@@ -531,9 +547,18 @@ fn spawn_model_lists_within(state: &Shared, ttl: Duration, limit: Duration) {
             let vendor = nexo_providers::modellist::Snapshot::load();
             if st.startup_default && st.last_request.is_none() && !st.request_in {
                 if let Some(chosen) = vendor.pick_default(&st.config, &p, &m) {
+                    st.startup_default = false;
                     m = chosen;
                     let _ = st.session.record_model(&p, &m);
                     emit(&events, AgentEvent::ModelChanged { provider: p.clone(), model: m.clone() });
+                } else if vendor.has_list(&p, &fresh) && !vendor.ids(&p, &fresh).contains(&m) {
+                    st.startup_default = false;
+                    let reason = if vendor.ids(&p, &fresh).is_empty() {
+                        "the provider listed no models"
+                    } else {
+                        "the managed policy allows none of the listed models"
+                    };
+                    notice(&events, Level::Warn, format!("Keeping {p}/{m}: {reason}."));
                 }
             }
             let mut new = limits::resolve(&p, &fresh, &m, Some(vendor.models(&p, &fresh)));
@@ -564,7 +589,7 @@ fn spawn_model_lists_within(state: &Shared, ttl: Duration, limit: Duration) {
         if after != before {
             emit(&events, AgentEvent::ModelsListed { models: after });
         }
-    });
+    })
 }
 
 fn codex_refresh_warning(

@@ -93,6 +93,9 @@ pub(in crate::turn) fn effort_field(
         cfg.efforts.keys().map(String::as_str).chain(cfg.effort.keys().map(String::as_str)).collect();
     names.extend(cfg.models.iter().map(String::as_str));
     names.extend(cfg.default_model.as_deref());
+    if nexo_providers::codex::authoritative(cfg, vendor.has_list(name, cfg)) {
+        names.clear();
+    }
     names.extend(vendor.ids(name, cfg).iter().map(String::as_str));
     names.retain(|m| fast::option_base(cfg, m).is_none());
     names.sort_unstable();
@@ -141,7 +144,8 @@ pub(in crate::turn) fn catalogue_line(
     vendor: &nexo_providers::modellist::Snapshot,
 ) -> String {
     let ids = vendor.ids(name, cfg);
-    let mut models = if ids.is_empty() {
+    let authoritative = nexo_providers::codex::authoritative(cfg, vendor.has_list(name, cfg));
+    let mut models = if ids.is_empty() && !authoritative {
         catalogue_models(cfg, explicit)
     } else {
         let mut ms = ids.to_vec();
@@ -155,7 +159,7 @@ pub(in crate::turn) fn catalogue_line(
     models.sort();
     models.dedup();
     let mut parts = Vec::new();
-    if let Some(m) = &cfg.default_model {
+    if let Some(m) = cfg.default_model.as_ref().filter(|m| !authoritative || ids.contains(m)) {
         parts.push(format!("default {}", one_line(m)));
     }
     if !models.is_empty() {
@@ -166,7 +170,7 @@ pub(in crate::turn) fn catalogue_line(
     if !efforts.is_empty() {
         parts.push(format!("efforts {efforts}"));
     }
-    if let Some(e) = explicit {
+    if let Some(e) = explicit.filter(|_| !authoritative) {
         if e.default_model != cfg.default_model || e.effort != cfg.effort {
             parts.push(explicit_field(e));
         }

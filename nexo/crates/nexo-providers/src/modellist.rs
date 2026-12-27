@@ -221,21 +221,24 @@ impl Snapshot {
         })
     }
 
+    pub fn preset_default(cfg: &Config, name: &str, model: &str) -> bool {
+        cfg.explicit_providers.as_ref().is_some_and(|explicit| {
+            !(cfg.model.is_some() && cfg.provider.as_deref() == Some(name))
+                && explicit.get(name).and_then(|p| p.default_model.as_deref()).is_none()
+                && cfg.providers.get(name).and_then(|p| p.default_model.as_deref()) == Some(model)
+        })
+    }
+
     /// Replace only a preset default that the cached provider list no longer offers.
     pub fn pick_default(&self, cfg: &Config, name: &str, model: &str) -> Option<String> {
-        let p = cfg.providers.get(name)?;
-        let explicit = cfg.explicit_providers.as_ref()?;
-        if cfg.model.is_some() && cfg.provider.as_deref() == Some(name)
-            || explicit.get(name).and_then(|p| p.default_model.as_deref()).is_some()
-            || p.default_model.as_deref() != Some(model)
-        {
+        if !Self::preset_default(cfg, name, model) {
             return None;
         }
-        let ids = self.ids(name, p);
+        let ids = self.ids(name, cfg.providers.get(name)?);
         if ids.iter().any(|id| id == model) {
             return None;
         }
-        ids.first().cloned()
+        ids.iter().find(|id| cfg.check_model(name, id).is_ok()).cloned()
     }
 
     pub fn detail(&self, name: &str, cfg: &ProviderConfig, model: &str) -> Option<ModelInfo> {

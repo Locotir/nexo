@@ -819,7 +819,7 @@ async fn fetched_codex_list_controls_launch_model() {
         Vec::new(),
         Default::default(),
     )
-    .with_providers(map(&[("main", main), ("codex", codex)]));
+    .with_providers(map(&[("main", main), ("codex", codex.clone())]));
     let ctx = ToolContext::new(std::env::current_dir().unwrap());
     let launch = |model| Launch {
         agent: "explore",
@@ -846,5 +846,10 @@ async fn fetched_codex_list_controls_launch_model() {
         Err(e) => panic!("launch failed: {e}"),
     };
     let _ = started.rx.await;
+    sub.target.set("codex", codex, &withdrawn);
+    let started = sub.launch(Launch { provider: None, ..launch(None) }, &ctx).await.unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        matches!(started.rx.await.unwrap(), Ended::Failed(e, _) if e.contains(&format!("model `{withdrawn}` is not configured for `codex`")))
+    );
     assert_eq!(*client.0.lock().unwrap(), vec!["available"]);
 }

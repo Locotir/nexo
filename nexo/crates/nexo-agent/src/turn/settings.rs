@@ -39,6 +39,8 @@ async fn switch_model(state: &Shared, provider: Option<String>, model: String) -
                 st.fast = false;
             }
             st.fast |= named_fast;
+            st.startup_default = false;
+            st.startup_list = None;
             st.target.set(&provider, cfg.clone(), &model);
             if prev.0 != provider || prev.1 != model {
                 st.task_context = super::start::task_model_context(&st.config, &provider, &cfg, &model);
@@ -372,8 +374,11 @@ pub(super) fn fast_event(st: &State) -> AgentEvent {
 /// switches to the other of the two.
 pub(super) async fn set_fast(state: &Shared, on: Option<bool>) {
     let (provider, cfg, model, client, events, detail) = {
-        let st = state.lock().await;
+        let mut st = state.lock().await;
         let (p, c, m) = st.target.get();
+        if c.login.as_deref() == Some("codex") {
+            st.vendor = nexo_providers::modellist::Snapshot::load();
+        }
         let detail = st.vendor.detail(&p, &c, &m);
         (p, c, m, st.client.clone(), st.events.clone(), detail)
     };

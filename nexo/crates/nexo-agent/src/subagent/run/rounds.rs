@@ -32,7 +32,13 @@ impl Run {
         let base = nexo_core::fast::option_base(home_cfg, &model).map(str::to_string);
         let model = base.clone().unwrap_or(model);
         let provider_name = self.provider.as_ref().map_or(main_provider.as_str(), |(n, _)| n.as_str());
-        let detail = nexo_providers::modellist::Snapshot::load().detail(provider_name, home_cfg, &model);
+        let catalog = nexo_providers::modellist::Snapshot::load();
+        if nexo_providers::codex::authoritative(home_cfg, catalog.has_list(provider_name, home_cfg))
+            && !catalog.ids(provider_name, home_cfg).contains(&model)
+        {
+            return Err(format!("model `{model}` is not configured for `{provider_name}`"));
+        }
+        let detail = catalog.detail(provider_name, home_cfg, &model);
         let speed = base.as_ref().and_then(|_| nexo_core::fast::model_option(home_cfg, detail.as_ref()));
         // a model the managed policy forbids does not run, as a sub-agent either
         {

@@ -190,7 +190,7 @@ async fn codex_fast_requests_follow_cached_tiers() {
     let mut r = start(client.clone(), cfg, None, d.path()).await;
     r.next().await;
     r.send(AgentCommand::SetModel { provider: Some("tier-test".into()), model: "tier-model".into() });
-    r.until(|e| matches!(e, AgentEvent::Effort { .. })).await;
+    r.until(|e| matches!(e, AgentEvent::Effort { model, .. } if model == "tier-model")).await;
     r.send(AgentCommand::SetFast { on: Some(true) });
     assert!(matches!(r.next().await, AgentEvent::Fast { on: true }));
     r.send(AgentCommand::Submit { text: "one".into(), attachments: vec![] });

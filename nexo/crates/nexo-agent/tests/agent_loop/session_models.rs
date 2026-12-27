@@ -345,6 +345,11 @@ async fn managed_policy_denies_fast_alias_and_keeps_resume_fallback() {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Startup {
+    Immediate,
+    Cancel,
+    CachedEmpty,
+    Managed,
+    Denied,
     Default,
     Configured,
     Pinned,
@@ -362,9 +367,25 @@ async fn check_startup_list(case: Startup) {
     p.api_key_env = Some("NEXO_MACHINE_MAP".into()); // config() sets this to "0"
     let model = p.default_model.clone().unwrap();
     cfg.providers.clear();
+    if case == Startup::CachedEmpty {
+        nexo_providers::modellist::remember(&provider, &p, vec![]);
+    }
     cfg.providers.insert(provider.clone(), p);
     cfg.provider = Some(provider.clone());
     cfg.explicit_providers = Some(Default::default());
+    if case == Startup::Immediate {
+        let mut slow = cfg.providers[&provider].clone();
+        slow.base_url = "http://slow-list".into();
+        cfg.providers.insert("slow-list".into(), slow);
+    }
+    if matches!(case, Startup::Managed | Startup::Denied) {
+        let mut policy = nexo_core::managed::ManagedPolicy::default();
+        policy.models.deny.push("new-model".into());
+        if case == Startup::Denied {
+            policy.models.deny.push("other".into());
+        }
+        cfg.managed = Some(Arc::new(policy));
+    }
     if case == Startup::Configured {
         cfg.model = Some(model.clone());
     }
@@ -399,9 +420,48 @@ async fn check_startup_list(case: Startup) {
         say(&mut r).await;
         assert_eq!(client.requests()[0].model, model);
     }
+    if case == Startup::CachedEmpty {
+        tokio::time::timeout(Duration::from_secs(2), say(&mut r)).await.expect("cached list should not wait");
+        assert_eq!(client.requests()[0].model, model);
+        r.stop().await;
+        return;
+    }
+    if matches!(case, Startup::Immediate | Startup::Cancel) {
+        r.send(AgentCommand::Submit { text: "hi".into(), attachments: vec![] });
+        assert!(tokio::time::timeout(Duration::from_millis(250), r.turn()).await.is_err(), "sent before GET");
+        if case == Startup::Cancel {
+            r.send(AgentCommand::Interrupt);
+            tokio::time::timeout(Duration::from_secs(2), r.turn()).await.expect("interrupt during GET");
+            assert!(client.requests().is_empty());
+            r.stop().await;
+            return;
+        }
+        list.add_permits(1);
+        r.turn().await;
+        assert_eq!(client.requests()[0].model, "new-model");
+        r.stop().await;
+        return;
+    }
     list.add_permits(1);
-    r.until(|e| matches!(e, AgentEvent::ModelsListed { models } if models.iter().any(|(_, m)| m == "new-model"))).await;
-    let expected = if case == Startup::Default { "new-model" } else { &model };
+    let events = r
+        .until(|e| matches!(e, AgentEvent::ModelsListed { models } if models.iter().any(|(_, m)| m == "new-model")))
+        .await;
+    if case == Startup::Denied {
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| matches!(e, AgentEvent::Notice { text, .. } if text.contains("managed policy")))
+                .count(),
+            1
+        );
+    }
+    let expected = if case == Startup::Managed {
+        "other"
+    } else if case == Startup::Default {
+        "new-model"
+    } else {
+        &model
+    };
     assert_eq!(last_used(&id).1, expected);
     say(&mut r).await;
     r.stop().await;
@@ -433,4 +493,29 @@ async fn startup_list_keeps_resumed_model() {
 #[tokio::test]
 async fn startup_list_keeps_model_after_request() {
     check_startup_list(Startup::Sent).await;
+}
+
+#[tokio::test]
+async fn startup_list_waits() {
+    check_startup_list(Startup::Immediate).await;
+}
+
+#[tokio::test]
+async fn startup_list_policy() {
+    check_startup_list(Startup::Managed).await;
+}
+
+#[tokio::test]
+async fn startup_list_denied() {
+    check_startup_list(Startup::Denied).await;
+}
+
+#[tokio::test]
+async fn startup_list_wait_can_be_cancelled() {
+    check_startup_list(Startup::Cancel).await;
+}
+
+#[tokio::test]
+async fn startup_list_cached_empty_does_not_wait() {
+    check_startup_list(Startup::CachedEmpty).await;
 }
