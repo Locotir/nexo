@@ -63,7 +63,7 @@ You can also set it in `~/.nexo/config.toml`:
 ```
 
 Use the provider and model ID from your command. This only tells nexo the limit: the server decides how much it loads.
-If the server reports a different window, nexo uses that one.
+Ollama, llama.cpp and LM Studio say which window they have loaded, and nexo uses that one. For vLLM, change the number yourself.
 [Server setup](nexo/README.md#setting-up-a-model-model) · [Hosted providers and keys](nexo/docs/SETUP-FOR-AGENTS.md) · [Background network requests](docs/quick-start.md#network-requests)
 
 ## What fits in 20k tokens?

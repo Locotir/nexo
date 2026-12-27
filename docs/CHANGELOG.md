@@ -13,7 +13,7 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 ### Fixed
 
 - A model server on this machine is reached as `localhost` also on Linux systems whose `/etc/hosts` has no line for it. nexo said `Could not find localhost`.
-- The first request to a local model is made for the window its server has loaded. nexo asked for that window in the background and sent the long prompt before the answer came: about 10,400 tokens in place of 4,200 with a 20k window. An Ollama that has not loaded the model yet loads it first. The server is asked again before each turn, so a restart with another window is noticed.
+- The first request to a local model is made for the window its server has loaded. nexo asked for that window in the background and sent the long prompt before the answer came: about 10,400 tokens in place of 4,200 with a 20k window. An Ollama that has not loaded the model yet loads it first. Ollama, llama.cpp and LM Studio are asked again before each turn, so a restart with another window is noticed.
 
 ## 0.3.7 (2026-12-27)
 
