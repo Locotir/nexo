@@ -156,18 +156,32 @@ impl SubAgent {
             // `NAME-fast` of the ChatGPT subscription is the model NAME with the fast option: the run sets it
             let base = nexo_core::fast::option_base(cfg, &m);
             let wanted = base.unwrap_or(&m);
+            let preset = cfg.login.as_deref() != Some("codex") || !catalog.has_list(endpoint, cfg);
             let known = listed(cfg)
+                .filter(|_| preset)
                 .chain(catalog.ids(endpoint, cfg).iter().map(String::as_str))
-                .chain((endpoint == main).then_some(current.as_str()))
-                .chain((endpoint == main).then_some(profile.model.as_deref()).flatten().filter(|_| !profile.soft_model))
+                .chain((endpoint == main && preset).then_some(current.as_str()))
+                .chain(
+                    (endpoint == main && preset)
+                        .then_some(profile.model.as_deref())
+                        .flatten()
+                        .filter(|_| !profile.soft_model),
+                )
                 .find(|n| n.eq_ignore_ascii_case(wanted));
             let known = known.ok_or_else(|| format!("model `{m}` is not configured for `{endpoint}`"))?;
             Some(if base.is_some() { format!("{known}-fast") } else { known.to_owned() })
         } else if endpoint != main {
             Some(
-                cfg.default_model
+                (cfg.login.as_deref() != Some("codex") || !catalog.has_list(endpoint, cfg))
+                    .then_some(cfg.default_model.as_ref())
+                    .flatten()
                     .as_ref()
-                    .or(cfg.models.first())
+                    .copied()
+                    .or_else(|| {
+                        (cfg.login.as_deref() != Some("codex") || !catalog.has_list(endpoint, cfg))
+                            .then(|| cfg.models.first())
+                            .flatten()
+                    })
                     .or(catalog.ids(endpoint, cfg).first())
                     .ok_or_else(|| format!("no worker model configured for `{endpoint}`"))?
                     .clone(),

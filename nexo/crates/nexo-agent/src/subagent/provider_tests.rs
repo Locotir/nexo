@@ -673,6 +673,44 @@ async fn explore_model_routes_explore_subagents_to_configured_cheap_model() {
     assert_eq!(seen.lock().unwrap().as_slice(), &["mini-model"]);
 }
 
+#[tokio::test]
+async fn explore_fast_model_routes_to_codex_from_another_provider() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    struct Capture(Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>);
+    #[async_trait]
+    impl ModelClient for Capture {
+        async fn stream(
+            &self,
+            _: &ProviderConfig,
+            req: &ModelRequest,
+            _: u32,
+        ) -> Result<nexo_core::provider::EventStream, ProviderError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((req.model.clone(), req.extra.get("service_tier").cloned().unwrap_or_default()));
+            Ok(Box::pin(futures::stream::iter([StreamEvent::TextDelta("Found it.".into()), StreamEvent::Done])))
+        }
+    }
+    let main = cfg("other-model", &[]);
+    let mut codex = cfg("gpt-test", &[]);
+    codex.login = Some("codex".into());
+    let sub = SubAgent::new(
+        Arc::new(Capture(seen.clone())),
+        Target::new("other", main.clone(), "other-model"),
+        &ToolSet::new(),
+        Vec::new(),
+        Default::default(),
+    )
+    .with_providers(map(&[("other", main), ("codex", codex)]))
+    .with_explore_model(Some("gpt-test-fast".into()));
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ToolContext::new(dir.path().into());
+    let out = sub.run(json!({"prompt": "find foo", "agent": "explore"}), &ctx).await;
+    assert!(!out.is_error, "{out:?}");
+    assert_eq!(seen.lock().unwrap().as_slice(), &[("gpt-test".into(), json!("priority"))]);
+}
+
 /// A `task` tool over every built-in tool, and the tools a lead gets.
 fn lead_tools() -> (SubAgent, ToolSet) {
     let tools = nexo_tools::builtin();

@@ -21,6 +21,7 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 - The first request to a local model is made for the window its server has loaded. nexo asked for that window in the background and sent the long prompt before the answer came: about 10,400 tokens in place of 4,200 with a 20k window. An Ollama that has not loaded the model yet loads it first. Ollama, llama.cpp and LM Studio are asked again before each turn, so a restart with another window is noticed.
 - `nexo -p` with `--output-format json`: `exit_code` in the object is always the exit code of the process. With an input stream the two could differ. A second Ctrl+C or SIGTERM no longer leaves the output empty, and a line of the input stream that is not UTF-8 is an error (exit 2) and not the silent end of the input.
 - `nexo review` prints the warnings of the configuration, as `nexo -p` does.
+- Model picker: provider lists come first; configured names remain offered for providers other than ChatGPT.
 - ChatGPT (`codex`): the provider's own model list comes first; the built-in list is used only when none was ever fetched. `/fast` follows the provider's tier list. Old `NAME-fast` names mean NAME with fast mode. `gpt-5.5`, `gpt-5.6-sol` and `gpt-5.6-terra` are no longer built in.
 
 ## 0.3.7 (2026-12-27)

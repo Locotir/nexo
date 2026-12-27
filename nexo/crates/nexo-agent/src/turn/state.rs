@@ -35,6 +35,7 @@ pub(super) struct State {
     pub(super) last_sent: crate::history::Sent,
     /// The last request the conversation sent, which a prompt suggestion repeats (the provider's cache) with one message more.
     pub(super) last_request: Option<ModelRequest>,
+    pub(super) startup_default: bool,
     /// The mends of a broken history already said (each is said once).
     pub(super) mended: HashSet<String>,
     pub(super) perm: Policy,

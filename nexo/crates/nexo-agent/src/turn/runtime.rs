@@ -212,6 +212,7 @@ impl Runtime {
             fit_tokens: None,
             last_sent: crate::history::Sent::default(),
             last_request: None,
+            startup_default: !replay && !model_pinned,
             mended: HashSet::new(),
             perm,
             gate,

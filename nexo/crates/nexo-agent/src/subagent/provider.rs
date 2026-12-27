@@ -25,7 +25,11 @@ pub(super) fn provider_of_with<'a>(
 ) -> Result<Option<&'a str>, Vec<&'a str>> {
     let has = |n: &str, c: &ProviderConfig| {
         let model = nexo_core::fast::option_base(c, model).unwrap_or(model);
-        listed(c).chain(catalog.ids(n, c).iter().map(String::as_str)).any(|m| m.eq_ignore_ascii_case(model))
+        let preset = c.login.as_deref() != Some("codex") || !catalog.has_list(n, c);
+        listed(c)
+            .filter(|_| preset)
+            .chain(catalog.ids(n, c).iter().map(String::as_str))
+            .any(|m| m.eq_ignore_ascii_case(model))
     };
     if has(main.0, main.1) {
         return Ok(None);

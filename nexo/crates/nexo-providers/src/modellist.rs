@@ -179,6 +179,10 @@ impl Snapshot {
         Snapshot(load(&cache_file()))
     }
 
+    pub fn has_list(&self, name: &str, cfg: &ProviderConfig) -> bool {
+        self.0.providers.get(name).is_some_and(|s| s.matches(name, cfg))
+    }
+
     pub fn ids(&self, name: &str, cfg: &ProviderConfig) -> &[String] {
         self.0.providers.get(name).filter(|s| s.matches(name, cfg)).map_or(&[], |s| s.models.as_slice())
     }
@@ -224,7 +228,10 @@ impl Snapshot {
                     .any(|id| id == model)
                     .then(|| ModelInfo { id: model.into(), ..Default::default() })
             })
-            .or_else(|| (!self.ids(name, cfg).is_empty()).then(|| ModelInfo { id: model.into(), ..Default::default() }))
+            .or_else(|| {
+                (cfg.login.as_deref() == Some("codex") && self.has_list(name, cfg))
+                    .then(|| ModelInfo { id: model.into(), ..Default::default() })
+            })
     }
 }
 
@@ -263,8 +270,24 @@ pub fn choices_from(cfg: &Config, catalogue: Option<&Catalogue>, vendor_file: &P
         };
         let live = snapshot.ids(name, p);
         // Codex's account list is authoritative, even when it is old.
-        if p.login.as_deref() == Some("codex") && !live.is_empty() {
+        if p.login.as_deref() == Some("codex") && snapshot.has_list(name, p) {
             out.extend(live.iter().cloned().map(|m| (name.clone(), m)));
+            if live.is_empty() {
+                if let Some(explicit) = cfg.explicit_providers.as_ref().and_then(|all| all.get(name)) {
+                    for m in &explicit.models {
+                        add(&mut ids, m);
+                    }
+                    if let Some(m) = &explicit.default_model {
+                        add(&mut ids, m);
+                    }
+                }
+                if cfg.provider.as_deref() == Some(name) {
+                    if let Some(m) = &cfg.model {
+                        add(&mut ids, m);
+                    }
+                }
+                out.extend(ids.into_iter().map(|m| (name.clone(), m)));
+            }
             continue;
         }
         for m in live {
@@ -306,7 +329,7 @@ static TRIED: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 
 /// Asks each ready provider for its model list when the cached one is older than [`TTL`] (or none),
 /// through `fetch`, and keeps the answers in `file`. A provider that does not answer in `timeout`, or
-/// answers with an error or nothing, keeps its last list. Returns whether the file changed.
+/// answers with an error, keeps its last list. Returns whether the file changed.
 pub async fn refresh<F, Fut>(cfg: &Config, file: &Path, timeout: Duration, fetch: F) -> bool
 where
     F: Fn(ProviderConfig) -> Fut,
@@ -407,7 +430,6 @@ where
             let r = match tokio::time::timeout(timeout, ask).await {
                 Err(_) => Err(RefreshFailure::Timeout),
                 Ok(Err(_)) => Err(RefreshFailure::Error),
-                Ok(Ok(models)) if models.is_empty() => Err(RefreshFailure::Empty),
                 Ok(Ok(models)) => Ok(models),
             };
             (name, r)
@@ -501,9 +523,6 @@ fn replace(store: &mut Store, name: &str, cfg: &ProviderConfig, mut models: Vec<
 /// setup wizard. Hold the lock only for the local read-modify-rename, never during network IO.
 static WRITER: Mutex<()> = Mutex::new(());
 pub fn remember(name: &str, cfg: &ProviderConfig, models: Vec<ModelInfo>) {
-    if models.is_empty() {
-        return;
-    }
     let _guard = WRITER.lock().unwrap_or_else(|e| e.into_inner());
     let file = cache_file();
     let _disk = DiskLock::acquire(&file);
@@ -618,6 +637,20 @@ mod tests {
     }
 
     #[test]
+    fn empty_list_is_fetched_and_missing_xai_has_no_detail() {
+        let mut codex = ProviderConfig::new("openai-responses", "http://localhost", None);
+        codex.login = Some("codex".into());
+        let xai = ProviderConfig::new("openai-responses", "http://localhost", None);
+        let mut store = Store::default();
+        replace(&mut store, "codex", &codex, vec![]);
+        replace(&mut store, "xai", &xai, vec![ModelInfo { id: "live".into(), ..Default::default() }]);
+        let snap = Snapshot(store);
+        assert!(snap.has_list("codex", &codex));
+        assert!(snap.ids("codex", &codex).is_empty());
+        assert!(snap.detail("xai", &xai, "missing").is_none());
+    }
+
+    #[test]
     fn codex_live_list_is_authoritative_and_other_live_names_come_first() {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("v.json");
@@ -647,6 +680,31 @@ mod tests {
         let of = |n: &str| got.iter().filter(|(p, _)| p == n).map(|(_, m)| m.as_str()).collect::<Vec<_>>();
         assert_eq!(of("codex"), ["second", "first"]);
         assert_eq!(of("xai"), ["live", "custom"]);
+    }
+
+    #[test]
+    fn empty_codex_list_only_offers_explicit_names() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("v.json");
+        let key = d.path().join("key");
+        std::fs::write(&key, "k").unwrap();
+        let mut c = config(&[]);
+        let mut p = ProviderConfig::new("openai-responses", "http://localhost", None);
+        p.login = Some("codex".into());
+        p.api_key_file = Some(key);
+        p.models = vec!["builtin".into()];
+        let mut explicit = p.clone();
+        explicit.models = vec!["mine".into()];
+        c.providers.insert("codex".into(), p.clone());
+        c.explicit_providers = Some([(String::from("codex"), explicit)].into_iter().collect());
+        let mut store = Store::default();
+        replace(&mut store, "codex", &p, vec![]);
+        save(&f, &store);
+        let got = choices_from(&c, None, &f);
+        assert_eq!(
+            got.iter().filter(|(name, _)| name == "codex").map(|(_, m)| m.as_str()).collect::<Vec<_>>(),
+            ["mine"]
+        );
     }
 
     #[test]

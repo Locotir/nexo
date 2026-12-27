@@ -638,7 +638,7 @@ send_reasoning = true
 ### Setting up a model: `/model`
 
 `/model` puts the provider's own cached list first. For ChatGPT it uses the built-in list only
-when no list has ever been fetched for that route. It also lists every
+when no list has ever been fetched for that route. For other providers it also offers names you configured. It also lists every
 provider to set up, with the local servers found running on this machine
 (Ollama on 11434, LM Studio on 1234, vLLM on 8000, llama.cpp on 8080) marked
 `● running` and moved up. Setting one up is five steps, each checked by asking

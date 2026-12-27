@@ -153,9 +153,9 @@ async fn t8_the_picker_gets_a_model_the_vendor_added_through_a_refresh_and_keeps
     let names = |c: &nexo_core::Config| -> Vec<String> {
         choices_from(c, None, &f).into_iter().filter(|(p, _)| p == "xai").map(|(_, m)| m).collect()
     };
-    // the configured model first; the vendor's new ones after it; the image one is not offered
-    assert_eq!(names(&c), ["grok-4", "grok-4.7", "grok-5"]);
+    // the vendor models first, then the configured model; the image one is not offered
+    assert_eq!(names(&c), ["grok-4.7", "grok-5", "grok-4"]);
     // the vendor is gone: the last list stays
     drop(s);
-    assert_eq!(names(&c), ["grok-4", "grok-4.7", "grok-5"]);
+    assert_eq!(names(&c), ["grok-4.7", "grok-5", "grok-4"]);
 }

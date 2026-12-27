@@ -440,6 +440,7 @@ pub(in crate::turn) async fn prepare_priced(
             st.config.agent.long_cache_over,
             prices.as_ref(),
         );
+        st.startup_default = false;
         st.last_request = Some(req.clone());
         Ok((req, cfg, st.client.clone(), st.config.agent.retries, prices, st.limits.context_window))
     })

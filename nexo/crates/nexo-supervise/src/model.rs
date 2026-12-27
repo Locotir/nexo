@@ -144,6 +144,7 @@ pub struct ClientJudge {
     model: String,
     pricing: Option<Pricing>,
     rt: tokio::runtime::Handle,
+    speed: Option<(String, String)>,
 }
 
 impl ClientJudge {
@@ -155,20 +156,29 @@ impl ClientJudge {
     ) -> ClientJudge {
         let model = model.into();
         let pricing = cfg.pricing_for(&model);
-        ClientJudge { client, cfg, model, pricing, rt }
+        ClientJudge { client, cfg, model, pricing, rt, speed: None }
     }
+}
+
+fn judge_request(model: String, system: String, input: String, speed: Option<(String, String)>) -> ModelRequest {
+    let mut req = ModelRequest::new(model, system, vec![Message::user(input)]);
+    req.max_tokens = MAX_REPLY_TOKENS;
+    req.cache = false;
+    if let Some((key, value)) = speed {
+        req.extra.insert(key, value.into());
+    }
+    req
 }
 
 impl Judge for ClientJudge {
     fn judge(&self, system: &str, input: &str) -> Result<Judged, String> {
         let (client, cfg, model, pricing) = (self.client.clone(), self.cfg.clone(), self.model.clone(), self.pricing);
+        let speed = self.speed.clone();
         let (system, input) = (system.to_string(), input.to_string());
         let (tx, rx) = mpsc::channel();
         self.rt.spawn(async move {
             let reasoning = nexo_providers::probe::side_reasoning(&cfg, &model);
-            let mut req = ModelRequest::new(model, system, vec![Message::user(input)]);
-            req.max_tokens = MAX_REPLY_TOKENS;
-            req.cache = false;
+            let mut req = judge_request(model, system, input, speed);
             // a short ruling on text in hand: the least thinking the model takes
             req.reasoning = reasoning;
             let out = async {
@@ -208,7 +218,13 @@ pub fn judge_for(
         return Err(format!("[model] provider \"{}\" is not configured", policy.provider));
     };
     let model = nexo_core::fast::option_base(cfg, &policy.name).unwrap_or(&policy.name);
-    Ok(Arc::new(ClientJudge::new(client, cfg.clone(), model.to_string(), rt)))
+    let detail = nexo_providers::modellist::Snapshot::load().detail(&policy.provider, cfg, model);
+    let speed = nexo_core::fast::option_base(cfg, &policy.name)
+        .and_then(|_| nexo_core::fast::model_option(cfg, detail.as_ref()))
+        .map(|(key, value)| (key.to_string(), value.to_string()));
+    let mut judge = ClientJudge::new(client, cfg.clone(), model.to_string(), rt);
+    judge.speed = speed;
+    Ok(Arc::new(judge))
 }
 
 /// The usual client, for the providers of the config.
@@ -582,13 +598,48 @@ mod tests {
         assert!(err.contains("provider"));
     }
 
+    struct Capture(std::sync::Mutex<Option<ModelRequest>>);
+
+    impl ModelClient for Capture {
+        fn stream<'a, 'b, 'c, 'async_trait>(
+            &'a self,
+            _cfg: &'b ProviderConfig,
+            req: &'c ModelRequest,
+            _retries: u32,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<nexo_core::provider::EventStream, nexo_core::error::ProviderError>,
+                    > + Send
+                    + 'async_trait,
+            >,
+        >
+        where
+            'a: 'async_trait,
+            'b: 'async_trait,
+            'c: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async move {
+                *self.0.lock().unwrap() = Some(req.clone());
+                Ok(Box::pin(futures::stream::empty()) as nexo_core::provider::EventStream)
+            })
+        }
+    }
+
     #[test]
     fn judge_uses_the_codex_base_name() {
-        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
         let cfg = ProviderConfig { login: Some("codex".into()), ..Default::default() };
         let pol = ModelPolicy { provider: "codex".into(), name: "gpt-test-fast".into(), ..Default::default() };
-        let judge = judge_for(&pol, &[("codex".into(), cfg)], default_client(), rt.handle().clone()).unwrap();
+        let client = Arc::new(Capture(std::sync::Mutex::new(None)));
+        let judge = judge_for(&pol, &[("codex".into(), cfg)], client.clone(), rt.handle().clone()).unwrap();
         assert_eq!(judge.model(), "gpt-test");
+        judge.judge("system", "input").unwrap();
+        let request = client.0.lock().unwrap();
+        let request = request.as_ref().unwrap();
+        assert_eq!(request.model, "gpt-test");
+        assert_eq!(request.extra.get("service_tier"), Some(&serde_json::json!("priority")));
     }
 
     #[test]

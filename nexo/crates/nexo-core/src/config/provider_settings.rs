@@ -369,6 +369,7 @@ mod fast_settings_tests {
             "m-fast" = 123
             [max_output]
             "m-fast" = 42
+            "n-fast" = 43
             m = 99
             [pricing."m-fast"]
             input = 1.0
@@ -386,6 +387,7 @@ mod fast_settings_tests {
         assert_eq!(p.requested_effort["m"], "low");
         assert_eq!(p.context_window["m"], 123);
         assert_eq!(p.max_output["m"], 99);
+        assert_eq!(p.max_output["n"], 43);
         assert_eq!(p.pricing["m"], p.pricing["m-fast"]);
     }
 }

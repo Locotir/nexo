@@ -526,9 +526,16 @@ fn spawn_model_lists_within(state: &Shared, ttl: Duration, limit: Duration) {
         if report.changed {
             // the lists carry the levels each model takes: the target and the picker learn them now
             let mut st = state.lock().await;
-            let (p, c, m) = st.target.get();
+            let (p, c, mut m) = st.target.get();
             let fresh = st.config.providers.get(&p).cloned().unwrap_or(c);
             let vendor = nexo_providers::modellist::Snapshot::load();
+            if st.startup_default && st.last_request.is_none() && !st.request_in {
+                if let Some(chosen) = vendor.pick_default(&st.config, &p, &m) {
+                    m = chosen;
+                    let _ = st.session.record_model(&p, &m);
+                    emit(&events, AgentEvent::ModelChanged { provider: p.clone(), model: m.clone() });
+                }
+            }
             let mut new = limits::resolve(&p, &fresh, &m, Some(vendor.models(&p, &fresh)));
             // a list says what a model can take, the server on this machine said what it has loaded
             if let Some(&(_, w)) = st.loaded_window.as_ref().filter(|((a, b), _)| *a == p && *b == m) {
@@ -548,6 +555,9 @@ fn spawn_model_lists_within(state: &Shared, ttl: Duration, limit: Duration) {
             }
             st.vendor = vendor;
             st.target.set(&p, fresh, &m);
+            if st.last_request.is_none() {
+                st.system = full_system(&st);
+            }
             emit(&events, super::settings::effort_event(&st));
         }
         let after = nexo_providers::modellist::choices(&config);
