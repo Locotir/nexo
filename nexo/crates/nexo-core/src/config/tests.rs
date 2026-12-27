@@ -554,3 +554,10 @@ fn a_word_that_a_setting_does_not_know_is_said() {
         assert!(!said.contains("detail"), "{said}");
     }
 }
+
+#[test]
+fn the_empty_voice_section_of_an_old_config_file_is_not_told() {
+    let told = |text: &str| load_pair(text, "", true).notices.iter().any(|n| n.contains("voice"));
+    assert!(!told("[voice]\n# model = 'x.bin'\n"));
+    assert!(told("[voice]\nmodel = 'x.bin'\n"), "a setting that no longer does anything is");
+}

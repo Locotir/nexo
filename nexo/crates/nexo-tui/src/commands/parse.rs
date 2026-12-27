@@ -98,8 +98,6 @@ pub enum Command {
     Work(Option<String>),
     /// `/worktree`: the git worktrees, with merge and remove.
     Worktree,
-    /// `/voice`: dictation into the draft; again, the end of the recording.
-    Voice,
     Context,
     ContextLive,
     Theme(Option<String>),
@@ -250,7 +248,6 @@ pub fn parse(line: &str) -> Option<Command> {
         "explore" => Command::Explore(arg),
         "work" => Command::Work(arg),
         "worktree" => Command::Worktree,
-        "voice" => Command::Voice,
         "hooks" => Command::Hooks,
         "mcp" => Command::Mcp,
         "chrome" => Command::Chrome,

@@ -260,7 +260,6 @@ mod trust_question;
 mod typed_bang;
 mod usage_cost_provenance;
 #[cfg(unix)]
-mod voice;
 mod work_chips;
 mod work_command;
 mod work_verb;

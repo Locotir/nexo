@@ -44,6 +44,8 @@ pub(super) fn unread_in(raw: &toml::Table, read: &toml::Table, at: &str, out: &m
                 }
             }
             (_, Some(_)) => {}
+            // the config file that 0.3.5 to 0.3.7 wrote has this section, empty: nothing is lost with it
+            (toml::Value::Table(t), None) if path == "voice" && t.is_empty() => {}
             (_, None) => {
                 let near = read.keys().filter(|s| near(k, s)).min_by_key(|s| crate::edit_distance(k, s));
                 out.push(match near {
