@@ -147,7 +147,7 @@ pub async fn main() -> i32 {
                 if let Some(path) = trajectory {
                     crate::headless::startup_trajectory(&path, crate::headless::EXIT_FAILED, &message);
                 }
-                crate::headless::print_startup_error(fmt, &message);
+                return crate::headless::print_startup_error(fmt, &message);
             }
             1
         }

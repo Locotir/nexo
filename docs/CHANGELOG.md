@@ -20,8 +20,8 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 - When a local MCP server disconnects, its tools disappear and Nexo warns once on the next turn.
 - MCP lists stop on a repeated cursor and warn that the list may be incomplete.
 - MCP results keep resource links and structured data alongside text.
-- Invalid turn limits now print a result in both JSON formats.
-- A failed stream-json write stops the run before the next prompt.
+- With `--output-format json` or `stream-json`, headless setup prints one result with `exit_code` 2 for prompt, schema, image, budget or `--add-dir` validation errors and `--max-turns 0`. The argument parser leaves stdout empty for unknown flags, missing values and invalid values such as `--max-turns abc`.
+- A failed stdout write stops the run before the next prompt. A closed pipe exits with 130. Other write errors exit with 1 and report the cause on stderr.
 
 - Nexo warns at startup when an invalid `agent.max_cost` leaves spending uncapped.
 - `-p --max-budget-usd` refuses an API model with no known price before sending the prompt.

@@ -55,7 +55,7 @@ fn job_label(label: &str) -> String {
 
 pub(super) struct Run {
     pub(super) fmt: Fmt,
-    pub(super) output_failed: bool,
+    pub(super) output_error: Option<std::io::Error>,
     pub(super) tools: Vec<String>,
     /// Whether the curator offers `recall`.
     pub(super) recall: bool,
@@ -125,8 +125,12 @@ pub(super) fn end_words(code: i32) -> (&'static str, &'static str) {
 
 impl Run {
     pub(super) fn stream_line(&mut self, value: &Value) {
-        if !self.output_failed {
-            self.output_failed = !line(value);
+        self.write(format_args!("{value}\n"));
+    }
+
+    pub(super) fn write(&mut self, args: std::fmt::Arguments<'_>) {
+        if self.output_error.is_none() {
+            self.output_error = write_output(args).err();
         }
     }
 
@@ -141,7 +145,7 @@ impl Run {
     pub(super) fn new(fmt: Fmt, tools: Vec<String>, recall: bool, reach: Option<String>) -> Run {
         Run {
             fmt,
-            output_failed: false,
+            output_error: None,
             tools,
             recall,
             init: None,
@@ -189,8 +193,7 @@ impl Run {
         }
         if self.fmt == Fmt::Legacy {
             if let Some(s) = legacy_line(ev) {
-                let mut out = std::io::stdout().lock();
-                let _ = writeln!(out, "{s}");
+                self.write(format_args!("{s}\n"));
             }
         }
         let stream = self.fmt == Fmt::StreamJson;
@@ -230,7 +233,7 @@ impl Run {
             AgentEvent::AssistantStart => {
                 self.r.text.clear();
                 if self.fmt == Fmt::Text && self.printed {
-                    println!();
+                    self.write(format_args!("\n"));
                     self.printed = false;
                 }
             }
@@ -239,9 +242,7 @@ impl Run {
                 if stream {
                     self.stream_line(&json!({"type": "assistant_delta", "text": text}));
                 } else if self.fmt == Fmt::Text && !self.quiet_text {
-                    let mut out = std::io::stdout().lock();
-                    let _ = out.write_all(text.as_bytes());
-                    let _ = out.flush();
+                    self.write(format_args!("{text}"));
                     self.printed = !text.ends_with('\n');
                 }
             }
@@ -297,7 +298,7 @@ impl Run {
             AgentEvent::TurnEnd { reason } => {
                 self.turn_open = false;
                 if self.fmt == Fmt::Text && self.printed {
-                    println!();
+                    self.write(format_args!("\n"));
                     self.printed = false;
                 }
                 if !matches!(reason, TurnEnd::Done) && self.r.end.is_none() {

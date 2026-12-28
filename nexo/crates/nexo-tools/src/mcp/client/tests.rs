@@ -108,3 +108,15 @@ fn the_pictures_of_a_result_have_a_limit_together() {
     let why = picture(&part, &shown(MAX_PICTURES)).unwrap_err();
     assert!(why.contains("one too many"), "{why}");
 }
+
+#[test]
+fn structured_bytes_are_bounded() {
+    let mut value = serde_json::json!(vec![0; 100_000]);
+    for _ in 0..100 {
+        value = Value::Array(vec![value]);
+    }
+    let mut text = String::new();
+    append_structured(&mut text, &value, 4096);
+    assert_eq!(text.len(), 4096);
+    assert!(text.ends_with("[truncated]"));
+}

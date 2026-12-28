@@ -502,13 +502,12 @@ mod tests {
         let work = d.path().join("work");
         std::fs::create_dir_all(d.path().join(".nexo")).unwrap();
         std::fs::create_dir_all(&work).unwrap();
-        std::env::set_var("NEXO_CONFIG_DIR", d.path().join(".nexo"));
-        assert_eq!(project_dir(&work), None);
+        let own = [d.path().join(".nexo")];
+        assert_eq!(project_dir_in(&work, Some(d.path()), &own), None);
         std::fs::create_dir_all(d.path().join(".git")).unwrap();
-        assert_eq!(project_dir(&work), None, "not even when the home is kept in git");
+        assert_eq!(project_dir_in(&work, Some(d.path()), &own), None, "not even when the home is kept in git");
         std::fs::remove_dir(d.path().join(".git")).unwrap();
-        std::env::remove_var("NEXO_CONFIG_DIR");
-        assert_eq!(project_dir(&work), Some(d.path().join(".nexo")));
+        assert_eq!(project_dir_in(&work, Some(d.path()), &[]), Some(d.path().join(".nexo")));
     }
 
     fn dirs3() -> (tempfile::TempDir, PathBuf, PathBuf) {

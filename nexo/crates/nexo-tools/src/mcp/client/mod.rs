@@ -630,13 +630,16 @@ impl Tool for McpTool {
             Ok(Ok(result)) => {
                 let is_error = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
                 let (mut text, mut images) = (String::new(), Vec::new());
+                let cap = ctx.cap(MAX_RESULT_CHARS);
                 let mut structured = result.get("structuredContent");
                 for c in result.get("content").and_then(Value::as_array).into_iter().flatten() {
                     match c.get("type").and_then(Value::as_str) {
                         Some("text") => {
                             let part = text_of(c, "text");
                             if structured.is_some_and(|s| {
-                                s.as_str() == Some(part) || serde_json::from_str::<Value>(part).as_ref().ok() == Some(s)
+                                s.as_str() == Some(part)
+                                    || (text.len() + part.len() <= cap
+                                        && serde_json::from_str::<Value>(part).as_ref().ok() == Some(s))
                             }) {
                                 structured = None;
                             }
@@ -667,11 +670,10 @@ impl Tool for McpTool {
                     text.push('\n');
                 }
                 if let Some(s) = structured {
-                    text.push_str(&serde_json::to_string_pretty(s).unwrap_or_default());
+                    append_structured(&mut text, s, cap);
                 }
                 // a server may send megabytes; the model gets the head and the tail
                 let text = text.trim_end();
-                let cap = ctx.cap(MAX_RESULT_CHARS);
                 let mut capped = crate::util::cap_text(text, cap);
                 let rest = "call the tool again with arguments that ask for less";
                 if let Some(fact) = ctx.cut_fact(MAX_RESULT_CHARS, cap, text.chars().count(), rest) {
@@ -683,6 +685,21 @@ impl Tool for McpTool {
             }
         }
     }
+}
+
+// A short write stops serde even in the middle of a large string.
+fn append_structured(text: &mut String, s: &Value, cap: usize) {
+    let room = cap.saturating_sub(text.chars().count());
+    let mut bytes = vec![0; room];
+    let mut sink = bytes.as_mut_slice();
+    let cut = serde_json::to_writer(&mut sink, s).is_err();
+    let written = room - sink.len();
+    let mark = if cut { "[truncated]" } else { "" };
+    let prefix = &bytes[..written.saturating_sub(mark.len())];
+    let valid =
+        std::str::from_utf8(prefix).unwrap_or_else(|e| std::str::from_utf8(&prefix[..e.valid_up_to()]).unwrap());
+    text.push_str(valid);
+    text.push_str(mark);
 }
 
 /// The most the pictures of one result may take in a request (12 MB, a third more as base64): half of the largest

@@ -45,13 +45,13 @@ Nobody can be asked in a headless run: a tool call that needs permission is refu
 | Code | Meaning |
 | --- | --- |
 | 0 | Done. |
-| 1 | The run failed or the model hit an error (provider error, a session that cannot be resumed), or it only reasoned and never answered. |
+| 1 | The run failed or the model hit an error (provider error, a session that cannot be resumed), it only reasoned and never answered, or stdout failed for a reason other than a closed pipe (reported on stderr). |
 | 2 | Bad usage: unknown flag or value, unreadable schema or `--add-dir`, no prompt, a line of the input stream that is not a user message, or piped input that came after the request went out without it (it was not used). |
 | 3 | The final answer does not match `--json-schema` after one retry. |
 | 4 | The turn limit (`--max-turns`, or `agent.max_turns` in the configuration) was reached. |
 | 5 | A tool call was refused by the permission policy, a deny rule or `--allowed-tools`, and the run otherwise finished. Text mode prints the first refusal on stderr. |
 | 6 | The spend limit (`--max-budget-usd`, `agent.max_cost`, or `agent.max_cost_day`) was reached. |
-| 130 | Interrupted (Ctrl-C or a failed write to `stream-json`, which stops the run without another result). A second Ctrl-C leaves at once; `json` and `stream-json` still end with their result. |
+| 130 | Interrupted (Ctrl-C or a closed stdout pipe, which stops the run without another result). A second Ctrl-C leaves at once; `json` and `stream-json` still end with their result. |
 
 Before this contract a turn that did not finish exited 2; it now exits with the specific code above. With several messages on the input stream, the exit code is the first non-zero one.
 
@@ -81,7 +81,7 @@ One object at the end, on one line:
 - `structured_output`: the parsed answer, when `--json-schema` is given and it validated.
 - `error`: the reason, when `is_error` is true and a reason is known. For exit 5 it is the first refusal, naming the call and the allow rule or mode that would permit it.
 - `plan_usage`: when the request ran on a subscription login and the backend reported the plan, an array of `{"plan": "codex", "tier": "plus", "meters": [{"label": "wk", "used_percent": 1.0, "resets_in_seconds": 569444}]}` (`used` and `limit` too for a plan that counts requests). Absent for a provider on a key. See [PLAN-USAGE.md](PLAN-USAGE.md).
-- A usage error during headless setup (such as `--max-turns 0`) prints one result with `exit_code` 2 in both JSON formats.
+- With `--output-format json` or `stream-json`, headless setup prints one result with `exit_code` 2 for prompt, schema, image, budget or `--add-dir` validation errors and `--max-turns 0`. The argument parser leaves stdout empty for unknown flags, missing values and invalid values such as `--max-turns abc`.
 - A run that cannot start (no provider, an unknown provider or a configuration that does not parse) prints the same object with `subtype` `error`, `exit_code` 1, empty `result`, `error` set and no session, on stdout with `json` and `stream-json` (with `--json`: one `{"event":"error","message":...}` line). The one-line message goes to stderr too, and the exit code is 1.
 
 ## stream-json

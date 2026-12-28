@@ -218,7 +218,7 @@ fn end_request(
     }
     if fmt == Fmt::Text {
         match (&structured, code) {
-            (Some(v), _) => println!("{v}"),
+            (Some(v), _) => run.stream_line(v),
             (None, EXIT_SCHEMA | EXIT_MAX_TURNS | EXIT_DENIED | EXIT_BUDGET) => {
                 let why = match code {
                     EXIT_SCHEMA => problem.clone().unwrap_or_default(),
@@ -270,7 +270,7 @@ fn leave_now(run: &mut Run, last: Option<Value>, open: bool) -> ! {
     if let Some(v) = last_words(run, last, open) {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            line(&v);
+            let _ = write_output(format_args!("{v}\n"));
             let _ = tx.send(());
         });
         let _ = rx.recv_timeout(Duration::from_secs(1));
@@ -324,12 +324,14 @@ pub async fn run(
     legacy_json: bool,
     flags: Flags,
 ) -> anyhow::Result<i32> {
-    use std::io::Write as _;
     let trajectory = flags.trajectory_path();
     let fmt = format_asked(&flags, legacy_json);
     let usage = |msg: &str| {
         if matches!(fmt, Fmt::Json | Fmt::StreamJson) {
-            line(&Run::new(fmt, Vec::new(), false, None).result(EXIT_USAGE, "", None, Some(msg.into())));
+            let result = Run::new(fmt, Vec::new(), false, None).result(EXIT_USAGE, "", None, Some(msg.into()));
+            if let Err(e) = write_output(format_args!("{result}\n")) {
+                return Ok(output_exit(&e));
+            }
         }
         eprintln!("nexo: {msg}");
         if let Some(path) = &trajectory {
@@ -490,11 +492,10 @@ pub async fn run(
     // the handlers outlive it, so a `kill` in between would do nothing at all.
     let mut stop = Box::pin(nexo_core::signals::stop());
     'main: loop {
-        if run.output_failed {
+        if run.output_error.is_some() {
             if busy {
                 let _ = handle.commands.send(AgentCommand::StopBy(nexo_core::agent::Stopper::CtrlC));
             }
-            exit = EXIT_INTERRUPTED;
             break;
         }
         if !busy {
@@ -646,6 +647,13 @@ pub async fn run(
         // another request to stop while the agent winds down: the same as the second Ctrl+C, no more waiting
         leave_now(&mut run, last.take(), false);
     };
+    if let Some(error) = &run.output_error {
+        let code = output_exit(error);
+        if let Some(a) = run.atif.as_mut() {
+            a.finish(code, Some(error.to_string()));
+        }
+        return Ok(code);
+    }
     let failed = match stopped {
         Ok(Ok(Err(e))) => Some(format!("{e:#}")),
         Ok(Err(e)) => Some(format!("the agent stopped: {e}")),
@@ -667,32 +675,29 @@ pub async fn run(
         let said = last.as_ref().and_then(|v| v.get("error")).and_then(Value::as_str).map(String::from);
         a.finish(code, failed.clone().or(said));
     }
-    let mut out = std::io::stdout().lock();
     if let Some(e) = failed {
         match fmt {
             Fmt::Legacy => {
-                let _ = writeln!(out, "{}", json!({"event": "error", "message": e}));
+                run.stream_line(&json!({"event": "error", "message": e}));
             }
             Fmt::Json | Fmt::StreamJson => {
-                let _ = writeln!(out, "{}", run.result(EXIT_FAILED, "", None, Some(e.clone())));
+                run.stream_line(&run.result(EXIT_FAILED, "", None, Some(e.clone())));
             }
             Fmt::Text => {}
         }
-        let _ = out.flush();
         eprintln!("nexo: {e}");
-        return Ok(EXIT_FAILED);
-    }
-    match (fmt, last) {
-        (Fmt::Json, Some(v)) => {
-            let _ = writeln!(out, "{v}");
+    } else {
+        match (fmt, last) {
+            (Fmt::Json, Some(v)) => {
+                run.stream_line(&v);
+            }
+            (Fmt::StreamJson, None) => {
+                run.stream_line(&run.result(code, "", None, run.why.clone()));
+            }
+            _ => {}
         }
-        (Fmt::StreamJson, None) if !run.output_failed => {
-            let _ = writeln!(out, "{}", run.result(code, "", None, run.why.clone()));
-        }
-        _ => {}
     }
-    let _ = out.flush();
-    Ok(code)
+    Ok(run.output_error.as_ref().map_or(code, output_exit))
 }
 
 fn apply_budget(

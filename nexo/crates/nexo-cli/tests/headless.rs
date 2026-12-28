@@ -835,6 +835,7 @@ fn off_server(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
 #[test]
 fn a_failed_request_prints_a_card_on_stderr_and_keeps_a_one_line_error_in_the_result() {
     let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir(d.path().join(".git")).unwrap();
     let out = off_server(d.path(), &["-p", "go", "--output-format", "json"]);
     assert_ne!(out.status.code(), Some(0));
     let r = &lines(&out)[0];
@@ -1269,6 +1270,9 @@ fn budget_with_configured_price_and_empty_cache() {
 fn usage_object() {
     let d = tempfile::tempdir().unwrap();
     for fmt in ["json", "stream-json", "text"] {
+        let invalid = nexo(d.path(), &["-p", "x", "--max-turns", "abc", "--output-format", fmt]);
+        assert_eq!(invalid.status.code(), Some(2));
+        assert!(invalid.stdout.is_empty());
         let out = nexo(d.path(), &["-p", "x", "--max-turns", "0", "--output-format", fmt]);
         assert_eq!(out.status.code(), Some(2));
         if fmt == "text" {
@@ -1286,7 +1290,12 @@ fn usage_object() {
 fn broken_stream() {
     let d = tempfile::tempdir().unwrap();
     let dir = d.path();
-    std::fs::write(dir.join("config.toml"), MOCK).unwrap();
+    // A pipe closed before init can leave a fresh session empty, which release removes.
+    let seed = nexo(dir, &["-p", "seed", "--output-format", "json"]);
+    let result: serde_json::Value = serde_json::from_slice(&seed.stdout).unwrap();
+    let id = result["session_id"].as_str().unwrap();
+    let cfg = format!("{MOCK}[[hooks]]\nevent = \"session_end\"\ncommand = \"echo closed > closed\"\n");
+    std::fs::write(dir.join("config.toml"), cfg).unwrap();
     let input = dir.join("input");
     std::fs::write(
         &input,
@@ -1298,7 +1307,7 @@ fn broken_stream() {
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
     let status = Command::new(env!("CARGO_BIN_EXE_nexo"))
-        .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json"])
+        .args(["-p", "--resume", id, "--input-format", "stream-json", "--output-format", "stream-json"])
         .current_dir(dir)
         .env("NEXO_CONFIG_DIR", dir)
         .env("NEXO_DATA_DIR", dir.join("data"))
@@ -1307,11 +1316,39 @@ fn broken_stream() {
         .stdout(writer)
         .status()
         .unwrap();
+    assert!(dir.join("closed").is_file());
+    let mut opened = false;
     for entry in std::fs::read_dir(dir.join("data/sessions")).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|ext| ext == "jsonl") {
-            assert!(!std::fs::read_to_string(path).unwrap().contains("never-submit-this"));
+            assert!(!std::fs::read_to_string(&path).unwrap().contains("never-submit-this"));
+            assert!(!path.with_extension("jsonl.lock").exists());
+            let mut session = nexo_agent::session::Session::open_path(&path).unwrap();
+            session.claim().unwrap();
+            assert_eq!(session.skipped_lines(), 0);
+            assert!(!session.cut_tail_removed());
+            opened |= session.id() == id;
         }
     }
+    assert!(opened);
     assert_eq!(status.code(), Some(130));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn full_stdout_fails() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    std::fs::write(dir.join("config.toml"), MOCK).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_nexo"))
+        .args(["-p", "first", "--output-format", "stream-json"])
+        .current_dir(dir)
+        .env("NEXO_CONFIG_DIR", dir)
+        .env("NEXO_DATA_DIR", dir.join("data"))
+        .env("NEXO_CACHE_DIR", dir.join("cache"))
+        .stdout(std::fs::File::create("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(err(&out).contains(&std::io::Error::from_raw_os_error(28).to_string()));
 }

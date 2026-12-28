@@ -24,18 +24,15 @@ pub fn format_asked(flags: &Flags, legacy_json: bool) -> Fmt {
 
 /// A run that could not start (no provider, a bad configuration) says so on stdout in the format asked
 /// for, as the result object of docs/HEADLESS.md (the `--json` events: an `error` event).
-pub fn print_startup_error(fmt: Fmt, msg: &str) {
-    use std::io::Write as _;
+pub fn print_startup_error(fmt: Fmt, msg: &str) -> i32 {
     let line = match fmt {
-        Fmt::Text => return,
+        Fmt::Text => return EXIT_FAILED,
         Fmt::Legacy => json!({"event": "error", "message": msg}),
         Fmt::Json | Fmt::StreamJson => {
             Run::new(fmt, Vec::new(), false, None).result(EXIT_FAILED, "", None, Some(msg.into()))
         }
     };
-    let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{line}");
-    let _ = out.flush();
+    write_output(format_args!("{line}\n")).err().as_ref().map_or(EXIT_FAILED, output_exit)
 }
 
 /// What a failed connection adds: the address tried, and for Ollama the likely cause.
@@ -99,9 +96,21 @@ pub(super) fn legacy_line(ev: &AgentEvent) -> Option<String> {
     serde_json::to_string(ev).ok()
 }
 
-pub(super) fn line(v: &Value) -> bool {
+pub(super) fn output_exit(error: &std::io::Error) -> i32 {
+    // Windows also reports ERROR_NO_DATA or ERROR_PIPE_NOT_CONNECTED.
+    if error.kind() == std::io::ErrorKind::BrokenPipe
+        || (cfg!(windows) && matches!(error.raw_os_error(), Some(232 | 233)))
+    {
+        EXIT_INTERRUPTED
+    } else {
+        eprintln!("nexo: stdout: {error}");
+        EXIT_FAILED
+    }
+}
+
+pub(super) fn write_output(args: std::fmt::Arguments<'_>) -> std::io::Result<()> {
     let mut out = std::io::stdout().lock();
-    writeln!(out, "{v}").and_then(|_| out.flush()).is_ok()
+    out.write_fmt(args).and_then(|_| out.flush())
 }
 
 #[cfg(test)]
