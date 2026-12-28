@@ -257,8 +257,9 @@ and the window size alone. No model runs. Use `recall` to read hidden messages.
 The next request rewrites the changed part of the prompt cache.
 
 - Use `/cut` before changing topics. It keeps the first message, ledger rules and facts,
-  the last request and its answer. If the ledger cannot fit all the rules in an earlier
-  request, that request and the turns after it stay visible. Tool outputs may be masked.
+  the last request and its answer. Earlier turns are hidden even if the ledger misses
+  explicit rules. The notice counts affected requests. The model sees their latest
+  eight `recall` IDs, newest first, and a count of the rest. Tool outputs may be masked.
 - `/compact` keeps the contiguous turns on the current topic, current reads of active
   topic files, recent outputs from this turn, unresolved failures and ledger rules.
   It masks stale or superseded outputs first, then duplicates, off-topic outputs

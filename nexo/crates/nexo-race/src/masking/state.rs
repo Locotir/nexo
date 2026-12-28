@@ -324,10 +324,9 @@ impl EntityStateLedger {
 
     pub(crate) fn user_rules_truncated(text: &str) -> bool {
         let facts = Self::facts(Authority::User, text);
-        text.lines().map(str::trim).any(|line| {
-            (OVERRIDE_CUE.is_match(line) || PORT_FACT.is_match(line) || KV_ASSIGN.is_match(line))
-                && !facts.iter().any(|(_, value)| value == line)
-        })
+        text.lines()
+            .map(str::trim)
+            .any(|line| OVERRIDE_CUE.is_match(line) && !facts.iter().any(|(_, value)| value == line))
     }
 
     /// The facts/constraints/decisions a text states, read without the ledger.

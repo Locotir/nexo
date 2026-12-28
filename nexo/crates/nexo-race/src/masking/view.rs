@@ -219,6 +219,23 @@ impl MaskingEngine {
             view.push(m);
         }
 
+        // Keep the hint visible even without a ledger tail or when reusing a pinned tail.
+        let ids = &self.planner.rule_requests;
+        if !ids.is_empty() {
+            if let Some(user) = view.iter_mut().skip(1).find(|m| is_person(m)) {
+                let mut line = format!(
+                    "Session ledger — more rules: recall {}",
+                    ids.iter().map(|i| format!("m{:05}", i + 1)).collect::<Vec<_>>().join(", ")
+                );
+                if self.planner.rule_count > ids.len() {
+                    line.push_str(&format!(" (+{} more)", self.planner.rule_count - ids.len()));
+                }
+                let before = est(user);
+                append_tail_block(user, line);
+                view_tokens += est(user) - before;
+            }
+        }
+
         // Single unified tail block on `view.last_mut()` (only in `Mode::Auto`).
         let mut relation_quotes = None;
         let mut tail_blocks = 0usize;

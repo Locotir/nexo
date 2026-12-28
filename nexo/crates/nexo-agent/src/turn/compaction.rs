@@ -137,8 +137,13 @@ pub(super) async fn compact_or_trim(
             0 => "No tokens freed".to_string(),
             n => format!("Freed about {n} tokens"),
         };
+        let rules = match report.hidden_rule_requests {
+            0 => String::new(),
+            1 => " 1 hidden request has more rules.".to_string(),
+            n => format!(" {n} hidden requests have more rules."),
+        };
         format!(
-            "{freed}. About {} tokens left. Use recall to read hidden messages. The next request rewrites the cache from the first change.",
+            "{freed}. About {} tokens left.{rules} Use recall to read hidden messages. The next request rewrites the cache from the first change.",
             report.after_tokens
         )
     } else {

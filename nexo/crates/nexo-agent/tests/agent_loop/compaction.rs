@@ -461,7 +461,12 @@ async fn cut_before_switch_and_resume() {
     let mut saved = nexo_agent::Session::create(d.path(), "mock", "m1").unwrap();
     for i in 0..8 {
         let rule = if i == 2 { "\nNever edit tests/report.rs." } else { "" };
-        saved.append(&Message::user(format!("Audit shared module src/main.rs request{i}{rule}"))).unwrap();
+        let rules = if i == 3 {
+            (1..=7).map(|j| format!("\nNever edit tests/report{j}.rs.")).collect::<String>()
+        } else {
+            String::new()
+        };
+        saved.append(&Message::user(format!("Audit shared module src/main.rs request{i}{rule}{rules}"))).unwrap();
         saved.append(&Message::assistant(format!("answer{i} {}", "shared module details ".repeat(120)))).unwrap();
     }
     let id = saved.id().to_string();
@@ -470,6 +475,7 @@ async fn cut_before_switch_and_resume() {
     cfg.context.policy = "curator".into();
     let client = Scripted::new(vec![
         Reply::Events(call("c2", "recall", json!({"message":"m00004"}))),
+        Reply::Events(call("c3", "recall", json!({"message":"m00007"}))),
         Reply::Events(text("new answer")),
     ]);
     let mut r = start_with(
@@ -485,6 +491,7 @@ async fn cut_before_switch_and_resume() {
         r.send(AgentCommand::CompactWith { mode: nexo_core::agent::CompactMode::Cut });
         let events = r.until(|e| matches!(e, AgentEvent::Notice { .. })).await;
         assert!(notices(&events).iter().any(|n| n.contains(if i == 0 { "Freed" } else { "Nothing to free" })));
+        assert_eq!(notices(&events).iter().any(|n| n.contains("1 hidden request has more rules")), i == 0);
         assert!(client.requests().is_empty());
     }
     assert_eq!(nexo_agent::Session::open(&id).unwrap().messages().len(), 16);
@@ -502,6 +509,9 @@ async fn cut_before_switch_and_resume() {
     r.turn().await;
     let sent = serde_json::to_string(&client.requests()[0].messages).unwrap();
     assert!(!sent.contains("answer6"));
+    assert!(sent.contains("more rules: recall m00007"));
+    assert!(!sent.contains("report7.rs"));
+    assert!(serde_json::to_string(&client.requests()[2].messages).unwrap().contains("report7.rs"));
     assert!(
         client.requests()[0].system.contains("Never edit tests/report.rs")
             || sent.contains("Never edit tests/report.rs")

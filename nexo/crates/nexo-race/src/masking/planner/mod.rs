@@ -150,6 +150,9 @@ pub(crate) struct MaskPlanner {
     pub(crate) masked: FxHashMap<(usize, usize), MaskStub>,
     /// Oldest non-evicted message after `m0` (starts at `1`; `m0` is always kept).
     pub(crate) evicted_until: usize,
+    /// Newest eight hidden requests with incomplete rules, plus the total across cuts.
+    pub(crate) rule_requests: Vec<usize>,
+    pub(crate) rule_count: usize,
     /// `(msg_idx, round, tokens)` for each emergency-evicted message (for `fate` / `savings`).
     #[serde(default)]
     pub(crate) evicted_records: FxHashMap<usize, (u64, i64)>,
@@ -189,6 +192,8 @@ impl Default for MaskPlanner {
         Self {
             masked: FxHashMap::default(),
             evicted_until: 1,
+            rule_requests: Vec::new(),
+            rule_count: 0,
             evicted_records: FxHashMap::default(),
             last_landed: 0,
             avg_out_step: DEFAULT_AVG_OUT,

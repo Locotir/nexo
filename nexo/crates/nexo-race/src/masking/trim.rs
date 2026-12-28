@@ -30,6 +30,7 @@ pub struct TrimReport {
     pub after_tokens: u64,
     pub masked_outputs: usize,
     pub hidden_messages: usize,
+    pub hidden_rule_requests: usize,
     /// True when an explicit token target could not be reached without violating invariants
     /// (`m0`, latest human ask, current-turn media, or tool call/result pairing).
     pub hit_floor: bool,
@@ -471,6 +472,7 @@ impl MaskingEngine {
         };
 
         let mut hidden_messages = 0usize;
+        let previous_count = self.planner.rule_count;
         if need_evict {
             let mut running = post_view;
             let mut kept = post_view;
@@ -481,13 +483,6 @@ impl MaskingEngine {
                     if kept <= target {
                         break;
                     }
-                }
-                // Eviction hides a prefix, so stop before the first incomplete request.
-                if goal == TrimGoal::NewTopic
-                    && is_person(&msgs[mi])
-                    && EntityStateLedger::user_rules_truncated(person_words(&text_of(msgs[mi].get("content"))))
-                {
-                    break;
                 }
                 running -= cur_sizes[mi];
                 mi += 1;
@@ -501,6 +496,14 @@ impl MaskingEngine {
             }
             if new_start > self.planner.evicted_until {
                 for (em, &sz) in cur_sizes.iter().enumerate().take(new_start).skip(self.planner.evicted_until) {
+                    if goal == TrimGoal::NewTopic
+                        && is_person(&msgs[em])
+                        && EntityStateLedger::user_rules_truncated(person_words(&text_of(msgs[em].get("content"))))
+                    {
+                        self.planner.rule_count += 1;
+                        self.planner.rule_requests.insert(0, em);
+                        self.planner.rule_requests.truncate(8);
+                    }
                     self.planner.evicted_records.entry(em).or_insert((round, sz));
                 }
                 hidden_messages = new_start - self.planner.evicted_until;
@@ -550,6 +553,7 @@ impl MaskingEngine {
             after_tokens: post_view.max(0) as u64,
             masked_outputs,
             hidden_messages,
+            hidden_rule_requests: self.planner.rule_count - previous_count,
             hit_floor,
         }
     }
@@ -574,7 +578,67 @@ mod tests {
         let mut race = Race::new("").unwrap();
         race.view(0, &msgs, 0.0).unwrap();
         race.force_trim(&msgs, TrimGoal::NewTopic).unwrap();
-        assert!(race.view(0, &msgs, 0.0).unwrap().view.contains(&msgs[2]));
+        let view = race.view(0, &msgs, 0.0).unwrap().view;
+        assert!(!view.contains(&msgs[2]));
+        assert!(json!(view).to_string().contains("more rules: recall m00003"));
+    }
+
+    fn old_topic(request: String) -> (Race, Vec<Value>) {
+        let mut msgs = vec![
+            json!({"role":"user","content":"start"}),
+            json!({"role":"assistant","content":"ok"}),
+            json!({"role":"user","content":request}),
+            json!({"role":"assistant","content":"received"}),
+        ];
+        for i in 0..6 {
+            msgs.push(json!({"role":"user","content":format!("request{i}")}));
+            msgs.push(json!({"role":"assistant","content":format!("answer{i}")}));
+        }
+        let mut race = Race::new("").unwrap();
+        let before = race.view(0, &msgs, 0.0).unwrap().tokens;
+        race.force_trim(&msgs, TrimGoal::NewTopic).unwrap();
+        let after = race.view(0, &msgs, 0.0).unwrap().tokens;
+        eprintln!("tokens {before} -> {after}");
+        (race, msgs)
+    }
+
+    fn paragraph() -> String {
+        format!("never {}", "x".repeat(594))
+    }
+
+    #[test]
+    fn cut_paragraph() {
+        let (mut race, msgs) = old_topic(paragraph());
+        let view = race.view(0, &msgs, 0.0).unwrap().view;
+        assert_eq!(view.len(), 3);
+        assert!(json!(view).to_string().contains("more rules: recall m00003"));
+    }
+
+    #[test]
+    fn cut_log() {
+        let (mut race, msgs) = old_topic((0..30).map(|i| format!("setting{i}: value{i}\n")).collect());
+        let view = race.view(0, &msgs, 0.0).unwrap().view;
+        assert_eq!(view.len(), 3);
+        assert!(!json!(view).to_string().contains("more rules"));
+    }
+
+    #[test]
+    fn cut_twice() {
+        let (mut race, mut msgs) = old_topic(paragraph());
+        msgs.push(json!({"role":"user","content":"next"}));
+        race.force_trim(&msgs, TrimGoal::NewTopic).unwrap();
+        assert!(json!(race.view(0, &msgs, 0.0).unwrap().view).to_string().contains("more rules: recall m00003"));
+    }
+
+    #[test]
+    fn cut_resume() {
+        use crate::snapshot::{history_hash, message_hash};
+        let (race, mut msgs) = old_topic(paragraph());
+        let hashes = msgs.iter().map(message_hash).collect::<Vec<_>>();
+        let bytes = race.save(2, history_hash(&hashes)).encode();
+        let (mut race, _) = Race::restore("", &bytes, &msgs, &hashes).unwrap();
+        msgs.push(json!({"role":"user","content":"continue"}));
+        assert!(json!(race.view(0, &msgs, 0.0).unwrap().view).to_string().contains("more rules: recall m00003"));
     }
 
     #[test]
