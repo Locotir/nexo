@@ -76,7 +76,12 @@ pub(super) async fn on_command(rt: &mut Runtime, cmd: AgentCommand) -> ControlFl
         }
         AgentCommand::CompactWith { mode } => {
             if rt.turn.is_some() {
-                notice(&rt.events, Level::Warn, "compaction waits for the turn to end");
+                let message = if mode.is_cut() {
+                    "Nothing was cut. After this turn ends, type /cut again."
+                } else {
+                    "compaction waits for the turn to end"
+                };
+                notice(&rt.events, Level::Warn, message);
             } else {
                 compact_or_trim(&rt.state, &rt.events, &mut rt.saving, mode, &CancellationToken::new()).await;
             }

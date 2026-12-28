@@ -488,6 +488,16 @@ async fn cut_before_switch_and_resume() {
         assert!(client.requests().is_empty());
     }
     assert_eq!(nexo_agent::Session::open(&id).unwrap().messages().len(), 16);
+    r.stop().await;
+    let mut r = start_with(
+        client.clone(),
+        cfg.clone(),
+        Some(id.clone()),
+        d.path(),
+        tools().with(Arc::new(nexo_tools::recall::Recall)),
+    )
+    .await;
+    r.until(|e| matches!(e, AgentEvent::ContextMap { .. })).await;
     r.send(AgentCommand::Submit { text: "Plan a garden".into(), attachments: vec![] });
     r.turn().await;
     let sent = serde_json::to_string(&client.requests()[0].messages).unwrap();
@@ -525,4 +535,38 @@ async fn cut_requires_race() {
         assert_eq!(client.requests().len(), 1);
         assert!(notices(&events).iter().any(|n| n.contains("needs RACE")));
     }
+}
+
+#[tokio::test]
+async fn cut_during_turn() {
+    data_dir();
+    let d = test_tmpdir().unwrap();
+    let client = Scripted::new(vec![Reply::Hang(vec![StreamEvent::TextDelta("half".into())])]);
+    let mut r = start(client, config(PermissionMode::Auto), None, d.path()).await;
+    r.next().await;
+    r.send(AgentCommand::Submit { text: "go".into(), attachments: vec![] });
+    r.until(|e| matches!(e, AgentEvent::TextDelta { .. })).await;
+    r.send(AgentCommand::CompactWith { mode: nexo_core::agent::CompactMode::Cut });
+    let events = r.until(|e| matches!(e, AgentEvent::Notice { .. })).await;
+    assert!(notices(&events).iter().any(|n| n.contains("Nothing was cut") && n.contains("type /cut again")));
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn cut_target_already_met() {
+    data_dir();
+    let d = test_tmpdir().unwrap();
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.context.policy = "curator".into();
+    let client = Scripted::new(vec![Reply::Events(text("one")), Reply::Events(text("two"))]);
+    let mut r = start(client, cfg, None, d.path()).await;
+    r.next().await;
+    for ask in ["first", "second"] {
+        r.send(AgentCommand::Submit { text: ask.into(), attachments: vec![] });
+        r.turn().await;
+    }
+    r.send(AgentCommand::CompactWith { mode: nexo_core::agent::CompactMode::CutTarget { tokens: 50_000 } });
+    let events = r.until(|e| matches!(e, AgentEvent::Notice { .. })).await;
+    assert!(notices(&events).iter().any(|n| n.contains("Already at or below")));
+    r.stop().await;
 }

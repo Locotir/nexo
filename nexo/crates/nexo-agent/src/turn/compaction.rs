@@ -94,7 +94,12 @@ pub(super) async fn compact_or_trim(
 
     if report.masked_outputs == 0 && report.hidden_messages == 0 {
         if cut {
-            notice(events, Level::Info, format!("Nothing to free. About {} tokens left.", report.after_tokens));
+            let reason = if matches!(mode, CompactMode::CutTarget { tokens } if report.before_tokens <= tokens) {
+                "Already at or below the requested size."
+            } else {
+                "Nothing to free."
+            };
+            notice(events, Level::Info, format!("{reason} About {} tokens left.", report.after_tokens));
         } else if report.hit_floor {
             notice(
                 events,

@@ -482,6 +482,13 @@ impl MaskingEngine {
                         break;
                     }
                 }
+                // Eviction hides a prefix, so stop before the first incomplete request.
+                if goal == TrimGoal::NewTopic
+                    && is_person(&msgs[mi])
+                    && EntityStateLedger::user_rules_truncated(person_words(&text_of(msgs[mi].get("content"))))
+                {
+                    break;
+                }
                 running -= cur_sizes[mi];
                 mi += 1;
                 // A fresh topic can start directly at a human request, never a tool result.
@@ -552,6 +559,23 @@ impl MaskingEngine {
 mod tests {
     use super::*;
     use crate::race::Race;
+
+    #[test]
+    fn cut_keeps_seventh_rule() {
+        let rules = (1..=7).map(|i| format!("Never edit tests/report{i}.rs.")).collect::<Vec<_>>().join("\n");
+        let msgs = vec![
+            json!({"role":"user","content":"start"}),
+            json!({"role":"assistant","content":"ok"}),
+            json!({"role":"user","content":rules}),
+            json!({"role":"assistant","content":"understood"}),
+            json!({"role":"user","content":"next"}),
+            json!({"role":"assistant","content":"done"}),
+        ];
+        let mut race = Race::new("").unwrap();
+        race.view(0, &msgs, 0.0).unwrap();
+        race.force_trim(&msgs, TrimGoal::NewTopic).unwrap();
+        assert!(race.view(0, &msgs, 0.0).unwrap().view.contains(&msgs[2]));
+    }
 
     #[test]
     fn cut_shared_files() {

@@ -257,10 +257,15 @@ and the window size alone. No model runs. Use `recall` to read hidden messages.
 The next request rewrites the changed part of the prompt cache.
 
 - Use `/cut` before changing topics. It keeps the first message, ledger rules and facts,
-  the last request and its answer. Tool outputs may be masked.
-- Use `/compact` to keep the current topic.
+  the last request and its answer. If the ledger cannot fit all the rules in an earlier
+  request, that request and the turns after it stay visible. Tool outputs may be masked.
+- `/compact` keeps the contiguous turns on the current topic, current reads of active
+  topic files, recent outputs from this turn, unresolved failures and ledger rules.
+  It masks stale or superseded outputs first, then duplicates, off-topic outputs
+  and older outputs. It hides earlier off-topic turns.
 - With either command, `50k` aims for 50,000 tokens left and `-80k` aims to free 80,000.
-  Protected messages can prevent reaching the target.
+  With a target, `/compact` can also mask the remaining outputs. It hides older turns
+  only if masking is insufficient. Protected messages can prevent reaching the target.
 
 Without RACE masking, `/cut` does nothing. With `plain` or `compact`, `/compact` asks the
 model for a summary. `/compact summary` requests a summary even with RACE.
