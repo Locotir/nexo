@@ -8,6 +8,8 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 
 - Use `/cut` before changing topics in RACE. It hides older turns without a model call.
   `/compact` still keeps the current topic.
+- Linux in WSL: when the terminal does not say its background, nexo counts it as black and paints its
+  panels, as it does on Windows. Before, the panels had no fill and links were underlined.
 
 ## 0.3.8 (2026-12-28)
 
