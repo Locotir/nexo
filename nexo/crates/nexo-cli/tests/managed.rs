@@ -131,6 +131,8 @@ fn a_malformed_managed_file_stops_startup() {
 
 /// A plugin folder whose only content is a hook that touches `mark` when a prompt is sent.
 fn plugin_source(dir: &Path, mark: &Path) -> std::path::PathBuf {
+    // `--scope project` writes in the project of the folder: without one of its own, that is a folder above
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
     let src = dir.join("acme-src");
     std::fs::create_dir_all(src.join(".claude-plugin")).unwrap();
     std::fs::create_dir_all(src.join("hooks")).unwrap();

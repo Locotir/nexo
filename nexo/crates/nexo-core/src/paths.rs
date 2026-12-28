@@ -502,6 +502,9 @@ mod tests {
         let work = d.path().join("work");
         std::fs::create_dir_all(d.path().join(".nexo")).unwrap();
         std::fs::create_dir_all(&work).unwrap();
+        std::env::set_var("NEXO_CONFIG_DIR", d.path().join(".nexo"));
+        assert_ne!(project_dir(&work), Some(d.path().join(".nexo")), "the folder of the settings is left out");
+        std::env::remove_var("NEXO_CONFIG_DIR");
         let own = [d.path().join(".nexo")];
         assert_eq!(project_dir_in(&work, Some(d.path()), &own), None);
         std::fs::create_dir_all(d.path().join(".git")).unwrap();
