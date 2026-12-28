@@ -6,6 +6,8 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 
 ## Unreleased
 
+## 0.3.8 (2026-12-28)
+
 ### Changed
 
 - `/` with nothing typed shows 12 commands and your own, in place of all 25 and the 16 skills built into nexo. The others are found by typing, and `/help` lists every command.
@@ -13,27 +15,24 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 
 ### Removed
 
-- `/voice` and its F5 key are gone because they needed whisper.cpp and a model that people had to install by hand.
+- `/voice` and its F5 key are gone because they needed whisper.cpp and a model that people had to install by hand. A `[voice]` section that still sets something gives a warning at startup.
 
 ### Fixed
 
-- When a local MCP server disconnects, its tools disappear and Nexo warns once on the next turn.
+- When a local MCP server disconnects, its tools disappear and nexo warns once on the next turn.
 - MCP lists stop on a repeated cursor and warn that the list may be incomplete.
 - MCP results keep resource links and structured data alongside text.
 - With `--output-format json` or `stream-json`, headless setup prints one result with `exit_code` 2 for prompt, schema, image, budget or `--add-dir` validation errors and `--max-turns 0`. The argument parser leaves stdout empty for unknown flags, missing values and invalid values such as `--max-turns abc`.
 - A failed stdout write stops the run before the next prompt. A closed pipe exits with 130. Other write errors exit with 1 and report the cause on stderr.
-
-- Nexo warns at startup when an invalid `agent.max_cost` leaves spending uncapped.
+- nexo warns at startup when an invalid `agent.max_cost` leaves spending uncapped.
 - `-p --max-budget-usd` refuses an API model with no known price before sending the prompt.
 - Gemini reports a cut stream after text, including text after a tool call.
-- New output defers the first STOP until the next review. A second consecutive STOP can end a noisy job.
-
+- When nexo looks at a background job and decides to stop it, output that came meanwhile puts that off until the next look. The same decision twice in a row stops the job.
 - A model server on this machine is reached as `localhost` also on Linux systems whose `/etc/hosts` has no line for it. nexo said `Could not find localhost`.
 - The first request to a local model is made for the window its server has loaded. nexo asked for that window in the background and sent the long prompt before the answer came: about 10,400 tokens in place of 4,200 with a 20k window. An Ollama that has not loaded the model yet loads it first. Ollama, llama.cpp and LM Studio are asked again before each turn, so a restart with another window is noticed.
-- `nexo -p` with `--output-format json`: `exit_code` in the object is always the exit code of the process. With an input stream the two could differ. A second Ctrl+C or SIGTERM no longer leaves the output empty, and a line of the input stream that is not UTF-8 is an error (exit 2) and not the silent end of the input.
+- `nexo -p` with `--output-format json`: `exit_code` in the object is always the exit code of the process. With an input stream the two could differ. A second Ctrl+C or SIGTERM still prints the result, unless the reader takes nothing for a second. A line of the input stream that is not UTF-8 is an error (exit 2, or the code of an earlier request that failed) and not the silent end of the input.
 - `nexo review` prints the warnings of the configuration, as `nexo -p` does.
-- Model picker: provider lists come first; configured names remain offered for providers other than ChatGPT.
-- ChatGPT (`codex`): the provider's own model list comes first; the built-in list is used only when none was ever fetched. `/fast` follows the provider's tier list. Old `NAME-fast` names mean NAME with fast mode. `gpt-5.5`, `gpt-5.6-sol` and `gpt-5.6-terra` are no longer built in.
+- Model lists come from the provider. For ChatGPT (`codex`) its own list decides what `/model`, the default and sub-agents use. The built-in names count only while no list was ever fetched, and a built-in default that is not in the list gives way to the first listed model that is allowed. `/fast` follows the tiers of that list, old `NAME-fast` names mean NAME with fast mode, and `gpt-5.5`, `gpt-5.6-sol` and `gpt-5.6-terra` are no longer built in. For other providers the listed names come first and the names you configured stay.
 
 ## 0.3.7 (2026-12-27)
 
