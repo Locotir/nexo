@@ -178,15 +178,20 @@ fn washes_and_foreign_colours_read_too() {
 
 #[test]
 fn a_terminal_that_is_not_asked_is_black_where_that_is_known() {
-    for (term, windows, light, ground) in [
-        (Some("linux"), false, false, Some((0, 0, 0))),
-        (Some("linux"), false, true, Some((0, 0, 0))),
-        (None, true, false, Some((0, 0, 0))),
-        (None, true, true, None),
-        (Some("xterm-256color"), false, false, None),
-        (None, false, false, None),
+    let wsl = Some("Ubuntu");
+    for (term, windows, wsl, light, ground) in [
+        (Some("linux"), false, None, false, Some((0, 0, 0))),
+        (Some("linux"), false, None, true, Some((0, 0, 0))),
+        (None, true, None, false, Some((0, 0, 0))),
+        (None, true, None, true, None),
+        (Some("xterm-256color"), false, wsl, false, Some((0, 0, 0))),
+        (Some("xterm-256color"), false, wsl, true, None),
+        (Some("xterm-256color"), false, Some(""), false, None),
+        (Some("xterm-256color"), false, None, false, None),
+        (None, false, None, false, None),
     ] {
-        assert_eq!(unasked_ground(term, windows, light), ground, "{term:?}, windows {windows}, light {light}");
+        let got = unasked_ground(term, windows, wsl, light);
+        assert_eq!(got, ground, "{term:?}, windows {windows}, wsl {wsl:?}, light {light}");
     }
     // there the accents are the drawn ones and the panels have a fill
     let (t, drawn) = (Theme::nexo_on(Some((0, 0, 0)), false), Theme::nexo());

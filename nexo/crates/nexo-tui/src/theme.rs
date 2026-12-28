@@ -120,8 +120,10 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
 }
 
 /// The ground of a terminal that is not asked: the Linux console is black, and so are the consoles of Windows and
-/// Windows Terminal as they come, unless something hints that this one is light.
-fn unasked_ground(term: Option<&str>, windows: bool, light: bool) -> Option<(u8, u8, u8)> {
+/// Windows Terminal as they come, unless something hints that this one is light. A Linux in WSL (`wsl` is the name of
+/// its distribution) is drawn by the same terminals.
+fn unasked_ground(term: Option<&str>, windows: bool, wsl: Option<&str>, light: bool) -> Option<(u8, u8, u8)> {
+    let windows = windows || wsl.is_some_and(|name| !name.is_empty());
     (term == Some("linux") || (windows && !light)).then_some((0, 0, 0))
 }
 
@@ -150,7 +152,8 @@ impl Theme {
     /// `COLORFGBG` hints.
     fn nexo_here() -> Theme {
         let light = light_background(std::env::var("COLORFGBG").ok().as_deref());
-        let unasked = unasked_ground(std::env::var("TERM").ok().as_deref(), cfg!(windows), light);
+        let var = |k: &str| std::env::var(k).ok();
+        let unasked = unasked_ground(var("TERM").as_deref(), cfg!(windows), var("WSL_DISTRO_NAME").as_deref(), light);
         Theme::nexo_on(crate::ground::known().or(unasked), light)
     }
 
