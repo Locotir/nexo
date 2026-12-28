@@ -55,6 +55,7 @@ fn job_label(label: &str) -> String {
 
 pub(super) struct Run {
     pub(super) fmt: Fmt,
+    pub(super) output_failed: bool,
     pub(super) tools: Vec<String>,
     /// Whether the curator offers `recall`.
     pub(super) recall: bool,
@@ -123,17 +124,24 @@ pub(super) fn end_words(code: i32) -> (&'static str, &'static str) {
 }
 
 impl Run {
+    pub(super) fn stream_line(&mut self, value: &Value) {
+        if !self.output_failed {
+            self.output_failed = !line(value);
+        }
+    }
+
     /// Prints the init line, once, with the tools offered for `window`.
     pub(super) fn send_init(&mut self, window: Option<u64>) {
         let Some(mut v) = self.init.take() else { return };
         let plan = v["permission_mode"] == json!(nexo_core::permission::PermissionMode::Plan);
         v["tools"] = json!(offered_names(&self.tools, window, plan, self.recall));
-        line(&v);
+        self.stream_line(&v);
     }
 
     pub(super) fn new(fmt: Fmt, tools: Vec<String>, recall: bool, reach: Option<String>) -> Run {
         Run {
             fmt,
+            output_failed: false,
             tools,
             recall,
             init: None,
@@ -229,7 +237,7 @@ impl Run {
             AgentEvent::TextDelta { text } => {
                 self.r.text.push_str(text);
                 if stream {
-                    line(&json!({"type": "assistant_delta", "text": text}));
+                    self.stream_line(&json!({"type": "assistant_delta", "text": text}));
                 } else if self.fmt == Fmt::Text && !self.quiet_text {
                     let mut out = std::io::stdout().lock();
                     let _ = out.write_all(text.as_bytes());
@@ -238,11 +246,13 @@ impl Run {
                 }
             }
             AgentEvent::AssistantDone { message } if stream => {
-                line(&json!({"type": "assistant", "text": message.text()}));
+                self.stream_line(&json!({"type": "assistant", "text": message.text()}));
             }
             AgentEvent::ToolCall { id, name, args, summary } => {
                 if stream {
-                    line(&json!({"type": "tool_use", "id": id, "name": name, "input": args, "summary": summary}));
+                    self.stream_line(
+                        &json!({"type": "tool_use", "id": id, "name": name, "input": args, "summary": summary}),
+                    );
                 } else if self.fmt != Fmt::Legacy {
                     eprintln!("· {summary}");
                 }
@@ -252,7 +262,7 @@ impl Run {
                     self.r.denied.get_or_insert_with(|| output.content.clone());
                 }
                 if stream {
-                    line(&json!({
+                    self.stream_line(&json!({
                         "type": "tool_result", "id": id, "is_error": output.is_error,
                         "content": output.content, "elapsed_ms": elapsed_ms,
                     }));
@@ -279,7 +289,7 @@ impl Run {
                     if let Some(p) = problem {
                         v["problem"] = json!(p);
                     }
-                    line(&v);
+                    self.stream_line(&v);
                 } else if self.fmt != Fmt::Legacy {
                     eprintln!("{}", notice_line(*level, text, problem.is_some(), color_ok()));
                 }

@@ -47,7 +47,10 @@ fn main() {
         let skipped = skips.iter().any(|s| if exact { name == *s } else { name.contains(*s) });
         included && !skipped
     };
-    const NAMES: [&str; 5] = [
+    const NAMES: [&str; 8] = [
+        "dead_server",
+        "cursor_cycle",
+        "mixed_result",
         "connects_lists_and_calls",
         "resources_and_prompts",
         "list_changes_reach_the_hub",
@@ -68,6 +71,18 @@ fn main() {
         return;
     }
     let rt = tokio::runtime::Runtime::new().expect("runtime");
+    if matches("dead_server") {
+        rt.block_on(dead_server());
+        println!("test dead_server ... ok");
+    }
+    if matches("cursor_cycle") {
+        rt.block_on(cursor_cycle());
+        println!("test cursor_cycle ... ok");
+    }
+    if matches("mixed_result") {
+        rt.block_on(mixed_result());
+        println!("test mixed_result ... ok");
+    }
     if matches("connects_lists_and_calls") {
         rt.block_on(connects_lists_and_calls());
         println!("test connects_lists_and_calls ... ok");
@@ -142,7 +157,12 @@ fn serve() {
                 if params.get("cursor").is_none_or(Value::is_null) {
                     reply(&mut out, &id, Some(json!({"tools": all[..2], "nextCursor": "page2"})), None);
                 } else {
-                    reply(&mut out, &id, Some(json!({"tools": all[2..]})), None);
+                    if std::env::var_os("CYCLE").is_some() {
+                        let next = if params["cursor"] == "page2" { "page3" } else { "page2" };
+                        reply(&mut out, &id, Some(json!({"tools":[],"nextCursor":next})), None);
+                    } else {
+                        reply(&mut out, &id, Some(json!({"tools": all[2..]})), None);
+                    }
                 }
             }
             "resources/list" => {
@@ -197,8 +217,23 @@ fn serve() {
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
                 match params["name"].as_str().unwrap_or("") {
                     "echo" => {
+                        if args["mixed"].is_boolean() {
+                            let text = if args["mixed"] == true { "note" } else { r#"{ "count": 42 }"# };
+                            reply(
+                                &mut out,
+                                &id,
+                                Some(
+                                    json!({"content":[{"type":"text","text":text},{"type":"resource_link","uri":"file:///report","name":"report"}],"structuredContent":{"count":42}}),
+                                ),
+                                None,
+                            );
+                            continue;
+                        }
                         let text = format!("echo: {}", args["text"].as_str().unwrap_or(""));
                         reply(&mut out, &id, Some(json!({"content": [{"type": "text", "text": text}]})), None);
+                        if args["exit"] == true {
+                            return;
+                        }
                     }
                     "add" => {
                         let sum = args["a"].as_f64().unwrap_or(0.0) + args["b"].as_f64().unwrap_or(0.0);
@@ -445,4 +480,36 @@ async fn defer_loading_unlocks_tools_via_mcp_search() {
     assert!(set.get("mcp__fake__echo").is_some(), "unlocked tool is now in the tool set");
     assert!(set.get("mcp__fake__add").is_none(), "unmatched deferred tool remains hidden");
     hub.close().await;
+}
+
+async fn dead_server() {
+    let (h, _dir) = hub(None).await;
+    let echo = h.tools().into_iter().find(|t| t.name() == "mcp__fake__echo").unwrap();
+    assert!(!echo.run(json!({"exit":true}), &ToolContext::new(std::env::temp_dir())).await.is_error);
+    until("failed status", || !h.failures().is_empty()).await;
+    assert!(h.tools().is_empty());
+    assert_eq!(h.take_warnings().len(), 1);
+    assert!(h.take_warnings().is_empty());
+}
+
+async fn cursor_cycle() {
+    let mut cfg = fake_server();
+    cfg.env.insert("CYCLE".into(), "1".into());
+    let c = tokio::time::timeout(Duration::from_secs(2), McpClient::connect("fake", &cfg))
+        .await
+        .expect("cursor loop")
+        .unwrap();
+    assert_eq!(c.defs().len(), 2);
+    assert!(c.take_warnings().iter().any(|w| w.contains("tools/list") && w.contains("repeated cursor")));
+    c.close().await;
+}
+
+async fn mixed_result() {
+    let c = McpClient::connect("fake", &fake_server()).await.unwrap();
+    for mixed in [true, false] {
+        let out = c.tools()[0].run(json!({"mixed":mixed}), &ToolContext::new(std::env::temp_dir())).await.content;
+        assert!(out.contains("file:///report") && (!mixed || out.contains("note")), "{out}");
+        assert_eq!(out.matches("42").count(), 1);
+    }
+    c.close().await;
 }

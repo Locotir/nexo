@@ -35,6 +35,7 @@ struct Entry {
     cfg: McpServerConfig,
     status: McpStatus,
     client: Option<Arc<McpClient>>,
+    warning: Option<String>,
     watcher: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -135,21 +136,33 @@ impl McpHub {
 
     /// Stores a server's new state and starts watching its lists.
     fn put(self: &Arc<Self>, name: &str, cfg: McpServerConfig, status: McpStatus, client: Option<Arc<McpClient>>) {
+        let Ok(mut entries) = self.entries.lock() else { return };
         let watcher = client.as_ref().map(|c| {
             let mut rx = c.changes();
             let hub = Arc::downgrade(self);
+            let name = name.to_string();
+            let client = c.clone();
             tokio::spawn(async move {
-                while rx.changed().await.is_ok() {
-                    match hub.upgrade() {
-                        Some(h) => h.bump(),
-                        None => break,
+                while client.disconnected().is_some() || rx.changed().await.is_ok() {
+                    let Some(h) = hub.upgrade() else { break };
+                    if let Some(why) = client.disconnected() {
+                        let Ok(mut entries) = h.entries.lock() else { break };
+                        let Some(entry) = entries.get_mut(&name) else { break };
+                        if entry.client.as_ref().is_some_and(|c| Arc::ptr_eq(c, &client)) {
+                            entry.status = McpStatus::Failed(why.into());
+                            entry.warning = Some(format!("MCP server `{name}` disconnected: {why}"));
+                            entry.client = None;
+                            drop(entries);
+                            h.bump();
+                        }
+                        break;
                     }
+                    h.bump();
                 }
             })
         });
-        if let Ok(mut e) = self.entries.lock() {
-            e.insert(name.to_string(), Entry { cfg, status, client, watcher });
-        }
+        entries.insert(name.to_string(), Entry { cfg, status, client, watcher, warning: None });
+        drop(entries);
         self.bump();
     }
 
@@ -229,9 +242,10 @@ impl McpHub {
 
     /// Drains any security warnings recorded across connected servers (e.g., mid-session tool schema mutations).
     pub fn take_warnings(&self) -> Vec<String> {
-        let Ok(e) = self.entries.lock() else { return Vec::new() };
+        let Ok(mut e) = self.entries.lock() else { return Vec::new() };
         let mut out = Vec::new();
-        for x in e.values() {
+        for x in e.values_mut() {
+            out.extend(x.warning.take());
             if let Some(c) = &x.client {
                 out.extend(c.take_warnings());
             }

@@ -240,7 +240,7 @@ fn end_request(
     let result = run.result(code, &text, structured, problem);
     run.last_kept = run.keeps_jobs;
     if fmt == Fmt::StreamJson {
-        line(&result);
+        run.stream_line(&result);
     }
     *last = Some(result);
     *attempt = 0;
@@ -326,7 +326,11 @@ pub async fn run(
 ) -> anyhow::Result<i32> {
     use std::io::Write as _;
     let trajectory = flags.trajectory_path();
+    let fmt = format_asked(&flags, legacy_json);
     let usage = |msg: &str| {
+        if matches!(fmt, Fmt::Json | Fmt::StreamJson) {
+            line(&Run::new(fmt, Vec::new(), false, None).result(EXIT_USAGE, "", None, Some(msg.into())));
+        }
         eprintln!("nexo: {msg}");
         if let Some(path) = &trajectory {
             startup_trajectory(path, EXIT_USAGE, msg);
@@ -341,7 +345,6 @@ pub async fn run(
         // A pinned request is not a saved default. Check it on the actual (possibly resumed) target.
         config.agent.requested_effort = Some(e.clone());
     }
-    let fmt = format_asked(&flags, legacy_json);
     let stream_in = flags.input_format == Some(InputFormat::StreamJson);
     let schema = match flags.json_schema.as_deref().map(crate::schema::load).transpose() {
         Ok(s) => s,
@@ -487,6 +490,13 @@ pub async fn run(
     // the handlers outlive it, so a `kill` in between would do nothing at all.
     let mut stop = Box::pin(nexo_core::signals::stop());
     'main: loop {
+        if run.output_failed {
+            if busy {
+                let _ = handle.commands.send(AgentCommand::StopBy(nexo_core::agent::Stopper::CtrlC));
+            }
+            exit = EXIT_INTERRUPTED;
+            break;
+        }
         if !busy {
             if let Some(mut msg) = inbox.pop_front() {
                 if attempt == 0 {
@@ -676,7 +686,7 @@ pub async fn run(
         (Fmt::Json, Some(v)) => {
             let _ = writeln!(out, "{v}");
         }
-        (Fmt::StreamJson, None) => {
+        (Fmt::StreamJson, None) if !run.output_failed => {
             let _ = writeln!(out, "{}", run.result(code, "", None, run.why.clone()));
         }
         _ => {}

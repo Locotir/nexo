@@ -443,11 +443,11 @@ fn a_trajectory_replaces_stale_output_even_when_startup_fails() {
         let out =
             nexo(d.path(), &["-p", "hi", "--output-format", "json", "--trajectory", "trajectory.json", flag, value]);
         assert_eq!(out.status.code(), Some(code), "{}", err(&out));
-        if code == 1 {
-            assert_eq!(lines(&out)[0]["exit_code"], code);
-        } else {
-            assert!(out.stdout.is_empty());
-        }
+        let result = lines(&out);
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0]["type"], "result");
+        assert_eq!(result[0]["exit_code"], code);
+        assert!(result[0]["is_error"].as_bool().unwrap());
         let t: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(t["final_metrics"]["extra"]["exit_code"], code);
         assert_eq!(t["steps"].as_array().unwrap().len(), 1);
@@ -1263,4 +1263,55 @@ fn budget_with_configured_price_and_empty_cache() {
     let out = nexo_with(d.path(), &config, &["-p", "priced", "--max-budget-usd", "1"]);
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "echo: priced");
+}
+
+#[test]
+fn usage_object() {
+    let d = tempfile::tempdir().unwrap();
+    for fmt in ["json", "stream-json", "text"] {
+        let out = nexo(d.path(), &["-p", "x", "--max-turns", "0", "--output-format", fmt]);
+        assert_eq!(out.status.code(), Some(2));
+        if fmt == "text" {
+            assert!(out.stdout.is_empty());
+            continue;
+        }
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["type"], "result");
+        assert_eq!(v["exit_code"], 2);
+        assert!(v["error"].as_str().unwrap().contains("--max-turns"));
+    }
+}
+
+#[test]
+fn broken_stream() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path();
+    std::fs::write(dir.join("config.toml"), MOCK).unwrap();
+    let input = dir.join("input");
+    std::fs::write(
+        &input,
+        r#"{"text":"first"}
+{"text":"never-submit-this"}
+"#,
+    )
+    .unwrap();
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let status = Command::new(env!("CARGO_BIN_EXE_nexo"))
+        .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json"])
+        .current_dir(dir)
+        .env("NEXO_CONFIG_DIR", dir)
+        .env("NEXO_DATA_DIR", dir.join("data"))
+        .env("NEXO_CACHE_DIR", dir.join("cache"))
+        .stdin(std::fs::File::open(input).unwrap())
+        .stdout(writer)
+        .status()
+        .unwrap();
+    for entry in std::fs::read_dir(dir.join("data/sessions")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "jsonl") {
+            assert!(!std::fs::read_to_string(path).unwrap().contains("never-submit-this"));
+        }
+    }
+    assert_eq!(status.code(), Some(130));
 }

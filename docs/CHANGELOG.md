@@ -17,6 +17,12 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 
 ### Fixed
 
+- When a local MCP server disconnects, its tools disappear and Nexo warns once on the next turn.
+- MCP lists stop on a repeated cursor and warn that the list may be incomplete.
+- MCP results keep resource links and structured data alongside text.
+- Invalid turn limits now print a result in both JSON formats.
+- A failed stream-json write stops the run before the next prompt.
+
 - Nexo warns at startup when an invalid `agent.max_cost` leaves spending uncapped.
 - `-p --max-budget-usd` refuses an API model with no known price before sending the prompt.
 - Gemini reports a cut stream after text, including text after a tool call.

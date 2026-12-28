@@ -99,10 +99,9 @@ pub(super) fn legacy_line(ev: &AgentEvent) -> Option<String> {
     serde_json::to_string(ev).ok()
 }
 
-pub(super) fn line(v: &Value) {
+pub(super) fn line(v: &Value) -> bool {
     let mut out = std::io::stdout().lock();
-    let _ = writeln!(out, "{v}");
-    let _ = out.flush();
+    writeln!(out, "{v}").and_then(|_| out.flush()).is_ok()
 }
 
 #[cfg(test)]

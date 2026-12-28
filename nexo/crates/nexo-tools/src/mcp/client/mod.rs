@@ -239,6 +239,7 @@ impl McpClient {
             }
             // the server went away: later requests fail at once, and so does what is still waiting
             let _ = reader.gone.set(why.clone());
+            reader.changes.send_modify(|n| *n += 1);
             let pending: Vec<_> = reader.pending.lock().map(|mut p| p.drain().collect()).unwrap_or_default();
             for (_, tx) in pending {
                 let _ = tx.send(Err(why.clone()));
@@ -290,7 +291,7 @@ impl McpClient {
             if inner.has_cap("prompts") { list_prompts(&inner).await.unwrap_or_default() } else { Vec::new() };
         let tool_hashes = initial_tool_hashes(&tools);
         if let Ok(mut l) = inner.lists.lock() {
-            *l = Lists { tools, resources, templates, prompts, tool_hashes, warnings: Vec::new() };
+            *l = Lists { tools, resources, templates, prompts, tool_hashes, warnings: std::mem::take(&mut l.warnings) };
         }
         Ok(McpClient { name: name.to_string(), inner, child: AsyncMutex::new(child), server_info, protocol_version })
     }
@@ -324,6 +325,10 @@ impl McpClient {
     /// Drains any security warnings recorded for this server (e.g., mid-session tool schema mutations).
     pub fn take_warnings(&self) -> Vec<String> {
         self.inner.lists.lock().map(|mut l| std::mem::take(&mut l.warnings)).unwrap_or_default()
+    }
+
+    pub(crate) fn disconnected(&self) -> Option<&str> {
+        self.inner.gone.get().map(String::as_str)
     }
 
     /// A counter that goes up whenever the server's lists change (a `list_changed` notification was
@@ -625,9 +630,21 @@ impl Tool for McpTool {
             Ok(Ok(result)) => {
                 let is_error = result.get("isError").and_then(Value::as_bool).unwrap_or(false);
                 let (mut text, mut images) = (String::new(), Vec::new());
+                let mut structured = result.get("structuredContent");
                 for c in result.get("content").and_then(Value::as_array).into_iter().flatten() {
                     match c.get("type").and_then(Value::as_str) {
-                        Some("text") => text.push_str(c.get("text").and_then(Value::as_str).unwrap_or("")),
+                        Some("text") => {
+                            let part = text_of(c, "text");
+                            if structured.is_some_and(|s| {
+                                s.as_str() == Some(part) || serde_json::from_str::<Value>(part).as_ref().ok() == Some(s)
+                            }) {
+                                structured = None;
+                            }
+                            text.push_str(part);
+                        }
+                        Some("resource_link") => {
+                            text.push_str(&format!("[resource: {} {}]", text_of(c, "name"), text_of(c, "uri")))
+                        }
                         // not in a failed result: Claude's API refuses the whole request of one that holds a picture
                         Some("image") if ctx.vision && !is_error => match picture(c, &images) {
                             Ok((what, image)) => {
@@ -649,10 +666,8 @@ impl Tool for McpTool {
                     }
                     text.push('\n');
                 }
-                if text.trim().is_empty() {
-                    if let Some(s) = result.get("structuredContent") {
-                        text = serde_json::to_string_pretty(s).unwrap_or_default();
-                    }
+                if let Some(s) = structured {
+                    text.push_str(&serde_json::to_string_pretty(s).unwrap_or_default());
                 }
                 // a server may send megabytes; the model gets the head and the tail
                 let text = text.trim_end();
@@ -707,6 +722,7 @@ async fn read_line<R: tokio::io::AsyncBufRead + Unpin>(r: &mut R, buf: &mut Vec<
 async fn paged(inner: &Arc<Inner>, method: &str, key: &str) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
     let mut cursor: Option<String> = None;
+    let mut seen = std::collections::HashSet::new();
     loop {
         let params = match &cursor {
             Some(c) => json!({"cursor": c}),
@@ -717,7 +733,15 @@ async fn paged(inner: &Arc<Inner>, method: &str, key: &str) -> Result<Vec<Value>
             .map_err(|_| format!("{method} timed out"))??;
         out.extend(r.get(key).and_then(Value::as_array).cloned().unwrap_or_default());
         cursor = r.get("nextCursor").and_then(Value::as_str).map(String::from);
-        if cursor.is_none() {
+        let Some(next) = &cursor else { break };
+        if !seen.insert(next.clone()) {
+            let error = format!(
+                "MCP server `{}`: {method} stopped on a repeated cursor; the list may be incomplete",
+                inner.name
+            );
+            if let Ok(mut lists) = inner.lists.lock() {
+                lists.warnings.push(error);
+            }
             break;
         }
     }
