@@ -162,13 +162,17 @@ impl Screen {
         }
     }
 
+    fn drain_frames(&mut self) {
+        for piece in self.rx.try_iter() {
+            self.seen.push_str(&String::from_utf8_lossy(&piece));
+        }
+    }
+
     /// Reads until what nexo wrote passes `done`.
     fn until(&mut self, what: &str, done: impl Fn(&str) -> bool) {
         let end = Instant::now() + Duration::from_secs(30);
         loop {
-            for piece in self.rx.try_iter() {
-                self.seen.push_str(&String::from_utf8_lossy(&piece));
-            }
+            self.drain_frames();
             if done(&self.seen) {
                 return;
             }
@@ -209,19 +213,29 @@ impl Screen {
         self.until(&format!("the request {text:?}"), |_| requests(&sessions).last().is_some_and(|r| r == text));
     }
 
+    // A redraw can split the word. Wait for its last letter against the reverse-video cursor,
+    // then let a burst finish: even a paste still taking keys is drawn as it comes.
+    fn enter_after(&mut self, key: &str, end: &str) {
+        self.drain_frames();
+        let start = self.seen.len();
+        self.send(key);
+        self.until("the end of the draft", |s| s[start..].contains(end));
+        std::thread::sleep(Duration::from_millis(400));
+        self.send("\r");
+    }
+
     /// Sends what is typed after `typed` with Enter: nothing was lost or added.
     fn draft_is(&mut self, typed: &str) {
         self.until("the first frame", |s| s.contains("nexo"));
-        std::thread::sleep(Duration::from_millis(400));
-        self.types(&["z", "\r"]);
+        self.enter_after("z", "z\x1b[7m ");
         self.has_sent(&format!("{typed}z"));
     }
 
     /// Opens a panel: it is painted as on `ground`, and with no colour of its own when that is not known.
     fn panel_is_on(&mut self, ground: Option<(u8, u8, u8)>) {
         self.until("the first frame", |s| s.contains("nexo"));
-        std::thread::sleep(Duration::from_millis(400));
-        self.types(&["/", "h", "e", "l", "p", "\r"]);
+        self.types(&["/", "h", "e", "l"]);
+        self.enter_after("p", "/help");
         self.shows("searchpastrequests");
         let olive = "48;2;43;44;38";
         assert!(!self.seen.contains(olive), "a drawn colour that is not the terminal's");

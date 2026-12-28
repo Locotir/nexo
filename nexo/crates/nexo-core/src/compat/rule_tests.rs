@@ -57,18 +57,19 @@ fn save_rule_appends_dated_and_dedupes() {
     let d = tempfile::tempdir().unwrap();
     let f = d.path().join("AGENTS.md");
     std::fs::write(&f, "# Project\n\nBuild with make.\n").unwrap();
-    assert_eq!(save_rule(&f, None, "Run `make fmt` first.", false).unwrap(), Saved::New);
-    assert_eq!(save_rule(&f, None, "run `make fmt`  first.", false).unwrap(), Saved::There);
-    let today = time::OffsetDateTime::now_utc().date();
+    let today = D;
+    let save = |rule: &str, anyway| rules::save_rule_on(&f, None, rule, anyway, today);
+    assert_eq!(save("Run `make fmt` first.", false).unwrap(), Saved::New);
+    assert_eq!(save("run `make fmt`  first.", false).unwrap(), Saved::There);
     let one = format!("# Project\n\nBuild with make.\n\n## Remembered by nexo\n- {today}: Run `make fmt` first.\n");
     assert_eq!(std::fs::read_to_string(&f).unwrap(), one);
     // nearly the same words: nothing is written and the line that is there comes back
-    let near = save_rule(&f, None, "Always run `make fmt` first, before a commit.", false).unwrap();
+    let near = save("Always run `make fmt` first, before a commit.", false).unwrap();
     assert_eq!(near, Saved::Near(format!("{today}: Run `make fmt` first.")));
     assert_eq!(std::fs::read_to_string(&f).unwrap(), one);
     // the caller can insist; the very same words stay once all the same
-    assert_eq!(save_rule(&f, None, "Always run `make fmt` first, before a commit.", true).unwrap(), Saved::New);
-    assert_eq!(save_rule(&f, None, "Run `make fmt` first.", true).unwrap(), Saved::There);
+    assert_eq!(save("Always run `make fmt` first, before a commit.", true).unwrap(), Saved::New);
+    assert_eq!(save("Run `make fmt` first.", true).unwrap(), Saved::There);
     assert_eq!(
         std::fs::read_to_string(&f).unwrap(),
         format!("{one}- {today}: Always run `make fmt` first, before a commit.\n")

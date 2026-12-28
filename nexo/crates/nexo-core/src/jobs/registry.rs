@@ -59,6 +59,7 @@ struct Entry {
     /// Changes on every monitor registration, invalidating in-flight reviews.
     monitor_generation: AtomicU64,
     monitor_active: AtomicBool,
+    stale_stop: AtomicBool,
     /// What a sub-agent reported when it ended (the end note carries it).
     report: Mutex<Option<String>>,
     cancel: CancellationToken,
@@ -308,6 +309,7 @@ impl Jobs {
             completion: Mutex::new(Completion::Available),
             monitor_generation: AtomicU64::new(0),
             monitor_active: AtomicBool::new(false),
+            stale_stop: AtomicBool::new(false),
             report: Mutex::new(None),
             cancel: self.0.root.child_token(),
             done: Notify::new(),
@@ -332,6 +334,8 @@ impl Jobs {
     /// session.
     pub fn hold(&self, id: u32) {
         if let Some(e) = self.entry(id) {
+            let _completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
+            e.stale_stop.store(false, Ordering::Relaxed);
             e.held.store(true, Ordering::Relaxed);
         }
     }
@@ -516,8 +520,17 @@ impl Jobs {
         Some(e.monitor_generation.load(Ordering::Relaxed))
     }
 
-    /// Atomically reject a stale review or one whose job is currently monitored.
-    pub fn stop_for_review(&self, id: u32, generation: u64, why: &str) -> bool {
+    /// A continue verdict or a user pause breaks a run of STOP verdicts.
+    pub fn reset_review(&self, id: u32) {
+        if let Some(e) = self.entry(id) {
+            let _completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
+            e.stale_stop.store(false, Ordering::Relaxed);
+            e.monitor_generation.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// New lines defer the first STOP, but cannot keep a noisy job alive forever.
+    pub fn stop_for_review(&self, id: u32, generation: u64, lines: usize, why: &str) -> bool {
         let Some(e) = self.entry(id) else { return false };
         let completion = e.completion.lock().unwrap_or_else(|e| e.into_inner());
         if e.held.load(Ordering::Relaxed)
@@ -526,9 +539,15 @@ impl Jobs {
         {
             return false;
         }
+        // Keep writers out until the decision based on this output takes effect.
+        let out = e.out.lock().unwrap_or_else(|e| e.into_inner());
+        if out.dropped + out.lines.len() != lines && !e.stale_stop.swap(true, Ordering::Relaxed) {
+            return false;
+        }
         if !e.request_stop(JobStatus::Done { ok: false, how: format!("stopped: {why}") }) {
             return false;
         }
+        drop(out);
         drop(completion);
         e.cancel.cancel();
         true
@@ -581,6 +600,7 @@ impl Jobs {
         }
         let token = NEXT_MONITOR_CLAIM.fetch_add(1, Ordering::Relaxed);
         *completion = Completion::Monitor(token);
+        e.stale_stop.store(false, Ordering::Relaxed);
         e.monitor_generation.fetch_add(1, Ordering::Relaxed);
         e.monitor_active.store(true, Ordering::Relaxed);
         Some(MonitorClaim { id, token })

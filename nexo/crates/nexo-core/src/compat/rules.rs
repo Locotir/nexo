@@ -286,13 +286,22 @@ pub fn replace_rule(file: &Path, old: &str, rule: &str) -> std::io::Result<Repla
 /// Saves `rule` into `file` (see `with_rule`, dated today), starting from `seed` when the file is new.
 /// A rule the remembered section nearly says already (`near_rule`) is not written unless `anyway`.
 pub fn save_rule(file: &Path, seed: Option<&str>, rule: &str, anyway: bool) -> std::io::Result<Saved> {
+    save_rule_on(file, seed, rule, anyway, &time::OffsetDateTime::now_utc().date().to_string())
+}
+
+pub(super) fn save_rule_on(
+    file: &Path,
+    seed: Option<&str>,
+    rule: &str,
+    anyway: bool,
+    today: &str,
+) -> std::io::Result<Saved> {
     let old = match std::fs::read_to_string(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => seed.unwrap_or("").to_string(),
         Err(e) => return Err(e),
     };
-    let today = time::OffsetDateTime::now_utc().date();
-    let Some(new) = with_rule(&old, rule, &today.to_string()) else { return Ok(Saved::There) };
+    let Some(new) = with_rule(&old, rule, today) else { return Ok(Saved::There) };
     if !anyway {
         if let Some(line) = near_rule(&old, rule) {
             return Ok(Saved::Near(line));

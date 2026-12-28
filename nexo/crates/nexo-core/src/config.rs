@@ -213,6 +213,12 @@ impl Config {
             }
         }
         cfg.notices.extend(unread);
+        if cfg.agent.max_cost.is_some_and(|cost| !cost.is_finite() || cost <= 0.0) {
+            cfg.notices.push(
+                "agent.max_cost must be positive and finite. This setting leaves the session without a spend limit."
+                    .into(),
+            );
+        }
         for p in cfg.providers.values_mut() {
             p.normalize_fast_settings();
         }

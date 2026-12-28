@@ -20,6 +20,7 @@ pub fn fresh_call_id() -> String {
 #[derive(Debug, Default)]
 pub struct GeminiParser {
     prog: Progress,
+    non_call: bool,
     usage: Option<Usage>,
     /// Usage was already reported (a later copy is not sent again).
     usage_sent: bool,
@@ -33,6 +34,7 @@ impl Feed for GeminiParser {
         let v: Value = match serde_json::from_str(data.trim()) {
             Ok(v) => v,
             Err(_) => {
+                self.non_call = true;
                 crate::parse::note_dropped(data);
                 return out;
             }
@@ -78,6 +80,9 @@ impl Feed for GeminiParser {
         let cand = &v["candidates"][0];
         if let Some(parts) = cand["content"]["parts"].as_array() {
             for p in parts {
+                self.non_call |= p["functionCall"]["name"].as_str().is_none_or(str::is_empty)
+                    || !(p["functionCall"]["args"].is_null() || p["functionCall"]["args"].is_object())
+                    || p.get("text").is_some();
                 if let Some(sig) = p["thoughtSignature"].as_str() {
                     out.push(StreamEvent::ReasoningMeta { signature: Some(sig.to_string()), encrypted: None });
                 }
@@ -168,7 +173,7 @@ impl Feed for GeminiParser {
         out
     }
 
-    /// Some responses end without a `finishReason`; what is pending is flushed.
+    /// A reply cut before its finishReason still counts toward usage.
     fn finish(&mut self) -> Vec<StreamEvent> {
         let mut out = Vec::new();
         // usage can come in a chunk after the one with finishReason, or before an unexpected EOF
@@ -178,7 +183,18 @@ impl Feed for GeminiParser {
                 out.push(StreamEvent::Usage(u));
             }
         }
-        out.extend(self.prog.at_end());
+        // Gemini sends complete calls in one part and can omit the stop after them.
+        if self.prog.saw_tool && !self.non_call {
+            out.extend(self.prog.at_end());
+        } else if !self.prog.finished && !self.prog.content && self.usage_sent {
+            self.prog.finished = true;
+            out.push(StreamEvent::Error(ProviderError::new(
+                ErrorKind::Server,
+                "the model reported usage without a reply",
+            )));
+        } else {
+            out.extend(self.prog.at_end_strict(false));
+        }
         out
     }
 }

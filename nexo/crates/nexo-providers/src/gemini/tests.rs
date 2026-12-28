@@ -222,6 +222,8 @@ fn pin_a_function_call_is_started_and_ended_in_one_chunk_and_empty_args_are_an_o
             StreamEvent::ToolCallEnd { id: "g1".into(), name: "ls".into(), args: json!({}) },
         ]
     );
+    assert_eq!(p.finish(), [StreamEvent::Finish(FinishReason::ToolUse)]);
+    assert!(p.finish().is_empty());
     let mut p = GeminiParser::default();
     let evs =
         p.feed(r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"read","args":{"path":"a"}}}]}}]}"#);
@@ -522,4 +524,39 @@ fn the_count_request_wraps_the_prompt_of_the_body_sent() {
     assert_eq!(body["generateContentRequest"].as_object().unwrap().len(), 2);
     assert_eq!(crate::http::counted(&json!({"totalTokens": 9}), "totalTokens").unwrap(), Some(9));
     assert_eq!(crate::http::counted(&json!({}), "totalTokens").unwrap_err().kind, ErrorKind::Parse);
+}
+
+#[test]
+fn gemini_cut_after_text() {
+    let mut p = GeminiParser::default();
+    for word in ["one", "two"] {
+        p.feed(&json!({"candidates":[{"content":{"parts":[{"text":word}]}}]}).to_string());
+    }
+    let end = p.finish();
+    assert!(matches!(end.as_slice(), [StreamEvent::Error(e)] if e.kind == ErrorKind::Network), "{end:?}");
+    assert!(p.finish().is_empty());
+}
+
+#[test]
+fn gemini_blocked_or_usage_only() {
+    let mut p = GeminiParser::default();
+    let events = p.feed(r#"{"promptFeedback":{"blockReason":"SAFETY"}}"#);
+    assert!(matches!(events.last(), Some(StreamEvent::Error(e)) if e.kind == ErrorKind::BadRequest));
+    assert!(p.finish().is_empty());
+
+    let mut p = GeminiParser::default();
+    p.feed(r#"{"usageMetadata":{"promptTokenCount":7}}"#);
+    let end = p.finish();
+    assert!(
+        matches!(end.as_slice(), [StreamEvent::Usage(u), StreamEvent::Error(e)] if u.input == 7 && e.kind == ErrorKind::Server),
+        "{end:?}"
+    );
+    assert!(p.finish().is_empty());
+}
+
+#[test]
+fn gemini_cut_after_call() {
+    let mut p = GeminiParser::default();
+    p.feed(r#"{"candidates":[{"content":{"parts":[{"functionCall":{"name":"read"}},{"text":"half"}]}}]}"#);
+    assert!(matches!(p.finish().last(),Some(StreamEvent::Error(e)) if e.kind==ErrorKind::Network));
 }

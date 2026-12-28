@@ -561,3 +561,11 @@ fn the_empty_voice_section_of_an_old_config_file_is_not_told() {
     assert!(!told("[voice]\n# model = 'x.bin'\n"));
     assert!(told("[voice]\nmodel = 'x.bin'\n"), "a setting that no longer does anything is");
 }
+
+#[test]
+fn invalid_session_cost_warns() {
+    for value in ["0", "0.0", "-1.0", "nan", "inf", "-inf"] {
+        let cfg = load_pair(&format!("[agent]\nmax_cost = {value}"), "", false);
+        assert!(cfg.notices.iter().any(|n| n.contains("agent.max_cost")), "{value}: {:?}", cfg.notices);
+    }
+}

@@ -1212,3 +1212,55 @@ fn a_review_says_the_warnings_of_the_configuration() {
     let out = nexo_with(d.path(), &format!("{MOCK}[agent]\non_limit = \"aks\"\n"), &["review", "--json"]);
     assert!(err(&out).contains("warn: ") && err(&out).contains("agent.on_limit = \"aks\""), "{}", err(&out));
 }
+
+#[test]
+fn budget_before_request() {
+    for case in ["fresh", "resume", "alias"] {
+        let d = tempfile::tempdir().unwrap();
+        let mut args = vec!["-p", "never send", "--max-budget-usd", "1"];
+        let mut config = format!(
+            r#"{MOCK}
+[providers.custom]
+protocol = "openai-chat"
+base_url = "http://127.0.0.1:1"
+billing = "api"
+models = ["unpriced"]
+"#
+        );
+        let id;
+        if case == "resume" {
+            let mut session = nexo_agent::session::Session::create_in(
+                &d.path().join("data/sessions"),
+                d.path(),
+                "custom",
+                "unpriced",
+            )
+            .unwrap();
+            session.append(&nexo_core::Message::user("previous")).unwrap();
+            id = session.id().to_owned();
+            drop(session);
+            args.extend(["--resume", &id]);
+        } else if case == "alias" {
+            config.push_str("login = \"codex\"\napi_key_env = \"NEXO_CONFIG_DIR\"\n");
+            args.extend(["--model", "custom/unpriced-fast"]);
+        } else {
+            args.extend(["--model", "custom/unpriced"]);
+        }
+        let out = nexo_with(d.path(), &config, &args);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && err.contains("--max-budget-usd cannot count custom/unpriced without a price"),
+            "{case}: {err}"
+        );
+        assert!(out.stdout.is_empty());
+    }
+}
+
+#[test]
+fn budget_with_configured_price_and_empty_cache() {
+    let d = tempfile::tempdir().unwrap();
+    let config=format!("{MOCK}billing = \"api\"\n[providers.mock.pricing.mock]\ninput = 1\noutput = 2\n[context]\npolicy = \"plain\"\n");
+    let out = nexo_with(d.path(), &config, &["-p", "priced", "--max-budget-usd", "1"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "echo: priced");
+}

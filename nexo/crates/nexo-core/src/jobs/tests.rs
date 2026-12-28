@@ -311,16 +311,16 @@ fn review_stop_respects_monitor_registered_after_review_started() {
     let generation = jobs.review_generation(id).unwrap();
     let claim = jobs.register_monitor(id).unwrap();
     assert!(jobs.review_generation(id).is_none());
-    assert!(!jobs.stop_for_review(id, generation, "late STOP"));
+    assert!(!jobs.stop_for_review(id, generation, 0, "late STOP"));
     assert!(jobs.get(id).unwrap().status.running());
     assert!(!job.cancel().is_cancelled());
     assert!(jobs.release_monitor(claim));
-    assert!(!jobs.stop_for_review(id, generation, "stale STOP after release"));
-    assert!(jobs.stop_for_review(id, jobs.review_generation(id).unwrap(), "STOP"));
+    assert!(!jobs.stop_for_review(id, generation, 0, "stale STOP after release"));
+    assert!(jobs.stop_for_review(id, jobs.review_generation(id).unwrap(), 0, "STOP"));
     assert!(job.cancel().is_cancelled());
 
     let held = jobs.start_held(JobKind::Shell, "server");
-    assert!(!jobs.stop_for_review(held.id(), 0, "STOP"));
+    assert!(!jobs.stop_for_review(held.id(), 0, 0, "STOP"));
     assert!(jobs.stop(held.id(), "explicit stop"));
 }
 
@@ -411,7 +411,7 @@ fn agent_stop_is_visible_only_after_cleanup() {
         assert!(match action {
             "kill" => jobs.kill(id),
             "stop" => jobs.stop(id, action),
-            _ => jobs.stop_for_review(id, jobs.review_generation(id).unwrap(), action),
+            _ => jobs.stop_for_review(id, jobs.review_generation(id).unwrap(), 0, action),
         });
         assert!(h.cancel().is_cancelled());
         assert!(!jobs.kill(id));
@@ -435,4 +435,40 @@ fn agent_stop_is_visible_only_after_cleanup() {
             assert_eq!(jobs.take_ended()[0].status, stopped);
         }
     }
+}
+
+#[test]
+fn new_output_invalidates_stop() {
+    let jobs = Jobs::new();
+    let job = jobs.start(JobKind::Shell, "wait");
+    let id = job.id();
+    job.line("waiting");
+    let generation = jobs.review_generation(id).unwrap();
+    let lines = jobs.get(id).unwrap().lines;
+    job.line("progress");
+    assert!(!jobs.stop_for_review(id, generation, lines, "late STOP"));
+    assert!(!job.cancel().is_cancelled());
+    job.line("more");
+    assert!(jobs.stop_for_review(id, generation, lines + 1, "again"));
+}
+
+#[test]
+fn review_stop_resets() {
+    let jobs = Jobs::new();
+    let job = jobs.start(JobKind::Shell, "busy");
+    let id = job.id();
+    for i in 0..3 {
+        let generation = jobs.review_generation(id).unwrap();
+        job.line("busy");
+        assert!(!jobs.stop_for_review(id, generation, i, "old"));
+        if i == 0 {
+            jobs.reset_review(id);
+        }
+        if i == 1 {
+            let claim = jobs.register_monitor(id).unwrap();
+            assert!(jobs.release_monitor(claim));
+        }
+    }
+    jobs.hold(id);
+    assert!(jobs.review_generation(id).is_none());
 }

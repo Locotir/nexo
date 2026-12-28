@@ -87,11 +87,17 @@ pub(super) fn spawn_job_review(state: &Shared, jobs: Jobs) {
                         add_usage(&mut st, &events, &model, usage, Usage::default(), UsageKind::Review);
                         // Keep the session lock through the stop: Esc must not be able
                         // to hold the session between this check and the job mutation.
-                        let stopped = stop && stop_reviewed_job(&st, &jobs, j.id, generation);
+                        if !stop {
+                            jobs.reset_review(j.id);
+                        }
+                        let stopped = stop && stop_reviewed_job(&st, &jobs, j.id, generation, j.lines);
                         drop(st);
                         if stopped {
                             let took = nexo_core::jobs::duration(j.elapsed_ms);
                             notice(&events, Level::Info, format!("job {} stopped by the review after {took}", j.id));
+                        }
+                        // A refused STOP is already due again at the next tick.
+                        if stop {
                             continue;
                         }
                     }
@@ -103,8 +109,8 @@ pub(super) fn spawn_job_review(state: &Shared, jobs: Jobs) {
     });
 }
 
-fn stop_reviewed_job(st: &State, jobs: &Jobs, id: u32, generation: u64) -> bool {
-    !st.held && jobs.stop_for_review(id, generation, "a review judged it no longer worth waiting for")
+fn stop_reviewed_job(st: &State, jobs: &Jobs, id: u32, generation: u64, lines: usize) -> bool {
+    !st.held && jobs.stop_for_review(id, generation, lines, "a review judged it no longer worth waiting for")
 }
 
 /// Sent after the last request of the conversation and its reply, to ask for a prompt suggestion.
@@ -757,10 +763,10 @@ mod suggest_tests {
         // A review was sent while active; Esc holds the session before its STOP arrives.
         let mut st = rt.state.lock().await;
         st.held = true;
-        assert!(!stop_reviewed_job(&st, &rt.jobs, job.id(), generation));
+        assert!(!stop_reviewed_job(&st, &rt.jobs, job.id(), generation, 0));
         assert!(rt.jobs.get(job.id()).unwrap().status.running());
         st.held = false;
-        assert!(stop_reviewed_job(&st, &rt.jobs, job.id(), generation));
+        assert!(stop_reviewed_job(&st, &rt.jobs, job.id(), generation, 0));
     }
 
     #[test]

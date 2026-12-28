@@ -132,10 +132,10 @@ async fn paused_monitor_blocks_reviews_until_cancelled() {
     turn_end(&mut rt, TurnEnd::Error);
     assert!(rt.jobs.monitored(id));
     assert!(rt.jobs.review_generation(id).is_none());
-    assert!(!rt.jobs.stop_for_review(id, generation, "stale"));
+    assert!(!rt.jobs.stop_for_review(id, generation, 0, "stale"));
     assert!(!command(&mut rt, &serde_json::json!({"action":"cancel", "id":id})).is_error);
     assert!(!rt.jobs.monitored(id));
-    assert!(!rt.jobs.stop_for_review(id, generation, "stale after cancellation"));
+    assert!(!rt.jobs.stop_for_review(id, generation, 0, "stale after cancellation"));
     assert!(rt.jobs.review_generation(id).is_some());
 }
 

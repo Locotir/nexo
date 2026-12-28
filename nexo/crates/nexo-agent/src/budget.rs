@@ -58,8 +58,12 @@ pub fn take_problem() -> Option<String> {
 
 /// Dollars spent today, every session together.
 pub fn spent_today() -> f64 {
+    spent_on(&today())
+}
+
+fn spent_on(day: &str) -> f64 {
     match load() {
-        Ok(d) => d.get(&today()).copied().unwrap_or(0.0),
+        Ok(d) => d.get(day).copied().unwrap_or(0.0),
         Err(e) => {
             problem(
                 "read",
@@ -81,8 +85,12 @@ static SPEND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// under a lock shared by every nexo process. A file that does not parse is kept as
 /// `spend.json.bak` before a fresh one is started, so the history is never silently lost.
 pub fn add(cost: f64) -> f64 {
+    add_on(cost, today)
+}
+
+fn add_on(cost: f64, day: impl FnOnce() -> String) -> f64 {
     if !cost.is_finite() || cost <= 0.0 {
-        return spent_today();
+        return spent_on(&day());
     }
     let _in_proc = SPEND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let f = file();
@@ -121,7 +129,7 @@ pub fn add(cost: f64) -> f64 {
         }
     };
     let total = {
-        let t = days.entry(today()).or_insert(0.0);
+        let t = days.entry(day()).or_insert(0.0);
         *t += cost.max(0.0);
         *t
     };
@@ -388,24 +396,29 @@ mod tests {
 
     #[test]
     fn the_days_spending_adds_up_in_its_file() {
+        const DAY: &str = "2026-12-27";
+        fn add_on_day(cost: f64) -> f64 {
+            add_on(cost, || DAY.to_owned())
+        }
+
         let _g = crate::DATA_DIR_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let d = tempfile::tempdir().unwrap();
         std::env::set_var("NEXO_DATA_DIR", d.path());
-        assert_eq!(spent_today(), 0.0);
-        add(0.25);
-        let total = add(0.5);
+        assert_eq!(spent_on(DAY), 0.0);
+        add_on_day(0.25);
+        let total = add_on_day(0.5);
         assert!((total - 0.75).abs() < 1e-12);
-        assert!((spent_today() - 0.75).abs() < 1e-12);
+        assert!((spent_on(DAY) - 0.75).abs() < 1e-12);
         let text = std::fs::read_to_string(d.path().join("spend.json")).unwrap();
-        assert!(text.contains(&today()), "{text}");
+        assert!(text.contains(DAY), "{text}");
         // many writers at once lose nothing
-        let hs: Vec<_> = (0..8).map(|_| std::thread::spawn(|| (0..5).for_each(|_| _ = add(0.01)))).collect();
+        let hs: Vec<_> = (0..8).map(|_| std::thread::spawn(|| (0..5).for_each(|_| _ = add_on_day(0.01)))).collect();
         hs.into_iter().for_each(|h| h.join().unwrap());
-        assert!((spent_today() - 1.15).abs() < 1e-9, "{}", spent_today());
+        assert!((spent_on(DAY) - 1.15).abs() < 1e-9, "{}", spent_on(DAY));
         // a file that does not parse is kept as a backup, not wiped
         std::fs::write(d.path().join("spend.json"), "{ not json").unwrap();
-        assert_eq!(spent_today(), 0.0);
-        assert!((add(0.1) - 0.1).abs() < 1e-12);
+        assert_eq!(spent_on(DAY), 0.0);
+        assert!((add_on_day(0.1) - 0.1).abs() < 1e-12);
         let bak = std::fs::read_to_string(d.path().join("spend.json.bak")).unwrap();
         assert_eq!(bak, "{ not json");
         std::env::remove_var("NEXO_DATA_DIR");

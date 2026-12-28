@@ -459,6 +459,43 @@ pub fn list_in(dir: &Path) -> Vec<SessionMeta> {
     out
 }
 
+/// The model a resume would pick. Model changes can occur anywhere after the
+/// header. Skip message bodies without buffering them or taking a transaction.
+pub fn saved_model(dir: &Path, id: &str) -> Option<(String, String)> {
+    use std::io::Read;
+
+    let file = File::open(dir.join(format!("{}.jsonl", checked_id(id).ok()?))).ok()?;
+    let mut reader = BufReader::new(file);
+    let mut line = Vec::new();
+    let mut saved = None;
+    loop {
+        line.clear();
+        if reader.by_ref().take(32).read_until(b'\n', &mut line).ok()? == 0 {
+            return saved;
+        }
+        let prefix = line.trim_ascii_start();
+        if prefix.is_empty() && line.ends_with(b"\n") {
+            continue;
+        }
+        // As in read_meta, the writer puts type first. Parse unfamiliar layouts too.
+        if saved.is_some() && prefix.starts_with(br#"{"type":""#) && !prefix.starts_with(br#"{"type":"model""#) {
+            if !line.ends_with(b"\n") {
+                reader.skip_until(b'\n').ok()?;
+            }
+            continue;
+        }
+        if !line.ends_with(b"\n") {
+            reader.read_until(b'\n', &mut line).ok()?;
+        }
+        match serde_json::from_slice::<Line>(&line) {
+            Ok(Line::Meta(m)) if saved.is_none() => saved = Some((m.provider, m.model)),
+            _ if saved.is_none() => return None,
+            Ok(Line::Model { provider, model }) => saved = Some((provider, model)),
+            _ => {}
+        }
+    }
+}
+
 /// The metadata of one session in `dir`, or none when there is no such session.
 pub fn meta_in(dir: &Path, id: &str) -> Option<SessionMeta> {
     read_meta(&dir.join(format!("{}.jsonl", checked_id(id).ok()?)))

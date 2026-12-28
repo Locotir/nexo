@@ -424,7 +424,11 @@ async fn on_interrupt(rt: &mut Runtime, run_queue: bool, by: Stopper) {
     // a stop by the person holds the session, running or not; Enter on a queued request (`run_queue`) starts the
     // person's own request instead, and the run's time limit is not the person
     if !run_queue && by != Stopper::TimeLimit {
-        rt.state.lock().await.held = true;
+        let mut st = rt.state.lock().await;
+        st.held = true;
+        for job in rt.jobs.list() {
+            rt.jobs.reset_review(job.id);
+        }
     }
     if rt.turn.is_none() {
         stop_wait(&mut *rt.state.lock().await);

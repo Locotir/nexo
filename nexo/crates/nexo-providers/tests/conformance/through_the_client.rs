@@ -62,7 +62,9 @@ async fn via_the_client_anthropic_gemini_and_responses_paths() {
     let mg = g
         .mock_async(|w, t| {
             w.method(POST).path("/v1beta/models/gemini-2.5-flash:streamGenerateContent").query_param("alt", "sse");
-            t.status(200).header("content-type", "text/event-stream").body(data(&[g_text("hello")]));
+            t.status(200)
+                .header("content-type", "text/event-stream")
+                .body(data(&[g_text("hello"), json!({"candidates":[{"finishReason":"STOP"}]})]));
         })
         .await;
     let c = stream_through_client(&cfg("gemini", &g.base_url()), "gemini-2.5-flash", false).await;

@@ -2551,3 +2551,16 @@ fn a_loop_mark_is_kept_by_the_file_a_rewrite_and_a_fork_and_an_old_line_is_the_p
     let f = s.fork(2).unwrap();
     assert_eq!(marks(&Session::open_path(f.path()).unwrap()), [None, Some(3)]);
 }
+
+#[test]
+fn saved_model_follows_changes_and_skips_a_cut_tail() {
+    let d = tempfile::tempdir().unwrap();
+    let mut s = Session::create_in(d.path(), Path::new("/p"), "mock", "m1").unwrap();
+    let id = s.meta().id.clone();
+    assert_eq!(saved_model(d.path(), &id), Some(("mock".into(), "m1".into())));
+    s.append(&Message::user("x".repeat(100_000))).unwrap();
+    s.record_model("mock", "m2").unwrap();
+    s.record_model("other", "m3").unwrap();
+    OpenOptions::new().append(true).open(s.path()).unwrap().write_all(br#"{"type":"model","provider":"cut"#).unwrap();
+    assert_eq!(saved_model(d.path(), &id), Some(("other".into(), "m3".into())));
+}

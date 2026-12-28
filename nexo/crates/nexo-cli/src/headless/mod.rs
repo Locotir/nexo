@@ -384,15 +384,8 @@ pub async fn run(
         // at the limit the run stops (exit 4); it does not ask the model to go on
         config.agent.on_limit = OnLimit::Ask;
     }
-    if let Some(usd) = flags.max_budget_usd {
-        if !usd.is_finite() || usd <= 0.0 {
-            return usage("--max-budget-usd must be a positive number");
-        }
-        // Only tighten an existing/managed limit; never raise a stricter cap.
-        config.agent.max_cost = Some(match config.agent.max_cost {
-            Some(existing) if existing.is_finite() && existing > 0.0 => existing.min(usd),
-            _ => usd,
-        });
+    if let Err(message) = apply_budget(&mut config, &picked, &flags, resume.as_deref()) {
+        return usage(&message);
     }
     if flags.bare {
         apply_bare(&mut config);
@@ -692,8 +685,67 @@ pub async fn run(
     Ok(code)
 }
 
+fn apply_budget(
+    config: &mut nexo_core::Config,
+    picked: &Picked,
+    flags: &Flags,
+    resume: Option<&str>,
+) -> Result<(), String> {
+    if let Some(usd) = flags.max_budget_usd {
+        if !usd.is_finite() || usd <= 0.0 {
+            return Err("--max-budget-usd must be a positive number".into());
+        }
+        let saved = resume
+            .filter(|_| !picked.named)
+            .and_then(|id| nexo_agent::session::saved_model(&nexo_agent::session::dir(), id));
+        let (provider, model) = saved
+            .as_ref()
+            .and_then(|(provider, model)| {
+                let cfg = config.providers.get(provider)?;
+                Some((provider, nexo_core::fast::option_base(cfg, model).unwrap_or(model)))
+            })
+            .filter(|(p, m)| nexo_agent::setup::offered(config, p, m))
+            .unwrap_or((&picked.provider, &picked.model));
+        if let Some(cfg) = config.providers.get(provider) {
+            let model = nexo_core::fast::option_base(cfg, model).unwrap_or(model);
+            let vendor = nexo_providers::modellist::Snapshot::load();
+            if cfg.billing() == nexo_core::config::Billing::Api
+                && nexo_agent::limits::resolve(provider, cfg, model, Some(vendor.models(provider, cfg)))
+                    .pricing
+                    .is_none()
+            {
+                return Err(format!("--max-budget-usd cannot count {provider}/{model} without a price. Set [providers.{provider}.pricing.\"{model}\"] in config.toml"));
+            }
+        }
+        // Only tighten an existing/managed limit; never raise a stricter cap.
+        config.agent.max_cost = Some(match config.agent.max_cost {
+            Some(existing) if existing.is_finite() && existing > 0.0 => existing.min(usd),
+            _ => usd,
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn budget_requires_price() {
+        let mut cfg = nexo_core::Config::default();
+        let picked = super::Picked { provider: "custom".into(), model: "unknown".into(), named: true };
+        let flags = super::Flags { max_budget_usd: Some(1.0), ..Default::default() };
+        cfg.providers.entry(picked.provider.clone()).or_default().base_url = "https://example.invalid".into();
+        assert!(super::apply_budget(&mut cfg, &picked, &flags, None).unwrap_err().contains("providers.custom.pricing"));
+        cfg.providers.get_mut("custom").unwrap().pricing.insert("unknown".into(), Default::default());
+        super::apply_budget(&mut cfg, &picked, &flags, None).unwrap();
+        cfg.providers.get_mut("custom").unwrap().pricing.clear();
+        for billing in
+            [nexo_core::config::Billing::Local, nexo_core::config::Billing::Plan, nexo_core::config::Billing::Tokens]
+        {
+            cfg.providers.get_mut("custom").unwrap().billing = Some(billing);
+            super::apply_budget(&mut cfg, &picked, &flags, None).unwrap();
+        }
+    }
+
     #[test]
     fn a_second_request_to_stop_leaves_the_result_of_what_was_open() {
         use super::*;

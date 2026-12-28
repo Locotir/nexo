@@ -102,6 +102,13 @@ async fn a_goal_round_after_a_guard_answer_is_not_told_its_tools_are_off() {
 /// request of that day says which day it is, once.
 #[tokio::test]
 async fn a_session_resumed_on_a_later_day_is_told_today() {
+    // The agent reads the real UTC clock. Repeat the whole scenario if midnight intervened.
+    while !checked_date_on_one_day().await {}
+}
+
+async fn checked_date_on_one_day() -> bool {
+    let utc_day = || time::OffsetDateTime::now_utc().date().to_string();
+    let today = utc_day();
     let d = test_tmpdir().unwrap();
     let client = Scripted::new(vec![Reply::Events(text("hi"))]);
     let mut r = start(client.clone(), config(PermissionMode::Ask), None, d.path()).await;
@@ -112,7 +119,9 @@ async fn a_session_resumed_on_a_later_day_is_told_today() {
     r.send(AgentCommand::Submit { text: "hello".into(), attachments: vec![] });
     r.turn().await;
     r.stop().await;
-    let today = time::OffsetDateTime::now_utc().date().to_string();
+    if utc_day() != today {
+        return false;
+    }
     assert!(!client.requests()[0].messages[0].text().contains("Today is"), "the day the session began says nothing");
     // the session began on an earlier day
     let file = data_dir().join("sessions").join(format!("{id}.jsonl"));
@@ -127,6 +136,9 @@ async fn a_session_resumed_on_a_later_day_is_told_today() {
         r.turn().await;
     }
     r.stop().await;
+    if utc_day() != today {
+        return false;
+    }
     let reqs = client.requests();
     assert!(reqs[0].system.contains("Date: 2020-01-02"), "the prefix keeps its bytes");
     let line = format!("Today is {today}; the Date in the system text is the day this session began.");
@@ -134,4 +146,5 @@ async fn a_session_resumed_on_a_later_day_is_told_today() {
     assert!(first.contains(&line) && first.ends_with("what day is it?"), "{first}");
     let second = reqs[1].messages.last().unwrap().text();
     assert!(!second.contains("Today is"), "said once: {second}");
+    true
 }
