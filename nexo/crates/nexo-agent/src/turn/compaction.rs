@@ -20,8 +20,13 @@ pub(super) async fn compact_or_trim(
     }
     let mut guard = state.lock().await;
     let st = &mut *guard;
+    let cut = mode.is_cut();
+    if cut && !st.policy.can_cut() {
+        notice(events, Level::Warn, "/cut needs RACE with masking on. /compact summarises with plain or compact.");
+        return false;
+    }
     if st.history.is_empty() {
-        notice(events, Level::Info, "nothing to compact");
+        notice(events, Level::Info, if cut { "Nothing to free." } else { "nothing to compact" });
         return false;
     }
     if st.policy.name() != "curator" {
@@ -38,14 +43,15 @@ pub(super) async fn compact_or_trim(
                 );
                 false
             }
-            CompactMode::Summary => unreachable!(),
+            _ => unreachable!(),
         };
     }
 
     let goal = match mode {
         CompactMode::Auto => nexo_race::TrimGoal::CurrentTopic,
-        CompactMode::Target { tokens } => nexo_race::TrimGoal::TargetTokens(tokens),
-        CompactMode::Drop { tokens } => nexo_race::TrimGoal::DropTokens(tokens),
+        CompactMode::Cut => nexo_race::TrimGoal::NewTopic,
+        CompactMode::CutTarget { tokens } | CompactMode::Target { tokens } => nexo_race::TrimGoal::TargetTokens(tokens),
+        CompactMode::CutDrop { tokens } | CompactMode::Drop { tokens } => nexo_race::TrimGoal::DropTokens(tokens),
         CompactMode::Summary => unreachable!(),
     };
 
@@ -87,7 +93,9 @@ pub(super) async fn compact_or_trim(
     };
 
     if report.masked_outputs == 0 && report.hidden_messages == 0 {
-        if report.hit_floor {
+        if cut {
+            notice(events, Level::Info, format!("Nothing to free. About {} tokens left.", report.after_tokens));
+        } else if report.hit_floor {
             notice(
                 events,
                 Level::Info,
@@ -119,7 +127,19 @@ pub(super) async fn compact_or_trim(
     // Refresh the live view immediately so the TUI context gauge reflects the trimmed view while
     // keeping the real full `history_tokens` intact.
     view_now(st, 0).await;
-    notice(events, Level::Info, format_trim_notice(report));
+    let message = if cut {
+        let freed = match report.before_tokens.saturating_sub(report.after_tokens) {
+            0 => "No tokens freed".to_string(),
+            n => format!("Freed about {n} tokens"),
+        };
+        format!(
+            "{freed}. About {} tokens left. Use recall to read hidden messages. The next request rewrites the cache from the first change.",
+            report.after_tokens
+        )
+    } else {
+        format_trim_notice(report)
+    };
+    notice(events, Level::Info, message);
     true
 }
 

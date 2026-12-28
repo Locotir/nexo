@@ -957,6 +957,9 @@ first, a light carries the cut along the border and the rule to its label in
 the status bar. There, a wave follows the signed count: `+` for tokens brought back
 into view, `-` for tokens freed. New conversation tokens are counted separately.
 With `[ui] animations = false` the map and the label show their end state at once.
+With RACE, use `/cut` before changing topics or `/compact` to keep the current topic.
+Use `recall` to read hidden messages.
+
 With `plain` everything is sent; with `compact` the older half is summarised when the history
 passes `compact_at` tokens.
 

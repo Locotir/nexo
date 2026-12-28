@@ -471,6 +471,10 @@ impl ContextPolicy for BuiltIn {
         self.view_prepared(system_tokens, history, None, Some(meter)).await
     }
 
+    fn can_cut(&self) -> bool {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).cur.can_cut()
+    }
+
     async fn force_trim(
         &mut self,
         history: &[Message],

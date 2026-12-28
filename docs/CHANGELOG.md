@@ -6,6 +6,9 @@ a `vX.Y.Z` tag builds a versioned release. `nexo --version` prints the same comm
 
 ## Unreleased
 
+- Use `/cut` before changing topics in RACE. It hides older turns without a model call.
+  `/compact` still keeps the current topic.
+
 ## 0.3.8 (2026-12-28)
 
 ### Changed

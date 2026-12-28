@@ -162,7 +162,7 @@ impl App {
                 self.modal =
                     Some(Modal::Picker(Picker::new(PickKind::PermissionMode, "Permission mode", items, Some(&cur))));
             }
-            Command::Compact(_) if self.user_messages.is_empty() => {
+            Command::Compact(mode) if !mode.is_cut() && self.user_messages.is_empty() => {
                 self.notice(Level::Info, "nothing to compact");
             }
             Command::Compact(mode) => {

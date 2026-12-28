@@ -41,12 +41,30 @@ pub enum CompactMode {
     /// Under RACE (`curator`), trim the view to the current topic without calling the model or
     /// mutating history on disk; under `plain`/`compact`, summarise the history as before.
     Auto,
+    /// Start a new topic with RACE.
+    Cut,
+    CutTarget {
+        tokens: u64,
+    },
+    CutDrop {
+        tokens: u64,
+    },
     /// Trim the RACE view down to at most `tokens` estimated tokens (one-shot; no permanent cap).
-    Target { tokens: u64 },
+    Target {
+        tokens: u64,
+    },
     /// Trim at least `tokens` estimated tokens off the current RACE view (one-shot).
-    Drop { tokens: u64 },
+    Drop {
+        tokens: u64,
+    },
     /// Always replace the history with a model summary (`/compact summary`).
     Summary,
+}
+
+impl CompactMode {
+    pub fn is_cut(self) -> bool {
+        matches!(self, Self::Cut | Self::CutTarget { .. } | Self::CutDrop { .. })
+    }
 }
 
 /// What the interface asks the agent to do.

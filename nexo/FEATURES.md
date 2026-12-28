@@ -80,6 +80,7 @@ runs all of them; the last column names the test function.
 | Sessions saved as they go; resume (`--continue`, `/resume`) | ✅ | `a_session_is_resumed_with_its_history_and_tool_outputs`, `resume_in_place_replaces_the_conversation_and_its_file` |
 | Rewind to an earlier message | ✅ | `rewind_cuts_before_the_calls_and_rewrites_the_file` |
 | Rename, export to markdown | ✅ | `export_writes_the_conversation_as_markdown`, `sessions_resume_and_export_and_diff_reach_the_agent` |
+| RACE trims the view for a new topic with `/cut` or keeps the current topic with `/compact` | ✅ | `cut_before_switch_and_resume` |
 | Compaction, by hand and when the window is full | ✅ | `a_context_length_error_compacts_once_and_retries` |
 | Context policies: auto (the curator), plain, compact, curator; `/context-live` map | ✅ | `config_picks_the_policy`, `the_curator_cuts_a_long_session`, `auto_runs_the_built_in_curator_anywhere`, `old_curator_keys_are_ignored` |
 | A cut condenses on the `/context-live` map: cells step down oldest first, a light runs to the curator label, its figure counts up; the text never moves, `[ui] animations = false` shows the end state | ✅ | `a_cut_condenses_the_map_runs_a_light_to_the_label_and_leaves_the_text_alone`, `the_cells_that_were_cut_condense_oldest_first_and_the_rest_stay_settled`, `the_cut_asks_for_frames_while_it_moves_then_the_beat_then_nothing` |

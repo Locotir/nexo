@@ -453,3 +453,76 @@ async fn compact_with_target_and_drop_tokens_trims_under_race() {
     assert!(a2 < a1, "target trim should shrink further: {a1} -> {a2}");
     r.stop().await;
 }
+
+#[tokio::test]
+async fn cut_before_switch_and_resume() {
+    data_dir();
+    let d = test_tmpdir().unwrap();
+    let mut saved = nexo_agent::Session::create(d.path(), "mock", "m1").unwrap();
+    for i in 0..8 {
+        let rule = if i == 2 { "\nNever edit tests/report.rs." } else { "" };
+        saved.append(&Message::user(format!("Audit shared module src/main.rs request{i}{rule}"))).unwrap();
+        saved.append(&Message::assistant(format!("answer{i} {}", "shared module details ".repeat(120)))).unwrap();
+    }
+    let id = saved.id().to_string();
+    drop(saved);
+    let mut cfg = config(PermissionMode::Auto);
+    cfg.context.policy = "curator".into();
+    let client = Scripted::new(vec![
+        Reply::Events(call("c2", "recall", json!({"message":"m00004"}))),
+        Reply::Events(text("new answer")),
+    ]);
+    let mut r = start_with(
+        client.clone(),
+        cfg.clone(),
+        Some(id.clone()),
+        d.path(),
+        tools().with(Arc::new(nexo_tools::recall::Recall)),
+    )
+    .await;
+    r.until(|e| matches!(e, AgentEvent::ContextMap { .. })).await;
+    for i in 0..2 {
+        r.send(AgentCommand::CompactWith { mode: nexo_core::agent::CompactMode::Cut });
+        let events = r.until(|e| matches!(e, AgentEvent::Notice { .. })).await;
+        assert!(notices(&events).iter().any(|n| n.contains(if i == 0 { "Freed" } else { "Nothing to free" })));
+        assert!(client.requests().is_empty());
+    }
+    assert_eq!(nexo_agent::Session::open(&id).unwrap().messages().len(), 16);
+    r.send(AgentCommand::Submit { text: "Plan a garden".into(), attachments: vec![] });
+    r.turn().await;
+    let sent = serde_json::to_string(&client.requests()[0].messages).unwrap();
+    assert!(!sent.contains("answer6"));
+    assert!(
+        client.requests()[0].system.contains("Never edit tests/report.rs")
+            || sent.contains("Never edit tests/report.rs")
+    );
+    assert!(sent.contains("request0") && sent.contains("request7") && sent.contains("answer7"));
+    assert!(serde_json::to_string(&client.requests()[1].messages).unwrap().contains("answer1"));
+    drop(r);
+    let client = Scripted::new(vec![Reply::Events(text("ok"))]);
+    let mut resumed = start(client.clone(), cfg, Some(id), d.path()).await;
+    resumed.until(|e| matches!(e, AgentEvent::ContextMap { .. })).await;
+    resumed.send(AgentCommand::Submit { text: "continue".into(), attachments: vec![] });
+    resumed.turn().await;
+    assert!(serde_json::to_string(&client.requests()[0].messages).unwrap().contains("new answer"));
+}
+
+#[tokio::test]
+async fn cut_requires_race() {
+    data_dir();
+    for policy in ["plain", "compact", "curator", "race"] {
+        let d = test_tmpdir().unwrap();
+        let client = Scripted::new(vec![Reply::Events(text("answer")), Reply::Events(text("unexpected"))]);
+        let mut cfg = config(PermissionMode::Auto);
+        cfg.context.policy = policy.into();
+        cfg.context.curator_spec = if policy == "race" { "engine=legacy" } else { "masking=off" }.into();
+        let mut r = start(client.clone(), cfg, None, d.path()).await;
+        r.next().await;
+        r.send(AgentCommand::Submit { text: "question".into(), attachments: vec![] });
+        r.turn().await;
+        r.send(AgentCommand::CompactWith { mode: nexo_core::agent::CompactMode::Cut });
+        let events = r.until(|e| matches!(e, AgentEvent::Notice { .. } | AgentEvent::Compacted { .. })).await;
+        assert_eq!(client.requests().len(), 1);
+        assert!(notices(&events).iter().any(|n| n.contains("needs RACE")));
+    }
+}

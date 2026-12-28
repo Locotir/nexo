@@ -298,6 +298,12 @@ pub fn parse(line: &str) -> Option<Command> {
             // only a bare word: `/goal pause the cron jobs` is a goal; `res` is `resume`
             Some(t) => goal_word(t).unwrap_or_else(|| GoalArg::Set(t.to_string())),
         }),
+        "cut" => match parse_compact_arg(arg.as_deref()) {
+            Some(CompactMode::Auto) => Command::Compact(CompactMode::Cut),
+            Some(CompactMode::Target { tokens }) => Command::Compact(CompactMode::CutTarget { tokens }),
+            Some(CompactMode::Drop { tokens }) => Command::Compact(CompactMode::CutDrop { tokens }),
+            _ => Command::BadArgument("cut".into(), arg.unwrap_or_default()),
+        },
         "compact" => match parse_compact_arg(arg.as_deref()) {
             Some(mode) => Command::Compact(mode),
             None => Command::BadArgument("compact".into(), arg.unwrap_or_default()),

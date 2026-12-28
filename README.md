@@ -88,6 +88,9 @@ The summary in it is a fixed text without the details, not one written by a mode
 3. It tracks the files you changed, your instructions and tests that still fail.
 4. It brings back relevant lines word for word, so the model can see the original error again.
 
+With RACE, use `/cut` before changing topics or `/compact` to keep the current topic.
+Use `recall` to read hidden messages.
+
 RACE is on by default. [How it chooses what to keep](docs/how-it-works.md) · [Diagrams and settings](docs/race.md)
 
 ## Live comparisons

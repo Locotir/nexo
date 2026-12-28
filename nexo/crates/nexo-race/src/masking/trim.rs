@@ -15,6 +15,8 @@ use crate::facts::key;
 pub enum TrimGoal {
     /// Keep only material relevant to the current topic (plus `m0` and active rules).
     CurrentTopic,
+    /// Hide earlier turns even when they share the latest request’s topic.
+    NewTopic,
     /// Trim the view down to at most `tokens` estimated tokens (one-shot).
     TargetTokens(u64),
     /// Trim at least `tokens` estimated tokens off the current view (one-shot).
@@ -280,7 +282,7 @@ impl MaskingEngine {
         let before_view: i64 =
             (0..msgs.len()).filter(|&mi| mi == 0 || mi >= self.planner.evicted_until).map(|mi| cur_sizes[mi]).sum();
         let target_view: Option<i64> = match goal {
-            TrimGoal::CurrentTopic => None,
+            TrimGoal::CurrentTopic | TrimGoal::NewTopic => None,
             TrimGoal::TargetTokens(t) => Some(t.min(i64::MAX as u64) as i64),
             TrimGoal::DropTokens(d) => Some(before_view.saturating_sub(d.min(i64::MAX as u64) as i64).max(1)),
         };
@@ -359,6 +361,15 @@ impl MaskingEngine {
             }
             // Never mask images from the current turn (preserves fail-closed media admission).
             if r.has_media && r.turn == scope.current_turn {
+                continue;
+            }
+            // The normal stub includes a preview, which would carry old content into the new topic.
+            if goal == TrimGoal::NewTopic {
+                let text = format!("[curator] m{:05}", r.msg + 1);
+                let tokens = est_str(&text) + 4;
+                let saved_tokens = (r.raw_tokens - tokens).max(0);
+                let stub = MaskStub { text, tokens, rule: MaskRule::Forced, round, saved_tokens };
+                cands.push(TrimCand { msg: r.msg, block: r.block, tier: 0, saving: saved_tokens, stub });
                 continue;
             }
             let is_read = r.kind == Some(Kind::Read);
@@ -452,7 +463,7 @@ impl MaskingEngine {
         }
         let evict_limit = match goal {
             TrimGoal::CurrentTopic => scope.topic_start_msg.min(hard_limit),
-            TrimGoal::TargetTokens(_) | TrimGoal::DropTokens(_) => hard_limit,
+            TrimGoal::NewTopic | TrimGoal::TargetTokens(_) | TrimGoal::DropTokens(_) => hard_limit,
         };
         let need_evict = match target_view {
             None => evict_limit > self.planner.evicted_until,
@@ -473,9 +484,10 @@ impl MaskingEngine {
                 }
                 running -= cur_sizes[mi];
                 mi += 1;
-                // Only land on an `assistant` boundary so roles alternate cleanly after `m0`
-                // and no `tool_result` is ever orphaned.
-                if mi < msgs.len() && get_str(&msgs[mi], "role") == "assistant" {
+                // A fresh topic can start directly at a human request, never a tool result.
+                if (goal == TrimGoal::NewTopic && Some(mi) == latest_ask)
+                    || (mi < msgs.len() && get_str(&msgs[mi], "role") == "assistant")
+                {
                     new_start = mi;
                     kept = running.max(0);
                 }
@@ -540,6 +552,40 @@ impl MaskingEngine {
 mod tests {
     use super::*;
     use crate::race::Race;
+
+    #[test]
+    fn cut_shared_files() {
+        let mut msgs = Vec::new();
+        for i in 0..8 {
+            msgs.push(json!({"role":"user","content":format!("Audit shared module src/main.rs request{i}")}));
+            let (call, result) = read_pair(
+                &format!("c{i}"),
+                "src/main.rs",
+                &format!("payload{i} {}", "shared module details ".repeat(120)),
+            );
+            msgs.extend([
+                call,
+                result,
+                json!({"role":"assistant","content":format!("answer{i} {}", "shared module details ".repeat(120))}),
+            ]);
+        }
+        for goal in [TrimGoal::CurrentTopic, TrimGoal::NewTopic] {
+            let mut race = Race::new("").unwrap();
+            let before = race.view(0, &msgs, 0.0).unwrap();
+            race.force_trim(&msgs, goal).unwrap();
+            let after = race.view(0, &msgs, 0.0).unwrap();
+            eprintln!("{goal:?} {} -> {}", before.tokens, after.tokens);
+            let sent = serde_json::to_string(&after.view).unwrap();
+            assert_eq!(sent.contains("answer6"), goal == TrimGoal::CurrentTopic);
+            if goal == TrimGoal::NewTopic {
+                assert!(!sent.contains("payload7"));
+                assert_eq!(after.view.len(), 5);
+                assert_eq!(after.view[2]["content"][0]["id"], "c7");
+                assert_eq!(after.view[3]["content"][0]["tool_use_id"], "c7");
+            }
+            assert!(sent.contains("answer7") && sent.contains("request7") && sent.contains("request0"));
+        }
+    }
 
     fn read_pair(id: &str, path: &str, body: &str) -> (Value, Value) {
         (

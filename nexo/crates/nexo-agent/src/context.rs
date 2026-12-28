@@ -116,6 +116,9 @@ pub trait ContextPolicy: Send {
     fn accepts_snapshot(&self, _bytes: &[u8], _history: &[Message]) -> bool {
         false
     }
+    fn can_cut(&self) -> bool {
+        false
+    }
     /// Perform an explicit one-shot RACE trim on `history` without calling a model or mutating
     /// history on disk. Returns `Ok(None)` when the active policy does not support RACE trimming.
     async fn force_trim(

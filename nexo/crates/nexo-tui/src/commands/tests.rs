@@ -232,7 +232,7 @@ fn the_old_names_of_repeated_commands_still_work_without_a_line_of_their_own() {
         assert!(lookup(old).is_some(), "/{old} no longer resolves");
         assert!(COMMANDS.iter().all(|s| s.name != old), "/{old} is a menu command");
     }
-    assert_eq!(COMMANDS.len(), 56, "the menu has grown or shrunk: update this on purpose");
+    assert_eq!(COMMANDS.len(), 57, "the menu has grown or shrunk: update this on purpose");
     for old in ["provider", "keys", "config", "yolo"] {
         assert!(!shown.contains(&old.to_string()), "/{old} still has its own line");
     }
@@ -269,7 +269,8 @@ fn ranks_primary_names_before_aliases_before_fuzzy_matches() {
     assert_eq!(rank("ses")[0].hits, vec![0, 1, 2], "in the alias it matched through");
     let names: Vec<_> = rank("c").iter().map(|r| COMMANDS[r.index].name).collect();
     assert!(
-        names.starts_with(&["compact", "clear"]) && ["cost", "context", "copy"].iter().all(|n| names.contains(n)),
+        names.starts_with(&["compact", "cut", "clear"])
+            && ["cost", "context", "copy"].iter().all(|n| names.contains(n)),
         "{names:?}"
     );
 }
@@ -334,7 +335,7 @@ fn knows_which_arguments_it_can_list() {
 #[test]
 fn the_palette_lists_only_the_short_set_in_this_order() {
     let rows: Vec<String> = grouped().iter().map(|(g, i)| format!("{g}/{}", COMMANDS[*i].name)).collect();
-    let want = "common/help common/model common/permissions common/resume common/session common/plan common/compact \
+    let want = "common/help common/model common/permissions common/resume common/session common/plan common/cut \
 common/clear context and tools/context context and tools/cost nexo/settings nexo/quit";
     assert_eq!(rows.join(" "), want);
     assert_eq!(rank("").len(), 12);
@@ -513,4 +514,22 @@ fn compact_parses_topic_trim_targets_drops_and_summary() {
     assert_eq!(parse("/compact -12000"), Some(Command::Compact(CompactMode::Drop { tokens: 12_000 })));
     assert!(matches!(parse("/compact 0"), Some(Command::BadArgument(c, _)) if c == "compact"));
     assert!(matches!(parse("/compact nonsense"), Some(Command::BadArgument(c, _)) if c == "compact"));
+}
+
+#[test]
+fn cut_target() {
+    assert_eq!(parse("/cut 50k"), Some(Command::Compact(nexo_core::agent::CompactMode::CutTarget { tokens: 50_000 })));
+}
+
+#[test]
+fn cut_drop() {
+    assert_eq!(parse("/cut -80k"), Some(Command::Compact(nexo_core::agent::CompactMode::CutDrop { tokens: 80_000 })));
+}
+
+#[test]
+fn cut_menu() {
+    assert_eq!(parse("/cut"), Some(Command::Compact(nexo_core::agent::CompactMode::Cut)));
+    assert!(matches!(parse("/cut summary"), Some(Command::BadArgument(..))));
+    assert!(names_listed().contains(&"cut".to_string()) && names_listed().contains(&"compact".to_string()));
+    assert!(grouped().iter().any(|(_, i)| COMMANDS[*i].name == "cut"));
 }

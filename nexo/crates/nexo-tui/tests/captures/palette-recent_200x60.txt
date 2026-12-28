@@ -49,7 +49,7 @@
  /permissions  [ask|accept-edits|plan|yolo…       set the permission mode
  /session      [new|fork|rewind|undo|rename…      sessions: new, fork, undo, rename, export
  /plan         [text|off]                         plan mode: reads only, plan to approve
- /compact      [50k|-50k|summary]                 trim context to current topic, or summary
+ /cut          [50k|-80k]                         free context for a new topic with RACE
  /clear                                           start a new session here
  context and tools ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
  /context      [live]                             window: context estimates

@@ -141,6 +141,10 @@ impl Race {
         self.masking.is_some()
     }
 
+    pub fn can_cut(&self) -> bool {
+        self.masking.as_ref().is_some_and(|m| m.cfg.mode != crate::masking::Mode::Off)
+    }
+
     /// Whether the host adds the curator's directives to the system prompt (`directives=0`: no, so that
     /// a comparison with another policy measures only what the curator does to the view).
     pub fn directives(&self) -> bool {
