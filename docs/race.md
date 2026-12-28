@@ -265,6 +265,7 @@ The next request rewrites the changed part of the prompt cache.
   It masks stale or superseded outputs first, then duplicates, off-topic outputs
   and older outputs. It hides earlier off-topic turns.
 - With either command, `50k` aims for 50,000 tokens left and `-80k` aims to free 80,000.
+  `/cut` with a number stops there: it can leave older turns in view, and it does not count hidden rules.
   With a target, `/compact` can also mask the remaining outputs. It hides older turns
   only if masking is insufficient. Protected messages can prevent reaching the target.
 
