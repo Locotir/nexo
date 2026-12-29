@@ -124,3 +124,14 @@ These runs used the same hosted model on both sides, not a local model with a 20
 
 [Apache 2.0](LICENSE). nexo is independent and is not affiliated with or endorsed by any model provider.
 Product names are trademarks of their owners. Each release includes `LICENSE` and `THIRD-PARTY-NOTICES.txt`.
+
+## Star history
+
+<p align="center">
+  <a href="https://www.star-history.com/#Locotir/nexo&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Locotir/nexo&type=Date&theme=dark">
+      <img src="https://api.star-history.com/svg?repos=Locotir/nexo&type=Date" width="720" alt="Chart of the GitHub stars of nexo over time">
+    </picture>
+  </a>
+</p>
